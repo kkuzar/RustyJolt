@@ -1527,6 +1527,29 @@ mod tests {
         assert_eq!(*inertia.get_axes(), [0, 1, 2].map(|i| matrix.get_column4(i)));
     }
 
+    /// The broad phase only looks at the flag.
+    #[test]
+    fn flag_follows_the_group_filter() {
+        let has_filter = |body: &Body| body.as_ref().arrays.get_flag(0, HAS_GROUP_FILTER);
+        let filter: std::sync::Arc<dyn GroupFilter> = std::sync::Arc::new(GroupFilterTable::new(2));
+        let group = CollisionGroup { group_filter: Some(filter), ..CollisionGroup::INVALID };
+        let without = settings(EMotionType::Dynamic);
+        let mut with = without.clone();
+        with.collision_group = group.clone();
+
+        let mut body = create(&with).unwrap();
+        assert!(has_filter(&body));
+        body.as_mut().set_collision_group(CollisionGroup::INVALID);
+        assert!(!has_filter(&body));
+        body.as_mut().set_collision_group(group);
+        assert!(has_filter(&body));
+        body.as_mut().apply_body_creation_settings(&without, &Layers).unwrap();
+        assert!(!has_filter(&body));
+        body.as_mut().apply_body_creation_settings(&with, &Layers).unwrap();
+        assert!(has_filter(&body));
+        assert!(!has_filter(&create(&without).unwrap()));
+    }
+
     #[test]
     fn axes_follow_the_inertia() {
         let mut body = create(&settings(EMotionType::Dynamic)).unwrap();

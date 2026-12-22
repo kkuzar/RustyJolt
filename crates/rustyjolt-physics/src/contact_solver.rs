@@ -275,7 +275,9 @@ fn solve_velocity<const A: u8, const B: u8>(
     for (point, l) in c.points.iter().zip(&mut l[POINTS..]).take(num_points) {
         // A contact can only push
         let total = point.get_total_lambda::<A, B>(&v, normal, *l);
-        // `std_max(total, 0.0)` with a branch: the CPU guesses it well, and then the next point does not wait for the sum
+        // `std_max(total, 0.0)` with a branch: the CPU guesses it well, and then the next point does not wait for the sum.
+        // The owner allowed this exception to the rule for min and max. The test `push_keeps_zero_and_nan` fails when a
+        // compiler makes one instruction of it that gives other bits.
         if total < 0.0 {
             any |= point.apply_total_lambda::<A, B>(&mut v, c, normal, l, 0.0);
         } else {
@@ -653,5 +655,31 @@ impl Contacts {
             any |= dispatch!(c.kind, solve_position(c, bodies, settings));
         }
         any
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `std_max(-0, 0)` is -0 and `std_max(NaN, 0)` is NaN. `fmaxnm` of arm64 gives 0 for both.
+    #[test]
+    fn push_keeps_zero_and_nan() {
+        // Without mass and with a bias, the total impulse is the old one minus 0. NaN is the last, because it spreads.
+        let old = [-0.0, -1.0, 2.0, f32::NAN];
+        for kind in [2, 5, 6, 7, 8] {
+            let mut contact = Contact { kind, num_points: 4, ..Contact::default() };
+            contact.points.iter_mut().for_each(|point| point.r2.0[3] = 1.0);
+            let mut lambdas = Lambdas::default();
+            lambdas[POINTS..POINTS + 4].copy_from_slice(&old);
+            let (c, l) = (black_box(&contact), black_box(&mut lambdas));
+            let mut velocities = black_box([[Quad::default(); 2]; 2]);
+            dispatch!(c.kind, solve_velocity(c, [0, 1], l, &mut velocities));
+
+            let [zero, negative, positive, nan] = [0, 1, 2, 3].map(|i| l[POINTS + i]);
+            assert_eq!(zero.to_bits(), (-0.0_f32).to_bits(), "kind {kind}: {zero}");
+            assert_eq!((negative.to_bits(), positive), (0, 2.0), "kind {kind}");
+            assert!(nan.is_nan(), "kind {kind}: {nan}");
+        }
     }
 }

@@ -16,9 +16,9 @@ use crate::sync::{AtomicBool, Mutex, Ordering, RwLock, RwLockWriteGuard, thread,
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
-// Only counts references. The one of loom cannot hold a `dyn JobSystem`.
 #[cfg(not(loom))]
 use std::sync::TryLockError;
+// `Arc` only counts references. The one of loom cannot hold a `dyn JobSystem`.
 use std::sync::{Arc, PoisonError};
 
 /// How often [`lock`] tries before the thread sleeps.
