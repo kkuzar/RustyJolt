@@ -3,13 +3,13 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-
 use crate::bits::binary_enum;
 use crate::*;
 use rustyjolt_math::{Quat, RVec3, Vec3};
-use rustyjolt_stream::{BinaryState, StreamIn, enum_attribute};
-use std::io::{Result, Write};
+use rustyjolt_stream::{
+    BinaryState, StreamIn, binary_state, enum_attribute, restore_object_reference, rtti, save_object_reference,
+};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::sync::Arc;
 
 /// Where the mass and inertia of a body come from.
@@ -93,8 +93,8 @@ pub struct BodyCreationSettings {
     pub inertia_multiplier: f32,
     /// The mass and inertia for [`override_mass_properties`](Self::override_mass_properties).
     pub mass_properties_override: MassProperties,
-    shape: Option<Arc<dyn ShapeSettings>>,
-    shape_ptr: Option<Shape>,
+    pub(crate) shape: Option<Arc<dyn ShapeSettings>>,
+    pub(crate) shape_ptr: Option<Shape>,
 }
 
 impl Default for BodyCreationSettings {
@@ -170,12 +170,19 @@ impl BodyCreationSettings {
 
     /// Replaces the settings of the shape by the shape, so that they can be freed.
     pub fn convert_shape_settings(&mut self) -> ShapeResult {
-        todo!()
+        let result = self.get_shape();
+        self.shape = None;
+        self.shape_ptr = result.clone().ok();
+        result
     }
 
     /// The shape, created from its settings if necessary. `Err` when there is no shape.
     pub fn get_shape(&self) -> ShapeResult {
-        todo!()
+        match (&self.shape_ptr, &self.shape) {
+            (Some(shape), _) => Ok(shape.clone()),
+            (None, Some(settings)) => settings.create(),
+            (None, None) => Err(ShapeError("No shape present!".into())),
+        }
     }
 
     /// Sets the shape and removes the settings of the shape.
@@ -190,7 +197,31 @@ impl BodyCreationSettings {
 
     /// The mass and inertia of the body.
     pub fn get_mass_properties(&self) -> std::result::Result<MassProperties, ShapeError> {
-        todo!()
+        if self.override_mass_properties == EOverrideMassProperties::MassAndInertiaProvided {
+            return Ok(self.mass_properties_override);
+        }
+        let mut mass_properties = self.get_shape()?.get_mass_properties();
+        if self.override_mass_properties == EOverrideMassProperties::CalculateInertia {
+            mass_properties.scale_to_mass(self.mass_properties_override.mass);
+        }
+        mass_properties.inertia *= self.inertia_multiplier;
+        mass_properties.inertia[(3, 3)] = 1.0;
+        Ok(mass_properties)
+    }
+
+    pub(crate) fn is_finite(&self) -> bool {
+        let vectors = [self.linear_velocity, self.angular_velocity];
+        let numbers = [
+            self.friction,
+            self.restitution,
+            self.linear_damping,
+            self.angular_damping,
+            self.max_linear_velocity,
+            self.max_angular_velocity,
+            self.gravity_factor,
+        ];
+        (0..3).all(|i| self.position[i].is_finite() && vectors.iter().all(|v| v[i].is_finite()))
+            && numbers.into_iter().all(f32::is_finite)
     }
 
     /// Saves the settings with the shape, its materials and the group filter. Without a map the objects are left out.
@@ -201,7 +232,15 @@ impl BodyCreationSettings {
         materials: Option<&mut MaterialToIDMap>,
         group_filters: Option<&mut GroupFilterToIDMap>,
     ) -> Result<()> {
-        todo!()
+        self.save_binary_state(stream)?;
+        match (shapes, materials) {
+            (Some(shapes), Some(materials)) => {
+                let shape = self.get_shape().map_err(|error| Error::new(ErrorKind::InvalidInput, error))?;
+                shape.save_with_children(stream, shapes, materials)?;
+            }
+            _ => (!0_u32).save_binary_state(stream)?,
+        }
+        save_object_reference(self.collision_group.group_filter.as_ref(), group_filters, stream)
     }
 
     /// Restores what [`save_with_children`](Self::save_with_children) saved.
@@ -211,24 +250,117 @@ impl BodyCreationSettings {
         materials: &mut IDToMaterialMap,
         group_filters: &mut IDToGroupFilterMap,
     ) -> Result<Self> {
-        todo!()
+        let mut settings = Self::default();
+        settings.restore_binary_state(stream)?;
+        settings.shape_ptr = Shape::restore_with_children(stream, shapes, materials)?;
+        settings.collision_group.group_filter = restore_object_reference(group_filters, stream)?;
+        Ok(settings)
     }
 }
 
 /// Shapes and group filters are compared by address.
 impl PartialEq for BodyCreationSettings {
     fn eq(&self, other: &Self) -> bool {
-        todo!()
+        let has_same_shape_settings = match (&self.shape, &other.shape) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let has_same_shape = self.shape_ptr.as_ref().map(Shape::as_ptr) == other.shape_ptr.as_ref().map(Shape::as_ptr);
+        has_same_shape_settings
+            && has_same_shape
+            && self.user_data == other.user_data
+            && self.position == other.position
+            && self.rotation == other.rotation
+            && self.linear_velocity == other.linear_velocity
+            && self.angular_velocity == other.angular_velocity
+            && self.collision_group == other.collision_group
+            && self.object_layer == other.object_layer
+            && self.motion_type == other.motion_type
+            && self.allowed_dofs == other.allowed_dofs
+            && self.allow_dynamic_or_kinematic == other.allow_dynamic_or_kinematic
+            && self.is_sensor == other.is_sensor
+            && self.collide_kinematic_vs_non_dynamic == other.collide_kinematic_vs_non_dynamic
+            && self.use_manifold_reduction == other.use_manifold_reduction
+            && self.apply_gyroscopic_force == other.apply_gyroscopic_force
+            && self.motion_quality == other.motion_quality
+            && self.enhanced_internal_edge_removal == other.enhanced_internal_edge_removal
+            && self.allow_sleeping == other.allow_sleeping
+            && self.friction == other.friction
+            && self.restitution == other.restitution
+            && self.linear_damping == other.linear_damping
+            && self.angular_damping == other.angular_damping
+            && self.max_linear_velocity == other.max_linear_velocity
+            && self.max_angular_velocity == other.max_angular_velocity
+            && self.gravity_factor == other.gravity_factor
+            && self.num_velocity_steps_override == other.num_velocity_steps_override
+            && self.num_position_steps_override == other.num_position_steps_override
+            && self.override_mass_properties == other.override_mass_properties
+            && self.inertia_multiplier == other.inertia_multiplier
+            && self.mass_properties_override == other.mass_properties_override
     }
 }
 
-/// Without the shape and the group filter.
-impl BinaryState for BodyCreationSettings {
-    fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
-        todo!()
-    }
+// Without the shape, the group filter and, as in C++, the user data
+binary_state!(BodyCreationSettings {
+    position,
+    rotation,
+    linear_velocity,
+    angular_velocity,
+    collision_group,
+    object_layer,
+    motion_type,
+    allowed_dofs,
+    allow_dynamic_or_kinematic,
+    is_sensor,
+    collide_kinematic_vs_non_dynamic,
+    use_manifold_reduction,
+    apply_gyroscopic_force,
+    motion_quality,
+    enhanced_internal_edge_removal,
+    allow_sleeping,
+    friction,
+    restitution,
+    linear_damping,
+    angular_damping,
+    max_linear_velocity,
+    max_angular_velocity,
+    gravity_factor,
+    num_velocity_steps_override,
+    num_position_steps_override,
+    override_mass_properties,
+    inertia_multiplier,
+    mass_properties_override,
+});
 
-    fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        todo!()
-    }
-}
+rtti!(BodyCreationSettings, "BodyCreationSettings" {
+    "mPosition": position,
+    "mRotation": rotation,
+    "mLinearVelocity": linear_velocity,
+    "mAngularVelocity": angular_velocity,
+    "mUserData": user_data,
+    "mShape": shape,
+    "mCollisionGroup": collision_group,
+    "mObjectLayer": object_layer,
+    "mMotionType": motion_type,
+    "mAllowedDOFs": allowed_dofs,
+    "mAllowDynamicOrKinematic": allow_dynamic_or_kinematic,
+    "mIsSensor": is_sensor,
+    "mSensorDetectsStatic": collide_kinematic_vs_non_dynamic,
+    "mUseManifoldReduction": use_manifold_reduction,
+    "mApplyGyroscopicForce": apply_gyroscopic_force,
+    "mMotionQuality": motion_quality,
+    "mEnhancedInternalEdgeRemoval": enhanced_internal_edge_removal,
+    "mAllowSleeping": allow_sleeping,
+    "mFriction": friction,
+    "mRestitution": restitution,
+    "mLinearDamping": linear_damping,
+    "mAngularDamping": angular_damping,
+    "mMaxLinearVelocity": max_linear_velocity,
+    "mMaxAngularVelocity": max_angular_velocity,
+    "mGravityFactor": gravity_factor,
+    "mNumVelocityStepsOverride": num_velocity_steps_override,
+    "mNumPositionStepsOverride": num_position_steps_override,
+    "mOverrideMassProperties": override_mass_properties,
+    "mInertiaMultiplier": inertia_multiplier,
+    "mMassPropertiesOverride": mass_properties_override,
+});
