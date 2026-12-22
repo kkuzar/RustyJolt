@@ -1,0 +1,33 @@
+# These functions or types would break bit equality with the C++ reference. See AGENTS.md.
+disallowed-methods = [
+    { path = "f32::min", reason = "NaN and -0 differ from C++; use rustyjolt_math::sse_min or std_min" },
+    { path = "f32::max", reason = "NaN and -0 differ from C++; use rustyjolt_math::sse_max or std_max" },
+    { path = "f32::clamp", reason = "use rustyjolt_math::clamp" },
+    { path = "f64::min", reason = "NaN and -0 differ from C++; use sse_min or std_min" },
+    { path = "f64::max", reason = "NaN and -0 differ from C++; use sse_max or std_max" },
+    { path = "f64::clamp", reason = "use rustyjolt_math::clamp" },
+    { path = "f32::mul_add", reason = "no fused multiply-add in deterministic mode" },
+    { path = "f64::mul_add", reason = "no fused multiply-add in deterministic mode" },
+    { path = "f32::sin", reason = "platform libm; use rustyjolt_math::sin" },
+    { path = "f32::cos", reason = "platform libm; use rustyjolt_math::cos" },
+    { path = "f32::sin_cos", reason = "platform libm; use Vec4::sin_cos" },
+    { path = "f32::tan", reason = "platform libm; use rustyjolt_math::tan" },
+    { path = "f32::asin", reason = "platform libm; use rustyjolt_math::asin" },
+    { path = "f32::acos", reason = "platform libm; use rustyjolt_math::acos" },
+    { path = "f32::atan", reason = "platform libm; use rustyjolt_math::atan" },
+    { path = "f32::atan2", reason = "platform libm; use rustyjolt_math::atan2" },
+    { path = "f32::exp", reason = "platform libm" },
+    { path = "f32::powf", reason = "platform libm" },
+    { path = "f32::powi", reason = "unspecified precision" },
+    { path = "slice::sort", reason = "tie order differs; use rustyjolt_core::quick_sort or insertion_sort" },
+    { path = "slice::sort_by", reason = "tie order differs; use rustyjolt_core::quick_sort" },
+    { path = "slice::sort_by_key", reason = "tie order differs; use rustyjolt_core::quick_sort" },
+    { path = "slice::sort_unstable", reason = "tie order differs; use rustyjolt_core::quick_sort" },
+    { path = "slice::sort_unstable_by", reason = "tie order differs; use rustyjolt_core::quick_sort" },
+    { path = "slice::sort_unstable_by_key", reason = "tie order differs; use rustyjolt_core::quick_sort" },
+]
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order; use rustyjolt_core::UnorderedMap" },
+    { path = "std::collections::HashSet", reason = "iteration order; use rustyjolt_core::UnorderedSet" },
+    { path = "std::collections::BinaryHeap", reason = "tie order; use rustyjolt_core::binary_heap" },
+]
