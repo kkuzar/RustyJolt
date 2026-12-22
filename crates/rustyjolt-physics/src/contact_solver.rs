@@ -7,7 +7,8 @@
 //! `ContactConstraintManager.cpp`.
 //!
 //! The speed depends on small things: the machine code of [`sum`], four lanes everywhere (so that the compiler cannot
-//! split a vector), and functions out of line for what is rare. Measure after each change.
+//! split a vector), one function for each pair of motion types (LLVM splits the vectors when they are all in one), and
+//! functions out of line for what is rare. Measure after each change.
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
@@ -194,6 +195,7 @@ impl AngularPart {
     }
 }
 
+#[inline(never)]
 fn warm_start<const A: u8, const B: u8>(
     c: &Contact,
     places: [u32; 2],
@@ -222,6 +224,7 @@ fn warm_start<const A: u8, const B: u8>(
     }
 }
 
+#[inline(never)]
 fn solve_velocity<const A: u8, const B: u8>(
     c: &Contact,
     places: [u32; 2],
@@ -440,21 +443,23 @@ fn dot(a: &Points, b: &Points) -> Quad {
     lanes(|i| (a[0].0[i] * b[0].0[i] + a[1].0[i] * b[1].0[i]) + (a[2].0[i] * b[2].0[i] + 0.0))
 }
 
-fn columns(rotation: Quat) -> [Vec4; 3] {
-    let m = Mat44::rotation(rotation);
-    [0, 1, 2].map(|i| m.get_column4(i))
+#[inline(always)]
+pub(crate) fn columns(m: Mat44) -> [Vec4; 3] {
+    // Not `map`, here and below: LLVM does not inline it
+    [m.get_column4(0), m.get_column4(1), m.get_column4(2)]
 }
 
 /// [`BodyRef::get_inverse_inertia_for_rotation`] times `scale`, faster when no axis is locked.
 #[inline(always)]
-fn inverse_inertia(body: BodyRef, rotation: &[Quad; 3], scale: f32, dofs: u8) -> [Vec4; 3] {
-    let rotation = [v4(&rotation[0]), v4(&rotation[1]), v4(&rotation[2])];
-    let multiply = |[x, y, z]: [f32; 3]| x * rotation[0] + y * rotation[1] + z * rotation[2];
+pub(crate) fn inverse_inertia(body: BodyRef, rotation: &[Vec4; 3], scale: f32, dofs: u8) -> [Vec4; 3] {
+    let multiply = |a: Vec4| a.get_x() * rotation[0] + a.get_y() * rotation[1] + a.get_z() * rotation[2];
     let inertia = body.get_inertia();
-    let r = inertia.get_axes().map(|a| multiply([a.get_x(), a.get_y(), a.get_z()]));
+    let a = inertia.get_axes();
+    let r = [multiply(a[0]), multiply(a[1]), multiply(a[2])];
     let d = inertia.get_inverse_diagonal();
     let s = [quad(d[0] * r[0]), quad(d[1] * r[1]), quad(d[2] * r[2])];
-    let m = [0, 1, 2].map(|i| scale * (s[0].0[i] * r[0] + s[1].0[i] * r[1] + s[2].0[i] * r[2]));
+    let column = |i: usize| scale * (s[0].0[i] * r[0] + s[1].0[i] * r[1] + s[2].0[i] * r[2]);
+    let m = [column(0), column(1), column(2)];
     if dofs & 56 == 56 { m } else { lock_inertia_slow(&m.map(quad), dofs).map(|q| v4(&q)) }
 }
 
@@ -472,7 +477,7 @@ fn solve_position<const A: u8, const B: u8>(c: &Contact, bodies: Bodies, setting
     let (index1, index2) = (c.body1.get_index(), c.body2.get_index());
     let arrays = bodies.arrays();
     let delta = Vec3::from(arrays.get_center_of_mass_position(index1) - arrays.get_center_of_mass_position(index2));
-    let rotations = [columns(arrays.get_rotation(index1)), columns(arrays.get_rotation(index2))];
+    let rotations = [index1, index2].map(|index| columns(Mat44::rotation(arrays.get_rotation(index))));
     let r = [multiply(&rotations[0], &c.local_points[0]), multiply(&rotations[1], &c.local_points[1])];
     let axis = |k: usize, i: usize| (r[1][k].0[i] - r[0][k].0[i] - delta[k]) * c.normal.0[k];
     // Negative when the bodies are in each other. A little of that is allowed, or the contact would come and go. The
@@ -518,14 +523,14 @@ fn correct_position<const A: u8, const B: u8>(
     let (mut i1, mut i2) = ([Quad::default(); 3], [Quad::default(); 3]);
     if A == DYNAMIC {
         let r1_axis = cross(r1, &c.normal);
-        let inertia = inverse_inertia(bodies.get(index1), &rotations[0], c.inv_inertia_scale1, c.dofs1);
+        let inertia = inverse_inertia(bodies.get(index1), &rotations[0].map(|c| v4(&c)), c.inv_inertia_scale1, c.dofs1);
         i1 = multiply(&inertia, &r1_axis);
         let d = dot(&i1, &r1_axis);
         inverse = lanes(|i| c.inv_mass1 + d.0[i]);
     }
     if B == DYNAMIC {
         let r2_axis = cross(r2, &c.normal);
-        let inertia = inverse_inertia(bodies.get(index2), &rotations[1], c.inv_inertia_scale2, c.dofs2);
+        let inertia = inverse_inertia(bodies.get(index2), &rotations[1].map(|c| v4(&c)), c.inv_inertia_scale2, c.dofs2);
         i2 = multiply(&inertia, &r2_axis);
         let d = dot(&i2, &r2_axis);
         inverse = lanes(|i| inverse.0[i] + (c.inv_mass2 + d.0[i]));

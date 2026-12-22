@@ -26,6 +26,7 @@ struct World {
     arrays: BodyArrays,
     tracking: Vec<Tracking>,
     tree: QuadTree,
+    allocator: std::sync::Arc<QuadTreeAllocator>,
 }
 
 fn id(index: u32) -> BodyID {
@@ -48,8 +49,8 @@ impl World {
             arrays.set_bounds(i as u32, &cube(place, place + 1.0));
             tracking[i].set_layers(BroadPhaseLayer(0), ObjectLayer(0));
         }
-        let allocator = QuadTree::new_allocator(places.len() as u32);
-        Arc::new(Self { arrays, tracking, tree: QuadTree::new(allocator.into()) })
+        let allocator = std::sync::Arc::new(QuadTree::new_allocator(places.len() as u32));
+        Arc::new(Self { arrays, tracking, tree: QuadTree::new(allocator.clone()), allocator })
     }
 
     fn prepare(&self, bodies: &[u32]) -> QuadTreeAddState {
@@ -118,6 +119,31 @@ fn new_root_and_new_root() {
         world.assert_found(cube(40.2, 40.4), &[4]);
         world.change(6, cube(-60.0, 52.0));
         world.assert_found(cube(-59.0, -58.0), &[6]);
+        // The thread that must try again gives its node back
+        let num_free_nodes = std::iter::from_fn(|| world.allocator.construct_object()).count();
+        assert_eq!(num_free_nodes + world.tree.dump().len(), 2 * (4 + 2));
+    });
+}
+
+/// A new root takes a node that had a parent before: `remove` must not see this old parent.
+#[test]
+fn remove_and_new_root_from_used_node() {
+    check(3, || {
+        let world = World::new(&[0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0]);
+        world.add(&[0, 1, 2, 3]);
+        let state = world.tree.update_prepare(&world.arrays, &world.tracking, false).unwrap();
+        world.tree.update_finalize(&world.arrays, &world.tracking, state);
+        world.tree.discard_old_tree();
+        // Of these two nodes, `pending` has the one that was the parent
+        world.tree.add_bodies_abort(&world.tracking, world.prepare(&[5, 6, 7, 8, 9]));
+        let pending = world.prepare(&[5, 6]);
+        let thread = spawn(&world, |world| world.add(&[4]));
+        world.remove(0);
+        thread.join().unwrap();
+        world.tree.add_bodies_finalize(&world.tracking, 2, pending).unwrap();
+        // All nodes are marked as changed, but not the new one of bodies 5 and 6
+        let nodes = world.tree.dump();
+        assert_eq!(nodes.iter().filter(|node| node[2] == 0).count(), 1, "{nodes:?}");
     });
 }
 
@@ -154,7 +180,7 @@ fn query_during_reuse() {
 }
 
 /// One thread frees a place and another takes it: the new box must not become empty.
-/// loom cannot test the memory orderings for this: it never changes the order of two exchanges.
+/// A `debug_assert` in `try_insert_leaf` tests the memory orderings.
 #[test]
 fn remove_and_add() {
     check(3, || {
@@ -176,6 +202,7 @@ fn deep() -> Arc<World> {
 }
 
 /// Two bodies grow: when both calls have ended, both new boxes are found from the root.
+/// Also correct with 2 preemptions, but that takes minutes: too long for CI.
 #[test]
 fn change_and_change() {
     check(1, || {
@@ -191,7 +218,7 @@ fn change_and_change() {
 /// The empty box of one body does not undo the larger box of the other one in the same atomics.
 #[test]
 fn change_and_remove() {
-    check(1, || {
+    check(2, || {
         let world = deep();
         let thread = spawn(&world, |world| world.remove(0));
         world.change(1, cube(-50.0, 300.0));
