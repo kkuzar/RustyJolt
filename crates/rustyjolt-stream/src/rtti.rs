@@ -53,6 +53,9 @@ pub fn dynamic_cast<T: ?Sized + 'static>(object: Arc<dyn SerializableObject>) ->
 #[macro_export]
 macro_rules! rtti {
     ($type:ty, $name:literal $(: $($base:ty),+)?) => {
+        // The hash of C++ depends on the CPU for other characters
+        const _: () = assert!($name.is_ascii());
+
         impl $crate::HasRTTI for $type {
             const RTTI: &'static $crate::RTTI =
                 &$crate::RTTI { name: $name, create: || ::std::sync::Arc::new(<$type>::default()) };
@@ -80,6 +83,11 @@ macro_rules! rtti {
 pub struct Factory(BTreeMap<u32, &'static RTTI>);
 
 impl Factory {
+    /// A factory without classes.
+    pub const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
     /// Adds a class; nothing changes when its name is already known. Returns false when another class has the same
     /// hash.
     #[must_use]

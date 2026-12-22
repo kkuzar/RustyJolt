@@ -170,11 +170,26 @@ static void sLinearCurve(In &i, Out &o)
 	sWriteRead(i, o, [&](StreamOut &s) { curve.SaveBinaryState(s); }, [&](StreamIn &s) { curve.RestoreBinaryState(s); });
 }
 
+/// Points in any order, and NaN: std::lower_bound decides which points are used
+static void sUnsortedCurve(In &i, Out &o)
+{
+	auto draw = [&i]() { int x = i.Int(-6, 6); return x == 6? NAN : 0.3f * float(x); };
+	LinearCurve curve;
+	for (int n = i.Int(0, 12); n > 0; --n)
+	{
+		float x = draw();
+		curve.AddPoint(x, i.F(cNoNegativeZero));
+	}
+	for (int n = 0; n < 10; ++n)
+		o(curve.GetValue(draw()));
+}
+
 static Register sStream("core.stream", {
 	{ "numbers", sNumbers },
 	{ "vectors", sVectors },
 	{ "arrays", sArrays },
 	{ "objects", sObjects },
 	{ "linear_curve", sLinearCurve },
+	{ "unsorted_curve", sUnsortedCurve },
 	{ "class_hash", [](In &, Out &o) { o(JPH_RTTI(LinearCurve)->GetHash(), JPH_RTTI(LinearCurve::Point)->GetHash(), JPH_RTTI(PhysicsMaterialSimple)->GetHash()); } },
 });

@@ -129,6 +129,14 @@ fn stream() {
         (0..10).for_each(|_| o.f32(curve.get_value(0.1 * i.i32() as f32)));
         check!(i, o, curve: LinearCurve);
     });
+    g.check("unsorted_curve", |i, o| {
+        let x = |i: &mut In| Some(i.i32()).filter(|&x| x != 6).map_or(f32::NAN, |x| 0.3 * x as f32);
+        let mut curve = LinearCurve::default();
+        for _ in 0..i.u32() {
+            curve.add_point(x(i), i.f32());
+        }
+        (0..10).for_each(|_| o.f32(curve.get_value(x(i))));
+    });
     g.check("class_hash", |_, o| {
         o.u32s(&[LinearCurve::RTTI, LinearCurvePoint::RTTI, PhysicsMaterialSimple::RTTI].map(RTTI::get_hash));
     });
