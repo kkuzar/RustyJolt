@@ -177,10 +177,10 @@ impl<'a> BodyInterface<'a> {
     /// Takes a body out of the world.
     pub fn remove_body(&self, id: BodyID) {
         self.write("BodyInterface::remove_body", id, |body| {
-            let body = body.as_ref();
+            let body = body.as_step();
             if body.is_in_broad_phase() {
                 if body.is_active() {
-                    self.bodies.deactivate_bodies(&[id]);
+                    self.bodies.deactivate_bodies([body]);
                 }
                 self.broad_phase.remove_bodies(&mut [id]);
             }
@@ -238,8 +238,9 @@ impl<'a> BodyInterface<'a> {
     /// Takes bodies out of the world. Each ID must be there only once.
     pub fn remove_bodies(&self, ids: &mut [BodyID]) {
         let lock = self.lock("BodyInterface::remove_bodies").write_multi(ids);
-        let mut ids: Vec<_> = lock.steps().filter(|body| body.is_in_broad_phase()).map(|body| body.get_id()).collect();
-        self.bodies.deactivate_bodies(&ids);
+        let in_world = || lock.steps().filter(|body| body.is_in_broad_phase());
+        let mut ids: Vec<_> = in_world().map(|body| body.get_id()).collect();
+        self.bodies.deactivate_bodies(in_world());
         self.broad_phase.remove_bodies(&mut ids);
     }
 
@@ -270,15 +271,14 @@ impl<'a> BodyInterface<'a> {
     pub fn deactivate_body(&self, id: BodyID) {
         self.write("BodyInterface::deactivate_body", id, |body| {
             if body.as_ref().is_active() {
-                self.bodies.deactivate_bodies(&[id]);
+                self.bodies.deactivate_bodies([body.as_step()]);
             }
         });
     }
 
     /// Lets bodies sleep.
     pub fn deactivate_bodies(&self, ids: &[BodyID]) {
-        let _lock = self.lock("BodyInterface::deactivate_bodies").write_multi(ids);
-        self.bodies.deactivate_bodies(ids);
+        self.bodies.deactivate_bodies(self.lock("BodyInterface::deactivate_bodies").write_multi(ids).steps());
     }
 
     /// If a body moves.
@@ -373,7 +373,7 @@ impl<'a> BodyInterface<'a> {
             }
             let result = self.broad_phase.notify_bodies_layer_changed(&mut [id]);
             if result.is_err() && body.as_ref().is_active() {
-                self.bodies.deactivate_bodies(&[id]);
+                self.bodies.deactivate_bodies([body.as_step()]);
             }
             result
         })
@@ -640,7 +640,7 @@ impl<'a> BodyInterface<'a> {
     pub fn set_motion_type(&self, id: BodyID, motion_type: EMotionType, activation: EActivation) {
         self.write("BodyInterface::set_motion_type", id, |body| {
             if body.as_ref().is_active() && motion_type == EMotionType::Static {
-                self.bodies.deactivate_bodies(&[id]);
+                self.bodies.deactivate_bodies([body.as_step()]);
             }
             body.set_motion_type(motion_type);
             let activate = motion_type != EMotionType::Static && activation == EActivation::Activate;
