@@ -21,8 +21,6 @@ const MAX_EDGE_LENGTH: usize = 128;
 const MIN_TRIANGLE_AREA: f32 = 1.0e-10;
 /// Used to determine if a point is in the interior of a triangle.
 const BARYCENTRIC_EPSILON: f32 = 1.0e-3;
-/// The index that means "no triangle".
-const NONE: u16 = u16::MAX;
 
 /// A support point.
 #[derive(Clone, Copy, Default)]
@@ -39,7 +37,7 @@ pub struct SupportPoint {
 #[derive(Clone, Copy, Default)]
 pub struct Edge {
     /// Index of the triangle that neighbours this triangle.
-    neighbour_triangle: u16,
+    neighbour_triangle: Option<u8>,
     /// Index in `edge` of the neighbour that this edge is connected to.
     neighbour_edge: u8,
     /// Index of the position where this edge starts.
@@ -71,7 +69,7 @@ pub struct Triangle {
     /// frees the triangle.
     in_queue: bool,
     /// The next free triangle when this one is not used.
-    next_free: u16,
+    next_free: Option<u8>,
 }
 
 impl Triangle {
@@ -96,12 +94,15 @@ impl Triangle {
         let y20_dot_y20 = y20.dot(y20);
         let y21_dot_y21 = y21.dot(y21);
         let relative_to_0 = y20_dot_y20 < y21_dot_y21;
-        // The reference vertex, the shortest edge and its squared length
-        let (y, e, e_dot_e) = if relative_to_0 { (y0, y20, y20_dot_y20) } else { (y1, y21, y21_dot_y21) };
+        // The reference vertex, the shortest edge and its squared length. The vertex is selected by index and the edge is
+        // calculated again, because the compiler makes a branch that is hard to predict if it must select the vectors.
+        let y = positions[usize::from(if relative_to_0 { idx[0] } else { idx[1] })].y;
+        let e = y2 - y;
+        let e_dot_e = if relative_to_0 { y20_dot_y20 } else { y21_dot_y21 };
         let normal = y10.cross_precise(e);
 
         let mut t = Self {
-            edge: idx.map(|start_idx| Edge { neighbour_triangle: NONE, neighbour_edge: 0, start_idx }),
+            edge: idx.map(|start_idx| Edge { neighbour_triangle: None, neighbour_edge: 0, start_idx }),
             normal,
             centroid: (y0 + y1 + y2) / 3.0,
             closest_len_sq: f32::MAX,
@@ -184,29 +185,31 @@ impl Triangle {
 /// A convex hull builder specifically made for the EPA penetration depth calculation. It trades accuracy for speed and
 /// will simply abort if the hull forms defects due to numerical precision problems.
 ///
-/// C++ links the triangles with pointers, here they are indices in `triangles`. The caller owns the positions.
+/// C++ links the triangles with pointers, here they are indices in `triangles`. A `u8` is
+/// always a valid index, so there are no bounds checks. The caller owns the positions.
 pub struct EPAConvexHullBuilder {
     /// The triangles, in use or in the list of free triangles.
     pub triangles: [Triangle; MAX_TRIANGLES],
     /// First of the free triangles.
-    next_free: u16,
+    next_free: Option<u8>,
     /// From here the triangles were never used.
     high_watermark: u16,
     /// Triangles that still need to be checked (if not removed), a heap with the closest to the origin in front.
-    triangle_queue: StaticArray<u16, MAX_TRIANGLES>,
+    /// The `closest_len_sq` of a triangle is with its index, so that the heap does not read the triangles.
+    triangle_queue: StaticArray<(f32, u8), MAX_TRIANGLES>,
     /// The triangles that the last `add_point` created.
-    pub new_triangles: StaticArray<u16, MAX_EDGE_LENGTH>,
+    pub new_triangles: StaticArray<u8, MAX_EDGE_LENGTH>,
     /// The result of `find_edge`.
     edges: StaticArray<Edge, MAX_EDGE_LENGTH>,
     /// The stack of `find_edge`: triangle, first edge and number of the next edge to visit.
-    stack: [(u16, u8, u8); MAX_EDGE_LENGTH],
+    stack: [(u8, u8, u8); MAX_EDGE_LENGTH],
 }
 
 impl Default for EPAConvexHullBuilder {
     fn default() -> Self {
         Self {
             triangles: [Triangle::default(); MAX_TRIANGLES],
-            next_free: NONE,
+            next_free: None,
             high_watermark: 0,
             triangle_queue: StaticArray::default(),
             new_triangles: StaticArray::default(),
@@ -220,7 +223,7 @@ impl EPAConvexHullBuilder {
     /// Starts the hull with 2 triangles, back to back.
     pub fn initialize(&mut self, idx1: u8, idx2: u8, idx3: u8, positions: &[SupportPoint; MAX_POINTS]) {
         // Release the previous hull
-        self.next_free = NONE;
+        self.next_free = None;
         self.high_watermark = 2;
         self.triangle_queue.clear();
 
@@ -243,36 +246,35 @@ impl EPAConvexHullBuilder {
     }
 
     /// The triangle in the queue that is closest to the origin. The queue must not be empty.
-    pub fn peek_closest_triangle_in_queue(&self) -> u16 {
-        self.triangle_queue[0]
+    pub fn peek_closest_triangle_in_queue(&self) -> u8 {
+        self.triangle_queue[0].1
     }
 
     /// Removes the closest triangle from the queue, which must not be empty.
-    pub fn pop_closest_triangle_from_queue(&mut self) -> u16 {
-        let triangles = &self.triangles;
-        binary_heap_pop(&mut self.triangle_queue, |&t1, &t2| Self::is_further(triangles, t1, t2));
-        self.triangle_queue.pop().expect("the caller checked has_next_triangle")
+    pub fn pop_closest_triangle_from_queue(&mut self) -> u8 {
+        binary_heap_pop(&mut self.triangle_queue, Self::is_further);
+        self.triangle_queue.pop().expect("the caller checked has_next_triangle").1
     }
 
-    fn push_queue(&mut self, t: u16) {
-        self.triangle_queue.push(t);
-        self.triangles[usize::from(t)].in_queue = true;
-        let triangles = &self.triangles;
-        binary_heap_push(&mut self.triangle_queue, |&t1, &t2| Self::is_further(triangles, t1, t2));
+    fn push_queue(&mut self, t: u8) {
+        let triangle = &mut self.triangles[usize::from(t)];
+        triangle.in_queue = true;
+        self.triangle_queue.push((triangle.closest_len_sq, t));
+        binary_heap_push(&mut self.triangle_queue, Self::is_further);
     }
 
     /// The order of the queue. C++ calls it `sTriangleSorter`.
     #[inline(always)]
-    fn is_further(triangles: &[Triangle; MAX_TRIANGLES], t1: u16, t2: u16) -> bool {
-        triangles[usize::from(t1)].closest_len_sq > triangles[usize::from(t2)].closest_len_sq
+    fn is_further(t1: &(f32, u8), t2: &(f32, u8)) -> bool {
+        t1.0 > t2.0
     }
 
     /// Finds the triangle on which `position` is the furthest to the front.
     /// This works as long as all points have been added with `add_point(..., f32::MAX, ...)`.
-    pub fn find_facing_triangle(&self, position: Vec3) -> Option<u16> {
+    pub fn find_facing_triangle(&self, position: Vec3) -> Option<u8> {
         let mut best = None;
         let mut best_dist_sq = 0.0;
-        for &i in self.triangle_queue.iter() {
+        for &(_, i) in self.triangle_queue.iter() {
             let t = &self.triangles[usize::from(i)];
             if !t.removed {
                 let dot = t.normal.dot(position - t.centroid);
@@ -292,7 +294,7 @@ impl EPAConvexHullBuilder {
     /// failed; then the hull is not valid any more. Else the new triangles are in `new_triangles`.
     pub fn add_point(
         &mut self,
-        facing_triangle: u16,
+        facing_triangle: u8,
         idx: u8,
         closest_dist_sq: f32,
         positions: &[SupportPoint; MAX_POINTS],
@@ -324,47 +326,50 @@ impl EPAConvexHullBuilder {
         for i in 0..num_edges {
             let nt = self.new_triangles[i];
             let edge = self.edges[i];
-            self.link_triangle(nt, 0, edge.neighbour_triangle, edge.neighbour_edge);
+            self.link_triangle(
+                nt,
+                0,
+                edge.neighbour_triangle.expect("find_edge returns edges with a neighbour"),
+                edge.neighbour_edge,
+            );
             self.link_triangle(nt, 1, self.new_triangles[(i + 1) % num_edges], 2);
         }
         true
     }
 
     /// Returns `None` when all triangles are in use.
-    fn create_triangle(&mut self, idx: [u8; 3], positions: &[SupportPoint; MAX_POINTS]) -> Option<u16> {
-        let mut t = self.next_free;
-        if t != NONE {
+    fn create_triangle(&mut self, idx: [u8; 3], positions: &[SupportPoint; MAX_POINTS]) -> Option<u8> {
+        let t = if let Some(t) = self.next_free {
             // Entry available from the free list
             self.next_free = self.triangles[usize::from(t)].next_free;
+            t
         } else {
             // Allocate from never used before triangle store
-            t = self.high_watermark;
-            if usize::from(t) >= MAX_TRIANGLES {
-                return None;
-            }
+            let t = u8::try_from(self.high_watermark).ok()?;
             self.high_watermark += 1;
-        }
+            t
+        };
         self.triangles[usize::from(t)] = Triangle::new(idx, positions);
         Some(t)
     }
 
     /// Makes a triangle available again. It must be removed from the hull and from the queue.
-    pub fn free_triangle(&mut self, t: u16) {
+    pub fn free_triangle(&mut self, t: u8) {
         let triangle = &mut self.triangles[usize::from(t)];
         debug_assert!(triangle.removed);
-        debug_assert!(triangle.edge.iter().all(|e| e.neighbour_triangle == NONE));
+        debug_assert!(triangle.edge.iter().all(|e| e.neighbour_triangle.is_none()));
         triangle.next_free = self.next_free;
-        self.next_free = t;
+        self.next_free = Some(t);
     }
 
     /// Links an edge of a triangle to an edge of another triangle.
-    fn link_triangle(&mut self, t1: u16, edge1: u8, t2: u16, edge2: u8) {
+    fn link_triangle(&mut self, t1: u8, edge1: u8, t2: u8, edge2: u8) {
         let (i1, i2) = (usize::from(edge1), usize::from(edge2));
         let (triangle1, triangle2) = (&self.triangles[usize::from(t1)], &self.triangles[usize::from(t2)]);
 
         // Check not connected yet
-        debug_assert!(triangle1.edge[i1].neighbour_triangle == NONE);
-        debug_assert!(triangle2.edge[i2].neighbour_triangle == NONE);
+        debug_assert!(triangle1.edge[i1].neighbour_triangle.is_none());
+        debug_assert!(triangle2.edge[i2].neighbour_triangle.is_none());
 
         // Check vertices match
         debug_assert!(triangle1.edge[i1].start_idx == triangle2.edge[(i2 + 1) % 3].start_idx);
@@ -372,26 +377,26 @@ impl EPAConvexHullBuilder {
 
         // Link up
         let e1 = &mut self.triangles[usize::from(t1)].edge[i1];
-        (e1.neighbour_triangle, e1.neighbour_edge) = (t2, edge2);
+        (e1.neighbour_triangle, e1.neighbour_edge) = (Some(t2), edge2);
         let e2 = &mut self.triangles[usize::from(t2)].edge[i2];
-        (e2.neighbour_triangle, e2.neighbour_edge) = (t1, edge1);
+        (e2.neighbour_triangle, e2.neighbour_edge) = (Some(t1), edge1);
     }
 
     /// Unlinks a triangle from its neighbours.
-    fn unlink_triangle(&mut self, t: u16) {
+    fn unlink_triangle(&mut self, t: u8) {
         for i in 0..3 {
             let edge = self.triangles[usize::from(t)].edge[i];
-            if edge.neighbour_triangle != NONE {
-                let neighbour = &mut self.triangles[usize::from(edge.neighbour_triangle)];
+            if let Some(neighbour) = edge.neighbour_triangle {
+                let neighbour = &mut self.triangles[usize::from(neighbour)];
                 let neighbour_edge = &mut neighbour.edge[usize::from(edge.neighbour_edge)];
 
                 // Validate that neighbour points to us
-                debug_assert!(neighbour_edge.neighbour_triangle == t);
+                debug_assert!(neighbour_edge.neighbour_triangle == Some(t));
                 debug_assert!(usize::from(neighbour_edge.neighbour_edge) == i);
 
                 // Unlink
-                neighbour_edge.neighbour_triangle = NONE;
-                self.triangles[usize::from(t)].edge[i].neighbour_triangle = NONE;
+                neighbour_edge.neighbour_triangle = None;
+                self.triangles[usize::from(t)].edge[i].neighbour_triangle = None;
             }
         }
 
@@ -404,7 +409,7 @@ impl EPAConvexHullBuilder {
     /// Given one triangle that faces `vertex`, puts the edges of the triangles that are not facing `vertex` in
     /// `edges`.
     /// Will flag all triangles that face it as removed.
-    fn find_edge(&mut self, facing_triangle: u16, vertex: Vec3) -> bool {
+    fn find_edge(&mut self, facing_triangle: u8, vertex: Vec3) -> bool {
         // Should start with a facing triangle
         debug_assert!(self.triangles[usize::from(facing_triangle)].is_facing(vertex));
 
@@ -431,10 +436,10 @@ impl EPAConvexHullBuilder {
             // Visit neighbour
             let e = self.triangles[usize::from(t)].edge[usize::from((first_edge + iter) % 3)];
             self.stack[stack_size - 1].2 += 1;
-            if e.neighbour_triangle == NONE {
+            let Some(neighbour) = e.neighbour_triangle else {
                 continue;
-            }
-            let n = &mut self.triangles[usize::from(e.neighbour_triangle)];
+            };
+            let n = &mut self.triangles[usize::from(neighbour)];
             if n.removed {
                 continue;
             }
@@ -449,7 +454,7 @@ impl EPAConvexHullBuilder {
                 if stack_size == MAX_EDGE_LENGTH {
                     return false;
                 }
-                self.stack[stack_size] = (e.neighbour_triangle, e.neighbour_edge, 1);
+                self.stack[stack_size] = (neighbour, e.neighbour_edge, 1);
                 stack_size += 1;
             } else {
                 // Detect if edge doesn't connect to previous edge, if this happens we have found an 'island' which
