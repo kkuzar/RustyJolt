@@ -17,6 +17,7 @@
 
 #include <Jolt/Geometry/OrientedBox.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyPair.h>
 #include <Jolt/Physics/Collision/AABoxCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -128,9 +129,12 @@ struct World
 		mTree.Init(mAllocator);
 	}
 
-	void		Create(EMotionType inMotionType, uint32 inLayer)
+	void		Create(EMotionType inMotionType, uint32 inLayer, uint32 inFlags)
 	{
-		mManager.AddBody(mManager.AllocateBody(BodyCreationSettings(mShape, RVec3::sZero(), Quat::sIdentity(), inMotionType, ObjectLayer(inLayer))));
+		BodyCreationSettings settings(mShape, RVec3::sZero(), Quat::sIdentity(), inMotionType, ObjectLayer(inLayer));
+		settings.mIsSensor = inFlags % 8 == 0;
+		settings.mCollideKinematicVsNonDynamic = inFlags % 8 == 1;
+		mManager.AddBody(mManager.AllocateBody(settings));
 	}
 
 	/// Moves some elements from one list to the other
@@ -255,7 +259,7 @@ void sOperations(In &i, Out &o)
 	Array<BodyID> outside, inside;
 	for (uint32 b = 0; b < max_bodies; ++b)
 	{
-		world.Create(EMotionType::Dynamic, world.mRandom() % 4);
+		world.Create(EMotionType::Dynamic, world.mRandom() % 4, 2);
 		outside.push_back(world.mManager.GetBodies()[b]->GetID());
 	}
 	uint32 max_group = max(max_bodies / 4, 1U);
@@ -300,8 +304,66 @@ void sOperations(In &i, Out &o)
 	}
 }
 
+class NotSum : public ObjectLayerPairFilter
+{
+public:
+	bool		ShouldCollide(ObjectLayer inLayer1, ObjectLayer inLayer2) const override { return inLayer1 + inLayer2 != 3; }
+};
+
+/// Pairs of random bodies in their order, after some of them moved
+void sPairs(In &i, Out &o)
+{
+	static constexpr float cSpace[] = { 6, 13, 40, 87 };
+	uint32 seed = i.Bits();
+	int size = i.Int(0, 3);
+	uint32 num_bodies = cSizes[size];
+	World world(seed, num_bodies);
+	Array<BodyID> all, active;
+	auto set_bounds = [&](BodyID inID)
+	{
+		Vec3 center = sRange3(world.mRandom, 0, cSpace[size]), half = sRange3(world.mRandom, 0.5f, 3);
+		world.SetBounds(inID, AABox(center - half, center + half));
+	};
+	for (uint32 b = 0; b < num_bodies; ++b)
+	{
+		uint32 r = world.mRandom();
+		world.Create(EMotionType(r % 3), (r >> 2) % 4, (r >> 4) % 16);
+		BodyID id = world.mManager.GetBodies()[b]->GetID();
+		set_bounds(id);
+		all.push_back(id);
+		if (r % 3 != 0 && (r >> 8) % 4 != 0)
+			active.push_back(id);
+	}
+	for (uint32 a = uint32(active.size()); a > 1; --a)
+		std::swap(active[a - 1], active[world.mRandom() % a]);
+	Array<BodyID> ids = all;
+	world.Add(ids, false);
+	if (active.empty())
+		return;
+	world.mManager.ActivateBodies(active.data(), int(active.size()));
+
+	for (int step = 0; step < 4; ++step)
+	{
+		Hits<BodyPairCollector> hits(world.mHash, step == 3? 5 : 0, false);
+		world.mTree.FindCollidingPairs(world.mManager.GetBodies(), active.data(), int(active.size()), 0.02f * float(step), hits, NotSum());
+		o(hits.mCount, world.mHash);
+		for (BodyID id : active)
+			if (world.mRandom() % 4 == 0)
+			{
+				set_bounds(id);
+				world.mTree.NotifyBodiesAABBChanged(world.mManager.GetBodies(), world.mTracking, &id, 1);
+			}
+		if (step == 1)
+			world.Update(false);
+	}
+}
+
 Register sQuadTree("physics.quad_tree", {
 	{ "operations", sOperations },
+});
+
+Register sQuadTreePairs("physics.quad_tree_pairs", {
+	{ "pairs", sPairs },
 });
 
 }
