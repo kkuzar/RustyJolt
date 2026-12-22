@@ -9,6 +9,7 @@
 //! without the `s` prefix of static functions: `Vec3::sReplicate` is [`Vec3::replicate`]. C++ functions that
 //! load or store with a special alignment have no separate version here.
 
+mod color;
 mod dmat44;
 mod dvec3;
 mod float;
@@ -23,6 +24,7 @@ mod uvec4;
 mod vec3;
 mod vec4;
 
+pub use color::Color;
 pub use dmat44::DMat44;
 pub use dvec3::DVec3;
 pub use float::{Double3, Float2, Float3, Float4, VertexList};

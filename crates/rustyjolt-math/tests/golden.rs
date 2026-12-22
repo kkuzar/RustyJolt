@@ -5,6 +5,7 @@
 
 //! Compares every function with the recorded results of C++, bit by bit. The modules are in `oracle/src/Math*.cpp`.
 
+use rustyjolt_core::Hash;
 use rustyjolt_math::*;
 use rustyjolt_testkit::{Golden, In, Out};
 
@@ -593,5 +594,39 @@ fn dmat44() {
     g.check("decompose", |i, o| {
         let (m, s) = i.dm().decompose();
         put!(o, m, s);
+    });
+}
+
+#[test]
+fn hash() {
+    let g = Golden::load("math.hash");
+    g.check("vec3", |i, o| {
+        let v = i.v3();
+        o.u64(v.get_hash());
+        o.u64(v.store_float3().get_hash());
+    });
+    g.check("dvec3", |i, o| {
+        let v = i.d3();
+        o.u64(v.get_hash());
+        o.u64(v.store_double3().get_hash());
+    });
+}
+
+#[test]
+fn color() {
+    let color = |i: &mut In| {
+        let [r, g, b, a] = i.u32().to_le_bytes();
+        Color { r, g, b, a }
+    };
+    let g = Golden::load("math.color");
+    g.check("distinct", |i, o| o.u32(Color::get_distinct_color(i.u32() as usize).get_u32()));
+    g.check("gradient", |i, o| o.u32(Color::green_red_gradient(i.f32()).get_u32()));
+    g.check("multiply", |i, o| o.u32((color(i) * color(i)).get_u32()));
+    g.check("intensity", |i, o| o.u32((color(i) * i.f32()).get_u32()));
+    g.check("constants", |_, o| {
+        use Color as C;
+        let first = [C::BLACK, C::DARK_RED, C::RED, C::DARK_GREEN, C::GREEN, C::DARK_BLUE, C::BLUE, C::YELLOW];
+        let second = [C::PURPLE, C::CYAN, C::ORANGE, C::DARK_ORANGE, C::GREY, C::LIGHT_GREY, C::WHITE];
+        first.iter().chain(&second).for_each(|c| o.u32(c.get_u32()));
     });
 }

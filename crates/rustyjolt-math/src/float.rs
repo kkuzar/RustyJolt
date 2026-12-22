@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use rustyjolt_core::{Hash, hash_combine_args};
 use std::ops::Index;
 
 macro_rules! storage {
@@ -53,6 +54,18 @@ storage!(
     /// 3 doubles, for storage. Convert to `DVec3` for calculations.
     Double3, f64, 3, x 0, y 1, z 2
 );
+
+impl Hash for Float3 {
+    fn get_hash(&self) -> u64 {
+        hash_combine_args(&self.x, &[self.y, self.z])
+    }
+}
+
+impl Hash for Double3 {
+    fn get_hash(&self) -> u64 {
+        hash_combine_args(&self.x, &[self.y, self.z])
+    }
+}
 
 /// A list of vertices.
 pub type VertexList = Vec<Float3>;
