@@ -1191,7 +1191,7 @@ mod tests {
             tracking[b as usize].set_layers(BroadPhaseLayer(0), layer);
             arrays.set_flag(b, body_flags::IS_SENSOR, (r >> 4).is_multiple_of(8));
             arrays.set_flag(b, body_flags::COLLIDE_KINEMATIC_VS_NON_DYNAMIC, (r >> 4) % 8 == 1);
-            cold.push(Some(ColdBody { id: id(b), ..ColdBody::new(SphereShape::default().into()) }));
+            cold.push(Some(ColdBody { id: id(b), ..ColdBody::new(SphereShape::new(1.0, None).unwrap().into()) }));
             set_bounds(random, b);
             if !r.is_multiple_of(3) && !(r >> 8).is_multiple_of(4) {
                 active.push(id(b));

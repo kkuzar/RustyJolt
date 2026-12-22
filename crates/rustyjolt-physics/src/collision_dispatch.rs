@@ -56,7 +56,22 @@ impl Default for CollisionDispatch {
                 NUM_SUB_SHAPE_TYPES]; NUM_SUB_SHAPE_TYPES],
         };
         // In the order of `RegisterTypes.cpp`: a later function replaces an earlier one
-        ConvexShape::register(&mut dispatch);
+        for register in [
+            CompoundShape::register,
+            ConvexShape::register,
+            MutableCompoundShape::register,
+            StaticCompoundShape::register,
+            TriangleShape::register,
+            PlaneShape::register,
+            MeshShape::register,
+            HeightFieldShape::register,
+            RotatedTranslatedShape::register,
+            OffsetCenterOfMassShape::register,
+            ScaledShape::register,
+            EmptyShape::register,
+        ] {
+            register(&mut dispatch);
+        }
         dispatch
     }
 }

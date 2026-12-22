@@ -16,8 +16,6 @@ mod body_interface;
 mod body_manager;
 #[path = "golden/broad_phase.rs"]
 mod broad_phase;
-#[path = "golden/collision_response.rs"]
-mod collision_response;
 #[path = "golden/contact_solver.rs"]
 mod contact_solver;
 #[path = "golden/islands.rs"]
@@ -26,8 +24,6 @@ mod islands;
 mod manifold;
 #[path = "golden/mass.rs"]
 mod mass;
-#[path = "golden/narrow_phase.rs"]
-mod narrow_phase;
 #[path = "golden/process_pair.rs"]
 mod process_pair;
 #[path = "golden/quad_tree.rs"]
@@ -36,6 +32,35 @@ mod quad_tree;
 mod shapes;
 #[path = "golden/transformed_shape.rs"]
 mod transformed_shape;
+
+#[path = "golden/collision_response.rs"]
+mod collision_response;
+#[path = "golden/decorators.rs"]
+mod decorators;
+#[path = "golden/height_field.rs"]
+mod height_field;
+#[path = "golden/height_field_query.rs"]
+mod height_field_query;
+#[path = "golden/hull.rs"]
+mod hull;
+#[path = "golden/mesh.rs"]
+mod mesh;
+#[path = "golden/mutable_compound.rs"]
+mod mutable_compound;
+#[path = "golden/narrow_phase.rs"]
+mod narrow_phase;
+#[path = "golden/round_shapes.rs"]
+mod round_shapes;
+#[path = "golden/scene.rs"]
+mod scene;
+#[path = "golden/shape_settings.rs"]
+mod shape_settings;
+#[path = "golden/shape_zoo.rs"]
+mod shape_zoo;
+#[path = "golden/static_compound.rs"]
+mod static_compound;
+#[path = "golden/triangles.rs"]
+mod triangles;
 
 use rustyjolt_core::Hash;
 use rustyjolt_math::*;
