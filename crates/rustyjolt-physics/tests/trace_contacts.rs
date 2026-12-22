@@ -12,10 +12,8 @@ mod scene;
 use rustyjolt_testkit::Trace;
 
 fn check(name: &str) {
-    // The large scene takes 20 s for each number of threads
-    let all: &[usize] = if name == "Pyramid" { &[1, 8] } else { &[1, 2, 4, 8, 13] };
     let golden = Trace::load(name);
-    for &num_threads in all {
+    for num_threads in [1, 2, 4, 8, 13] {
         if let Err(error) = golden.compare(&scene::trace(name, num_threads)) {
             panic!("{name} with {num_threads} threads: {error}");
         }
