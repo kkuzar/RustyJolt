@@ -1,6 +1,7 @@
-# The queue for body pairs is full: the job that finds a pair handles it itself. The result does not change.
+# The queue for body pairs is full: the job that finds a pair handles it itself. With more
+# than 4 threads the queues have no place at all. The result does not change.
 steps 30
 hashes
-limits 1024 4 1024
+in_flight_body_pairs 4
 add static box 20 1 20 0.05  0 -1 0
 add dynamic sphere 0.5  0 0.5 0  grid 4 2 2 0.9 0.9 0.9
