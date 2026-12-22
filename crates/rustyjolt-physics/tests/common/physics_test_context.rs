@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// The filters of `Layers.h`. Layer 7 is `MOVING2`: it moves but does not collide with `MOVING`.
 struct Layers;
 
-const MOVING2: ObjectLayer = ObjectLayer(7);
+pub const MOVING2: ObjectLayer = ObjectLayer(7);
 const BROAD_PHASE_MOVING2: BroadPhaseLayer = BroadPhaseLayer(2);
 const BROAD_PHASE_UNUSED: BroadPhaseLayer = BroadPhaseLayer(4);
 
