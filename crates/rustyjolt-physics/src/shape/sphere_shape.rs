@@ -8,8 +8,8 @@
 use crate::*;
 use rustyjolt_geometry::{AABox, Plane};
 use rustyjolt_math::{Mat44, Quat, Vec3};
-use rustyjolt_stream::{StreamIn, rtti};
-use std::io::{Result, Write};
+use rustyjolt_stream::{BinaryState, StreamIn, rtti};
+use std::io::{Error, ErrorKind, Result, Write};
 
 /// A sphere.
 #[derive(Default)]
@@ -54,12 +54,21 @@ impl ShapeSettings for SphereShapeSettings {
 impl SphereShape {
     /// A sphere with the default density. The radius must be more than 0. `None` is the default material.
     pub fn new(radius: f32, material: Option<PhysicsMaterialRef>) -> std::result::Result<Self, ShapeError> {
-        todo!()
+        Self { base: ConvexShape::new(material), radius }.validated()
     }
 
     /// A sphere with the user data, material and density of the settings.
     pub fn from_settings(settings: &SphereShapeSettings) -> std::result::Result<Self, ShapeError> {
-        todo!()
+        Self { base: (&settings.base).into(), radius: settings.radius }.validated()
+    }
+
+    fn validate(&self) -> std::result::Result<(), ShapeError> {
+        // Also an error for NaN, unlike C++
+        if self.radius > 0.0 { Ok(()) } else { Err(ShapeError("Invalid radius".into())) }
+    }
+
+    fn validated(self) -> std::result::Result<Self, ShapeError> {
+        self.validate().map(|()| self)
     }
 
     /// The radius.
@@ -86,7 +95,8 @@ impl CustomShape for SphereShape {
     }
 
     fn get_local_bounds(&self) -> AABox {
-        todo!()
+        let half_extent = Vec3::replicate(self.radius);
+        AABox::new(-half_extent, half_extent)
     }
 
     fn get_world_space_bounds(&self, center_of_mass_transform: Mat44, scale: Vec3) -> AABox {
@@ -191,11 +201,14 @@ impl CustomShape for SphereShape {
     }
 
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
-        todo!()
+        self.base.save_binary_state(EShapeSubType::Sphere, stream)?;
+        self.radius.save_binary_state(stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        todo!()
+        self.base.restore_binary_state(stream)?;
+        self.radius.restore_binary_state(stream)?;
+        self.validate().map_err(|e| Error::new(ErrorKind::InvalidData, e))
     }
 
     fn save_material_state(&self) -> Vec<Option<PhysicsMaterialRef>> {
