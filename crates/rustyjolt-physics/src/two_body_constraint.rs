@@ -54,8 +54,12 @@ impl dyn TwoBodyConstraint {
 
     /// For [`Constraint::is_active`].
     pub fn two_bodies_active(&self, bodies: Bodies) -> bool {
+        // The bodies of a disabled constraint can be destroyed
+        if !self.base().enabled {
+            return false;
+        }
         let bodies = self.bodies(bodies);
-        self.base().enabled && bodies.iter().any(|b| b.is_active()) && bodies.iter().any(|b| b.is_dynamic())
+        bodies.iter().any(|b| b.is_active()) && bodies.iter().any(|b| b.is_dynamic())
     }
 
     /// For [`Constraint::build_islands`].

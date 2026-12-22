@@ -3,8 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Finds deadlocks: a callback that calls a locking function of its own system panics, and in debug builds also locks
-//! in the wrong order.
+//! Finds deadlocks: a callback that calls a locking function of its own system panics, and also locks in the wrong
+//! order. It knows only the locks of its own thread, so it cannot see a thread that has a lock and waits for the end of
+//! another thread that needs it.
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -94,12 +95,9 @@ impl PhysicsLockContext {
         );
     }
 
-    /// Checks the order of the locks in debug builds. Call it before the lock and drop the result with it.
+    /// Panics when this thread has this lock or a higher one. C++ checks it only in debug builds. Call it before the lock and drop the result with it.
     #[track_caller]
     pub fn lock(self, lock: EPhysicsLockTypes) -> LockScope {
-        if !cfg!(debug_assertions) {
-            return LockScope(None);
-        }
         let held = MARKS.with_borrow(|marks| {
             let locks = marks.iter().filter_map(|&(context, mark)| match mark {
                 Mark::Lock(held) if context == self && held >= lock => Some(held),
@@ -110,7 +108,7 @@ impl PhysicsLockContext {
         if let Some(held) = held {
             panic!("this thread takes the lock `{lock:?}` while it has `{held:?}`, which can cause a deadlock");
         }
-        LockScope(Some(self.enter(Mark::Lock(lock))))
+        LockScope(self.enter(Mark::Lock(lock)))
     }
 }
 
@@ -133,4 +131,4 @@ pub struct StepScope(#[expect(dead_code)] Scope);
 
 /// The mark of [`PhysicsLockContext::lock`], which `drop` removes.
 #[must_use]
-pub struct LockScope(#[expect(dead_code)] Option<Scope>);
+pub struct LockScope(#[expect(dead_code)] Scope);

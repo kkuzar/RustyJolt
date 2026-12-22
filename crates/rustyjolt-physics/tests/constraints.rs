@@ -370,6 +370,39 @@ fn active_constraints_and_islands() {
     assert_eq!(splits, [0, 0, 0, 1, 2]);
 }
 
+/// A disabled constraint can have a body that does not exist. An enabled one never uses another body with the same index.
+#[test]
+fn destroyed_bodies() {
+    let (manager, ids) = world([EMotionType::Dynamic; 2].into_iter());
+    let constraints = constraints();
+    constraints.add(vec![Pull::boxed(0, 0, [ids[0], ids[1]])]);
+    let list = constraints.lock_all();
+    list.lock(0).base_mut().enabled = false;
+    manager.arrays().set_flag(1, body_flags::IS_IN_BROAD_PHASE, false);
+    manager.destroy_bodies(&ids[1..]);
+    let active = |list: &ConstraintList| list.get_active_constraints(0..1, manager.lock_all_bodies().bodies());
+    assert!(active(&list).is_empty());
+    list.lock(0).base_mut().enabled = true;
+    assert!(panics(|| active(&list)));
+    assert_eq!(manager.add_body(body(EMotionType::Dynamic, [0; 2])).ok().unwrap().get_index(), 1);
+    assert!(panics(|| active(&list)));
+}
+
+#[test]
+fn islands_do_not_wake_a_kinematic_body() {
+    let (manager, ids) = world([EMotionType::Kinematic, EMotionType::Dynamic].into_iter());
+    let lock = manager.lock_all_bodies();
+    let (bodies, active_bodies) = (lock.bodies(), manager.active_bodies());
+    active_bodies.activate(bodies, &ids[1..]);
+    let constraint = Pull::boxed(0, 0, [ids[0], ids[1]]);
+    let build = || constraint.build_islands(&IslandBuilder::new(2, 0), bodies, active_bodies);
+    assert_eq!(build(), 0);
+    assert_eq!(active_bodies.get_active_bodies(EBodyType::RigidBody), ids[1..]);
+    // A body that sleeps must not have a velocity
+    manager.arrays().set_linear_velocity(0, Vec3::one());
+    assert_eq!(panics(build), cfg!(debug_assertions));
+}
+
 #[test]
 fn sorted_by_priority_and_place() {
     let manager = constraints();
