@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use rustyjolt_math::*;
+use rustyjolt_stream::rtti;
 
 /// An infinite plane: `x . normal + constant = 0`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -11,6 +12,8 @@ pub struct Plane {
     /// XYZ is the normal, W the constant.
     normal_and_constant: Vec4,
 }
+
+rtti!(Plane, "Plane" { "mNormalAndConstant": normal_and_constant });
 
 impl Plane {
     /// Creates a plane.
