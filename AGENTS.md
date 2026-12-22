@@ -17,7 +17,7 @@ A Rust port of Jolt Physics. The C++ source in `legacy/` is the specification: d
 - Keep the C++ order of operations. `Vec3` sums as `(x + y) + (z + 0.0)`, `Vec4` as `(x + y) + (z + w)`.
 - `clippy.toml` bans functions that give other bits (`f32::min`, `mul_add`, `sin`) or another order (`sort`, `HashMap`). Do not silence it.
 - Never change a golden file or a test to make a build pass. Goldens come only from `oracle/golden.sh`.
-- `JPH_ASSERT` becomes `debug_assert!`. Atomics come from `rustyjolt_core::sync`, so that loom can replace them.
+- `JPH_ASSERT` becomes `debug_assert!`. Atomics will come from `rustyjolt_core::sync` (planned), so that loom can replace them.
 - Type names are Jolt's; functions are snake_case without the `s` prefix. The doc comment gives the C++ name when it differs.
 - Each file starts with the two copyright lines and the SPDX line.
 

@@ -26,7 +26,11 @@ fn compare(a: &[u8], b: &[u8]) -> Result<usize, String> {
             return Err(format!("step {i} differs at byte {at}\n first  {}\n second {}", show(x), show(y)));
         }
     }
-    if a.len() == b.len() { Ok(a.len()) } else { Err(format!("{} steps versus {}", a.len(), b.len())) }
+    match (a.len(), b.len()) {
+        (0, 0) => Err("no steps were recorded".into()),
+        (n, m) if n == m => Ok(n),
+        (n, m) => Err(format!("{n} steps versus {m}")),
+    }
 }
 
 /// Compares two trace files.
@@ -54,5 +58,6 @@ mod tests {
         assert!(compare(TRACE, b"JGT1\x02\0\0\0a").unwrap_err().contains("truncated"));
         assert!(compare(TRACE, b"JGT1\x02\0\0\0ab").unwrap_err().contains("2 steps versus 1"));
         assert!(compare(TRACE, b"JGV1").unwrap_err().contains("not a JGT1"));
+        assert!(compare(b"JGT1", b"JGT1").unwrap_err().contains("no steps"));
     }
 }
