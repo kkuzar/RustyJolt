@@ -17,7 +17,7 @@ macro_rules! storage {
 
         impl $name {
             /// Creates the value from its components.
-            #[inline]
+            #[inline(always)]
             pub const fn new($($field: $scalar),*) -> Self {
                 Self { $($field),* }
             }
@@ -26,7 +26,7 @@ macro_rules! storage {
         impl Index<usize> for $name {
             type Output = $scalar;
 
-            #[inline]
+            #[inline(always)]
             fn index(&self, coordinate: usize) -> &$scalar {
                 match coordinate {
                     $($i => &self.$field,)*
