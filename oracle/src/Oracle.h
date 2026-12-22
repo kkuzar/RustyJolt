@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+#pragma once
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Math/DMat44.h>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace JPH;
+
+// One golden record is a list of input words and a list of output words. Floats are stored as bits, doubles as two
+// words (low word first). A NaN is stored as the canonical NaN because its payload differs per CPU.
+using Words = std::vector<uint32>;
+
+inline void sPush(Words &w, uint32 v)	{ w.push_back(v); }
+inline void sPush(Words &w, uint64 v)	{ w.push_back(uint32(v)); w.push_back(uint32(v >> 32)); }
+inline void sPush(Words &w, int v)		{ w.push_back(uint32(v)); }
+inline void sPush(Words &w, bool v)		{ w.push_back(v); }
+inline void sPush(Words &w, float v)	{ w.push_back(v != v? 0x7fc00000U : BitCast<uint32>(v)); }
+inline void sPush(Words &w, double v)	{ sPush(w, v != v? uint64(0x7ff8000000000000ULL) : BitCast<uint64>(v)); }
+inline void sPush(Words &w, Vec3Arg v)	{ for (int i = 0; i < 3; ++i) sPush(w, v[i]); }
+inline void sPush(Words &w, Vec4Arg v)	{ for (int i = 0; i < 4; ++i) sPush(w, v[i]); }
+inline void sPush(Words &w, UVec4Arg v)	{ for (int i = 0; i < 4; ++i) sPush(w, v[i]); }
+inline void sPush(Words &w, QuatArg v)	{ sPush(w, v.GetXYZW()); }
+inline void sPush(Words &w, DVec3Arg v)	{ for (int i = 0; i < 3; ++i) sPush(w, v[i]); }
+inline void sPush(Words &w, Mat44Arg v)	{ for (int i = 0; i < 4; ++i) sPush(w, v.GetColumn4(i)); }
+inline void sPush(Words &w, DMat44Arg v) { for (int i = 0; i < 3; ++i) sPush(w, v.GetColumn4(i)); sPush(w, v.GetTranslation()); }
+
+/// Draws random inputs and records them, so that the Rust side reads the same values in the same order.
+class In
+{
+public:
+	explicit	In(uint32 inSeed)					: mRandom(inSeed) { }
+
+	uint32		Bits()								{ return Rec(uint32(mRandom())); }
+	int			Int(int inMin, int inMax)			{ return Rec(inMin + int(mRandom() % uint32(inMax - inMin + 1))); }
+	float		Range(float inMin, float inMax)		{ return Rec(RawRange(inMin, inMax)); }
+	double		RangeD(double inMin, double inMax)	{ return Rec(inMin + (inMax - inMin) * RawUnitD()); }
+
+	/// Any finite float: mostly ordinary values, often zeros, ones, ties, denormals and extremes
+	float		F()									{ return Rec(RawF()); }
+	double		D()									{ return Rec(mRandom() % 4 == 0? double(RawF()) : 1000.0 * (2.0 * RawUnitD() - 1.0)); }
+	Vec3		V3()								{ float x = RawF(), y = RawF(), z = RawF(); return Rec(Vec3(x, y, z)); }
+	Vec4		V4()								{ float x = RawF(), y = RawF(), z = RawF(), w = RawF(); return Rec(Vec4(x, y, z, w)); }
+	UVec4		U4()								{ uint32 x = RawU(), y = RawU(), z = RawU(), w = RawU(); return Rec(UVec4(x, y, z, w)); }
+	DVec3		D3()								{ double x = D0(), y = D0(), z = D0(); return Rec(DVec3(x, y, z)); }
+	Vec3		V3(float inMin, float inMax)		{ float x = RawRange(inMin, inMax), y = RawRange(inMin, inMax), z = RawRange(inMin, inMax); return Rec(Vec3(x, y, z)); }
+	Vec4		V4(float inMin, float inMax)		{ float x = RawRange(inMin, inMax), y = RawRange(inMin, inMax), z = RawRange(inMin, inMax), w = RawRange(inMin, inMax); return Rec(Vec4(x, y, z, w)); }
+
+	/// A unit vector; one in four is an axis
+	Vec3		Dir()								{ return Rec(RawDir()); }
+
+	/// A unit quaternion; one in eight is the identity
+	Quat		Rot()
+	{
+		if (mRandom() % 8 == 0)
+			return Rec(Quat::sIdentity());
+		for (;;)
+		{
+			float x = RawRange(-1, 1), y = RawRange(-1, 1), z = RawRange(-1, 1), w = RawRange(-1, 1);
+			Quat q(x, y, z, w);
+			if (q.LengthSq() > 0.01f)
+				return Rec(q.Normalized());
+		}
+	}
+
+	/// A rotation with a translation
+	Mat44		Transform(float inRange)			{ Quat q = Rot(); return Mat44::sRotationTranslation(q, V3(-inRange, inRange)); }
+
+	Words		mWords;
+
+private:
+	template <class T> T Rec(T inV)					{ sPush(mWords, inV); return inV; }
+
+	float		RawRange(float inMin, float inMax)	{ return inMin + (inMax - inMin) * (float(mRandom() >> 8) * 0x1p-24f); }
+	double		RawUnitD()							{ return double((uint64(mRandom()) << 21) ^ mRandom()) * 0x1p-53; }
+	double		D0()								{ return mRandom() % 4 == 0? double(RawF()) : 1000.0 * (2.0 * RawUnitD() - 1.0); }
+
+	float		RawF()
+	{
+		static const float cSpecial[] = { 0.0f, -0.0f, 1.0f, -1.0f, 0.5f, -0.5f, 2.0f, FLT_MIN, -FLT_MIN, 0.5f * FLT_MIN, 1.0e-20f, -1.0e-20f, 1.0e10f, -1.0e10f, FLT_EPSILON, 1.0f + FLT_EPSILON };
+		uint32 r = mRandom();
+		switch (r & 3)
+		{
+		case 0:		return cSpecial[(r >> 2) % std::size(cSpecial)];
+		case 1:		return RawRange(-1000.0f, 1000.0f);
+		default:	return RawRange(-1.0f, 1.0f);
+		}
+	}
+
+	uint32		RawU()
+	{
+		static const uint32 cSpecial[] = { 0, 1, 0x7fffffffU, 0x80000000U, 0xffffffffU, 0xff };
+		uint32 r = mRandom();
+		return (r & 3) == 0? cSpecial[(r >> 2) % std::size(cSpecial)] : uint32(mRandom());
+	}
+
+	Vec3		RawDir()
+	{
+		static const Vec3 cAxis[] = { Vec3(1, 0, 0), Vec3(-1, 0, 0), Vec3(0, 1, 0), Vec3(0, -1, 0), Vec3(0, 0, 1), Vec3(0, 0, -1) };
+		uint32 r = mRandom();
+		if ((r & 3) == 0)
+			return cAxis[(r >> 2) % 6];
+		for (;;)
+		{
+			float x = RawRange(-1, 1), y = RawRange(-1, 1), z = RawRange(-1, 1);
+			Vec3 v(x, y, z);
+			if (v.LengthSq() > 0.01f)
+				return v.Normalized();
+		}
+	}
+
+	std::mt19937 mRandom;
+};
+
+/// Collects the results of one record
+class Out
+{
+public:
+	template <class... T> Out & operator () (const T &... inV) { (sPush(mWords, inV), ...); return *this; }
+
+	Words		mWords;
+};
+
+using Function = std::function<void(In &, Out &)>;
+
+/// module name -> functions in order of registration
+std::map<std::string, std::vector<std::pair<std::string, Function>>> &GetModules();
+
+struct Register
+{
+				Register(const char *inModule, std::initializer_list<std::pair<std::string, Function>> inFunctions)
+	{
+		auto &f = GetModules()[inModule];
+		f.insert(f.end(), inFunctions.begin(), inFunctions.end());
+	}
+};
