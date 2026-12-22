@@ -33,23 +33,29 @@
 //! [`StreamIn::factory`]. No signature changes. **Vehicles:** `VehicleConstraintSettings::RestoreBinaryState` of C++
 //! cannot restore a new object (null wheels), so that PR must return an error or define which wheels it creates.
 //!
-//! **ObjectStream** (PR-021 and PR-022) adds to this, as its prototype showed with the files in `legacy/Assets`:
-//! - `rtti!(T, "T": dyn Base { ..base, "mName": field, "mAlias": field.inner })` lists the attributes. It makes
-//!   `RTTI::attributes` (names and types) and `SerializableObject::attributes`, `attributes_mut` (`&mut dyn
-//!   Attribute`).
-//! - The trait `Attribute` has the type, `read` and `write` for the 19 primitives, classes, enums, arrays,
-//!   `Option<Arc<T>>` for `Ref<T>`, and `Weak<T>` for `T *`. `RTTI::create` is `None` for an abstract class.
-//! - The reader first reads all objects and keeps the numbers of their references. Then it completes each object before
-//!   others share it, so no `Arc` needs a lock. A cycle becomes null.
-//! - `Ref<T>` is declared as `instance` but stored as a number, as in C++. So a file with an unknown `Ref` attribute
-//!   cannot be read, and tests with old files need classes with the attributes of that time.
+//! **ObjectStream.** [`write_object`] and [`read_object`] are for files that must survive changes of the classes: the
+//! file declares the attributes. [`rtti!`] lists them, and each member is an [`Attribute`]: numbers, vectors, strings,
+//! arrays, classes, enums with [`enum_attribute!`], `Option<Arc<T>>` for `Ref<T>`, and `Weak<T>` for `T *`. The limits
+//! for hostile files are in the documentation of [`read_object`]. An application gives its own classes to `rtti!` and
+//! registers them.
+//!
+//! `Ref<T>` is declared as `instance` but stored as a number, as in C++. So a file with an unknown `Ref` attribute cannot
+//! be read, and tests with old files need classes with the attributes of that time.
 
+mod attribute;
 mod binary_state;
 mod linear_curve;
+mod object_stream_in;
+mod object_stream_out;
+mod primitive;
 mod rtti;
 mod stream_utils;
 
+pub use attribute::{Attribute, AttributeType};
 pub use binary_state::{BinaryState, StreamIn};
 pub use linear_curve::{LinearCurve, LinearCurvePoint};
-pub use rtti::{Factory, HasRTTI, RTTI, SerializableObject, dynamic_cast};
+pub use object_stream_in::{ObjectStreamIn, read_object};
+pub use object_stream_out::{EStreamType, ObjectStreamOut, write_object};
+pub use primitive::EOSDataType;
+pub use rtti::*;
 pub use stream_utils::*;
