@@ -1,0 +1,12 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! The C++ unit tests of `legacy/UnitTests/Physics`.
+
+mod collision_group_tests;
+mod object_layer_pair_filter_mask_tests;
+mod object_layer_pair_filter_table_tests;
+mod sub_shape_id_test;
+mod test_layers;

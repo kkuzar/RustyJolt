@@ -13,13 +13,14 @@ publish = false
 [workspace.dependencies]
 rustyjolt-core = { path = "crates/rustyjolt-core" }
 rustyjolt-math = { path = "crates/rustyjolt-math" }
+rustyjolt-physics = { path = "crates/rustyjolt-physics" }
 rustyjolt-stream = { path = "crates/rustyjolt-stream" }
 rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(kani)"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
