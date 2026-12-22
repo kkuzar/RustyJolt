@@ -92,8 +92,8 @@ fn contact_parts(r: [&Points; 2], i: &[Points; 2], effective_mass: &Quad, bias: 
 
 impl ContactSetup<'_> {
     /// Calculates the parts of a contact, for the solver and for the position phase. One of the bodies is dynamic.
-    /// `rotations` are the matrices of the rotations of the bodies. `contact` is new; its sort key and handle do not
-    /// change.
+    /// `rotations` are the matrices of the rotations of the bodies. `contact` can have old values, and this sets all but its
+    /// sort key and its handle.
     pub(crate) fn create(
         &self,
         contact: &mut Contact,
@@ -166,6 +166,8 @@ fn create<const A: u8, const B: u8>(
 ) {
     let [body1, body2] = bodies;
     let (mut inv_mass1, mut inv_mass2) = (0.0, 0.0);
+    (c.dofs1, c.dofs2) = (0, 0);
+    c.lambdas = Lambdas::default();
     let (mut inv_inertia1, mut inv_inertia2) = ([Vec4::zero(); 3], [Vec4::zero(); 3]);
     if A == DYNAMIC {
         inv_mass1 = settings.inv_mass_scale1 * body1.get_inverse_mass();
@@ -215,6 +217,7 @@ fn create<const A: u8, const B: u8>(
     c.lambdas[POINTS..POINTS + MAX_CONTACT_POINTS].copy_from_slice(&lambdas.0);
 
     // Without friction all of it is 0
+    c.angular_friction = AngularPart::default();
     if settings.combined_friction > 0.0 {
         // The average of the points of each body. A point in the middle of both bodies would be wrong for a contact that
         // does not touch yet.
@@ -269,5 +272,7 @@ fn create<const A: u8, const B: u8>(
                 c.lambdas[place] = friction_lambdas[i];
             }
         }
+    } else {
+        (c.friction1, c.friction2, c.distances) = Default::default();
     }
 }

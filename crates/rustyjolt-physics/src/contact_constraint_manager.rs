@@ -106,7 +106,7 @@ pub struct ContactConstraintManager {
     max_constraints: u32,
     callbacks: RwLock<ContactCallbacks>,
     /// By job.
-    lists: Box<[Mutex<Vec<Contact>>]>,
+    lists: Box<[Mutex<ContactList>]>,
     /// The handle for each index.
     handles: Box<[AtomicU32]>,
     /// Also counts the contacts above the maximum.
@@ -143,7 +143,7 @@ impl ContactConstraintManager {
         self.max_constraints
     }
 
-    fn list(&self, job: u32) -> MutexGuard<'_, Vec<Contact>> {
+    fn list(&self, job: u32) -> MutexGuard<'_, ContactList> {
         self.lists[job as usize].lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -339,7 +339,7 @@ fn solved_manifold(c: &Contact, kv: MKeyValue, body1: BodyRef, body2: BodyRef) -
 /// The locks of a job that finds contacts.
 pub struct ContactJob<'a> {
     manager: &'a ContactConstraintManager,
-    contacts: Option<(u32, MutexGuard<'a, Vec<Contact>>)>,
+    contacts: Option<(u32, MutexGuard<'a, ContactList>)>,
     write_cache: RwLockReadGuard<'a, ManifoldCache>,
     read_cache: RwLockReadGuard<'a, ManifoldCache>,
 }
@@ -363,7 +363,7 @@ impl ContactJob<'_> {
 pub struct ContactWriter<'a> {
     context: ContactContext<'a>,
     manager: &'a ContactConstraintManager,
-    contacts: Option<(u32, &'a mut Vec<Contact>)>,
+    contacts: Option<(u32, &'a mut ContactList)>,
     allocator: ContactAllocator<'a>,
     read_cache: &'a ManifoldCache,
     /// The pair that was started last. C++ calls it `BodyPairHandle`.
@@ -527,8 +527,10 @@ impl ContactWriter<'_> {
 
         let (job, list) = self.contacts.as_mut().expect("continuous collision detection has no contacts to solve");
         self.manager.handles[index as usize].store(*job << Contacts::SLOT_BITS | list.len() as u32, Relaxed);
-        list.push(Contact { sort_key: [sort_key as u32, (sort_key >> 32) as u32], handle, ..Default::default() });
-        list.last_mut()
+        let contact = list.add();
+        contact.sort_key = [sort_key as u32, (sort_key >> 32) as u32];
+        contact.handle = handle;
+        Some(contact)
     }
 
     /// Starts a pair of bodies. False when the cache is full.
