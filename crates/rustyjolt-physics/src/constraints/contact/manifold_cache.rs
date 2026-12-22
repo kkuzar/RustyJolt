@@ -6,7 +6,7 @@
 use super::cached_types::*;
 use crate::bits::invalid;
 use crate::{BodyID, BodyPair, EPhysicsUpdateError, StateRecorder, StateRecorderFilter, SubShapeIDPair};
-use rustyjolt_core::sync::{AtomicBool, AtomicU32, Mutex, Ordering::*, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use rustyjolt_core::sync::{AtomicBool, AtomicU32, Ordering::*, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rustyjolt_core::{Hash, LFHMAllocator, LFHMAllocatorContext, LockFreeHashMap, quick_sort};
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::{ErrorKind, Result};
@@ -30,8 +30,6 @@ pub struct ManifoldCache {
     allocator: LFHMAllocator,
     cached_manifolds: LockFreeHashMap<4, 4>,
     cached_body_pairs: LockFreeHashMap<2, 8>,
-    /// See [`ContactAllocator::find_or_create_manifold`].
-    find_or_create: Mutex<()>,
     /// For assertions: before this is set only create entries, after it only find them.
     is_finalized: AtomicBool,
 }
@@ -68,16 +66,13 @@ impl<'a> ContactAllocator<'a> {
     }
 
     /// Finds a manifold of this step, or adds it. The second value is true if it was not there, also when the cache is
-    /// full. For CCD: two jobs can have the same key.
+    /// full. Two threads must not do this at the same time with the same key.
     pub fn find_or_create_manifold(
         &mut self,
         key: &SubShapeIDPair,
         key_hash: u64,
         manifold: &CachedManifold,
     ) -> (Option<MKeyValue<'a>>, bool) {
-        // In C++ two jobs can both add the key, and the listener then gets two contacts. CCD hits are rare, so a lock
-        // is cheap and makes the second job find the entry of the first.
-        let _lock = self.cache.find_or_create.lock().unwrap_or_else(PoisonError::into_inner);
         match self.cache.cached_manifolds.find(&self.cache.allocator, MKeyValue::words(key), key_hash) {
             Some(kv) => (Some(MKeyValue(kv)), false),
             None => (self.create_manifold(key, key_hash, manifold), true),
@@ -108,7 +103,6 @@ impl ManifoldCache {
             allocator: LFHMAllocator::new(size.min(u32::MAX.into()) as u32),
             cached_manifolds: LockFreeHashMap::new(max_contact_constraints.next_power_of_two()),
             cached_body_pairs: LockFreeHashMap::new(max_body_pairs.next_power_of_two()),
-            find_or_create: Mutex::new(()),
             is_finalized: AtomicBool::new(false),
         }
     }
@@ -408,8 +402,11 @@ impl ManifoldCaches {
     /// Removes all contacts, for example after a panic in a step.
     pub fn clear(&self) {
         let step = self.step();
-        (0..2).for_each(|i| self.lock_mut(i).clear());
-        self.read(step).finalize(0, 0);
+        self.lock_mut(step).clear();
+        // One guard for both: another thread must not see a read cache that is not finalized
+        let mut read_cache = self.lock_mut(step ^ 1);
+        read_cache.clear();
+        read_cache.finalize(0, 0);
     }
 
     /// Saves the contacts of the last step.

@@ -197,13 +197,13 @@ impl Drop for Done<'_> {
     }
 }
 
-/// The steps of a simulation: 8 jobs find contacts, all with the same CCD hits, while another thread looks at the result
-/// of the last step.
+/// The steps of a simulation: 8 jobs find contacts and CCD hits, while another thread looks at the result of the last
+/// step.
 #[test]
 fn threads_see_complete_contacts() {
     const THREADS: u32 = 8;
     const PAIRS: u32 = 400;
-    const CCD: u32 = 50;
+    const CCD: u32 = 48;
     let caches = ManifoldCaches::new(PAIRS, PAIRS + CCD);
     let num_points = |step: u32, b: u32| 1 + (step.wrapping_add(b) % 4) as usize;
     // Bodies 0 and `b` touch in every step, but not when `b` is a multiple of 5
@@ -226,10 +226,9 @@ fn threads_see_complete_contacts() {
         let _done = Done(&done);
         for step in 0..5000 {
             assert_eq!(caches.step(), step);
-            let created = AtomicU32::new(0);
             thread::scope(|s| {
                 for t in 0..THREADS {
-                    let (caches, created) = (&caches, &created);
+                    let caches = &caches;
                     s.spawn(move || {
                         let (write, read) = (caches.write(step), caches.read(step));
                         let mut allocator = write.get_contact_allocator();
@@ -253,18 +252,18 @@ fn threads_see_complete_contacts() {
                                 assert_eq!(old.contact_points().len(), num_points(step - 1, b));
                             }
                         }
-                        for b in 0..CCD {
+                        // The second time it finds the contact
+                        for (b, is_new) in (t..CCD).step_by(THREADS as usize).flat_map(|b| [(b, true), (b, false)]) {
                             let key = key(1000, 1001 + b, step);
                             let contact = CachedManifold::ccd_contact();
-                            let (kv, is_new) = allocator.find_or_create_manifold(&key, key.get_hash(), &contact);
+                            let (kv, created) = allocator.find_or_create_manifold(&key, key.get_hash(), &contact);
                             assert_eq!((kv.unwrap().key(), kv.unwrap().get()), (key, contact));
-                            created.fetch_add(is_new.into(), Relaxed);
+                            assert_eq!(created, is_new);
                         }
                         assert_eq!(allocator.errors, EPhysicsUpdateError::NONE);
                     });
                 }
             });
-            assert_eq!(created.load(Relaxed), CCD, "a CCD contact is there twice");
 
             let removed = AtomicU32::new(0);
             let read = caches.read(step);
@@ -304,5 +303,21 @@ fn last_step_is_never_a_cleared_cache() {
         }
         let _done = Done(&done);
         (0..200_000).for_each(|_| step());
+    });
+}
+
+/// `clear` while another thread looks at the last step.
+#[test]
+fn clear_never_shows_an_incomplete_cache() {
+    let (caches, done) = (ManifoldCaches::new(4, 4), AtomicBool::new(false));
+    thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Relaxed) {
+                assert!(!caches.were_bodies_in_contact(BodyID::new(1), BodyID::new(2)));
+                assert_eq!(save(&caches), [0; 8]);
+            }
+        });
+        let _done = Done(&done);
+        (0..200_000).for_each(|_| caches.clear());
     });
 }
