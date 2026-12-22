@@ -17,6 +17,8 @@ const LARGE_ISLAND_THRESHOLD: usize = 128;
 /// A split with fewer items goes to the non-parallel split.
 const SPLIT_COMBINE_THRESHOLD: u32 = 32;
 const BATCH_SIZE: u32 = 16;
+/// The iteration has 16 bits in the status.
+const MAX_ITERATIONS: u32 = 0xffff;
 
 // The status of a split island: bits 48 to 63 are the iteration, 32 to 47 the split, 0 to 31 the next item.
 const ITERATION_SHIFT: u32 = 48;
@@ -194,7 +196,7 @@ impl SplitIsland {
         })
     }
 
-    fn mark_batch_processed(&self, batch: &SplitBatch) -> bool {
+    fn mark_batch_processed(&self, batch: SplitBatch) -> bool {
         let (mut iteration, mut split) = (batch.iteration, batch.split);
         let num_items = self.splits[split].num_items();
         let num_iterations = self.num_iterations.load(Relaxed);
@@ -264,6 +266,7 @@ impl LargeIslandSplitter {
     /// Makes the batches of a large island and lets other threads take them. `contacts` and `constraints` are all items
     /// of the island in the order in which they are solved, each with its split from [`Self::masks`]: first assign all
     /// contacts, then all constraints. The last three arguments are the results of `CalculateSolverSteps`.
+    /// More than 65535 iterations count as 65535 (in C++ the island would never end).
     pub fn split_island(
         &self,
         island: u32,
@@ -314,8 +317,9 @@ impl LargeIslandSplitter {
         }
 
         island.num_splits.store(num_splits as u32, Relaxed);
-        island.num_iterations.store(num_velocity_steps + 1, Relaxed); // Iteration 0 is the warm start
-        island.num_position_steps.store(num_position_steps, Relaxed);
+        // Iteration 0 is the warm start
+        island.num_iterations.store(num_velocity_steps.min(MAX_ITERATIONS - 1) + 1, Relaxed);
+        island.num_position_steps.store(num_position_steps.min(MAX_ITERATIONS), Relaxed);
         island.num_on_contact_solved_callbacks.store(num_on_contact_solved_callbacks, Relaxed);
         island.start_first_batch();
     }
@@ -335,7 +339,7 @@ impl LargeIslandSplitter {
 
     /// Lets the other threads continue after a batch. Returns true for the final batch of the island in this phase.
     #[must_use]
-    pub fn mark_batch_processed(&self, batch: &SplitBatch) -> bool {
+    pub fn mark_batch_processed(&self, batch: SplitBatch) -> bool {
         self.islands[batch.island as usize].mark_batch_processed(batch)
     }
 
