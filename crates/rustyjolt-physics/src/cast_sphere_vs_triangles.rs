@@ -273,6 +273,7 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
 ///
 /// This is a simplified version of the ray cylinder test from: Real Time Collision Detection - Christer Ericson, Chapter
 /// 5.3.7, page 194-197. Some conditions have been removed as we're not interested in hitting the caps of the cylinder.
+#[inline(always)]
 fn ray_cylinder(ray_direction: Vec3, cylinder_a: Vec3, cylinder_b: Vec3, radius: f32) -> f32 {
     // Calculate cylinder axis
     let axis = cylinder_b - cylinder_a;
