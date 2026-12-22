@@ -533,6 +533,7 @@ fn a_body_in_the_world_is_not_removed() {
 
 #[test]
 fn activation_needs_the_broad_phase_and_deactivation_stops_the_body() {
+    manager(1, 1).deactivate_bodies([body(EMotionType::Dynamic).as_mut().as_step()]); // It has no ID
     let bodies = manager(1, 1);
     let ids = add(&bodies, 1);
     let arrays = bodies.arrays();
