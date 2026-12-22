@@ -114,8 +114,7 @@ impl World {
     }
 
     fn deactivate(&self, ids: &[BodyID]) {
-        let _lock = self.bodies.body_lock_interface().write_multi(ids);
-        self.bodies.deactivate_bodies(ids);
+        self.bodies.deactivate_bodies(self.bodies.body_lock_interface().write_multi(ids).steps());
     }
 
     fn operation(&mut self, hash: &mut u64) {
