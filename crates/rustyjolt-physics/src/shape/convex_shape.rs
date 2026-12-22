@@ -9,7 +9,7 @@ use crate::*;
 use rustyjolt_geometry::{AABox, Plane, Support};
 use rustyjolt_math::{Mat44, Quat, Vec3};
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
-use std::io::{Result, Write};
+use std::io::{Error, ErrorKind, Result, Write};
 
 /// The values that all convex shapes have, and what they can use to implement [`CustomShape`].
 pub struct ConvexShape {
@@ -63,7 +63,11 @@ impl ConvexShape {
 
     /// Implements [`CustomShape::restore_material_state`].
     pub fn restore_material_state(&mut self, materials: &[Option<PhysicsMaterialRef>]) -> Result<()> {
-        todo!()
+        let [material] = materials else {
+            return Err(Error::new(ErrorKind::InvalidData, "A convex shape has one material"));
+        };
+        self.material = material.clone();
+        Ok(())
     }
 
     /// Implements [`CustomShape::cast_ray`] with the support function.

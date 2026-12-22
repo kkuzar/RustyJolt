@@ -7,9 +7,9 @@
 
 use crate::*;
 use rustyjolt_geometry::{AABox, Plane};
-use rustyjolt_math::{Mat44, Quat, Vec3};
-use rustyjolt_stream::{StreamIn, rtti};
-use std::io::{Result, Write};
+use rustyjolt_math::{Mat44, Quat, Vec3, std_min};
+use rustyjolt_stream::{BinaryState, StreamIn, rtti};
+use std::io::{Error, ErrorKind, Result, Write};
 
 /// A box around the origin.
 #[derive(Default)]
@@ -62,12 +62,30 @@ impl BoxShape {
         convex_radius: f32,
         material: Option<PhysicsMaterialRef>,
     ) -> std::result::Result<Self, ShapeError> {
-        todo!()
+        Self { base: ConvexShape::new(material), half_extent, convex_radius }.validated()
     }
 
     /// A box with the user data, material and density of the settings.
     pub fn from_settings(settings: &BoxShapeSettings) -> std::result::Result<Self, ShapeError> {
-        todo!()
+        let (half_extent, convex_radius) = (settings.half_extent, settings.convex_radius);
+        Self { base: (&settings.base).into(), half_extent, convex_radius }.validated()
+    }
+
+    /// Tests the values and limits the convex radius.
+    fn validate(&mut self) -> std::result::Result<(), ShapeError> {
+        // Also an error for NaN, unlike C++
+        if !Vec3::greater_or_equal(self.half_extent, Vec3::zero()).test_all_xyz_true() {
+            return Err(ShapeError("Invalid half extent".into()));
+        }
+        if self.convex_radius < 0.0 || self.convex_radius.is_nan() {
+            return Err(ShapeError("Invalid convex radius".into()));
+        }
+        self.convex_radius = std_min(self.convex_radius, self.half_extent.reduce_min());
+        Ok(())
+    }
+
+    fn validated(mut self) -> std::result::Result<Self, ShapeError> {
+        self.validate().map(|()| self)
     }
 
     /// Half of the size, with the convex radius.
@@ -99,7 +117,7 @@ impl CustomShape for BoxShape {
     }
 
     fn get_local_bounds(&self) -> AABox {
-        todo!()
+        AABox::new(-self.half_extent, self.half_extent)
     }
 
     fn get_sub_shape_id_bits_recursive(&self) -> u32 {
@@ -203,11 +221,16 @@ impl CustomShape for BoxShape {
     }
 
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
-        todo!()
+        self.base.save_binary_state(EShapeSubType::Box, stream)?;
+        self.half_extent.save_binary_state(stream)?;
+        self.convex_radius.save_binary_state(stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        todo!()
+        self.base.restore_binary_state(stream)?;
+        self.half_extent.restore_binary_state(stream)?;
+        self.convex_radius.restore_binary_state(stream)?;
+        self.validate().map_err(|e| Error::new(ErrorKind::InvalidData, e))
     }
 
     fn save_material_state(&self) -> Vec<Option<PhysicsMaterialRef>> {
