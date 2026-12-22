@@ -7,8 +7,8 @@ use crate::{Matrix, Vector, square, std_max};
 
 /// Finds the eigenvectors (the columns of `eig_vec`, which must be the identity on entry) and eigenvalues of a real
 /// symmetric matrix with Jacobi rotations (Numerical Recipes 11.1). Only the upper triangle of `matrix` is used by
-/// the rotations. Returns false after 50 sweeps without convergence, which happens for NaN input; C++ also asserts
-/// then.
+/// the rotations. Returns false after 50 sweeps without convergence, which happens for a NaN outside the diagonal and
+/// when a value overflows. C++ also asserts then; here bad input does not panic.
 pub fn eigen_value_symmetric<const N: usize>(
     matrix: &Matrix<N, N>,
     eig_vec: &mut Matrix<N, N>,

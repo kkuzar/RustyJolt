@@ -115,7 +115,7 @@ impl<const ROWS: usize, const COLS: usize> Matrix<ROWS, COLS> {
     /// Sets this to the inverse of `m`. Returns false when `m` is singular; then this is unchanged for 2x2 and
     /// holds a partial result for other sizes.
     pub fn set_inversed(&mut self, m: &Self) -> bool {
-        debug_assert!(ROWS == COLS);
+        const { assert!(ROWS == COLS) };
         if ROWS == 2 && COLS == 2 {
             let (a, b, c, d) = (m[(0, 0)], m[(0, 1)], m[(1, 0)], m[(1, 1)]);
             let det = difference_of_products(a, d, b, c);
