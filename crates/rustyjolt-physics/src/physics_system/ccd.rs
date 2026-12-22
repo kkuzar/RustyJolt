@@ -3,24 +3,17 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-#![allow(dead_code)] // Step 0: remove it when the callers exist
-
 use super::step_world::{Step, StepWorld};
 use rustyjolt_core::JobScope;
 use std::sync::Arc;
 
 /// The job that takes the bodies for continuous collision detection and starts the jobs that cast them.
-pub fn post_integrate_velocity(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
-    todo!()
-}
-
-/// The job that casts bodies.
-pub fn find_ccd_contacts(world: &StepWorld, step: &Step) {
-    todo!()
+pub fn post_integrate_velocity(_world: &Arc<StepWorld>, step: &Step, _scope: &JobScope) {
+    // PR-052: here only the case that there are no such bodies
+    step.jobs.contact_removed_callbacks.remove_dependency();
 }
 
 /// The job that moves these bodies until their hit, and changes their velocities.
-pub fn resolve_ccd_contacts(world: &StepWorld, step: &Step) {
-    todo!()
+pub fn resolve_ccd_contacts(_world: &StepWorld, _step: &Step) {
+    // PR-052
 }

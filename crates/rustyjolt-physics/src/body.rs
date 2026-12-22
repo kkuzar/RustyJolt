@@ -29,8 +29,15 @@ pub struct BodyRef<'a> {
 }
 
 /// Changes what a job of the simulation or a step listener can change: velocities, forces and flags.
+///
+/// A step listener cannot move a body with it: the broad phase reads the position at that moment. As in C++ only a debug
+/// build examines this.
 #[derive(Clone, Copy)]
-pub struct BodyStep<'a>(BodyRef<'a>);
+pub struct BodyStep<'a> {
+    body: BodyRef<'a>,
+    #[cfg(debug_assertions)]
+    can_move: bool,
+}
 
 /// Changes everything in a body. For the functions of [`BodyRef`] and [`BodyStep`] use [`as_ref`](Self::as_ref) and
 /// [`as_step`](Self::as_step).
@@ -118,7 +125,10 @@ fn invert_mass(
     if !inv_mass.is_finite() || !(0..3).all(|i| diagonal[i].is_finite()) {
         return error("The mass or inertia of an axis is too small");
     }
-    if inv_mass == 0.0 && diagonal == Vec3::zero() {
+    // `get_body_creation_settings` gives the mass `f32::MAX` to a body that can only rotate. Relative to it each inertia is
+    // zero, so that such a body cannot move. C++ does the same, with an assertion.
+    let is_from_body = mass == f32::MAX && allowed_dofs.0 & 0b11_1000 != 0;
+    if inv_mass == 0.0 && diagonal == Vec3::zero() && !is_from_body {
         return error("All axes are locked: use a static body");
     }
     Ok((inv_mass, inertia))
@@ -720,7 +730,7 @@ impl<'a> Deref for BodyStep<'a> {
     type Target = BodyRef<'a>;
 
     fn deref(&self) -> &BodyRef<'a> {
-        &self.0
+        &self.body
     }
 }
 
@@ -730,16 +740,36 @@ impl<'a> Deref for BodyStep<'a> {
 /// in C++ that is a data race. The flags have no such limit: they change with one atomic operation.
 impl<'a> BodyStep<'a> {
     pub(crate) fn new(body: BodyRef<'a>) -> Self {
-        Self(body)
+        Self {
+            body,
+            #[cfg(debug_assertions)]
+            can_move: true,
+        }
+    }
+
+    /// For [`StepListenerContext::body_mut`]: position and rotation can only be read.
+    pub(crate) fn for_listener(body: BodyRef<'a>) -> Self {
+        Self {
+            body,
+            #[cfg(debug_assertions)]
+            can_move: false,
+        }
+    }
+
+    fn assert_can_move(self) {
+        #[cfg(debug_assertions)]
+        assert!(self.can_move, "a step listener cannot move a body");
     }
 
     fn set_position_step(self, position: RVec3) {
+        self.assert_can_move();
         debug_assert!(self.is_rigid_body() && !position.is_nan());
         self.arrays.set_center_of_mass_position(self.index, position);
     }
 
     /// Rotates by the angle `sign * |step|` around `step`.
     fn rotation_step(self, step: Vec3, sign: f32) {
+        self.assert_can_move();
         debug_assert!(self.is_rigid_body());
         // The first order approximation R(t + dt) = R(t) + 1/2 * w(t) * R(t) * dt is not good enough for kinematic bodies
         // that go to a new pose, so make a quaternion from the axis and the angle. Shorter steps than 1.0e-15 are skipped:
@@ -1158,6 +1188,7 @@ impl<'a> BodyStep<'a> {
 
     /// For the simulation: updates the bounding box after a change of the position.
     pub fn calculate_world_space_bounds_internal(self) {
+        self.assert_can_move();
         self.arrays.set_bounds(self.index, &self.calculate_bounds());
     }
 
@@ -1221,7 +1252,7 @@ impl<'a> BodyMut<'a> {
 
     /// For the functions that change velocities, forces and flags.
     pub fn as_step(&self) -> BodyStep<'_> {
-        BodyStep(self.as_ref())
+        BodyStep::new(self.as_ref())
     }
 
     /// See [`BodyRef::get_motion_type`]. The body must have [`BodyRef::can_be_kinematic_or_dynamic`], and an active body
@@ -1271,7 +1302,7 @@ impl<'a> BodyMut<'a> {
             self.set_mass_properties(settings.allowed_dofs, &mass_properties)?;
         }
 
-        // From here there are no errors. The setters are not used for values that they only assert.
+        // From here there are no errors
         self.cold.shape = shape;
         self.cold.collision_group = settings.collision_group.clone();
         self.set_object_layer_internal(settings.object_layer, layer_interface);
@@ -1286,11 +1317,14 @@ impl<'a> BodyMut<'a> {
         arrays.set_flag(index, APPLY_GYROSCOPIC_FORCE, settings.apply_gyroscopic_force);
         arrays.set_flag(index, ENHANCED_INTERNAL_EDGE_REMOVAL, settings.enhanced_internal_edge_removal);
         if has_motion {
-            arrays.set_linear_damping(index, settings.linear_damping);
-            arrays.set_angular_damping(index, settings.angular_damping);
-            arrays.set_max_linear_velocity(index, settings.max_linear_velocity);
-            arrays.set_max_angular_velocity(index, settings.max_angular_velocity);
-            let body = self.as_ref();
+            let body = self.as_step();
+            body.set_linear_damping(settings.linear_damping);
+            body.set_angular_damping(settings.angular_damping);
+            body.set_max_linear_velocity(settings.max_linear_velocity);
+            body.set_max_angular_velocity(settings.max_angular_velocity);
+            // `set_linear_velocity` is not for a body that is static now
+            debug_assert!(settings.linear_velocity.length() <= settings.max_linear_velocity);
+            debug_assert!(settings.angular_velocity.length() <= settings.max_angular_velocity);
             arrays.set_linear_velocity(index, body.lock_translation(settings.linear_velocity));
             arrays.set_angular_velocity(index, body.lock_angular(settings.angular_velocity));
             arrays.set_gravity_factor(index, settings.gravity_factor);
@@ -1360,25 +1394,39 @@ impl<'a> BodyMut<'a> {
     }
 
     /// Keeps the position after a change of the shape. Use
-    /// [`BodyInterface::notify_shape_changed`](crate::BodyInterface::notify_shape_changed).
-    pub fn update_center_of_mass_internal(&mut self, previous_center_of_mass: Vec3, update_mass_properties: bool) {
+    /// [`BodyInterface::notify_shape_changed`](crate::BodyInterface::notify_shape_changed). When the shape has no mass, the
+    /// body keeps the old mass and the result is `Err`.
+    pub fn update_center_of_mass_internal(
+        &mut self,
+        previous_center_of_mass: Vec3,
+        update_mass_properties: bool,
+    ) -> std::result::Result<(), CreateBodyError> {
         // The position of the origin of the shape stays the same
         let body = self.as_ref();
         let shift = body.get_rotation() * (self.cold.shape.get_center_of_mass() - previous_center_of_mass);
         self.arrays.set_center_of_mass_position(self.index, body.get_center_of_mass_position() + shift);
         if update_mass_properties && body.can_be_kinematic_or_dynamic() {
-            let result = self.set_mass_properties(self.cold.allowed_dofs, &self.cold.shape.get_mass_properties());
-            debug_assert!(result.is_ok(), "{result:?}");
+            self.set_mass_properties(self.cold.allowed_dofs, &self.cold.shape.get_mass_properties())?;
         }
+        Ok(())
     }
 
     /// Changes the shape, but not the broad phase. Use [`BodyInterface::set_shape`](crate::BodyInterface::set_shape).
-    pub fn set_shape_internal(&mut self, shape: Shape, update_mass_properties: bool) {
+    /// After an error, because the shape has no mass, the body did not change.
+    pub fn set_shape_internal(
+        &mut self,
+        shape: Shape,
+        update_mass_properties: bool,
+    ) -> std::result::Result<(), CreateBodyError> {
         debug_assert!(self.as_ref().is_rigid_body());
+        if update_mass_properties && self.as_ref().can_be_kinematic_or_dynamic() {
+            self.set_mass_properties(self.cold.allowed_dofs, &shape.get_mass_properties())?;
+        }
         let previous_center_of_mass = self.cold.shape.get_center_of_mass();
         self.cold.shape = shape;
-        self.update_center_of_mass_internal(previous_center_of_mass, update_mass_properties);
+        self.update_center_of_mass_internal(previous_center_of_mass, false)?;
         self.as_step().calculate_world_space_bounds_internal();
+        Ok(())
     }
 
     /// Changes the layer, but not the broad phase. Use
@@ -1387,7 +1435,7 @@ impl<'a> BodyMut<'a> {
         self.arrays.set_layers(self.index, layer, layer_interface.get_broad_phase_layer(layer));
     }
 
-    /// Restores what [`BodyRef::save_state`] saved.
+    /// Restores what [`BodyRef::save_state`] saved. After an error the body did not change.
     pub fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
         let (arrays, index, body) = (self.arrays, self.index, self.as_ref());
         debug_assert!(body.is_rigid_body());
@@ -1398,8 +1446,6 @@ impl<'a> BodyMut<'a> {
         if !(0..3).all(|i| position[i].is_finite()) || !rotation.is_normalized(1.0e-5) {
             return Err(invalid("Not a position and rotation of a body"));
         }
-        arrays.set_center_of_mass_position(index, position);
-        arrays.set_rotation(index, rotation);
         if body.can_be_kinematic_or_dynamic() {
             let mut vectors = [
                 arrays.get_linear_velocity(index),
@@ -1408,29 +1454,36 @@ impl<'a> BodyMut<'a> {
                 arrays.get_torque(index),
             ];
             vectors.restore_binary_state(stream)?;
+            #[cfg(feature = "double-precision")]
+            let mut sleep_offset = arrays.get_sleep_offset(index);
+            #[cfg(feature = "double-precision")]
+            sleep_offset.restore_binary_state(stream)?;
+            let mut spheres = [0, 1, 2].map(|i| {
+                let sphere = arrays.get_sleep_sphere(index, i);
+                (sphere.get_center(), sphere.get_radius())
+            });
+            for (center, radius) in &mut spheres {
+                center.restore_binary_state(stream)?;
+                radius.restore_binary_state(stream)?;
+            }
+            let (mut sleep_timer, mut allow_sleeping) = (arrays.get_sleep_timer(index), body.get_allow_sleeping());
+            sleep_timer.restore_binary_state(stream)?;
+            allow_sleeping.restore_binary_state(stream)?;
+
             arrays.set_linear_velocity(index, vectors[0]);
             arrays.set_angular_velocity(index, vectors[1]);
             arrays.set_force(index, vectors[2]);
             arrays.set_torque(index, vectors[3]);
             #[cfg(feature = "double-precision")]
-            {
-                let mut offset = arrays.get_sleep_offset(index);
-                offset.restore_binary_state(stream)?;
-                arrays.set_sleep_offset(index, offset);
-            }
-            for i in 0..3 {
-                let sphere = arrays.get_sleep_sphere(index, i);
-                let (mut center, mut radius) = (sphere.get_center(), sphere.get_radius());
-                center.restore_binary_state(stream)?;
-                radius.restore_binary_state(stream)?;
+            arrays.set_sleep_offset(index, sleep_offset);
+            for (i, (center, radius)) in spheres.into_iter().enumerate() {
                 arrays.set_sleep_sphere(index, i, &Sphere::new(center, radius));
             }
-            let (mut sleep_timer, mut allow_sleeping) = (arrays.get_sleep_timer(index), body.get_allow_sleeping());
-            sleep_timer.restore_binary_state(stream)?;
-            allow_sleeping.restore_binary_state(stream)?;
             arrays.set_sleep_timer(index, sleep_timer);
             arrays.set_flag(index, ALLOW_SLEEPING, allow_sleeping);
         }
+        arrays.set_center_of_mass_position(index, position);
+        arrays.set_rotation(index, rotation);
         self.as_step().calculate_world_space_bounds_internal();
         Ok(())
     }
@@ -1480,7 +1533,7 @@ mod tests {
         body.as_mut().scale_to_mass(10.0);
         assert_eq!(body.as_ref().get_inertia_rotation(), rotation);
         check_axes(&body);
-        body.as_mut().set_shape_internal(SphereShape::new(1.0, None).unwrap().into(), true);
+        body.as_mut().set_shape_internal(SphereShape::new(1.0, None).unwrap().into(), true).unwrap();
         assert_ne!(body.as_ref().get_inertia_rotation(), rotation);
         check_axes(&body);
         let mut mass_properties = body.as_ref().get_shape().get_mass_properties();
@@ -1517,7 +1570,18 @@ mod tests {
             |s| s.max_angular_velocity = f32::NAN,
             |s| s.gravity_factor = f32::NEG_INFINITY,
         ];
-        let wrong_mass: [Change; 9] = [
+        let wrong_mass: [Change; 11] = [
+            |s| {
+                // The inverse mass is infinite
+                s.override_mass_properties = EOverrideMassProperties::MassAndInertiaProvided;
+                s.mass_properties_override = MassProperties { mass: 1.0e-39, inertia: Mat44::identity() };
+            },
+            |s| {
+                // This mass is only for a body that can rotate
+                s.allowed_dofs = EAllowedDOFs::NONE;
+                s.override_mass_properties = EOverrideMassProperties::MassAndInertiaProvided;
+                s.mass_properties_override = MassProperties { mass: f32::MAX, inertia: Mat44::identity() };
+            },
             |s| s.inertia_multiplier = f32::NAN,
             |s| s.override_mass_properties = EOverrideMassProperties::CalculateInertia, // The mass is 0
             |s| s.override_mass_properties = EOverrideMassProperties::MassAndInertiaProvided,
@@ -1578,6 +1642,49 @@ mod tests {
         assert!(matches!(error, Err(CreateBodyError::Mass(_))));
     }
 
+    /// C++ accepts a body without a maximum velocity.
+    #[test]
+    fn infinite_maximum_velocity() {
+        let mut settings = settings(EMotionType::Dynamic);
+        settings.max_linear_velocity = f32::INFINITY;
+        settings.max_angular_velocity = f32::INFINITY;
+        let mut body = create(&settings).unwrap();
+        body.as_mut().as_step().add_impulse(Vec3::replicate(1.0e9));
+        assert!(body.as_ref().get_linear_velocity().length() > 1.0e4);
+        assert!(create(&body.as_ref().get_body_creation_settings()).is_ok());
+    }
+
+    /// A shape without mass is refused, or the old mass stays.
+    #[test]
+    fn shape_without_mass() {
+        let mut shape = SphereShape::new(5.0, None).unwrap();
+        shape.base.density = 0.0;
+        let shape = Shape::from(shape);
+        let mut body = create(&settings(EMotionType::Dynamic)).unwrap();
+        let (before, state) = (body.as_ref().get_body_creation_settings(), state_of(&body));
+        let result = body.as_mut().set_shape_internal(shape.clone(), true);
+        assert!(matches!(result, Err(CreateBodyError::Mass(_))));
+        assert!(body.as_ref().get_body_creation_settings() == before && state_of(&body) == state);
+
+        body.as_mut().set_shape_internal(shape, false).unwrap();
+        let result = body.as_mut().update_center_of_mass_internal(Vec3::one(), true);
+        assert!(matches!(result, Err(CreateBodyError::Mass(_))));
+        assert_eq!(body.as_ref().get_center_of_mass_position(), -RVec3::one());
+        assert!(body.as_ref().get_body_creation_settings().mass_properties_override == before.mass_properties_override);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_listener_cannot_move_a_body() {
+        let body = create(&settings(EMotionType::Dynamic)).unwrap();
+        let step = BodyStep::for_listener(body.as_ref());
+        step.set_linear_velocity(Vec3::one());
+        let panics = |f: fn(BodyStep)| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(step))).is_err();
+        assert!(panics(|step| step.add_position_step(Vec3::one())));
+        assert!(panics(|step| step.sub_rotation_step(Vec3::one())));
+        assert!(panics(|step| step.calculate_world_space_bounds_internal()));
+    }
+
     #[test]
     fn into_and_from_parts() {
         let mut settings = settings(EMotionType::Dynamic);
@@ -1598,16 +1705,37 @@ mod tests {
         assert_eq!(before.linear_velocity, settings.linear_velocity);
     }
 
+    fn state_of(body: &Body) -> (Vec<u8>, AABox) {
+        let mut state = StateRecorder::default();
+        body.as_ref().save_state(&mut state).unwrap();
+        (state.get_data().to_vec(), body.as_ref().get_world_space_bounds())
+    }
+
     /// A state of a file that is cut, or with a rotation that is not one, gives an error.
     #[test]
     fn restore_wrong_state() {
         let mut body = create(&settings(EMotionType::Dynamic)).unwrap();
         let mut state = StateRecorder::default();
         body.as_ref().save_state(&mut state).unwrap();
+        // All values become different, so that a part of the state would be seen
+        let step = body.as_mut();
+        let step = step.as_step();
+        step.add_position_step(Vec3::one());
+        step.add_rotation_step(Vec3::one());
+        step.calculate_world_space_bounds_internal();
+        step.set_linear_velocity(Vec3::one());
+        step.set_angular_velocity(Vec3::one());
+        step.add_force(Vec3::one());
+        step.add_torque(Vec3::one());
+        step.reset_sleep_timer();
+        step.accumulate_sleep_time(1.0, 2.0);
+        step.set_allow_sleeping(false);
+        let before = state_of(&body);
         for length in 0..state.get_data().len() {
             let mut cut = StateRecorder::default();
             cut.write_all(&state.get_data()[..length]).unwrap();
             assert!(body.as_mut().restore_state(&mut cut).is_err());
+            assert_eq!(state_of(&body), before);
         }
         let mut wrong = StateRecorder::default();
         wrong.write_all(&vec![0; state.get_data().len()]).unwrap();

@@ -34,11 +34,13 @@ static Register sHash("core.hash", {
 // The functions below make many random operations from one recorded seed. The output is a hash of everything that
 // happens: each comparison with its arguments, and the order of all elements.
 
+namespace { // Another file has a type with this name
 struct Item
 {
 	float		mKey;
 	uint32		mID;
 };
+}
 
 static Array<Item> sItems(std::mt19937 &ioRandom, uint32 inCount, int inKind)
 {

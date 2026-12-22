@@ -45,7 +45,11 @@ fn values(i: &mut In) -> BodyCreationSettings {
     s.collision_group.group_id = i.u32();
     s.collision_group.sub_group_id = i.u32();
     s.motion_type = motion_type(i);
-    s.allowed_dofs = if i.u32() > 1 { EAllowedDOFs::ALL } else { EAllowedDOFs(i.u32() as u8) };
+    s.allowed_dofs = match i.u32() {
+        0 | 1 => EAllowedDOFs(i.u32() as u8),
+        2 => EAllowedDOFs((i.u32() << 3) as u8),
+        _ => EAllowedDOFs::ALL,
+    };
     let flags = i.u32();
     s.allow_dynamic_or_kinematic = flags & 1 != 0;
     s.is_sensor = flags & 2 != 0;
@@ -129,6 +133,13 @@ fn put_mass(o: &mut Out, body: &Body) {
     put_mat(o, body.get_local_space_inverse_inertia_unchecked());
 }
 
+fn put_settings(o: &mut Out, settings: &BodyCreationSettings) {
+    let mut bytes = Vec::new();
+    settings.save_binary_state(&mut bytes).unwrap();
+    put_bytes(o, &bytes);
+    o.u64(settings.user_data);
+}
+
 fn put_velocity(o: &mut Out, body: &Body) {
     put(o, body.as_ref().get_linear_velocity());
     put(o, body.as_ref().get_angular_velocity());
@@ -165,11 +176,13 @@ fn motion() {
             put(o, b.get_inverse_inertia_diagonal());
         }
         let settings = b.get_body_creation_settings();
-        let mut bytes = Vec::new();
-        settings.save_binary_state(&mut bytes).unwrap();
-        put_bytes(o, &bytes);
-        o.u64(settings.user_data);
+        put_settings(o, &settings);
         o.bool(settings.get_shape().unwrap().ptr_eq(b.get_shape()));
+        let again = create(&settings);
+        put_state(o, &again);
+        if b.can_be_kinematic_or_dynamic() {
+            put_mass(o, &again);
+        }
     });
     g.check("inertia", |i, o| {
         let mut body = dynamic(i);
@@ -269,15 +282,66 @@ fn motion() {
         body.as_mut().set_position_and_rotation_internal(position(i), quat(i), i.u32() != 0);
         put_state(o, &body);
         body.as_mut().as_step().set_allow_sleeping(i.u32() != 0);
-        body.as_mut().update_center_of_mass_internal(vec3(i), false);
+        body.as_mut().update_center_of_mass_internal(vec3(i), false).unwrap();
         put_state(o, &body);
-        body.as_mut().set_shape_internal(shape(i).0, i.u32() != 0);
+        body.as_mut().set_shape_internal(shape(i).0, i.u32() != 0).unwrap();
         put_state(o, &body);
         put_mass(o, &body);
         body.as_mut().as_step().add_force(Vec3::one());
         body.as_mut().as_step().add_torque(Vec3::one());
         body.as_mut().set_motion_type(motion_type(i));
         put_state(o, &body);
+    });
+    g.check("members", |i, o| {
+        let mut body = dynamic(i);
+        let b = body.as_mut();
+        let b = b.as_step();
+        b.set_user_data(u64::from(i.u32()) << 32 | u64::from(i.u32()));
+        b.set_friction(i.f32());
+        b.set_restitution(i.f32());
+        b.set_linear_damping(i.f32());
+        b.set_angular_damping(i.f32());
+        b.set_gravity_factor(i.f32());
+        body.as_mut().set_num_velocity_steps_override(i.u32());
+        body.as_mut().set_num_position_steps_override(i.u32());
+        let b = body.as_mut();
+        let b = b.as_step();
+        let flags = i.u32();
+        b.set_is_sensor(flags & 1 != 0);
+        b.set_collide_kinematic_vs_non_dynamic(flags & 2 != 0);
+        b.set_use_manifold_reduction(flags & 4 != 0);
+        b.set_apply_gyroscopic_force(flags & 8 != 0);
+        b.set_enhanced_internal_edge_removal(flags & 16 != 0);
+        b.set_linear_velocity(vec3(i));
+        b.set_angular_velocity(vec3(i));
+        put_settings(o, &b.get_body_creation_settings());
+        o.bool(b.invalidate_contact_cache_internal());
+        o.bool(b.invalidate_contact_cache_internal());
+        b.validate_contact_cache_internal();
+        o.bool(b.invalidate_contact_cache_internal());
+
+        b.add_force(vec3(i));
+        b.add_torque(vec3(i));
+        b.reset_motion();
+        put_state(o, &body);
+
+        body.as_mut().set_motion_type(EMotionType::Kinematic);
+        body.as_mut().set_shape_internal(shape(i).0, true).unwrap();
+        put_mass(o, &body);
+    });
+    g.check("limits", |i, o| {
+        let shape = SphereShape::new(1.0, None).unwrap();
+        let (position, rotation) = (RVec3::zero(), Quat::identity());
+        let mut body =
+            create(&BodyCreationSettings::new(shape, position, rotation, EMotionType::Dynamic, ObjectLayer(0)));
+        let b = body.as_mut();
+        let b = b.as_step();
+        b.add_rotation_step(Vec3::new(1.0e-15 * i.f32(), 0.0, 0.0));
+        put4(o, b.get_rotation().get_xyzw());
+        b.set_linear_velocity(Vec3::new(1.0e-6 * i.f32(), 0.0, 0.0));
+        let volume = SubmergedVolume { total_volume: 1.0, submerged_volume: 1.0, ..Default::default() };
+        o.bool(b.apply_buoyancy_impulse_volume(&volume, 1.0, 1.0e5, 0.0, Vec3::zero(), Vec3::zero(), 1.0));
+        put(o, b.get_linear_velocity());
     });
     g.check("sleep", |i, o| {
         let mut body = dynamic(i);
