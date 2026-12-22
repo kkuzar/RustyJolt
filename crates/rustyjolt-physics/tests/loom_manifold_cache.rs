@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Model check of `ManifoldCaches`, see `loom.rs`.
+//! Model check of `ManifoldCaches`: a reader looks at the step again after it has the lock. It does not check the memory
+//! orderings, because the `RwLock` of loom also synchronises readers.
 #![cfg(loom)]
 
 use loom::{model::Builder, thread};
