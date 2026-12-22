@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::{CollidePointResult, CollideShapeResult, RayCastResult, ShapeCastResult, TransformedShape};
+use crate::*;
 use rustyjolt_core::quick_sort;
 use rustyjolt_math::std_max;
 use std::marker::PhantomData;
@@ -60,6 +60,16 @@ pub type CollideShapeCollector<'a> =
 pub type TransformedShapeCollector<'a> =
     dyn CollisionCollector<TransformedShape, CollisionCollectorTraitsCollideShape> + 'a;
 
+/// Receives the bodies with a bounding box that a ray hits.
+pub type RayCastBodyCollector<'a> = dyn CollisionCollector<BroadPhaseCastResult, CollisionCollectorTraitsCastRay> + 'a;
+/// Receives the bodies with a bounding box that a moving box hits.
+pub type CastShapeBodyCollector<'a> =
+    dyn CollisionCollector<BroadPhaseCastResult, CollisionCollectorTraitsCastShape> + 'a;
+/// Receives the bodies with a bounding box that overlaps a shape.
+pub type CollideShapeBodyCollector<'a> = dyn CollisionCollector<BodyID, CollisionCollectorTraitsCollideShape> + 'a;
+/// Receives the pairs of bodies with bounding boxes that overlap.
+pub type BodyPairCollector<'a> = dyn CollisionCollector<BodyPair, CollisionCollectorTraitsCollideShape> + 'a;
+
 /// A result that the collectors can compare.
 pub trait CollisionResult {
     /// A smaller fraction is a better hit.
@@ -96,8 +106,8 @@ pub trait CollisionCollector<R, T: CollisionCollectorTraits> {
         self.reset_early_out_fraction(T::INITIAL_EARLY_OUT_FRACTION);
     }
 
-    /// Called by `NarrowPhaseQuery` before the hits of a body. The PR of `Body` adds the body as argument, as in C++.
-    fn on_body(&mut self) {}
+    /// Called by `NarrowPhaseQuery` before the hits of a body, while the body is locked.
+    fn on_body(&mut self, _body: BodyRef) {}
 
     /// Called by `NarrowPhaseQuery` after all hits of a body.
     fn on_body_end(&mut self) {}
@@ -277,7 +287,7 @@ impl<R: CollisionResult + Clone, T: CollisionCollectorTraits> CollisionCollector
         self.had_hit = false;
     }
 
-    fn on_body(&mut self) {
+    fn on_body(&mut self, _body: BodyRef) {
         self.previous_early_out_fraction = self.early_out_fraction;
     }
 
