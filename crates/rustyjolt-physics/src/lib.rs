@@ -20,9 +20,15 @@ mod body_manager;
 mod broad_phase;
 mod broad_phase_layer;
 mod calculate_solver_steps;
+mod cast_convex_vs_triangles;
+mod cast_sphere_vs_triangles;
 mod cold_body;
+mod collide_convex_vs_triangles;
 mod collide_shape;
+mod collide_shape_vs_shape_per_leaf;
 mod collide_soft_body_vertex;
+mod collide_soft_body_vertices_vs_triangles;
+mod collide_sphere_vs_triangles;
 mod collision_collector;
 mod collision_dispatch;
 mod collision_group;
@@ -34,15 +40,18 @@ mod contact_constraint_manager;
 mod contact_listener;
 mod contact_setup;
 mod contact_solver;
+mod estimate_collision_response;
 mod internal_edge_removing_collector;
 mod island_builder;
 mod large_island_splitter;
 mod manifold_between_two_faces;
 mod mass_properties;
 mod motion;
+mod narrow_phase_query;
 mod object_layer;
 pub mod physics_lock;
 mod physics_material;
+mod physics_scene;
 mod physics_settings;
 mod physics_step_listener;
 mod physics_system;
@@ -52,6 +61,7 @@ mod shape;
 mod shape_cast;
 mod shape_filter;
 mod sim_shape_filter;
+mod sort_reverse_and_store;
 mod state_recorder;
 mod sub_shape_id;
 mod transformed_shape;
@@ -105,3 +115,11 @@ pub use state_recorder::{EStateRecorderState, StateRecorder, StateRecorderFilter
 pub use sub_shape_id::{SubShapeID, SubShapeIDCreator, SubShapeIDPair};
 pub use transformed_shape::TransformedShape;
 pub use two_body_constraint::*;
+
+// Empty until their packages are merged. Remove the attribute after stage 4
+#[allow(unused_imports)]
+pub use {
+    cast_convex_vs_triangles::*, cast_sphere_vs_triangles::*, collide_convex_vs_triangles::*,
+    collide_shape_vs_shape_per_leaf::*, collide_soft_body_vertices_vs_triangles::*, collide_sphere_vs_triangles::*,
+    estimate_collision_response::*, narrow_phase_query::*, physics_scene::*,
+};
