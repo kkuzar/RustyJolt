@@ -5,7 +5,7 @@
 
 //! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
 
-use rustyjolt_core::{JobSystem, JobSystemThreadPool};
+use rustyjolt_core::{JobSystem, JobSystemThreadPool, quick_sort};
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::BinaryState;
@@ -268,7 +268,7 @@ fn record(system: &PhysicsSystem, error: EPhysicsUpdateError, mut callbacks: Vec
         }
     }
     o.push(callbacks.len() as u32);
-    callbacks.sort();
+    quick_sort(&mut callbacks, |a, b| a < b);
     for callback in callbacks {
         o.push(callback.len() as u32);
         o.extend(callback);
