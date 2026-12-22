@@ -13,9 +13,10 @@
 //! of a C++ `Result` or a value that does not exist, and all others are the `IsFailed` of the stream.
 //!
 //! **Files can be hostile.** Do not reserve memory for a length from a stream: add the elements one by one, as `Vec` and
-//! `String` do here. An enum returns an error for an unknown number. A function that calls itself for objects in objects
-//! (`Shape::sRestoreWithChildren`) must limit the depth. It must also limit the longest chain of `Arc`s, because an object
-//! can refer to one that was already read, and dropping a long chain overflows the stack.
+//! `String` do here. An enum returns an error for an unknown number. Objects in objects use the stack: [`restore_object`]
+//! limits them with [`StreamIn::nested`], and `Shape::sRestoreWithChildren` must do the same. That one must also limit the
+//! longest chain of `Arc`s, because a shape can refer to one that was already read, and dropping a long chain uses the
+//! stack too.
 //!
 //! **Values.** [`BinaryState`] is `SaveBinaryState` and `RestoreBinaryState`, also for numbers, vectors and arrays.
 //! [`binary_state!`] implements it for the fields of a struct; a base class is a field. Where C++ writes a whole struct
@@ -26,6 +27,13 @@
 //! There is no global factory: the caller makes a [`Factory`] and registers the classes. [`save_object`] writes the hash
 //! of the class, so `save_binary_state` of a base class must not. [`save_object_reference`] and
 //! [`restore_object_reference`] keep shared objects shared.
+//!
+//! **Shapes** are created by sub type and not by hash, also those of the application (`User1`). For this the PR of `Shape`
+//! gives [`Factory`] a second map, from a number to an [`RTTI`], with functions to register and to find; its restore
+//! function gets it from [`StreamIn::factory`]. No signature changes.
+//!
+//! **Vehicles.** `VehicleConstraintSettings::RestoreBinaryState` of C++ cannot restore a new object, because its wheels
+//! are null: that PR must return an error or define which wheels it creates.
 //!
 //! **ObjectStream** (PR-021 and PR-022) adds to this, as its prototype showed with the files in `legacy/Assets`:
 //! - `rtti!(T, "T": dyn Base { ..base, "mName": field, "mAlias": field.inner })` lists the attributes. It makes

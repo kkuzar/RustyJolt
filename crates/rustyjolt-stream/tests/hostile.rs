@@ -33,7 +33,7 @@ fn factory() -> Factory {
 
 fn restore<T: BinaryState + Default>(mut bytes: &[u8]) -> Result<T> {
     let mut value = T::default();
-    value.restore_binary_state(&mut StreamIn::new(&mut bytes, &Factory::default()))?;
+    value.restore_binary_state(&mut StreamIn::without_factory(&mut bytes))?;
     Ok(value)
 }
 
@@ -66,7 +66,81 @@ fn a_length_that_the_stream_does_not_hold() {
 fn values_that_do_not_exist() {
     assert!(restore::<bool>(&[1]).unwrap() && !restore::<bool>(&[0]).unwrap());
     assert_eq!(kind(restore::<bool>(&[2])), ErrorKind::InvalidData);
-    assert_eq!(kind(restore::<String>(&[1, 0, 0, 0, 0xff])), ErrorKind::InvalidData);
+}
+
+#[test]
+fn text_that_is_not_utf8_is_latin_1() {
+    let bytes = [4, 0, 0, 0, b'B', 0xe4, b'r', 0xff];
+    assert_eq!(restore::<String>(&bytes).unwrap(), "Bärÿ");
+    assert_eq!(restore::<String>(&[2, 0, 0, 0, 0xc3, 0xa4]).unwrap(), "ä");
+}
+
+/// A class of an application: a material that can hold another one.
+#[derive(Default)]
+struct Layered(Option<Arc<dyn PhysicsMaterial>>);
+
+impl PhysicsMaterial for Layered {}
+rtti!(Layered, "Layered": dyn PhysicsMaterial);
+
+impl BinaryState for Layered {
+    fn save_binary_state(&self, _: &mut dyn std::io::Write) -> Result<()> {
+        unreachable!()
+    }
+
+    fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
+        let mut more = false;
+        more.restore_binary_state(stream)?;
+        self.0 = if more { Some(restore_object(stream)?) } else { None };
+        Ok(())
+    }
+}
+
+#[test]
+fn objects_in_objects() {
+    let mut factory = Factory::default();
+    assert!(factory.register(Layered::RTTI));
+    let hash = Layered::RTTI.get_hash().to_le_bytes();
+    let file = |levels: usize| {
+        let mut bytes = [&hash[..], &[1]].concat().repeat(levels - 1);
+        bytes.extend(hash);
+        bytes.push(0);
+        bytes
+    };
+    let max = StreamIn::MAX_DEPTH as usize;
+    let too_deep = file(200_000);
+    let mut data = &too_deep[..];
+    let mut stream = StreamIn::new(&mut data, &factory);
+    assert_eq!(kind(restore_object::<dyn PhysicsMaterial>(&mut stream)), ErrorKind::InvalidData);
+    // The depth is 0 again after an object
+    let good = file(max).repeat(2);
+    let mut data = &good[..];
+    let mut stream = StreamIn::new(&mut data, &factory);
+    assert!(restore_object::<dyn PhysicsMaterial>(&mut stream).is_ok());
+    assert!(restore_object::<dyn PhysicsMaterial>(&mut stream).is_ok());
+    let one_more = file(max + 1);
+    assert_eq!(
+        kind(restore_object::<Layered>(&mut StreamIn::new(&mut &one_more[..], &factory))),
+        ErrorKind::InvalidData
+    );
+    // And after an error
+    let mut data = &good[..];
+    let mut stream = StreamIn::new(&mut data, &factory);
+    assert!(stream.nested(|_| Err::<(), _>(Error::from(ErrorKind::Other))).is_err());
+    assert!(restore_object::<Layered>(&mut stream).is_ok());
+}
+
+#[test]
+fn byte_arrays_larger_than_one_part() {
+    let data: Vec<u8> = (0..200_000_u32).map(|i| (i % 251) as u8).collect();
+    let mut bytes = Vec::new();
+    data.save_binary_state(&mut bytes).unwrap();
+    assert!(bytes[..4] == 200_000_u32.to_le_bytes() && bytes[4..] == data);
+    for old in [0, 100_000, 300_000] {
+        let mut value = vec![9_u8; old];
+        value.restore_binary_state(&mut StreamIn::without_factory(&mut &bytes[..])).unwrap();
+        assert!(value == data);
+    }
+    assert_eq!(kind(restore::<Vec<u8>>(&bytes[..150_000])), ErrorKind::UnexpectedEof);
 }
 
 #[test]
@@ -109,7 +183,7 @@ fn errors_of_the_stream_reach_the_caller() {
         }
     }
     let mut value = 5;
-    let error = value.restore_binary_state(&mut StreamIn::new(&mut Broken, &Factory::default()));
+    let error = value.restore_binary_state(&mut StreamIn::without_factory(&mut Broken));
     assert_eq!((kind(error), value), (ErrorKind::PermissionDenied, 5));
     // No space
     assert_eq!(kind(1_u32.save_binary_state(&mut &mut [0; 3][..])), ErrorKind::WriteZero);
@@ -134,7 +208,7 @@ fn the_stream_sees_the_current_values() {
     let mut bytes = Vec::new();
     state.save_binary_state(&mut bytes).unwrap();
     let mut validate = Validate(&bytes);
-    state.restore_binary_state(&mut StreamIn::new(&mut validate, &Factory::default())).unwrap();
+    state.restore_binary_state(&mut StreamIn::without_factory(&mut validate)).unwrap();
     assert!(validate.0.is_empty());
 }
 

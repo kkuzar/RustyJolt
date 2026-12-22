@@ -40,7 +40,17 @@ impl LinearCurve {
 
     /// The interpolated y for `x`: 0 without points, and the y of the nearest point outside the range of the points.
     pub fn get_value(&self, x: f32) -> f32 {
-        let next = self.points.partition_point(|point| point.x < x);
+        // `std::lower_bound`. For points that are not sorted, `partition_point` can find another one
+        let (mut next, mut count) = (0, self.points.len());
+        while count > 0 {
+            let half = count / 2;
+            if self.points[next + half].x < x {
+                next += half + 1;
+                count -= half + 1;
+            } else {
+                count = half;
+            }
+        }
         match (next.checked_sub(1).map(|previous| self.points[previous]), self.points.get(next)) {
             (None, None) => 0.0,
             (None, Some(point)) => point.y,

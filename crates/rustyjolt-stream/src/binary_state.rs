@@ -10,14 +10,41 @@ use std::io::{Error, ErrorKind, Read, Result, Write};
 /// A binary stream to read from, and the types that can be created from it.
 pub struct StreamIn<'a> {
     stream: &'a mut dyn Read,
-    pub(crate) factory: &'a Factory,
+    factory: &'a Factory,
+    depth: u32,
 }
 
+static NO_CLASSES: Factory = Factory::new();
+
 impl<'a> StreamIn<'a> {
-    /// Reads from `stream`; use a `BufReader` for a file. Only [`restore_object`](crate::restore_object) needs types
-    /// in `factory`.
+    /// The number of objects in objects that can be restored. More could use all of the stack.
+    pub const MAX_DEPTH: u32 = 100;
+
+    /// Reads from `stream`; use a `BufReader` for a file.
     pub fn new(stream: &'a mut dyn Read, factory: &'a Factory) -> Self {
-        Self { stream, factory }
+        Self { stream, factory, depth: 0 }
+    }
+
+    /// For data without objects of [`restore_object`](crate::restore_object), such as a `LinearCurve`.
+    pub fn without_factory(stream: &'a mut dyn Read) -> Self {
+        Self::new(stream, &NO_CLASSES)
+    }
+
+    /// The classes that can be created.
+    pub fn factory(&self) -> &'a Factory {
+        self.factory
+    }
+
+    /// Calls `restore` for an object that can contain other objects. Returns an error when it is in more than
+    /// [`MAX_DEPTH`](Self::MAX_DEPTH) others.
+    pub fn nested<T>(&mut self, restore: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth == Self::MAX_DEPTH {
+            return Err(invalid("Too many objects in objects"));
+        }
+        self.depth += 1;
+        let result = restore(self);
+        self.depth -= 1;
+        result
     }
 
     /// Fills `bytes`. All code in this crate passes the current value in `bytes`, so that a `Read` with its own
@@ -36,6 +63,30 @@ pub trait BinaryState {
 
     /// Replaces the value by the next one of the stream. In C++ also `StreamIn::Read`.
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()>;
+
+    /// Writes the elements of an array. Only `u8` replaces it, to write all bytes at once.
+    fn save_elements(elements: &[Self], stream: &mut dyn Write) -> Result<()>
+    where
+        Self: Sized,
+    {
+        elements.iter().try_for_each(|element| element.save_binary_state(stream))
+    }
+
+    /// Replaces the elements by the next `length` of the stream. The memory grows with the elements that were read, so
+    /// a wrong length costs nothing.
+    fn restore_elements(elements: &mut Vec<Self>, length: usize, stream: &mut StreamIn) -> Result<()>
+    where
+        Self: Sized + Default,
+    {
+        elements.truncate(length);
+        elements.iter_mut().try_for_each(|element| element.restore_binary_state(stream))?;
+        while elements.len() < length {
+            let mut element = Self::default();
+            element.restore_binary_state(stream)?;
+            elements.push(element);
+        }
+        Ok(())
+    }
 }
 
 /// Implements [`BinaryState`] for a struct: all named fields in this order.
@@ -78,7 +129,34 @@ macro_rules! numbers {
     };
 }
 
-numbers!(u8 u16 u32 u64 i32 f32 f64);
+numbers!(u16 u32 u64 i32 f32 f64);
+
+impl BinaryState for u8 {
+    fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
+        stream.write_all(&[*self])
+    }
+
+    fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
+        stream.read_bytes(std::slice::from_mut(self))
+    }
+
+    fn save_elements(elements: &[u8], stream: &mut dyn Write) -> Result<()> {
+        stream.write_all(elements)
+    }
+
+    fn restore_elements(elements: &mut Vec<u8>, length: usize, stream: &mut StreamIn) -> Result<()> {
+        const PART: usize = 1 << 16;
+        elements.truncate(length);
+        for start in (0..length).step_by(PART) {
+            let end = length.min(start + PART);
+            if elements.len() < end {
+                elements.resize(end, 0);
+            }
+            stream.read_bytes(&mut elements[start..end])?;
+        }
+        Ok(())
+    }
+}
 
 /// Implements `BinaryState` for types that are saved as another type.
 macro_rules! convert {
@@ -142,28 +220,21 @@ impl<T: BinaryState, const N: usize> BinaryState for [T; N] {
     }
 }
 
-/// The number of elements, then the elements. The memory grows with the elements that were read, so a wrong number
-/// costs nothing.
+/// The number of elements, then the elements.
 impl<T: BinaryState + Default> BinaryState for Vec<T> {
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
         save_length(self.len(), stream)?;
-        self.iter().try_for_each(|element| element.save_binary_state(stream))
+        T::save_elements(self, stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         let length = restore_length(self.len(), stream)?;
-        self.truncate(length);
-        self.iter_mut().try_for_each(|element| element.restore_binary_state(stream))?;
-        while self.len() < length {
-            let mut element = T::default();
-            element.restore_binary_state(stream)?;
-            self.push(element);
-        }
-        Ok(())
+        T::restore_elements(self, length, stream)
     }
 }
 
-/// The number of bytes, then the bytes. Restoring gives an error when they are not UTF-8; C++ allows all bytes.
+/// The number of bytes, then the bytes. C++ allows all bytes. If they are not UTF-8, each byte becomes the character with
+/// that number (Latin-1). Such a text is saved as UTF-8: the only value that does not get the bytes of C++ again.
 impl BinaryState for String {
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
         save_length(self.len(), stream)?;
@@ -173,22 +244,11 @@ impl BinaryState for String {
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         let mut bytes = std::mem::take(self).into_bytes();
         let length = restore_length(bytes.len(), stream)?;
-        bytes.truncate(length);
-        // In parts, so that a wrong length does not allocate its memory
-        for start in (0..length).step_by(PART) {
-            let end = length.min(start + PART);
-            if bytes.len() < end {
-                bytes.resize(end, 0);
-            }
-            stream.read_bytes(&mut bytes[start..end])?;
-        }
-        *self = Self::from_utf8(bytes).map_err(|_| invalid("Not a UTF-8 string"))?;
+        u8::restore_elements(&mut bytes, length, stream)?;
+        *self = Self::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect());
         Ok(())
     }
 }
-
-/// The number of bytes that a string reads at once.
-const PART: usize = 4096;
 
 pub(crate) fn save_length(length: usize, stream: &mut dyn Write) -> Result<()> {
     u32::try_from(length).map_err(|_| invalid("Too many elements"))?.save_binary_state(stream)

@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use std::io::{Result, Write};
 use std::sync::Arc;
 
-/// The numbers of the objects that were saved, by address. The objects must live as long as the map is in use.
-pub type ObjectToIDMap = BTreeMap<*const (), u32>;
+/// The numbers of the objects that were saved, by address. The map holds the objects, so that no other object gets the
+/// address.
+pub type ObjectToIDMap<T> = BTreeMap<*const (), (u32, Arc<T>)>;
 
 /// The objects that were restored, by number.
 pub type IDToObjectMap<T> = Vec<Arc<T>>;
@@ -31,23 +32,24 @@ pub fn save_object(object: &(impl SerializableObject + BinaryState + ?Sized), st
 pub fn restore_object<T: BinaryState + ?Sized + 'static>(stream: &mut StreamIn) -> Result<Arc<T>> {
     let mut hash = 0;
     hash.restore_binary_state(stream)?;
-    let rtti = stream.factory.find_hash(hash).ok_or_else(|| invalid("Failed to create instance of type"))?;
+    let rtti = stream.factory().find_hash(hash).ok_or_else(|| invalid("Failed to create instance of type"))?;
     let mut object = dynamic_cast::<T>((rtti.create)()).ok_or_else(|| invalid("Object is of another type"))?;
-    Arc::get_mut(&mut object).expect("a new object is not shared").restore_binary_state(stream)?;
+    let new = Arc::get_mut(&mut object).expect("a new object is not shared");
+    stream.nested(|stream| new.restore_binary_state(stream))?;
     Ok(object)
 }
 
 /// Saves the number of an object, and the first time also the object. Without a map it saves a null reference.
 pub fn save_object_reference<T: SerializableObject + BinaryState + ?Sized>(
     object: Option<&Arc<T>>,
-    map: Option<&mut ObjectToIDMap>,
+    map: Option<&mut ObjectToIDMap<T>>,
     stream: &mut dyn Write,
 ) -> Result<()> {
     let (Some(object), Some(map)) = (object, map) else {
         return NULL.save_binary_state(stream);
     };
     let new_id = map.len() as u32;
-    let id = *map.entry(Arc::as_ptr(object).cast()).or_insert(new_id);
+    let id = map.entry(Arc::as_ptr(object).cast()).or_insert_with(|| (new_id, object.clone())).0;
     id.save_binary_state(stream)?;
     if id == new_id { save_object(&**object, stream) } else { Ok(()) }
 }
@@ -71,7 +73,7 @@ pub fn restore_object_reference<T: BinaryState + ?Sized + 'static>(
 /// Saves an array of references.
 pub fn save_object_array<T: SerializableObject + BinaryState + ?Sized>(
     objects: &[Option<Arc<T>>],
-    mut map: Option<&mut ObjectToIDMap>,
+    mut map: Option<&mut ObjectToIDMap<T>>,
     stream: &mut dyn Write,
 ) -> Result<()> {
     save_length(objects.len(), stream)?;
