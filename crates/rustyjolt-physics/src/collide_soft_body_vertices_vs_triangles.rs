@@ -16,6 +16,10 @@ const TRIANGLE_THICKNESS: f32 = 0.1;
 
 /// Collides vertices of a soft body with triangles: for each vertex call [`Self::start_vertex`], then
 /// [`Self::process_triangle`] for each triangle, then [`Self::finish_vertex`].
+///
+/// Triangles have a constant thickness of 0.1 behind them; C++ has `sTriangleThickness`, which the application can change.
+///
+/// The public fields are protected in C++: the code that walks through a mesh or a height field needs them to skip triangles.
 pub struct CollideSoftBodyVerticesVsTriangles {
     /// The scale of the triangles.
     pub scale: Vec3,

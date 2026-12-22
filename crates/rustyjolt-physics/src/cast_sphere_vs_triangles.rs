@@ -10,6 +10,8 @@ use rustyjolt_geometry::ray_sphere;
 use rustyjolt_math::{Mat44, Vec3, difference_of_products, sign, square, std_min};
 
 /// Casts a sphere against one or more triangles.
+///
+/// The public fields are protected in C++: the code that walks through a mesh or a height field needs them to skip triangles.
 pub struct CastSphereVsTriangles<'a, 'c> {
     /// Receives the hits.
     pub collector: &'a mut CastShapeCollector<'c>,

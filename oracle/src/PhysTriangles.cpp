@@ -290,6 +290,165 @@ static Register sTriangleShape("phys.triangle", {
 	{ "create", sCreate },
 });
 
+// The directed cases: exact numbers, for which random values are too rare
+
+/// Records a vector with its axes turned
+static Vec3 sTurned(In &i, int inAxis, Vec3Arg inV)
+{
+	Vec3 v(inV[inAxis], inV[(inAxis + 1) % 3], inV[(inAxis + 2) % 3]);
+	sPush(i.mWords, v);
+	return v;
+}
+
+/// A triangle, and for each vertex, edge and side a point on it and the direction away from it
+struct Features
+{
+	explicit			Features(In &i) : mAxis(i.Int(0, 2))
+	{
+		mTriangle.mV[0] = sTurned(i, mAxis, Vec3(-2, 0, -2));
+		mTriangle.mV[1] = sTurned(i, mAxis, Vec3(-2, 0, 2));
+		mTriangle.mV[2] = sTurned(i, mAxis, Vec3(2, 0, -2));
+	}
+
+	/// A point at a distance from a feature, and the direction
+	std::pair<Vec3, Vec3> Get(In &i, int inFeature, float inDistance) const
+	{
+		static const Vec3 cFeatures[cNum][2] = {
+			{ Vec3(-2, 0, -2), Vec3(-1, 0, 0) }, { Vec3(-2, 0, 2), Vec3(0, 0, 1) }, { Vec3(2, 0, -2), Vec3(1, 0, 0) },
+			{ Vec3(-2, 0, 0), Vec3(-1, 0, 0) }, { Vec3(0, 0, 0), Vec3(1, 0, 1) }, { Vec3(-1, 0, -2), Vec3(0, 0, -1) },
+			{ Vec3(-1, 0, -1), Vec3(0, 1, 0) }, { Vec3(-1, 0, -1), Vec3(0, -1, 0) } };
+		const Vec3 *f = cFeatures[inFeature];
+		Vec3 point = sTurned(i, mAxis, f[0] + inDistance * f[1]);
+		return { point, sTurned(i, mAxis, f[1]) };
+	}
+
+	static constexpr int cNum = 8;
+	int					mAxis;
+	Vertices			mTriangle;
+};
+
+static CollideShapeSettings sFeatureSettings()
+{
+	CollideShapeSettings settings;
+	settings.mActiveEdgeMode = EActiveEdgeMode::CollideOnlyWithActive;
+	settings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
+	return settings;
+}
+
+/// Each vertex and edge with each mask of active edges
+static void sActiveEdges(In &i, Out &o)
+{
+	Features features(i);
+	const Vec3 *t = features.mTriangle.mV;
+	Ref<SphereShape> sphere = new SphereShape(1.0f);
+	CollideShapeSettings settings = sFeatureSettings();
+	float distance = sRecord(i, [](In &raw) { return raw.Range(0.25f, 0.5f); });
+	for (int f = 0; f < 6; ++f)
+	{
+		Vec3 center = features.Get(i, f, distance).first;
+		for (int edges = 1; edges < 8; ++edges)
+		{
+			ClosestHitCollisionCollector<CollideShapeCollector> collector;
+			CollideSphereVsTriangles collider(sphere, Vec3::sOne(), Vec3::sOne(), Mat44::sTranslation(center), Mat44::sIdentity(), SubShapeID(), settings, collector);
+			collider.Collide(t[0], t[1], t[2], uint8(edges), SubShapeID());
+			o(collector.mHit.mPenetrationAxis);
+		}
+	}
+}
+
+/// The hit, and if there is one with exactly its early out fraction
+template <class Collector, class F>
+static void sTwice(Out &o, const F &inFunction)
+{
+	ClosestHitCollisionCollector<Collector> first, second;
+	inFunction(first);
+	o(first.HadHit());
+	if (!first.HadHit())
+		return;
+	o(first.mHit.mPenetrationAxis, first.mHit.mPenetrationDepth, first.mHit.GetEarlyOutFraction());
+	second.ResetEarlyOutFraction(first.mHit.GetEarlyOutFraction());
+	inFunction(second);
+	o(second.HadHit());
+}
+
+/// All colliders and the dispatch, also with the center of the shape on the triangle
+static void sExact(In &i, Out &o)
+{
+	Features features(i);
+	const Vec3 *t = features.mTriangle.mV;
+	Ref<TriangleShape> triangle = new TriangleShape(t[0], t[1], t[2]);
+	Ref<ConvexShape> shapes[] = { new SphereShape(1.0f), new BoxShape(Vec3::sReplicate(0.75f), 0.0f) };
+	CollideShapeSettings settings = sFeatureSettings();
+	ShapeCastSettings cast_settings;
+	cast_settings.mBackFaceModeTriangles = cast_settings.mBackFaceModeConvex = EBackFaceMode::CollideWithBackFaces;
+	cast_settings.mReturnDeepestPoint = true;
+	Vec3 one = Vec3::sOne();
+	Mat44 identity = Mat44::sIdentity();
+	SubShapeIDCreator id;
+	for (int n = 0; n < 4; ++n)
+	{
+		int feature = i.Int(0, Features::cNum - 1);
+		auto [center, out] = features.Get(i, feature, i.Int(0, 1) == 0? 0.0f : 0.5f);
+		uint8 edges = uint8(i.Int(0, 7));
+		float start = i.Int(0, 1) == 0? 0.0f : 4.0f;
+		for (const Ref<ConvexShape> &shape : shapes)
+		{
+			bool is_sphere = shape->GetSubType() == EShapeSubType::Sphere;
+			Mat44 transform = Mat44::sTranslation(center);
+			sTwice<CollideShapeCollector>(o, [&](CollideShapeCollector &ioCollector) {
+				if (is_sphere)
+					CollideSphereVsTriangles(static_cast<const SphereShape *>(shape.GetPtr()), one, one, transform, identity, SubShapeID(), settings, ioCollector).Collide(t[0], t[1], t[2], edges, SubShapeID());
+				else
+					CollideConvexVsTriangles(shape, one, one, transform, identity, SubShapeID(), settings, ioCollector).Collide(t[0], t[1], t[2], edges, SubShapeID()); });
+			sTwice<CollideShapeCollector>(o, [&](CollideShapeCollector &ioCollector) {
+				CollisionDispatch::sCollideShapeVsShape(shape, triangle, one, one, transform, identity, id, id, settings, ioCollector); });
+
+			ShapeCast cast(shape, one, Mat44::sTranslation(center + start * out), -8.0f * out);
+			sTwice<CastShapeCollector>(o, [&](CastShapeCollector &ioCollector) {
+				if (is_sphere)
+					CastSphereVsTriangles(cast, cast_settings, one, identity, id, ioCollector).Cast(t[0], t[1], t[2], edges, SubShapeID());
+				else
+					CastConvexVsTriangles(cast, cast_settings, one, identity, id, ioCollector).Cast(t[0], t[1], t[2], edges, SubShapeID()); });
+			sTwice<CastShapeCollector>(o, [&](CastShapeCollector &ioCollector) {
+				CollisionDispatch::sCastShapeVsShapeLocalSpace(cast, cast_settings, triangle, one, ShapeFilter(), identity, id, id, ioCollector); });
+		}
+	}
+}
+
+/// A small sphere that comes from so far away that its center is on the triangle at the hit, so that there is no normal
+static void sCastFar(In &i, Out &o)
+{
+	int axis = i.Int(0, 2);
+	float height = i.Int(0, 1) == 0? 0.0f : 0x1p-18f; // Less than the radius. If it is not 0, the cast hits the back
+	bool is_line = i.Int(0, 1) == 0;
+	Vec3 v0 = sTurned(i, axis, Vec3(4096, height, -4)), v1 = sTurned(i, axis, Vec3(4096, height, 4));
+	Vec3 v2 = sTurned(i, axis, is_line? Vec3(4096, height, -4) : Vec3(4104, height, 0));
+	Vec3 direction = sTurned(i, axis, float(i.Int(1, 2)) * Vec3(4096, height, 0));
+	Ref<SphereShape> sphere = new SphereShape(1.0e-5f);
+	ShapeCastSettings settings;
+	settings.mBackFaceModeTriangles = EBackFaceMode::CollideWithBackFaces;
+	sTwice<CastShapeCollector>(o, [&](CastShapeCollector &ioCollector) {
+		ShapeCast cast(sphere, Vec3::sOne(), Mat44::sIdentity(), direction);
+		CastSphereVsTriangles(cast, settings, Vec3::sOne(), Mat44::sIdentity(), SubShapeIDCreator(), ioCollector).Cast(v0, v1, v2, 0b111, SubShapeID()); });
+}
+
+/// Vertices behind a triangle, close to the thickness that triangles have
+static void sThickness(In &i, Out &o)
+{
+	Features features(i);
+	const Vec3 *t = features.mTriangle.mV;
+	SoftBodyVertices vertices(i);
+	static const float cDepths[] = { 0.0f, 0.05f, 0.099f, 0x1.999998p-4f, 0.1f, 0x1.99999cp-4f, 0.101f, 0.2f };
+	for (int v = 0; v < 8; ++v)
+	{
+		vertices.mPosition[v] = features.Get(i, 7, cDepths[v]).first;
+		vertices.mInvMass[v] = 1.0f;
+		vertices.mPenetration[v] = -FLT_MAX;
+	}
+	TriangleShape(t[0], t[1], t[2]).CollideSoftBodyVertices(Mat44::sIdentity(), Vec3::sOne(), vertices.Begin(), 8, 7);
+	vertices.Write(o);
+}
+
 static void sHit(Out &o, const CollideShapeResult &inHit)
 {
 	o(inHit.mContactPointOn1, inHit.mContactPointOn2, inHit.mPenetrationAxis, inHit.mPenetrationDepth, inHit.mSubShapeID1.GetValue(), inHit.mSubShapeID2.GetValue(), inHit.mBodyID2.GetIndexAndSequenceNumber());
@@ -472,4 +631,8 @@ static Register sVsTriangles("phys.vs_triangles", {
 		ShapeCastSettings cast_settings = sCastSettings(i);
 		sWithCollectors<CastShapeCollector>(i, o, cFractions, [&](CastShapeCollector &ioCollector) {
 			CollisionDispatch::sCastShapeVsShapeLocalSpace(cast, cast_settings, shape2, scale2, ShapeFilter(), transform2, id1, id2, ioCollector); }); } },
+	{ "active_edges", sActiveEdges },
+	{ "exact", sExact },
+	{ "cast_far", sCastFar },
+	{ "thickness", sThickness },
 });

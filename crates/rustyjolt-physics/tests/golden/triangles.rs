@@ -374,6 +374,175 @@ fn cast_triangles(i: &mut In, o: &mut Out, is_sphere: bool) {
     });
 }
 
+/// `Features` of the oracle.
+fn features(i: &mut In) -> [Vec3; 3] {
+    i.u32();
+    from_fn(|_| vec3(i))
+}
+
+/// The settings of the directed cases.
+fn feature_settings() -> CollideShapeSettings {
+    let base = CollideSettingsBase { active_edge_mode: EActiveEdgeMode::CollideOnlyWithActive, ..Default::default() };
+    CollideShapeSettings { base, back_face_mode: EBackFaceMode::CollideWithBackFaces, ..Default::default() }
+}
+
+fn active_edges(i: &mut In, o: &mut Out) {
+    let ([v0, v1, v2], one) = (features(i), Vec3::one());
+    let (sphere, settings) = (SphereShape::new(1.0, None).unwrap(), feature_settings());
+    recorded(i, In::f32);
+    for _ in 0..6 {
+        let (center, _) = (Mat44::translation(vec3(i)), vec3(i));
+        for edges in 1..8 {
+            let mut c = ClosestHitCollisionCollector::default();
+            CollideSphereVsTriangles::new(
+                &sphere,
+                one,
+                one,
+                center,
+                Mat44::identity(),
+                SubShapeID::default(),
+                &settings,
+                &mut c,
+            )
+            .collide(v0, v1, v2, edges, SubShapeID::default());
+            put(o, c.hit.unwrap().penetration_axis);
+        }
+    }
+}
+
+/// `sTwice` of the oracle.
+fn twice<R: CollisionResult + Clone, T: CollisionCollectorTraits>(
+    o: &mut Out,
+    base: fn(&R) -> &CollideShapeResult,
+    mut function: impl FnMut(&mut dyn CollisionCollector<R, T>),
+) {
+    let (mut first, mut second) = (ClosestHitCollisionCollector::default(), ClosestHitCollisionCollector::default());
+    function(&mut first);
+    o.bool(first.had_hit());
+    let Some(hit) = first.hit else { return };
+    put(o, base(&hit).penetration_axis);
+    o.f32s(&[base(&hit).penetration_depth, hit.get_early_out_fraction()]);
+    second.reset_early_out_fraction(hit.get_early_out_fraction());
+    function(&mut second);
+    o.bool(second.had_hit());
+}
+
+fn exact(i: &mut In, o: &mut Out) {
+    let ([v0, v1, v2], one, identity) = (features(i), Vec3::one(), Mat44::identity());
+    let triangle = TriangleShape::new(v0, v1, v2, 0.0, None).unwrap().into();
+    let shapes: [Shape; 2] =
+        [SphereShape::new(1.0, None).unwrap().into(), BoxShape::new(Vec3::replicate(0.75), 0.0, None).unwrap().into()];
+    let settings = feature_settings();
+    let cast_settings = ShapeCastSettings {
+        back_face_mode_triangles: EBackFaceMode::CollideWithBackFaces,
+        back_face_mode_convex: EBackFaceMode::CollideWithBackFaces,
+        return_deepest_point: true,
+        ..Default::default()
+    };
+    let (id, sub_id, filter) = (SubShapeIDCreator::default(), SubShapeID::default(), ShapeFilterArg::default());
+    for _ in 0..4 {
+        i.u32s::<2>();
+        let (center, out, edges) = (vec3(i), vec3(i), i.u32() as u8);
+        let start = if i.u32() == 0 { 0.0 } else { 4.0 };
+        let transform = Mat44::translation(center);
+        for shape in &shapes {
+            twice(
+                o,
+                |hit| hit,
+                |c| {
+                    if let Some(sphere) = shape.as_sphere() {
+                        CollideSphereVsTriangles::new(sphere, one, one, transform, identity, sub_id, &settings, c)
+                            .collide(v0, v1, v2, edges, sub_id);
+                    } else {
+                        let mut b = Default::default();
+                        CollideConvexVsTriangles::new(
+                            shape, one, one, transform, identity, sub_id, &settings, c, &mut b,
+                        )
+                        .collide(v0, v1, v2, edges, sub_id);
+                    }
+                },
+            );
+            twice(
+                o,
+                |hit| hit,
+                |c| {
+                    CollisionDispatch::collide_shape_vs_shape(
+                        shape, &triangle, one, one, &transform, &identity, id, id, &settings, c, filter,
+                    );
+                },
+            );
+
+            let cast = ShapeCast::new(shape, one, Mat44::translation(center + start * out), -8.0 * out);
+            twice(
+                o,
+                |hit: &ShapeCastResult| &hit.base,
+                |c| {
+                    if let Some(sphere) = shape.as_sphere() {
+                        CastSphereVsTriangles::new(sphere, &cast, &cast_settings, one, identity, id, c)
+                            .cast(v0, v1, v2, edges, sub_id);
+                    } else {
+                        let mut b = SupportBuffer::default();
+                        CastConvexVsTriangles::new(&cast, &cast_settings, one, identity, id, c, &mut b)
+                            .cast(v0, v1, v2, edges, sub_id);
+                    }
+                },
+            );
+            twice(
+                o,
+                |hit: &ShapeCastResult| &hit.base,
+                |c| {
+                    CollisionDispatch::cast_shape_vs_shape_local_space(
+                        &cast,
+                        &cast_settings,
+                        &triangle,
+                        one,
+                        filter,
+                        &identity,
+                        id,
+                        id,
+                        c,
+                    );
+                },
+            );
+        }
+    }
+}
+
+fn cast_far(i: &mut In, o: &mut Out) {
+    i.u32s::<3>();
+    let [v0, v1, v2] = from_fn(|_| vec3(i));
+    i.u32();
+    let shape = SphereShape::new(1.0e-5, None).unwrap().into();
+    let cast = ShapeCast::new(&shape, Vec3::one(), Mat44::identity(), vec3(i));
+    let settings =
+        ShapeCastSettings { back_face_mode_triangles: EBackFaceMode::CollideWithBackFaces, ..Default::default() };
+    twice(
+        o,
+        |hit: &ShapeCastResult| &hit.base,
+        |c| {
+            let (sphere, id) = (shape.as_sphere().unwrap(), SubShapeIDCreator::default());
+            CastSphereVsTriangles::new(sphere, &cast, &settings, Vec3::one(), Mat44::identity(), id, c).cast(
+                v0,
+                v1,
+                v2,
+                0b111,
+                SubShapeID::default(),
+            );
+        },
+    );
+}
+
+fn thickness(i: &mut In, o: &mut Out) {
+    let ([v0, v1, v2], mut vertices) = (features(i), soft_body_vertices(i));
+    for v in &mut vertices {
+        (v.position, v.inv_mass, v.largest_penetration) = (vec3(i), 1.0, -f32::MAX);
+        vec3(i);
+    }
+    let shape: Shape = TriangleShape::new(v0, v1, v2, 0.0, None).unwrap().into();
+    shape.collide_soft_body_vertices(Mat44::identity(), Vec3::one(), &mut vertices, 7);
+    put_soft_body_vertices(o, &vertices);
+}
+
 fn dispatch(i: &mut In, o: &mut Out) {
     let (mut shape1, mut scale1) = convex(i);
     let (radius, mut scale2) = (recorded(i, In::f32), recorded(i, vec3));
@@ -442,4 +611,8 @@ fn vs_triangles() {
         put_soft_body_vertices(o, &body);
     });
     g.check("dispatch", dispatch);
+    g.check("active_edges", active_edges);
+    g.check("exact", exact);
+    g.check("cast_far", cast_far);
+    g.check("thickness", thickness);
 }
