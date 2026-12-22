@@ -1,0 +1,28 @@
+# RustyJolt
+
+A Rust port of Jolt Physics. The C++ source in `legacy/` is the specification: do not change it.
+
+## Commands
+
+- `cargo test --workspace`, then again with `--features double-precision`. Both must pass.
+- `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all`.
+- `cargo xtask manifest --check`: which C++ tests are ported. `--todo` lists the rest.
+- `oracle/golden.sh`: builds the C++ reference program and writes `golden/`. Needs cmake, ninja and clang.
+- `jolt-oracle trace <scene> ...` records the world state per step. `cargo xtask diff a.jgt b.jgt` compares two records.
+
+## Rules
+
+- No `unsafe`, in every crate. The physics crates depend only on `std`.
+- Results are bit-equal to C++ with `CROSS_PLATFORM_DETERMINISTIC`. Port the SSE4.1 branch, not the scalar `#else`: they differ (for example `Mat44::Inversed`).
+- Keep the C++ order of operations. `Vec3` sums as `(x + y) + (z + 0.0)`, `Vec4` as `(x + y) + (z + w)`.
+- `clippy.toml` bans functions that give other bits (`f32::min`, `mul_add`, `sin`) or another order (`sort`, `HashMap`). Do not silence it.
+- Never change a golden file or a test to make a build pass. Goldens come only from `oracle/golden.sh`.
+- `JPH_ASSERT` becomes `debug_assert!`. Atomics come from `rustyjolt_core::sync`, so that loom can replace them.
+- Type names are Jolt's; functions are snake_case without the `s` prefix. The doc comment gives the C++ name when it differs.
+- Each file starts with the two copyright lines and the SPDX line.
+
+## Tests
+
+- A ported test has `// CPP: File::Case` directly above `#[test]`. If a C++ file has two tests with one name, the second is `File::Case#2`.
+- Set `ported` in `tests/manifest.txt` to the new count. A new `waived` line needs the approval of the owner.
+- A new module gets an oracle module in `oracle/src/` and a golden test that uses `rustyjolt-testkit`.
