@@ -9,6 +9,8 @@ use rustyjolt_geometry::{CastShapeHit, EPAPenetrationDepth, TriangleConvexSuppor
 use rustyjolt_math::{Mat44, Vec3};
 
 /// Casts a convex shape against one or more triangles.
+///
+/// The public fields are protected in C++: the code that walks through a mesh or a height field needs them to skip triangles.
 pub struct CastConvexVsTriangles<'a, 'c> {
     /// Receives the hits.
     pub collector: &'a mut CastShapeCollector<'c>,

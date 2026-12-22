@@ -26,11 +26,12 @@ fn restore(mut data: &[u8]) -> std::io::Result<Shape> {
     Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut data))
 }
 
-/// Calls all queries, also with a path that is not of this shape.
+/// Calls all queries, in a release build also with a path that is not of this shape; a debug build asserts, as C++.
 fn query(shape: &Shape) {
     let (zero, one, identity) = (Vec3::zero(), Vec3::one(), Mat44::identity());
     let filter = ShapeFilterArg::default();
-    for id in [SubShapeIDCreator::default(), SubShapeIDCreator::default().push_id(5, 7)] {
+    let wrong = (!cfg!(debug_assertions)).then(|| SubShapeIDCreator::default().push_id(5, 7));
+    for id in [SubShapeIDCreator::default()].into_iter().chain(wrong) {
         shape.get_material(id.get_id());
         shape.get_surface_normal(id.get_id(), zero);
         shape.get_sub_shape_user_data(id.get_id());
