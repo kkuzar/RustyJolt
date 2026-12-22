@@ -49,6 +49,33 @@ struct SliderCase
 	}
 };
 
-Register sRegister("phys.constraints_slider", { { "solve", ConstraintCase::sCases<SliderCase> } });
+/// A start at the maximum
+void sAtMaximum(In &i, Out &o)
+{
+	ConstraintCase::World world;
+	Body &body = world.Add(Vec3::sZero(), Vec3(i.Range(-3, 3), 0, 0));
+	SliderConstraintSettings settings;
+	settings.mLimitsMin = -1;
+	settings.mLimitsMax = 0;
+	Ref<SliderConstraint> c = static_cast<SliderConstraint *>(settings.Create(Body::sFixedToWorld, body));
+	c->SetupVelocityConstraint(1.0f / 60.0f);
+	o(c->SolveVelocityConstraint(1.0f / 60.0f), body.GetLinearVelocity());
+	SliderCase::sResult(*c, o);
+}
+
+/// The detected point between two bodies that only rotate
+void sNoMass(In &i, Out &o)
+{
+	ConstraintCase::World world;
+	constexpr EAllowedDOFs cRotation = EAllowedDOFs::RotationX | EAllowedDOFs::RotationY | EAllowedDOFs::RotationZ;
+	Body &body1 = world.Add(i.V3(-1, 1), Vec3::sZero(), cRotation);
+	Body &body2 = world.Add(i.V3(-1, 1), Vec3::sZero(), cRotation);
+	SliderConstraintSettings settings;
+	settings.mAutoDetectPoint = true;
+	Ref<SliderConstraint> c = static_cast<SliderConstraint *>(settings.Create(body1, body2));
+	o(c->GetConstraintToBody1Matrix(), c->GetConstraintToBody2Matrix());
+}
+
+Register sRegister("phys.constraints_slider", { { "solve", ConstraintCase::sCases<SliderCase> }, { "at_maximum", sAtMaximum }, { "no_mass", sNoMass } });
 
 } // namespace

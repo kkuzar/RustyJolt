@@ -135,7 +135,7 @@ impl Log {
     }
 }
 
-fn put_mat44(o: &mut Out, m: Mat44) {
+pub fn put_mat44(o: &mut Out, m: Mat44) {
     (0..4).for_each(|column| (0..4).for_each(|row| o.f32(m.get_column4(column)[row])));
 }
 
@@ -196,6 +196,28 @@ fn case<C: Case>(i: &mut In, o: &mut Out, all: Bodies, ids: [BodyID; 2], offset:
     c.get_constraint_settings().unwrap().save_binary_state(&mut bytes).unwrap();
     o.u32(bytes.len() as u32);
     o.u64(hash_bytes(&bytes, HASH_SEED));
+}
+
+/// A dynamic body that is not rotated.
+pub fn plain_body(position: Vec3, velocity: Vec3, allowed_dofs: EAllowedDOFs) -> Body {
+    let shape = BoxShape::new(Vec3::one(), DEFAULT_CONVEX_RADIUS, None).unwrap();
+    let (rotation, layer) = (Quat::identity(), ObjectLayer(0));
+    let mut b = BodyCreationSettings::new(shape, position.into(), rotation, EMotionType::Dynamic, layer);
+    (b.linear_velocity, b.allowed_dofs) = (velocity, allowed_dofs);
+    Body::new(&b, &Layers).unwrap()
+}
+
+/// Calls `f` with a constraint between two bodies, `None` for the world.
+pub fn with_constraint<C: Case>(
+    settings: &C::Settings,
+    bodies: [Option<Body>; 2],
+    f: impl FnOnce(&mut C, Bodies, [BodyStep; 2]),
+) {
+    let manager = BodyManager::new(2, 0, Arc::new(Layers));
+    let ids = bodies.map(|body| body.map_or(BodyID::INVALID, |body| manager.add_body(body).ok().unwrap()));
+    let lock = manager.lock_all_bodies();
+    let bodies = ids.map(|id| lock.bodies().get_or_fixed_to_world(id));
+    f(&mut C::create(*bodies[0], *bodies[1], settings), lock.bodies(), bodies);
 }
 
 /// Each pair of motion types, `None` for the world.
@@ -266,7 +288,48 @@ impl Case for HingeConstraint {
     }
 }
 
+/// At the angle π both limits are equally far away. Only the motor and the limits have work to do.
+fn opposite(i: &mut In, o: &mut Out) {
+    let mut settings = HingeConstraintSettings { limits_min: -0.5, limits_max: 0.5, ..Default::default() };
+    settings.normal_axis2 = -settings.normal_axis1;
+    let body = plain_body(Vec3::zero(), Vec3::zero(), EAllowedDOFs::ALL);
+    with_constraint(&settings, [None, Some(body)], |c: &mut HingeConstraint, all, [world, body]| {
+        c.set_motor_state(EMotorState::Velocity);
+        c.set_target_angular_velocity(i.f32());
+        c.setup_velocity_constraint(all, 1.0 / 60.0);
+        for _ in 0..3 {
+            o.bool(c.solve_velocity_constraint(all, 1.0 / 60.0));
+            put(o, body.get_angular_velocity());
+        }
+        for _ in 0..2 {
+            o.bool(c.solve_position_constraint(all, 1.0 / 60.0, 0.2));
+            let r = body.get_rotation();
+            o.f32s(&[r.get_x(), r.get_y(), r.get_z(), r.get_w()]);
+        }
+        c.result(*world, *body, o);
+    });
+}
+
 #[test]
 fn constraints_hinge() {
-    Golden::load("phys.constraints_hinge").check("solve", cases::<HingeConstraint>);
+    let golden = Golden::load("phys.constraints_hinge");
+    golden.check("solve", cases::<HingeConstraint>);
+    golden.check("opposite", opposite);
+}
+
+/// C++ never returns: 2π is too small to change such an angle.
+#[test]
+fn huge_target_angle() {
+    let body = plain_body(Vec3::zero(), Vec3::zero(), EAllowedDOFs::ALL);
+    with_constraint(
+        &HingeConstraintSettings::default(),
+        [None, Some(body)],
+        |c: &mut HingeConstraint, all, [_, body]| {
+            c.set_motor_state(EMotorState::Position);
+            c.set_target_angle(1.0e9);
+            c.setup_velocity_constraint(all, 1.0 / 60.0);
+            c.solve_velocity_constraint(all, 1.0 / 60.0);
+            assert!(body.get_angular_velocity().length() > 0.0);
+        },
+    );
 }
