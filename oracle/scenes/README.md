@@ -9,7 +9,7 @@ Small simulations that C++ and Rust both run. Each has one feature, so that a di
 
 ## Format
 
-One command per line, words separated by spaces, `#` starts a comment. Lengths in m, time step 1/60 s with 1 collision step. Two object layers and two broad phase layers as in `legacy/PerformanceTest/Layers.h`: static bodies in 0, others in 1. After the commands at the start the broad phase is optimized.
+One command per line, words separated by spaces, `#` starts a comment. Lengths in m, time step 1/60 s with 1 collision step unless the scene changes it. Two object layers and two broad phase layers as in `legacy/PerformanceTest/Layers.h`: static bodies in 0, others in 1. After the commands at the start the broad phase is optimized.
 
 | Line | Meaning |
 |---|---|
@@ -24,6 +24,8 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `add motion shape x y z options` | creates and adds a body. `motion`: `static`, `kinematic`, `dynamic`. `shape`: `sphere radius` or `box hx hy hz convex_radius` |
 | `remove i`, `insert i`, `destroy i` | `RemoveBody`, `AddBody` (activates), `DestroyBody` |
 | `activate i`, `deactivate i` | |
+| `time_step t n` | from now on each update has `t` seconds and `n` collision steps |
+| `listener i` | adds a step listener. Of its calls n = 0, 1, 2...: `n % 40 == 10` activates the body, `20` adds torque (100, 200, 300), `21` adds force (1000, 2000, 0) |
 | `velocity i x y z`, `force i x y z` | `SetLinearVelocity`, `AddForce` |
 | `position i x y z` | `SetPosition` (activates) |
 | `move_kinematic i x y z qx qy qz qw` | `MoveKinematic` in one step |

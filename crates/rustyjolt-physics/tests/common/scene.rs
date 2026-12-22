@@ -5,6 +5,7 @@
 
 //! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
 
+use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{JobSystem, JobSystemThreadPool, quick_sort};
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
@@ -178,6 +179,20 @@ impl BodyActivationListener for CallbackLog {
     }
 }
 
+/// Counts the collision steps from 0 and changes a body in some of them.
+struct Listener(BodyID, AtomicU32);
+
+impl PhysicsStepListener for Listener {
+    fn on_step(&self, context: &StepListenerContext) {
+        match self.1.fetch_add(1, Relaxed) % 40 {
+            10 => context.activate_bodies(&[self.0]),
+            20 => context.add_torque(self.0, Vec3::new(100.0, 200.0, 300.0), EActivation::Activate),
+            21 => context.add_force(self.0, Vec3::new(1000.0, 2000.0, 0.0), EActivation::Activate),
+            _ => {}
+        }
+    }
+}
+
 /// The words of a line.
 struct Line<'a>(std::slice::Iter<'a, String>);
 
@@ -233,12 +248,24 @@ pub fn trace(name: &str, num_threads: usize) -> Trace {
     system.set_body_activation_listener(Some(log.clone()));
     system.set_physics_settings(settings);
     let mut bodies = Vec::new();
+    let (mut delta_time, mut collision_steps) = (1.0 / 60.0, 1);
     let mut execute = |at: Option<usize>| {
         for (_, words) in commands.iter().filter(|(step, _)| *step == at) {
             let mut line = Line(words.iter());
-            execute(system.get_body_interface(), &mut bodies, &mut line);
+            match words[0].as_str() {
+                "time_step" => {
+                    line.word();
+                    (delta_time, collision_steps) = (line.get(), line.get());
+                }
+                "listener" => {
+                    line.word();
+                    system.add_step_listener(Arc::new(Listener(bodies[line.get::<usize>()], AtomicU32::new(0))));
+                }
+                _ => execute(system.get_body_interface(), &mut bodies, &mut line),
+            }
             assert_eq!(line.0.len(), 0, "{words:?} is too long");
         }
+        (delta_time, collision_steps)
     };
     execute(None);
     system.optimize_broad_phase().unwrap();
@@ -246,8 +273,8 @@ pub fn trace(name: &str, num_threads: usize) -> Trace {
     let jobs = jobs(num_threads);
     let mut trace = Trace::default();
     for step in 0..num_steps {
-        execute(Some(step));
-        let error = system.update(1.0 / 60.0, 1, &jobs);
+        let (delta_time, collision_steps) = execute(Some(step));
+        let error = system.update(delta_time, collision_steps, &jobs);
         trace.push(&record(&system, error, std::mem::take(&mut *log.0.lock().unwrap())));
     }
     trace
