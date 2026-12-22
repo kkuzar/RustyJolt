@@ -221,49 +221,66 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Runs a scene and records each step, for [`Trace::compare`] with the golden file.
-pub fn trace(name: &str, num_threads: usize) -> Trace {
-    let lines = rustyjolt_testkit::scene(name);
-    let (mut num_steps, mut num_threads, mut limits) = (0, num_threads, [1024; 3]);
-    let mut settings = PhysicsSettings::default();
-    let mut commands = Vec::new();
-    let mut at = None;
-    for words in &lines {
-        let mut line = Line(words.iter());
-        match line.word() {
-            "steps" => num_steps = line.get(),
-            "threads" => num_threads = num_threads.min(line.get()),
-            "limits" => limits = std::array::from_fn(|_| line.get()),
-            "position_steps" => settings.num_position_steps = line.get(),
-            "in_flight_body_pairs" => settings.max_in_flight_body_pairs = line.get(),
-            "step" => at = Some(line.get()),
-            "hashes" | "expect" => {}
-            _ => commands.push((at, words)),
+/// A scene of `oracle/scenes` with its world.
+pub struct SceneFile {
+    pub system: PhysicsSystem,
+    pub num_steps: usize,
+    /// With more threads the result is not always the same.
+    pub max_threads: usize,
+    commands: Vec<(Option<usize>, Vec<String>)>,
+    bodies: Vec<BodyID>,
+}
+
+impl SceneFile {
+    /// Reads the file and makes the world, without bodies.
+    pub fn load(name: &str) -> Self {
+        let (mut num_steps, mut max_threads, mut limits) = (0, usize::MAX, [1024; 3]);
+        let mut settings = PhysicsSettings::default();
+        let mut commands = Vec::new();
+        let mut at = None;
+        for words in rustyjolt_testkit::scene(name) {
+            let mut line = Line(words.iter());
+            match line.word() {
+                "steps" => num_steps = line.get(),
+                "threads" => max_threads = line.get(),
+                "limits" => limits = std::array::from_fn(|_| line.get()),
+                "position_steps" => settings.num_position_steps = line.get(),
+                "in_flight_body_pairs" => settings.max_in_flight_body_pairs = line.get(),
+                "step" => at = Some(line.get()),
+                "hashes" | "expect" => {}
+                _ => commands.push((at, words)),
+            }
         }
+        let system = system(limits);
+        system.set_physics_settings(settings);
+        Self { system, num_steps, max_threads, commands, bodies: Vec::new() }
     }
 
-    let system = system(limits);
-    let log = Arc::new(CallbackLog::default());
-    system.set_contact_listener(Some(log.clone()));
-    system.set_body_activation_listener(Some(log.clone()));
-    system.set_physics_settings(settings);
-    let mut bodies = Vec::new();
-    let mut execute = |at: Option<usize>| {
-        for (_, words) in commands.iter().filter(|(step, _)| *step == at) {
+    /// Executes the commands before this step, or with `None` those at the start.
+    pub fn execute(&mut self, step: Option<usize>) {
+        for (_, words) in self.commands.iter().filter(|(at, _)| *at == step) {
             let mut line = Line(words.iter());
-            execute(system.get_body_interface(), &mut bodies, &mut line);
+            execute(self.system.get_body_interface(), &mut self.bodies, &mut line);
             assert_eq!(line.0.len(), 0, "{words:?} is too long");
         }
-    };
-    execute(None);
-    system.optimize_broad_phase().unwrap();
+    }
+}
 
-    let jobs = jobs(num_threads);
+/// Runs a scene and records each step, for [`Trace::compare`] with the golden file.
+pub fn trace(name: &str, num_threads: usize) -> Trace {
+    let mut scene = SceneFile::load(name);
+    let log = Arc::new(CallbackLog::default());
+    scene.system.set_contact_listener(Some(log.clone()));
+    scene.system.set_body_activation_listener(Some(log.clone()));
+    scene.execute(None);
+    scene.system.optimize_broad_phase().unwrap();
+
+    let jobs = jobs(num_threads.min(scene.max_threads));
     let mut trace = Trace::default();
-    for step in 0..num_steps {
-        execute(Some(step));
-        let error = system.update(1.0 / 60.0, 1, &jobs);
-        trace.push(&record(&system, error, std::mem::take(&mut *log.0.lock().unwrap())));
+    for step in 0..scene.num_steps {
+        scene.execute(Some(step));
+        let error = scene.system.update(1.0 / 60.0, 1, &jobs);
+        trace.push(&record(&scene.system, error, std::mem::take(&mut *log.0.lock().unwrap())));
     }
     trace
 }
