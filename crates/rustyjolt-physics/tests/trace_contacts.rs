@@ -12,9 +12,14 @@ mod scene;
 use rustyjolt_testkit::Trace;
 
 fn check(name: &str) {
-    let golden = Trace::load(name);
+    check_steps(name, usize::MAX);
+}
+
+fn check_steps(name: &str, max_steps: usize) {
+    let mut golden = Trace::load(name);
+    golden.truncate(max_steps);
     for num_threads in [1, 2, 4, 8, 13] {
-        if let Err(error) = golden.compare(&scene::trace(name, num_threads)) {
+        if let Err(error) = golden.compare(&scene::trace(name, num_threads, &golden)) {
             panic!("{name} with {num_threads} threads: {error}");
         }
     }
@@ -72,7 +77,8 @@ fn pair_queue_limit() {
 
 #[test]
 fn pyramid() {
-    check("Pyramid");
+    // All boxes lie on each other after about 75 steps. The job `reference` of CI does all steps, in release.
+    check_steps("Pyramid", if cfg!(debug_assertions) { 100 } else { usize::MAX });
 }
 
 #[test]

@@ -415,7 +415,7 @@ fn a_body_can_be_fast_in_the_second_collision_step() {
 fn check(name: &str) {
     let golden = Trace::load(name);
     for num_threads in [1, 2, 4, 13] {
-        if let Err(error) = golden.compare(&scene::trace(name, num_threads)) {
+        if let Err(error) = golden.compare(&scene::trace(name, num_threads, &golden)) {
             panic!("{name} with {num_threads} threads: {error}");
         }
     }

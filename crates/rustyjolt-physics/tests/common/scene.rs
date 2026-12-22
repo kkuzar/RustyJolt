@@ -263,62 +263,88 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Runs a scene and records each step, for [`Trace::compare`] with the golden file.
-pub fn trace(name: &str, num_threads: usize) -> Trace {
-    let lines = rustyjolt_testkit::scene(name);
-    let (mut num_steps, mut num_threads, mut limits) = (0, num_threads, [1024; 3]);
-    let (mut settings, mut change_contacts) = (PhysicsSettings::default(), false);
-    let mut commands = Vec::new();
-    let mut at = None;
-    for words in &lines {
-        let mut line = Line(words.iter());
-        match line.word() {
-            "steps" => num_steps = line.get(),
-            "threads" => num_threads = num_threads.min(line.get()),
-            "limits" => limits = std::array::from_fn(|_| line.get()),
-            "position_steps" => settings.num_position_steps = line.get(),
-            "in_flight_body_pairs" => settings.max_in_flight_body_pairs = line.get(),
-            "change_contacts" => change_contacts = true,
-            "step" => at = Some(line.get()),
-            "hashes" | "expect" => {}
-            _ => commands.push((at, words)),
+/// A scene of `oracle/scenes` with its world.
+pub struct SceneFile {
+    pub system: PhysicsSystem,
+    /// With more threads the result is not always the same.
+    pub max_threads: usize,
+    /// If the contact listener changes the settings of contacts.
+    pub change_contacts: bool,
+    delta_time: f32,
+    collision_steps: u32,
+    commands: Vec<(Option<usize>, Vec<String>)>,
+    bodies: Vec<BodyID>,
+}
+
+impl SceneFile {
+    /// Reads the file and makes the world, without bodies.
+    pub fn load(name: &str) -> Self {
+        let (mut max_threads, mut limits, mut change_contacts) = (usize::MAX, [1024; 3], false);
+        let mut settings = PhysicsSettings::default();
+        let mut commands = Vec::new();
+        let mut at = None;
+        for words in rustyjolt_testkit::scene(name) {
+            let mut line = Line(words.iter());
+            match line.word() {
+                "threads" => max_threads = line.get(),
+                "limits" => limits = std::array::from_fn(|_| line.get()),
+                "position_steps" => settings.num_position_steps = line.get(),
+                "in_flight_body_pairs" => settings.max_in_flight_body_pairs = line.get(),
+                "change_contacts" => change_contacts = true,
+                "step" => at = Some(line.get()),
+                "steps" | "hashes" | "expect" => {}
+                _ => commands.push((at, words)),
+            }
+        }
+        let system = system(limits);
+        system.set_physics_settings(settings);
+        Self {
+            system,
+            max_threads,
+            change_contacts,
+            delta_time: 1.0 / 60.0,
+            collision_steps: 1,
+            commands,
+            bodies: Vec::new(),
         }
     }
 
-    let system = system(limits);
-    let log = Arc::new(CallbackLog { change_contacts, ..Default::default() });
-    system.set_contact_listener(Some(log.clone()));
-    system.set_body_activation_listener(Some(log.clone()));
-    system.set_physics_settings(settings);
-    let mut bodies = Vec::new();
-    let (mut delta_time, mut collision_steps) = (1.0 / 60.0, 1);
-    let mut execute = |at: Option<usize>| {
-        for (_, words) in commands.iter().filter(|(step, _)| *step == at) {
+    /// Executes the commands before this step, or with `None` those at the start.
+    pub fn execute(&mut self, step: Option<usize>) {
+        for (_, words) in self.commands.iter().filter(|(at, _)| *at == step) {
             let mut line = Line(words.iter());
             match words[0].as_str() {
                 "time_step" => {
                     line.word();
-                    (delta_time, collision_steps) = (line.get(), line.get());
+                    (self.delta_time, self.collision_steps) = (line.get(), line.get());
                 }
                 "listener" => {
                     line.word();
-                    system.add_step_listener(Arc::new(Listener(bodies[line.get::<usize>()], AtomicU32::new(0))));
+                    let body = self.bodies[line.get::<usize>()];
+                    self.system.add_step_listener(Arc::new(Listener(body, AtomicU32::new(0))));
                 }
-                _ => execute(system.get_body_interface(), &mut bodies, &mut line),
+                _ => execute(self.system.get_body_interface(), &mut self.bodies, &mut line),
             }
             assert_eq!(line.0.len(), 0, "{words:?} is too long");
         }
-        (delta_time, collision_steps)
-    };
-    execute(None);
-    system.optimize_broad_phase().unwrap();
+    }
+}
 
-    let jobs = jobs(num_threads);
+/// Runs as many steps of a scene as the golden trace has and records each one, for [`Trace::compare`].
+pub fn trace(name: &str, num_threads: usize, golden: &Trace) -> Trace {
+    let mut scene = SceneFile::load(name);
+    let log = Arc::new(CallbackLog { change_contacts: scene.change_contacts, ..Default::default() });
+    scene.system.set_contact_listener(Some(log.clone()));
+    scene.system.set_body_activation_listener(Some(log.clone()));
+    scene.execute(None);
+    scene.system.optimize_broad_phase().unwrap();
+
+    let jobs = jobs(num_threads.min(scene.max_threads));
     let mut trace = Trace::default();
-    for step in 0..num_steps {
-        let (delta_time, collision_steps) = execute(Some(step));
-        let error = system.update(delta_time, collision_steps, &jobs);
-        trace.push(&record(&system, error, std::mem::take(&mut *log.entries.lock().unwrap())));
+    for step in 0..golden.num_steps() {
+        scene.execute(Some(step));
+        let error = scene.system.update(scene.delta_time, scene.collision_steps, &jobs);
+        trace.push(&record(&scene.system, error, std::mem::take(&mut *log.entries.lock().unwrap())));
     }
     trace
 }
