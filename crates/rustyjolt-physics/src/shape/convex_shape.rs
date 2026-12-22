@@ -550,6 +550,8 @@ impl ConvexSupport<'_> {
 }
 
 impl Support for ConvexSupport<'_> {
+    // Inline, because a `Vec3` is returned in memory. The processor waits when the caller reads it with another size.
+    #[inline(always)]
     fn get_support(&self, direction: Vec3) -> Vec3 {
         match *self {
             Self::SphereNoConvex { .. } => Vec3::zero(),
@@ -558,20 +560,23 @@ impl Support for ConvexSupport<'_> {
                 if length > 0.0 { (radius / length) * direction } else { Vec3::zero() }
             }
             Self::Box { ref bounds, .. } => bounds.get_support(direction),
-            Self::Points { points, .. } => {
-                // The index instead of the point, so that the compiler does not make a branch that is hard to predict
-                let (mut best, mut best_dot) = (points.len(), -f32::MAX);
-                for (i, point) in points.iter().enumerate() {
-                    let dot = point.dot(direction);
-                    if dot > best_dot {
-                        (best, best_dot) = (i, dot);
-                    }
-                }
-                points.get(best).copied().unwrap_or(Vec3::zero())
-            }
+            Self::Points { points, .. } => get_support_of_points(points, direction),
             Self::Custom { shape, mode, scale } => shape.get_support(mode, scale, direction),
         }
     }
+}
+
+/// The point that is furthest in `direction`.
+fn get_support_of_points(points: &[Vec3], direction: Vec3) -> Vec3 {
+    // The index instead of the point, so that the compiler does not make a branch that is hard to predict
+    let (mut best, mut best_dot) = (points.len(), -f32::MAX);
+    for (i, point) in points.iter().enumerate() {
+        let dot = point.dot(direction);
+        if dot > best_dot {
+            (best, best_dot) = (i, dot);
+        }
+    }
+    points.get(best).copied().unwrap_or(Vec3::zero())
 }
 
 #[cfg(test)]
