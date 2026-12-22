@@ -13,6 +13,7 @@ double-precision = ["rustyjolt-physics/double-precision", "rustyjolt-testkit/dou
 
 [dependencies]
 rustyjolt-core.workspace = true
+rustyjolt-geometry.workspace = true
 rustyjolt-math.workspace = true
 rustyjolt-physics.workspace = true
 rustyjolt-stream.workspace = true

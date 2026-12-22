@@ -121,9 +121,9 @@ impl std::error::Error for ShapeError {}
 
 /// The number of a null reference.
 const NULL: u32 = !0;
-const TOO_DEEP: &str = "Too many shapes in shapes";
+pub(super) const TOO_DEEP: &str = "Too many shapes in shapes";
 
-fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
+pub(super) fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
     Error::new(ErrorKind::InvalidData, error)
 }
 
@@ -451,36 +451,32 @@ impl Deref for CustomShapeRef {
     }
 }
 
-/// The collision volume of a body: a reference to a shape that does not change. In C++ `Ref<Shape>`.
-///
-/// It has all functions of [`CustomShape`]. A clone is the same shape.
-#[derive(Clone)]
-pub enum Shape {
-    /// A sphere.
-    Sphere(Arc<SphereShape>),
-    /// A box.
-    Box(Arc<BoxShape>),
-    /// A shape of the application.
-    Custom(CustomShapeRef),
-}
-
-/// Calls a function of the shape in any variant. `get_sub_type`, `get_mut` and the restore function also list the
-/// variants.
-macro_rules! with_shape {
-    ($shape:expr, $s:ident => $call:expr) => {
-        match $shape {
-            Shape::Sphere($s) => $call,
-            Shape::Box($s) => $call,
-            Shape::Custom($s) => $call,
+/// Everything that needs the list of the shapes. `$d` is `$`, for the macro in this macro.
+macro_rules! shapes {
+    ($d:tt $($name:ident($type:ty) $as_type:ident)*) => {
+        /// The collision volume of a body: a reference to a shape that does not change. In C++ `Ref<Shape>`.
+        ///
+        /// It has all functions of [`CustomShape`]. A clone is the same shape.
+        #[derive(Clone)]
+        pub enum Shape {
+            $(#[doc = concat!("See [`", stringify!($name), "ShapeSettings`].")] $name(Arc<$type>),)*
+            /// A shape of the application.
+            Custom(CustomShapeRef),
         }
-    };
-}
 
-macro_rules! from_shape {
-    ($($variant:ident($type:ty)),*) => {
+        /// Calls a function of the shape in any variant.
+        macro_rules! with_shape {
+            ($d shape:expr, $d s:ident => $d call:expr) => {
+                match $d shape {
+                    $(Shape::$name($d s) => $d call,)*
+                    Shape::Custom($d s) => $d call,
+                }
+            };
+        }
+
         $(impl From<Arc<$type>> for Shape {
             fn from(shape: Arc<$type>) -> Self {
-                Self::$variant(shape)
+                Self::$name(shape)
             }
         }
 
@@ -489,10 +485,66 @@ macro_rules! from_shape {
                 Arc::new(shape).into()
             }
         })*
+
+        impl Shape {
+            $(#[doc = concat!("The [`", stringify!($type), "`], `None` for other shapes.")]
+            pub fn $as_type(&self) -> Option<&Arc<$type>> {
+                if let Self::$name(shape) = self { Some(shape) } else { None }
+            })*
+
+            /// The type.
+            pub fn get_sub_type(&self) -> EShapeSubType {
+                match self {
+                    $(Self::$name(_) => EShapeSubType::$name,)*
+                    Self::Custom(shape) => shape.sub_type,
+                }
+            }
+
+            /// The shape, if there is no clone of it.
+            fn get_mut(&mut self) -> Result<&mut dyn CustomShape> {
+                let shape = match self {
+                    $(Self::$name(shape) => Arc::get_mut(shape).map(|shape| shape as &mut dyn CustomShape),)*
+                    Self::Custom(shape) => Arc::get_mut(&mut shape.shape),
+                };
+                shape.ok_or_else(|| invalid("The shape is in use"))
+            }
+
+            /// Restores a shape that is not of the application. `None` for other types.
+            fn restore_built_in(sub_type: u8, stream: &mut StreamIn) -> Option<Result<Self>> {
+                fn restore<T: CustomShape + Default + Into<Shape>>(stream: &mut StreamIn) -> Result<Shape> {
+                    let mut shape = T::default();
+                    shape.restore_binary_state(stream)?;
+                    Ok(shape.into())
+                }
+
+                match EShapeSubType::ALL.get(usize::from(sub_type))? {
+                    $(EShapeSubType::$name => Some(restore::<$type>(stream)),)*
+                    _ => None,
+                }
+            }
+        }
     };
 }
 
-from_shape!(Sphere(SphereShape), Box(BoxShape));
+shapes! { $
+    Sphere(SphereShape) as_sphere
+    Box(BoxShape) as_box
+    Triangle(TriangleShape) as_triangle
+    Capsule(CapsuleShape) as_capsule
+    TaperedCapsule(TaperedCapsuleShape) as_tapered_capsule
+    Cylinder(CylinderShape) as_cylinder
+    TaperedCylinder(TaperedCylinderShape) as_tapered_cylinder
+    ConvexHull(ConvexHullShape) as_convex_hull
+    StaticCompound(StaticCompoundShape) as_static_compound
+    MutableCompound(MutableCompoundShape) as_mutable_compound
+    RotatedTranslated(RotatedTranslatedShape) as_rotated_translated
+    Scaled(ScaledShape) as_scaled
+    OffsetCenterOfMass(OffsetCenterOfMassShape) as_offset_center_of_mass
+    Mesh(MeshShape) as_mesh
+    HeightField(HeightFieldShape) as_height_field
+    Plane(PlaneShape) as_plane
+    Empty(EmptyShape) as_empty
+}
 
 impl Debug for Shape {
     fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
@@ -614,15 +666,6 @@ impl Shape {
         with_shape!(self, s => s.get_support_function(mode, buffer, scale))
     }
 
-    /// The type.
-    pub fn get_sub_type(&self) -> EShapeSubType {
-        match self {
-            Self::Sphere(_) => EShapeSubType::Sphere,
-            Self::Box(_) => EShapeSubType::Box,
-            Self::Custom(shape) => shape.sub_type,
-        }
-    }
-
     /// See [`CustomShape::get_depth`].
     pub fn get_depth(&self) -> u32 {
         match self {
@@ -643,7 +686,7 @@ impl Shape {
 
     /// This shape, without a body and a path.
     #[cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))]
-    fn transformed(&self, position_com: Vec3, rotation: Quat, scale: Vec3) -> TransformedShape {
+    pub(super) fn transformed(&self, position_com: Vec3, rotation: Quat, scale: Vec3) -> TransformedShape {
         TransformedShape {
             shape_position_com: position_com.into(),
             shape_rotation: rotation,
@@ -651,16 +694,6 @@ impl Shape {
             shape_scale: scale.store_float3(),
             ..Default::default()
         }
-    }
-
-    /// The shape, if there is no clone of it.
-    fn get_mut(&mut self) -> Result<&mut dyn CustomShape> {
-        let shape = match self {
-            Self::Sphere(shape) => Arc::get_mut(shape).map(|shape| shape as &mut dyn CustomShape),
-            Self::Box(shape) => Arc::get_mut(shape).map(|shape| shape as &mut dyn CustomShape),
-            Self::Custom(shape) => Arc::get_mut(&mut shape.shape),
-        };
-        shape.ok_or_else(|| invalid("The shape is in use"))
     }
 
     /// The address, which is the identity of the shape.
@@ -691,30 +724,21 @@ impl Shape {
     /// Restores a shape of [`Self::save_binary_state`]. The materials and children must follow. The factory of the stream
     /// creates the shapes of the application. C++ calls it `sRestoreFromBinaryState`.
     pub fn restore_from_binary_state(stream: &mut StreamIn) -> Result<Self> {
-        fn restore<T: CustomShape + Default + Into<Shape>>(stream: &mut StreamIn) -> Result<Shape> {
-            let mut shape = T::default();
-            shape.restore_binary_state(stream)?;
-            Ok(shape.into())
-        }
-
         let mut sub_type = 0;
         sub_type.restore_binary_state(stream)?;
-        match EShapeSubType::ALL.get(usize::from(sub_type)) {
-            Some(EShapeSubType::Sphere) => restore::<SphereShape>(stream),
-            Some(EShapeSubType::Box) => restore::<BoxShape>(stream),
-            _ => {
-                let create = stream.factory().find_sub_type(sub_type).and_then(|rtti| rtti.create);
-                let mut shape = create
-                    .and_then(|create| dynamic_cast::<dyn CustomShape>(create()))
-                    .ok_or_else(|| invalid("Unknown type of shape"))?;
-                let new = Arc::get_mut(&mut shape).expect("a new object is not shared");
-                stream.nested(|stream| new.restore_binary_state(stream))?;
-                if shape.get_sub_type() as u8 != sub_type {
-                    return Err(invalid("The class has another type of shape"));
-                }
-                Self::custom(shape).map_err(invalid)
-            }
+        if let Some(result) = Self::restore_built_in(sub_type, stream) {
+            return result;
         }
+        let create = stream.factory().find_sub_type(sub_type).and_then(|rtti| rtti.create);
+        let mut shape = create
+            .and_then(|create| dynamic_cast::<dyn CustomShape>(create()))
+            .ok_or_else(|| invalid("Unknown type of shape"))?;
+        let new = Arc::get_mut(&mut shape).expect("a new object is not shared");
+        stream.nested(|stream| new.restore_binary_state(stream))?;
+        if shape.get_sub_type() as u8 != sub_type {
+            return Err(invalid("The class has another type of shape"));
+        }
+        Self::custom(shape).map_err(invalid)
     }
 
     /// Sets the materials of a restored shape. It is an error when the shape has a clone.
