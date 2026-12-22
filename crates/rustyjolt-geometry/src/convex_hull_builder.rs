@@ -207,14 +207,14 @@ impl<'a> ConvexHullBuilder<'a> {
         count_distinct(self.positions.len(), self.faces.iter().flat_map(|f| f.indices.iter().copied()))
     }
 
-    /// Tests if the hull contains the polygon `indices` (counter clockwise).
+    /// Tests if the hull contains the polygon `indices` (counter clockwise). As in C++, a face with more vertices also
+    /// counts when its first ones are `indices`.
     pub fn contains_face(&self, indices: &[u32]) -> bool {
         self.faces.iter().any(|f| {
-            f.indices.len() == indices.len()
-                && indices
-                    .iter()
-                    .position(|&i| i == f.indices[0])
-                    .is_some_and(|p| f.indices.iter().eq(indices[p..].iter().chain(&indices[..p])))
+            indices.iter().position(|&i| i == f.indices[0]).is_some_and(|p| {
+                let rotated = indices[p..].iter().chain(&indices[..p]).cycle();
+                f.indices.iter().zip(rotated).take_while(|(a, b)| a == b).count() == indices.len()
+            })
         })
     }
 
@@ -383,13 +383,16 @@ fn count_distinct(count: usize, indices: impl Iterator<Item = u32>) -> usize {
     indices.filter(|&i| !std::mem::replace(&mut used[i as usize], true)).count()
 }
 
+/// The null pointer of C++.
+const NONE: usize = usize::MAX;
+
 /// An edge of a hull under construction. C++ uses pointers instead of indices.
 struct Edge {
-    /// Face that this edge belongs to
+    /// Face that this edge belongs to, `NONE` when C++ has deleted the edge
     face: usize,
     /// Next edge of this face
     next: usize,
-    /// Edge that this edge is connected to
+    /// Edge that this edge is connected to or `NONE`
     neighbour: usize,
     /// The position where this edge starts
     start_idx: u32,
@@ -406,6 +409,8 @@ struct HullFace {
     furthest_point_distance_sq: f32,
     /// The face is no longer part of the hull
     removed: bool,
+    /// C++ has deleted the face and its edges
+    freed: bool,
 }
 
 /// An edge that connects a face that stays with a face that will be removed.
@@ -424,9 +429,10 @@ struct Coplanar {
 
 /// A hull under construction.
 ///
-/// Rounding errors can make the faces inconsistent. C++ then uses freed memory or never stops. The functions here return
-/// `None` instead. This keeps two properties, which bound every loop: the edges of a face form a ring that belongs to no
-/// other face, and the neighbour of the neighbour of an edge is that edge.
+/// Rounding errors can make the faces inconsistent: an edge can have a neighbour that has another neighbour or that is
+/// deleted. C++ continues, and uses a null pointer or freed memory or never stops if it needs such an edge. Only then the
+/// functions here return `None`. The edges of a face always form a ring that belongs to no other face, and a face that is
+/// not removed has at least 3 edges, so every loop stops.
 struct Hull<'a> {
     positions: &'a [Vec3],
     /// All faces, also those that are removed
@@ -542,7 +548,11 @@ impl Hull<'_> {
             }
 
             // Drop the faces that we removed in add_point
-            self.face_order.retain(|&f| !self.faces[f].removed);
+            self.face_order.retain(|&f| {
+                let face = &mut self.faces[f];
+                face.freed = face.removed;
+                !face.removed
+            });
         }
     }
 
@@ -569,9 +579,11 @@ impl Hull<'_> {
         prev_edge
     }
 
-    /// The face that a neighbour of `edge` belongs to.
-    fn neighbour_face(&self, edge: usize) -> usize {
-        self.edges[self.edges[edge].neighbour].face
+    /// The neighbour of `edge` and its face, if C++ can use them.
+    fn neighbour(&self, edge: usize) -> Option<(usize, usize)> {
+        let neighbour = self.edges[edge].neighbour;
+        let face = self.edges.get(neighbour)?.face;
+        (!self.faces.get(face)?.freed).then_some((neighbour, face))
     }
 
     fn calculate_normal_and_centroid(&mut self, face: usize) {
@@ -644,7 +656,7 @@ impl Hull<'_> {
     /// Adds a point to the hull and returns the new faces, of which some can be removed again.
     fn add_point(&mut self, facing_face: usize, idx: u32, coplanar_tolerance_sq: f32) -> Option<Vec<usize>> {
         // Find edge of convex hull of faces that are not facing the new vertex
-        let edges = self.find_edge(facing_face, self.position(idx));
+        let edges = self.find_edge(facing_face, self.position(idx))?;
 
         // Create new faces
         let first_edge = self.edges.len();
@@ -677,7 +689,7 @@ impl Hull<'_> {
         let first_edge = self.edges.len();
         for (i, start_idx) in [idx1, idx2, idx3].into_iter().enumerate() {
             let next = first_edge + (i + 1) % 3;
-            self.edges.push(Edge { face, next, neighbour: usize::MAX, start_idx });
+            self.edges.push(Edge { face, next, neighbour: NONE, start_idx });
         }
         let (normal, centroid) = normal_and_centroid([idx1, idx2, idx3].into_iter().map(|i| self.position(i)));
         self.faces.push(HullFace {
@@ -687,6 +699,7 @@ impl Hull<'_> {
             first_edge,
             furthest_point_distance_sq: 0.0,
             removed: false,
+            freed: false,
         });
         self.face_order.push(face);
         face
@@ -698,29 +711,51 @@ impl Hull<'_> {
         self.edges[edge2].neighbour = edge1;
     }
 
+    /// Removes a face from its neighbours.
+    fn unlink_face(&mut self, face: usize) -> Option<()> {
+        let first_edge = self.faces[face].first_edge;
+        let mut e = first_edge;
+        loop {
+            if self.edges[e].neighbour != NONE {
+                let (neighbour, _) = self.neighbour(e)?;
+                self.edges[neighbour].neighbour = NONE;
+                self.edges[e].neighbour = NONE;
+            }
+            e = self.edges[e].next;
+            if e == first_edge {
+                return Some(());
+            }
+        }
+    }
+
     /// Starts at a face that faces `vertex` and finds the edges of the faces that are not facing `vertex`.
     /// Removes the faces that do.
-    fn find_edge(&mut self, facing_face: usize, vertex: Vec3) -> Vec<FullEdge> {
+    fn find_edge(&mut self, facing_face: usize, vertex: Vec3) -> Option<Vec<FullEdge>> {
         let mut full_edges = Vec::new();
         self.faces[facing_face].removed = true;
 
-        // Instead of recursing, we build our own stack with the last and the next edge to visit of each face
+        // Instead of recursing, we build our own stack with the first and the next edge of each face
         let first_edge = self.faces[facing_face].first_edge;
-        let mut stack = vec![(self.get_previous_edge(first_edge), Some(first_edge))];
-        while let Some((last, next)) = stack.last_mut() {
+        let mut stack = vec![(first_edge, Some(first_edge))];
+        while let Some((first_edge, next)) = stack.last_mut() {
             let Some(e) = *next else {
+                // We've completed the face
+                let face = self.edges[*first_edge].face;
+                self.unlink_face(face)?;
                 stack.pop();
                 continue;
             };
-            *next = (e != *last).then_some(self.edges[e].next);
+            *next = Some(self.edges[e].next).filter(|&next| next != *first_edge);
 
             // Visit neighbour face
-            let neighbour = self.edges[e].neighbour;
-            let n = self.edges[neighbour].face;
+            if self.edges[e].neighbour == NONE {
+                continue;
+            }
+            let (neighbour, n) = self.neighbour(e)?;
             if !self.faces[n].removed {
                 // Check if vertex is on the front side of this face
                 if self.is_facing(n, vertex) {
-                    // Vertex on front, this face needs to be removed
+                    // Vertex on front, this face needs to be removed. We don't need to test the edge that we came from.
                     self.faces[n].removed = true;
                     stack.push((neighbour, Some(self.edges[neighbour].next)));
                 } else {
@@ -730,7 +765,7 @@ impl Hull<'_> {
                 }
             }
         }
-        full_edges
+        Some(full_edges)
     }
 
     /// Merges the face on the other side of `edge` into the face of `edge`.
@@ -742,16 +777,15 @@ impl Hull<'_> {
         let prev_edge = self.get_previous_edge(edge);
 
         // Get the other face
-        let other_edge = self.edges[edge].neighbour;
-        let other_face = self.edges[other_edge].face;
+        let (other_edge, other_face) = self.neighbour(edge)?;
 
-        // Merging a face with itself is not possible
-        if face == other_face {
+        // Merging a face with itself or with a face that has no other edges is not possible
+        let mut e = self.edges[other_edge].next;
+        if face == other_face || e == other_edge {
             return None;
         }
 
         // Loop over the edges of the other face and make them belong to face
-        let mut e = self.edges[other_edge].next;
         self.edges[prev_edge].next = e;
         loop {
             self.edges[e].face = face;
@@ -769,6 +803,10 @@ impl Hull<'_> {
         if self.faces[face].first_edge == edge {
             self.faces[face].first_edge = self.edges[prev_edge].next;
         }
+
+        // Free the edges
+        self.edges[edge].face = NONE;
+        self.edges[other_edge].face = NONE;
 
         // Mark the other face as removed
         self.faces[other_face].removed = true;
@@ -837,7 +875,7 @@ impl Hull<'_> {
             // Test if centroid of one face is above plane of the other face by coplanar_tolerance_sq.
             // If so we need to merge other face into face.
             let this = &self.faces[face];
-            let other = &self.faces[self.neighbour_face(edge)];
+            let other = &self.faces[self.neighbour(edge)?.1];
             let delta_centroid = other.centroid - this.centroid;
             let dist_other_face_centroid = this.normal.dot(delta_centroid);
             let signed_dist_other_face_centroid_sq = dist_other_face_centroid.abs() * dist_other_face_centroid;
@@ -876,42 +914,43 @@ impl Hull<'_> {
 
         // We keep going through this loop until no more edges were removed. We only remove 1 edge at a time.
         loop {
-            let edge = self.ring(face).find(|&e| {
-                let next_edge = self.edges[e].next;
-                let neighbour_face = self.neighbour_face(e);
+            let mut invalid = None;
+            for edge in self.ring(face) {
+                let next_edge = self.edges[edge].next;
+                let (neighbour_edge, neighbour_face) = self.neighbour(edge)?;
+                let next_neighbour = self.neighbour(next_edge)?;
                 // Either this edge leads back to the starting point or there are two edges that connect to the same face
-                if neighbour_face == face {
-                    self.edges[e].neighbour == next_edge
+                let is_invalid = if neighbour_face == face {
+                    neighbour_edge == next_edge
                 } else {
-                    neighbour_face == self.neighbour_face(next_edge)
+                    neighbour_face == next_neighbour.1
+                };
+                if is_invalid {
+                    invalid = Some((edge, next_edge, next_neighbour));
+                    break;
                 }
-            });
-            let Some(edge) = edge else { break };
-            let next_edge = self.edges[edge].next;
-            let neighbour_face = self.neighbour_face(edge);
-            if neighbour_face == face {
+            }
+            let Some((edge, next_edge, (neighbour_edge, neighbour_face))) = invalid else { break };
+            self.edges[next_edge].face = NONE;
+            if self.edges[edge].neighbour == next_edge {
                 // The edge is interior and needs to be removed
                 let prev_edge = self.get_previous_edge(edge);
-                if prev_edge == next_edge {
-                    return None; // The face consists of only this edge
-                }
+                debug_assert!(prev_edge != next_edge);
                 self.edges[prev_edge].next = self.edges[next_edge].next;
                 let first_edge = &mut self.faces[face].first_edge;
                 if *first_edge == edge || *first_edge == next_edge {
                     *first_edge = prev_edge;
                 }
+                self.edges[edge].face = NONE;
             } else {
                 // There are two edges that connect to the same face, we will remove the second one
                 // First merge the neighbours edges
-                let neighbour_edge = self.edges[next_edge].neighbour;
                 let next_neighbour_edge = self.edges[neighbour_edge].next;
-                if self.edges[next_neighbour_edge].neighbour != edge {
-                    return None; // The faces only touch at the vertex between the edges
-                }
                 if self.faces[neighbour_face].first_edge == next_neighbour_edge {
                     self.faces[neighbour_face].first_edge = neighbour_edge;
                 }
                 self.edges[neighbour_edge].next = self.edges[next_neighbour_edge].next;
+                self.edges[next_neighbour_edge].face = NONE;
 
                 // Then merge my own edges
                 if self.faces[face].first_edge == next_edge {
@@ -921,7 +960,7 @@ impl Hull<'_> {
                 self.link_face(edge, neighbour_edge);
 
                 // Check if neighbour has only 2 edges left
-                if !self.remove_two_edge_face(neighbour_face, affected_faces) {
+                if !self.remove_two_edge_face(neighbour_face, affected_faces)? {
                     // No, we need to recalculate its plane
                     self.calculate_normal_and_centroid(neighbour_face);
 
@@ -931,7 +970,7 @@ impl Hull<'_> {
             }
 
             // Check if face now has only 2 edges left
-            if self.remove_two_edge_face(face, affected_faces) {
+            if self.remove_two_edge_face(face, affected_faces)? {
                 return Some(()); // Bail if face no longer exists
             }
             recalculate_plane = true;
@@ -946,24 +985,30 @@ impl Hull<'_> {
 
     /// Removes `face` if it consists of only 2 edges and links its neighbouring faces together. Returns true if it did.
     /// Adds the faces that need to be checked for validity to `affected_faces`.
-    fn remove_two_edge_face(&mut self, face: usize, affected_faces: &mut Vec<usize>) -> bool {
+    fn remove_two_edge_face(&mut self, face: usize, affected_faces: &mut Vec<usize>) -> Option<bool> {
         // Check if this face contains only 2 edges
         let edge = self.faces[face].first_edge;
         let next_edge = self.edges[edge].next;
         if self.edges[next_edge].next != edge {
-            return false;
+            return Some(false);
         }
 
         // Schedule both neighbours for re-checking
-        mark_affected(self.neighbour_face(edge), affected_faces);
-        mark_affected(self.neighbour_face(next_edge), affected_faces);
+        let (neighbour_edge, neighbour_face) = self.neighbour(edge)?;
+        let (next_neighbour_edge, next_neighbour_face) = self.neighbour(next_edge)?;
+        mark_affected(neighbour_face, affected_faces);
+        mark_affected(next_neighbour_face, affected_faces);
 
         // Link my neighbours to each other
-        self.link_face(self.edges[edge].neighbour, self.edges[next_edge].neighbour);
+        self.link_face(neighbour_edge, next_neighbour_edge);
+
+        // Unlink my edges
+        self.edges[edge].neighbour = NONE;
+        self.edges[next_edge].neighbour = NONE;
 
         // Mark this face as removed
         self.faces[face].removed = true;
-        true
+        Some(true)
     }
 }
 
