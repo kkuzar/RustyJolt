@@ -210,6 +210,12 @@ fn default_functions_of_a_shape() {
     let result = Mat44::rotation(hit.shape_rotation).pre_scaled(hit.get_shape_scale());
     assert!(result.is_close(transform.pre_scaled(Vec3::new(2.0, 1.0, -3.0)).get_rotation(), 1.0e-10));
 
+    // A sphere cannot have this scale
+    let (sphere, scale) = (sphere(), Vec3::new(2.0, 1.0, 1.0));
+    sphere.transform_shape(Mat44::scale(scale), &mut hits);
+    assert!(!sphere.is_valid_scale(scale));
+    assert_eq!(hits.hits[1].get_shape_scale(), sphere.make_scale_valid(scale));
+
     // The user data belongs to all clones
     shape.set_user_data(10);
     assert_eq!(leaf.get_user_data(), 10);
