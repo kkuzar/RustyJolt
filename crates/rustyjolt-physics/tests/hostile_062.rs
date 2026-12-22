@@ -127,7 +127,7 @@ fn wrong_values_are_errors() {
     let cube = cube();
     for bad in [f32::NAN, f32::INFINITY] {
         let v = Vec3::new(1.0, bad, 1.0);
-        assert_eq!(error(ScaledShapeSettings::new(cube.clone(), v)), "Can't use zero scale!");
+        assert_eq!(error(ScaledShapeSettings::new(cube.clone(), v)), "Invalid scale");
         let settings = RotatedTranslatedShapeSettings::new(v, Quat::identity(), cube.clone());
         assert_eq!(error(settings), "Invalid position");
         let settings = RotatedTranslatedShapeSettings::new(Vec3::zero(), Quat::new(0.0, 0.0, 0.0, bad), cube.clone());
@@ -144,6 +144,26 @@ fn wrong_values_are_errors() {
         assert_eq!(error(plane(0.0, bad)), "Invalid plane or half extent");
     }
     assert_eq!(error(ScaledShapeSettings::default()), "Inner shape is null!");
+}
+
+/// Each value is finite, but the center of mass is not.
+#[test]
+fn an_overflow_of_the_center_of_mass_is_an_error() {
+    let far = |x| Shape::from(EmptyShape::new(Vec3::new(x, 0.0, 0.0)).unwrap());
+    let v = Vec3::new(3.0e38, 1.0, 1.0);
+    assert_eq!(error(ScaledShapeSettings::new(far(1.0e30), Vec3::replicate(1.0e15))), "Invalid scale");
+    assert_eq!(error(OffsetCenterOfMassShapeSettings::new(v, far(3.0e38))), "Invalid offset");
+    assert_eq!(error(RotatedTranslatedShapeSettings::new(v, Quat::identity(), far(3.0e38))), "Invalid position");
+
+    // Also when the child comes after the values
+    let scaled = ScaledShape::new(far(1.0), Vec3::replicate(1.0e15)).unwrap().into();
+    let offset = OffsetCenterOfMassShape::new(far(1.0), v).unwrap().into();
+    for (shape, child) in [(scaled, far(1.0e30)), (offset, far(3.0e38))] {
+        let mut data = Vec::new();
+        Shape::save_binary_state(&shape, &mut data).unwrap();
+        let mut restored = Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..])).unwrap();
+        assert!(restored.restore_sub_shape_state(&[Some(child)]).is_err());
+    }
 }
 
 /// A decorator needs exactly one child.
