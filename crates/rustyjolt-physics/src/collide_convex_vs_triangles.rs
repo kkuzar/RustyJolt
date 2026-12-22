@@ -81,10 +81,33 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
     /// another triangle in such a way that nothing can collide with it.
     #[inline]
     pub fn collide(&mut self, v0: Vec3, v1: Vec3, v2: Vec3, active_edges: u8, sub_shape_id2: SubShapeID) {
+        let triangle = [v0, v1, v2];
+        if !self.is_outside_bounds(&triangle) {
+            self.collide_close(&triangle, active_edges, sub_shape_id2);
+        }
+    }
+
+    /// Tests if all vertices of a triangle are beyond one side of the shape box. With NaN it can miss that, never the opposite.
+    ///
+    /// Most triangles of a mesh stop here, so this comes before the normal, unlike in C++. It has its own copy of the
+    /// vertices: the compiler makes slower code when it shares them with the calculation of the normal.
+    #[inline(always)]
+    fn is_outside_bounds(&self, triangle: &[Vec3; 3]) -> bool {
+        let [v0, v1, v2] = triangle.map(|v| self.transform_2_to_1 * (self.scale2 * v));
+        let outside = |i: usize| {
+            let (a, b, c) = (v0[i], v1[i], v2[i]);
+            let (min, max) = (self.bounds_of1.min[i], self.bounds_of1.max[i]);
+            (a > max) & (b > max) & (c > max) | (a < min) & (b < min) & (c < min)
+        };
+        outside(0) | outside(1) | outside(2)
+    }
+
+    /// The rest of [`Self::collide`] for a triangle that can touch the shape. It is another function, because most triangles
+    /// do not get here.
+    #[inline(never)]
+    fn collide_close(&mut self, triangle: &[Vec3; 3], active_edges: u8, sub_shape_id2: SubShapeID) {
         // Scale triangle and transform it to the space of 1
-        let v0 = self.transform_2_to_1 * (self.scale2 * v0);
-        let v1 = self.transform_2_to_1 * (self.scale2 * v1);
-        let v2 = self.transform_2_to_1 * (self.scale2 * v2);
+        let [v0, v1, v2] = triangle.map(|v| self.transform_2_to_1 * (self.scale2 * v));
 
         // Calculate triangle normal
         let triangle_normal = self.scale_sign2 * (v1 - v0).cross(v2 - v0);
@@ -95,25 +118,13 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
             return;
         }
 
-        // Get intersection between triangle and shape box, if there is none, we're done
+        // Get intersection between triangle and shape box, if there is none, we're done. Only NaN gets here without overlap
         let mut triangle_bbox = AABox::from_two_points(v0, v1);
         triangle_bbox.encapsulate(v2);
-        if triangle_bbox.overlaps(&self.bounds_of1) {
-            self.collide_close(&[v0, v1, v2], &triangle_normal, back_facing, active_edges, sub_shape_id2);
+        if !triangle_bbox.overlaps(&self.bounds_of1) {
+            return;
         }
-    }
 
-    /// The rest of [`Self::collide`] for a triangle whose bounding box touches the shape. It is another function, because most
-    /// triangles do not get here.
-    #[inline(never)]
-    fn collide_close(
-        &mut self,
-        &[v0, v1, v2]: &[Vec3; 3],
-        &triangle_normal: &Vec3,
-        back_facing: bool,
-        active_edges: u8,
-        sub_shape_id2: SubShapeID,
-    ) {
         // Create triangle support function
         let triangle = TriangleConvexSupport([v0, v1, v2]);
 
@@ -250,5 +261,60 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
             self.settings.base.penetration_tolerance,
             penetration_axis,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collision_collector::AllHitCollisionCollector;
+    use rustyjolt_math::Quat;
+
+    #[test]
+    fn the_early_test_never_rejects_a_triangle_that_overlaps() {
+        let shape = Shape::from(BoxShape::new(Vec3::new(0.5, 0.4, 0.6), 0.05, None).unwrap());
+        let settings = CollideShapeSettings::default();
+        let mut collector = AllHitCollisionCollector::default();
+        let mut buffers = Default::default();
+        let transform =
+            Mat44::rotation_translation(Quat::new(0.1, 0.2, 0.05, 1.0).normalized(), Vec3::new(0.1, 0.0, 0.2));
+        let (one, id) = (Vec3::one(), SubShapeID::default());
+        let collider = CollideConvexVsTriangles::new(
+            &shape,
+            one,
+            one,
+            transform,
+            Mat44::identity(),
+            id,
+            &settings,
+            &mut collector,
+            &mut buffers,
+        );
+
+        // All triangles with these values as coordinates, in 2 of the 3 axes for each vertex
+        let values = [-3.0, -0.3, 0.0, 0.3, 3.0, f32::NAN];
+        let vertices: Vec<Vec3> = values
+            .iter()
+            .flat_map(|&x| values.map(|y| [Vec3::new(x, y, 0.1), Vec3::new(y, 0.1, x)]))
+            .flatten()
+            .collect();
+        let (mut num_outside, mut num_overlaps) = (0, 0);
+        for &v0 in &vertices {
+            for &v1 in &vertices {
+                for &v2 in &vertices {
+                    let triangle = [v0, v1, v2];
+                    let [a, b, c] = triangle.map(|v| collider.transform_2_to_1 * (one * v));
+                    let mut bounds = AABox::from_two_points(a, b);
+                    bounds.encapsulate(c);
+                    let overlaps = bounds.overlaps(&collider.bounds_of1);
+                    let outside = collider.is_outside_bounds(&triangle);
+                    assert!(!(outside && overlaps), "{triangle:?}");
+                    assert!(outside || overlaps || triangle.iter().any(|v| v.is_nan()), "{triangle:?}");
+                    num_outside += u32::from(outside);
+                    num_overlaps += u32::from(overlaps);
+                }
+            }
+        }
+        assert!(num_outside > 1000 && num_overlaps > 1000);
     }
 }
