@@ -307,7 +307,9 @@ fn a_call_that_waits_for_an_update_with_a_locked_body_panics() {
 
 #[test]
 fn other_threads_wait_for_the_update() {
-    let (system, _) = world(&Arc::default());
+    let (system, ids) = world(&Arc::default());
+    // Bodies that move give the broad phase a new tree in each update
+    ids.iter().for_each(|&id| system.get_body_interface().set_linear_velocity(id, Vec3::new(0.0, 100.0, 0.0)));
     let jobs = scene::jobs(2);
     let is_done = AtomicBool::new(false);
     std::thread::scope(|scope| {
