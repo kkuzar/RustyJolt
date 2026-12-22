@@ -976,10 +976,12 @@ impl QuadTree {
         collector: &mut BodyPairCollector,
     ) {
         let (root, arrays) = (self.get_root_node(), bodies.arrays());
+        let has_filter = |id: BodyID| arrays.get_flag(id.get_index(), body_flags::HAS_GROUP_FILTER);
         let (mut stack, mut len) = (Stack::new(INVALID), 0);
         for &body_a in active_ids {
             let body1 = bodies.get(body_a.get_index());
             debug_assert!(!body1.is_static());
+            let has_filter1 = has_filter(body_a);
             let (layer1, mut bounds) = (body1.get_object_layer(), body1.get_world_space_bounds());
             bounds.expand_by(Vec3::replicate(speculative_contact_distance));
             len = stack.push(len, [root | IS_NODE; 4], 1);
@@ -987,12 +989,14 @@ impl QuadTree {
                 if id & IS_NODE == 0 {
                     let body_b = BodyID::new(id);
                     let index = body_b.get_index();
-                    // The box in the tree can be larger than that of the body. The cold data of the body comes last, because
-                    // that is far away in memory.
+                    // The box in the tree can be larger than that of the body. C++ tests it last. Here it comes before the cold
+                    // data of the body, which is far away in memory, if there is no group filter that could see it.
+                    let overlaps = || bounds.overlaps(&arrays.get_bounds(index));
                     if body_a != body_b
                         && filter.should_collide(layer1, arrays.get_object_layer(index))
-                        && bounds.overlaps(&arrays.get_bounds(index))
+                        && (has_filter1 || has_filter(body_b) || overlaps())
                         && body1.find_colliding_pairs_can_collide(bodies.get(index))
+                        && overlaps()
                     {
                         collector.add_hit(&BodyPair { body_a, body_b });
                     }
