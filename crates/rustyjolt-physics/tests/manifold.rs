@@ -154,6 +154,22 @@ fn flush_keeps_the_order_of_equal_hits_and_removes_shared_edges() {
 }
 
 #[test]
+fn a_new_collector_does_not_see_the_hits_of_a_dropped_one() {
+    let edge = [v(0.0, 0.0), v(0.0, 1.0), v(1.0, 0.0)];
+    let mut log = AllHitCollisionCollector::default();
+    let mut collector = InternalEdgeRemovingCollector::new(&mut log, 1.0e-8);
+    collector.add_hit(&CollideShapeResult { penetration_axis: -Vec3::axis_y(), ..edge_hit(0, 0.1, edge) });
+    collector.add_hit(&edge_hit(1, 0.1, [v(9.0, 0.0), v(9.0, 1.0), v(8.0, 0.0)]));
+    drop(collector);
+    assert_eq!(ids(&log.hits), [0]);
+
+    let mut collector = InternalEdgeRemovingCollector::new(&mut log, 1.0e-8);
+    collector.add_hit(&edge_hit(2, 0.1, edge));
+    collector.flush();
+    assert_eq!(ids(&log.hits), [0, 2]);
+}
+
+#[test]
 fn the_first_of_equally_close_edges_counts() {
     let square = [v(0.0, 0.0), v(0.0, 1.0), v(1.0, 1.0), v(1.0, 0.0)];
     let mut hit = edge_hit(1, 0.1, [square[0], square[1], square[2]]);

@@ -23,18 +23,22 @@ fn put_points(o: &mut Out, points: &[Vec3]) {
 #[test]
 fn manifold() {
     let g = Golden::load("phys.manifold");
-    g.check("prune", |i, o| {
-        let axis = vec3(i);
-        i.u32();
-        let (mut p1, mut p2) = (ContactPoints::default(), ContactPoints::default());
-        for _ in 0..i.u32() / 2 {
-            p1.push(vec3(i));
-            p2.push(vec3(i));
-        }
-        prune_contact_points(axis, &mut p1, &mut p2);
-        put_points(o, &p1);
-        put_points(o, &p2);
-    });
+    for function in ["prune", "prune_small", "prune_line"] {
+        g.check(function, |i, o| {
+            let axis = vec3(i);
+            if function == "prune" {
+                i.u32();
+            }
+            let (mut p1, mut p2) = (ContactPoints::default(), ContactPoints::default());
+            for _ in 0..i.u32() / 2 {
+                p1.push(vec3(i));
+                p2.push(vec3(i));
+            }
+            prune_contact_points(axis, &mut p1, &mut p2);
+            put_points(o, &p1);
+            put_points(o, &p2);
+        });
+    }
     g.check("faces", |i, o| {
         for _ in 0..8 {
             let (c1, c2, axis, distance, f1, f2) = (vec3(i), vec3(i), vec3(i), i.f32(), face(i), face(i));
@@ -43,6 +47,17 @@ fn manifold() {
             if p1.len() <= 32 {
                 manifold_between_two_faces(c2, c1, -axis, 10.0, &f2, &f1, &mut p1, &mut p2);
             }
+            put_points(o, &p1);
+            put_points(o, &p2);
+        }
+    });
+    g.check("faces_edge_on", |i, o| {
+        for _ in 0..4 {
+            i.f32();
+            let (axis, f1, f2) = (vec3(i), face(i), face(i));
+            let (mut p1, mut p2) = (ContactPoints::default(), ContactPoints::default());
+            let (c1, c2) = (Vec3::replicate(7.0), Vec3::replicate(8.0));
+            manifold_between_two_faces(c1, c2, axis, 2.0, &f1, &f2, &mut p1, &mut p2);
             put_points(o, &p1);
             put_points(o, &p2);
         }
@@ -78,6 +93,18 @@ fn edges() {
                     for m in [Vec3::zero(), movement] {
                         put(o, fix_normal(v0, v1, v2, triangle_normal, active, p, n, m));
                     }
+                }
+            }
+        }
+    });
+    g.check("fix_normal_epsilon", |i, o| {
+        let (v, d, u) = ([vec3(i), vec3(i), vec3(i)], vec3(i), i.f32());
+        let triangle_normal = (v[1] - v[0]).cross(v[2] - v[0]);
+        for active in 1..7 {
+            for (e, epsilon) in (0..3).flat_map(|e| [(e, 0.5e-4), (e, 1.5e-4)]) {
+                let (a, ab, ac) = (v[e], v[(e + 1) % 3] - v[e], v[(e + 2) % 3] - v[e]);
+                for p in [a + u * ab + epsilon * ac, a + 0.5 * epsilon * (ab + ac)] {
+                    put(o, fix_normal(v[0], v[1], v[2], triangle_normal, active, p, d, Vec3::zero()));
                 }
             }
         }
@@ -134,7 +161,7 @@ impl CollisionCollector<CollideShapeResult, CollisionCollectorTraitsCollideShape
 #[test]
 fn internal_edges() {
     let g = Golden::load("phys.internal_edges");
-    g.check("hits", |i, o| {
+    let hits = |i: &mut In, o: &mut Out| {
         let o = &RefCell::new(o);
         let mut log = LogCollector { out: o, early_out_fraction: 5.0, context: None };
         let mut collector = InternalEdgeRemovingCollector::new(&mut log, i.f32());
@@ -169,5 +196,6 @@ fn internal_edges() {
             }
             o.borrow_mut().f32(collector.get_early_out_fraction());
         }
-    });
+    };
+    ["hits", "limits"].into_iter().for_each(|function| g.check(function, hits));
 }
