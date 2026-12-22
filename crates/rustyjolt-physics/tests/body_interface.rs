@@ -9,6 +9,7 @@
 #[path = "common/test_shape.rs"]
 mod test_shape;
 
+use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
@@ -176,8 +177,8 @@ impl Constraint for Joint {
         Ok(())
     }
 
-    fn get_constraint_settings(&self) -> Arc<dyn ConstraintSettings> {
-        Arc::new(JointSettings::default())
+    fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>> {
+        Some(Arc::new(JointSettings::default()))
     }
 }
 
@@ -567,6 +568,78 @@ fn activate_a_constraint_of_the_system() {
     let (body1, body2) = bodies.unwrap();
     bi.activate_constraint(body1, body2);
     assert!(bi.is_active(id1) && bi.is_active(id2));
+}
+
+/// The class of a constraint and its bodies, from outside and in a step listener.
+#[test]
+fn a_constraint_with_its_class_and_bodies() {
+    struct Listener([ConstraintId; 2], Mutex<u32>);
+
+    impl PhysicsStepListener for Listener {
+        fn on_step(&self, context: &StepListenerContext) {
+            let ids = |joint: &mut Joint, body1: BodyRef, body2: BodyRef| {
+                assert_eq!([body1.get_id(), body2.get_id()], joint.bodies);
+                assert_eq!(context.with_constraint(self.0[1], |c| c.base().user_data), Some(1));
+            };
+            assert!(self.0.iter().take(1).all(|&id| context.with_constraint_and_bodies(id, ids).is_some()));
+            assert!(
+                context.with_constraint_and_bodies(self.0[1], |_: &mut Joint, _, body2| body2.is_static()).unwrap()
+            );
+            assert!(context.with_constraint_as(self.0[0], |_: &mut GearConstraint| ()).is_none());
+            *self.1.lock().unwrap() += 1;
+        }
+    }
+
+    let system = PhysicsSystem::new(PhysicsSystemSettings {
+        max_bodies: 2,
+        num_body_mutexes: 1,
+        max_body_pairs: 1,
+        max_contact_constraints: 1,
+        broad_phase_layer_interface: Arc::new(Layers),
+        object_vs_broad_phase_layer_filter: Arc::new(()),
+        object_layer_pair_filter: Arc::new(()),
+    })
+    .unwrap();
+    let bi = system.get_body_interface();
+    let [id1, id2] = [(); 2].map(|()| bi.create_and_add_body(&settings(), ACTIVATE).unwrap());
+    let mut joint_settings = JointSettings::default();
+    let ids = [id2, BodyID::INVALID].map(|other| {
+        let id = system.add_constraint(bi.create_constraint(&joint_settings, id1, other).unwrap());
+        joint_settings.0.base.user_data += 1;
+        id
+    });
+    let panics = |f: &dyn Fn()| catch_unwind(AssertUnwindSafe(f)).is_err();
+    let bodies = |id| {
+        system.with_constraint_and_bodies(id, |joint: &mut Joint, body1, body2| {
+            assert!(panics(&|| _ = system.with_constraint(id, |_| ())));
+            assert!(panics(&|| _ = bi.get_position(id1)));
+            (joint.base.user_data, body1.get_id(), body2.get_id())
+        })
+    };
+    assert_eq!(bodies(ids[0]), Some((0, id1, id2)));
+    assert_eq!(bodies(ids[1]), Some((1, id1, BodyID::INVALID)));
+    assert_eq!(system.with_constraint_as(ids[1], |joint: &mut Joint| joint.base.user_data), Some(1));
+    assert!(system.with_constraint_as(ids[0], |_: &mut GearConstraint| ()).is_none());
+    assert!(system.with_constraint_and_bodies(ids[0], |_: &mut GearConstraint, _, _| ()).is_none());
+
+    let listener = Arc::new(Listener(ids, Mutex::new(0)));
+    system.add_step_listener(listener.clone());
+    let pool = JobSystemThreadPool::new(Some(1)).unwrap();
+    let jobs = pool.job_system();
+    // Another thread can ask at the same time
+    thread::scope(|threads| {
+        let asking = threads.spawn(|| (0..1000).for_each(|_| assert!(bodies(ids[0]).is_some())));
+        (0..100).for_each(|_| assert_eq!(system.update(0.01, 1, &jobs), EPhysicsUpdateError::NONE));
+        asking.join().unwrap();
+    });
+    assert_eq!(*listener.1.lock().unwrap(), 100);
+
+    bi.remove_body(id2);
+    bi.destroy_body(id2);
+    assert_eq!(bodies(ids[0]), None);
+    system.remove_constraint(ids[1]);
+    assert_eq!(bodies(ids[1]), None);
+    assert!(system.with_constraint_as(ids[1], |_: &mut Joint| ()).is_none());
 }
 
 #[test]

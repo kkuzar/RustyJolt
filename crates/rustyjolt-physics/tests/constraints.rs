@@ -168,9 +168,9 @@ impl Constraint for Pull {
         self.impulse.restore_binary_state(&mut StreamIn::without_factory(stream))
     }
 
-    fn get_constraint_settings(&self) -> Arc<dyn ConstraintSettings> {
+    fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>> {
         let base = TwoBodyConstraintSettingsBase { base: self.base.to_constraint_settings() };
-        Arc::new(PullSettings { base, factor: self.factor })
+        Some(Arc::new(PullSettings { base, factor: self.factor }))
     }
 }
 
@@ -569,7 +569,7 @@ fn settings() {
     let constraint = settings.create(Body::fixed_to_world(), Body::fixed_to_world());
     assert_eq!(constraint.get_type(), EConstraintType::TwoBodyConstraint);
     assert_eq!([constraint.get_body1(), constraint.get_body2()], [WORLD; 2]);
-    let again = constraint.get_constraint_settings();
+    let again = constraint.get_constraint_settings().unwrap();
     assert_eq!(format!("{:?}", again.base()), format!("{:?}", settings.base()));
 
     let mut bytes = Vec::new();

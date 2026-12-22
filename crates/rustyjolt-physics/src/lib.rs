@@ -78,7 +78,7 @@ pub use collision_dispatch::{CastShape, CollideShape, CollisionDispatch};
 pub use collision_group::{CollisionGroup, GroupFilter, GroupFilterTable};
 pub use constraint::*;
 pub use constraint_manager::{ConstraintId, ConstraintList, ConstraintManager};
-pub use constraints::contact::*;
+pub use constraints::*;
 pub use contact_constraint::*;
 pub use contact_constraint_manager::*;
 pub use contact_listener::*;

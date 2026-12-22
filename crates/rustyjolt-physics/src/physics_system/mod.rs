@@ -22,6 +22,7 @@ use physics_lock::EPhysicsLockTypes;
 use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Mat44, Vec3};
+use std::any::Any;
 use std::sync::{Arc, PoisonError};
 use step_world::lock;
 
@@ -305,6 +306,26 @@ impl PhysicsSystem {
         // `f` must not lock
         let _step_scope = self.shared.bodies.lock_context().enter_step();
         constraints.with_constraint(id, f)
+    }
+
+    /// As [`with_constraint`](Self::with_constraint) for a constraint of the class `C`, `None` when it has another class.
+    pub fn with_constraint_as<C: Constraint, R>(&self, id: ConstraintId, f: impl FnOnce(&mut C) -> R) -> Option<R> {
+        self.with_constraint(id, |constraint| (constraint as &mut dyn Any).downcast_mut().map(f))?
+    }
+
+    /// As [`with_constraint_as`](Self::with_constraint_as), also with body 1 and 2 for the functions that need their
+    /// position, `None` when one does not exist. The bodies are locked for reading during the call.
+    pub fn with_constraint_and_bodies<C: TwoBodyConstraint, R>(
+        &self,
+        id: ConstraintId,
+        f: impl FnOnce(&mut C, BodyRef, BodyRef) -> R,
+    ) -> Option<R> {
+        // The bodies of a constraint never change, and they must be locked before the constraints
+        let ids = self.with_constraint_as(id, |constraint: &mut C| [constraint.get_body1(), constraint.get_body2()])?;
+        let bodies = self.get_body_lock_interface().read_multi_for("PhysicsSystem::with_constraint_and_bodies", &ids);
+        let body = |i: usize| if ids[i].is_invalid() { Some(Body::fixed_to_world()) } else { bodies.body(i) };
+        let (body1, body2) = (body(0)?, body(1)?);
+        self.with_constraint_as(id, |constraint| f(constraint, body1, body2))
     }
 
     /// Makes queries faster after many bodies were added. Do not call it in each update.

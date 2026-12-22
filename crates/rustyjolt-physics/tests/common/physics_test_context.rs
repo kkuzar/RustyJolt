@@ -163,6 +163,17 @@ impl PhysicsTestContext {
         self.create_body_with_shape(shape, position, rotation, motion_type, motion_quality, layer, activation)
     }
 
+    /// `BodyID::INVALID` is `Body::sFixedToWorld`. Change the constraint with `PhysicsSystem::with_constraint_as`.
+    pub fn create_constraint(
+        &self,
+        body1: BodyID,
+        body2: BodyID,
+        settings: &dyn TwoBodyConstraintSettings,
+    ) -> ConstraintId {
+        let constraint = self.system.get_body_interface().create_constraint(settings, body1, body2).unwrap();
+        self.system.add_constraint(constraint)
+    }
+
     pub fn simulate_no_delta_time(&self) -> EPhysicsUpdateError {
         self.system.update(0.0, self.collision_steps, &self.jobs)
     }
