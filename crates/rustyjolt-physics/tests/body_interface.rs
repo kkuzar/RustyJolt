@@ -538,7 +538,7 @@ fn several_threads() {
                 let change = changes.read().unwrap();
                 let id = ids[(r >> 3) as usize % ids.len()];
                 match r % 6 {
-                    0 => bi.set_position(id, Vec3::replicate((r >> 8) as f32 * 1.0e-5).into(), ACTIVATE),
+                    0 => bi.set_position(id, RVec3::replicate((r >> 8) as Real * 1.0e-5), ACTIVATE),
                     1 => bi.set_object_layer(id, ObjectLayer(((r >> 8) % 4) as _)).unwrap(),
                     2 => bi.set_motion_type(id, EMotionType::Kinematic, ACTIVATE),
                     3 => bi.deactivate_body(id),
