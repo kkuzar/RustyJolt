@@ -25,6 +25,7 @@ fn splat(v: Vec3) -> [Vec3; 3] {
 ///
 /// See: Real Time Collision Detection - Christer Ericson, chapter 4.4.1, page 103-105. It tests 3 of the 15 axes at a
 /// time.
+#[inline]
 fn overlaps(rot: Mat44, half_extents_a: Vec3, half_extents_b: Vec3, epsilon: f32) -> bool {
     // Epsilon prevents errors when two edges are parallel, because their cross product is then almost zero
     let abs = |v: Vec3| v.abs() + Vec3::replicate(epsilon);
@@ -84,12 +85,14 @@ impl OrientedBox {
     }
 
     /// Tests if two boxes overlap. The default of `epsilon` in C++ is 1.0e-6.
+    #[inline]
     pub fn overlaps(&self, b: &Self, epsilon: f32) -> bool {
         let rot = self.orientation.inversed_rotation_translation() * b.orientation;
         overlaps(rot, self.half_extents, b.half_extents, epsilon)
     }
 
     /// Tests if the box overlaps an axis aligned box. C++: `Overlaps(const AABox &, float)`.
+    #[inline]
     pub fn overlaps_box(&self, b: &AABox, epsilon: f32) -> bool {
         // The axis aligned box is A, so that the orientation needs no inverse
         let mut rot = self.orientation;
