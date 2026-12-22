@@ -1,0 +1,360 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
+
+use rustyjolt_core::{JobSystem, JobSystemThreadPool};
+use rustyjolt_math::{Quat, RVec3, Real, Vec3};
+use rustyjolt_physics::*;
+use rustyjolt_stream::BinaryState;
+use rustyjolt_testkit::Trace;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+
+const NON_MOVING: ObjectLayer = ObjectLayer(0);
+const MOVING: ObjectLayer = ObjectLayer(1);
+
+/// `PerformanceTest/Layers.h`: layer 0 does not move and collides only with layer 1. The broad phase layers are the
+/// same.
+pub struct Layers;
+
+impl BroadPhaseLayerInterface for Layers {
+    fn get_num_broad_phase_layers(&self) -> u32 {
+        2
+    }
+
+    fn get_broad_phase_layer(&self, layer: ObjectLayer) -> BroadPhaseLayer {
+        BroadPhaseLayer(layer.0 as u8)
+    }
+}
+
+impl ObjectVsBroadPhaseLayerFilter for Layers {
+    fn should_collide(&self, layer1: ObjectLayer, layer2: BroadPhaseLayer) -> bool {
+        layer1 == MOVING || layer2.0 == 1
+    }
+}
+
+impl ObjectLayerPairFilter for Layers {
+    fn should_collide(&self, layer1: ObjectLayer, layer2: ObjectLayer) -> bool {
+        layer1 == MOVING || layer2 == MOVING
+    }
+}
+
+/// A world with these layers.
+pub fn system([max_bodies, max_body_pairs, max_contact_constraints]: [u32; 3]) -> PhysicsSystem {
+    let settings = PhysicsSystemSettings {
+        max_bodies,
+        num_body_mutexes: 0,
+        max_body_pairs,
+        max_contact_constraints,
+        broad_phase_layer_interface: Arc::new(Layers),
+        object_vs_broad_phase_layer_filter: Arc::new(Layers),
+        object_layer_pair_filter: Arc::new(Layers),
+    };
+    PhysicsSystem::new(settings).unwrap()
+}
+
+/// Jobs for this number of threads, the calling one included.
+pub fn jobs(num_threads: usize) -> Arc<dyn JobSystem> {
+    JobSystemThreadPool::new(Some(num_threads - 1)).unwrap().job_system()
+}
+
+/// The callbacks of a step, see `CallbackLog` in `Trace.cpp`.
+#[derive(Default)]
+struct CallbackLog(Mutex<Vec<Vec<u32>>>);
+
+impl CallbackLog {
+    fn add(&self, entry: Vec<u32>) {
+        self.0.lock().unwrap().push(entry);
+    }
+
+    fn add_manifold(&self, kind: u32, ids: [BodyID; 2], manifold: &ContactManifold, settings: &ContactSettings) {
+        let mut o = pair(kind, ids, [manifold.sub_shape_id1, manifold.sub_shape_id2]);
+        push_rvec3(&mut o, manifold.base_offset);
+        push_vec3(&mut o, manifold.world_space_normal);
+        push(&mut o, manifold.penetration_depth);
+        o.push(manifold.relative_contact_points_on1.len() as u32);
+        let points = manifold.relative_contact_points_on1.iter().chain(manifold.relative_contact_points_on2.iter());
+        points.for_each(|&point| push_vec3(&mut o, point));
+        for value in [
+            settings.combined_friction,
+            settings.combined_restitution,
+            settings.inv_mass_scale1,
+            settings.inv_inertia_scale1,
+            settings.inv_mass_scale2,
+            settings.inv_inertia_scale2,
+        ] {
+            push(&mut o, value);
+        }
+        o.push(settings.is_sensor.into());
+        push_vec3(&mut o, settings.relative_linear_surface_velocity);
+        push_vec3(&mut o, settings.relative_angular_surface_velocity);
+        self.add(o);
+    }
+}
+
+fn pair(kind: u32, ids: [BodyID; 2], sub_shapes: [SubShapeID; 2]) -> Vec<u32> {
+    let [id1, id2] = ids.map(BodyID::get_index_and_sequence_number);
+    vec![kind, id1, sub_shapes[0].get_value(), id2, sub_shapes[1].get_value()]
+}
+
+fn push(o: &mut Vec<u32>, value: f32) {
+    o.push(if value.is_nan() { 0x7fc0_0000 } else { value.to_bits() });
+}
+
+fn push_vec3(o: &mut Vec<u32>, v: Vec3) {
+    (0..3).for_each(|i| push(o, v[i]));
+}
+
+fn push_rvec3(o: &mut Vec<u32>, v: RVec3) {
+    for i in 0..3 {
+        o.extend(v[i].to_le_bytes().chunks(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+    }
+}
+
+fn body_event(kind: u32, id: BodyID, user_data: u64) -> Vec<u32> {
+    vec![kind, id.get_index_and_sequence_number(), user_data as u32, (user_data >> 32) as u32]
+}
+
+impl ContactListener for CallbackLog {
+    fn on_contact_validate(
+        &self,
+        _: StepContext,
+        body1: BodyRef,
+        body2: BodyRef,
+        base_offset: RVec3,
+        result: &CollideShapeResult,
+    ) -> ValidateResult {
+        let mut o = pair(0, [body1.get_id(), body2.get_id()], [result.sub_shape_id1, result.sub_shape_id2]);
+        push_rvec3(&mut o, base_offset);
+        push_vec3(&mut o, result.contact_point_on1);
+        push_vec3(&mut o, result.contact_point_on2);
+        push_vec3(&mut o, result.penetration_axis);
+        push(&mut o, result.penetration_depth);
+        for face in [&result.shape1_face, &result.shape2_face] {
+            o.push(face.len() as u32);
+            face.iter().for_each(|&vertex| push_vec3(&mut o, vertex));
+        }
+        self.add(o);
+        ValidateResult::AcceptAllContactsForThisBodyPair
+    }
+
+    fn on_contact_added(
+        &self,
+        _: StepContext,
+        body1: BodyRef,
+        body2: BodyRef,
+        manifold: &ContactManifold,
+        settings: &mut ContactSettings,
+    ) {
+        self.add_manifold(1, [body1.get_id(), body2.get_id()], manifold, settings);
+    }
+
+    fn on_contact_persisted(
+        &self,
+        _: StepContext,
+        body1: BodyRef,
+        body2: BodyRef,
+        manifold: &ContactManifold,
+        settings: &mut ContactSettings,
+    ) {
+        self.add_manifold(2, [body1.get_id(), body2.get_id()], manifold, settings);
+    }
+
+    fn on_contact_removed(&self, _: StepContext, p: &SubShapeIDPair) {
+        self.add(pair(3, [p.body1_id, p.body2_id], [p.sub_shape_id1, p.sub_shape_id2]));
+    }
+}
+
+impl BodyActivationListener for CallbackLog {
+    fn on_body_activated(&self, id: BodyID, user_data: u64) {
+        self.add(body_event(4, id, user_data));
+    }
+
+    fn on_body_deactivated(&self, id: BodyID, user_data: u64) {
+        self.add(body_event(5, id, user_data));
+    }
+}
+
+/// The words of a line.
+struct Line<'a>(std::slice::Iter<'a, String>);
+
+impl<'a> Line<'a> {
+    fn word(&mut self) -> &'a str {
+        self.0.next().expect("the line is too short")
+    }
+
+    fn get<T: FromStr<Err: std::fmt::Debug>>(&mut self) -> T {
+        self.word().parse().unwrap()
+    }
+
+    fn vec3(&mut self) -> Vec3 {
+        let [x, y, z] = std::array::from_fn(|_| self.get());
+        Vec3::new(x, y, z)
+    }
+
+    fn rvec3(&mut self) -> RVec3 {
+        let [x, y, z] = std::array::from_fn(|_| self.get());
+        RVec3::new(x, y, z)
+    }
+
+    fn quat(&mut self) -> Quat {
+        let [x, y, z, w] = std::array::from_fn(|_| self.get());
+        Quat::new(x, y, z, w)
+    }
+}
+
+/// Runs a scene and records each step, for [`Trace::compare`] with the golden file.
+pub fn trace(name: &str, num_threads: usize) -> Trace {
+    let lines = rustyjolt_testkit::scene(name);
+    let (mut num_steps, mut num_threads, mut limits) = (0, num_threads, [1024; 3]);
+    let mut settings = PhysicsSettings::default();
+    let mut commands = Vec::new();
+    let mut at = None;
+    for words in &lines {
+        let mut line = Line(words.iter());
+        match line.word() {
+            "steps" => num_steps = line.get(),
+            "threads" => num_threads = num_threads.min(line.get()),
+            "limits" => limits = std::array::from_fn(|_| line.get()),
+            "position_steps" => settings.num_position_steps = line.get(),
+            "in_flight_body_pairs" => settings.max_in_flight_body_pairs = line.get(),
+            "step" => at = Some(line.get()),
+            "hashes" | "expect" => {}
+            _ => commands.push((at, words)),
+        }
+    }
+
+    let system = system(limits);
+    let log = Arc::new(CallbackLog::default());
+    system.set_contact_listener(Some(log.clone()));
+    system.set_body_activation_listener(Some(log.clone()));
+    system.set_physics_settings(settings);
+    let mut bodies = Vec::new();
+    let mut execute = |at: Option<usize>| {
+        for (_, words) in commands.iter().filter(|(step, _)| *step == at) {
+            let mut line = Line(words.iter());
+            execute(system.get_body_interface(), &mut bodies, &mut line);
+            assert_eq!(line.0.len(), 0, "{words:?} is too long");
+        }
+    };
+    execute(None);
+    system.optimize_broad_phase().unwrap();
+
+    let jobs = jobs(num_threads);
+    let mut trace = Trace::default();
+    for step in 0..num_steps {
+        execute(Some(step));
+        let error = system.update(1.0 / 60.0, 1, &jobs);
+        trace.push(&record(&system, error, std::mem::take(&mut *log.0.lock().unwrap())));
+    }
+    trace
+}
+
+/// The bytes of a step, see `Trace.cpp`.
+fn record(system: &PhysicsSystem, error: EPhysicsUpdateError, mut callbacks: Vec<Vec<u32>>) -> Vec<u8> {
+    let (mut num_bodies, mut o) = (0, Vec::new());
+    for id in system.get_bodies() {
+        let lock = system.get_body_lock_interface().read(id).unwrap();
+        let body = lock.body();
+        if body.is_in_broad_phase() {
+            num_bodies += 1;
+            o.extend([id.get_index_and_sequence_number(), body.can_be_kinematic_or_dynamic().into()]);
+            let bounds = body.get_world_space_bounds();
+            push_vec3(&mut o, bounds.min);
+            push_vec3(&mut o, bounds.max);
+        }
+    }
+    o.push(callbacks.len() as u32);
+    callbacks.sort();
+    for callback in callbacks {
+        o.push(callback.len() as u32);
+        o.extend(callback);
+    }
+    let mut stream = StateRecorder::default();
+    error.0.save_binary_state(&mut stream).unwrap();
+    u32::save_binary_state(&num_bodies, &mut stream).unwrap();
+    o.iter().for_each(|word| word.save_binary_state(&mut stream).unwrap());
+    // The hash of nothing: the scene has no own state
+    0xcbf2_9ce4_8422_2325_u64.save_binary_state(&mut stream).unwrap();
+    system.save_state(&mut stream, EStateRecorderState::ALL, None).unwrap();
+    stream.get_data().to_vec()
+}
+
+fn execute(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) {
+    let command = line.word();
+    if command == "add" {
+        return add(interface, bodies, line);
+    }
+    let id = bodies[line.get::<usize>()];
+    match command {
+        "remove" => interface.remove_body(id),
+        "destroy" => interface.destroy_body(id),
+        "insert" => interface.add_body(id, EActivation::Activate).unwrap(),
+        "activate" => interface.activate_body(id),
+        "deactivate" => interface.deactivate_body(id),
+        "velocity" => interface.set_linear_velocity(id, line.vec3()),
+        "force" => interface.add_force(id, line.vec3(), EActivation::Activate),
+        "position" => interface.set_position(id, line.rvec3(), EActivation::Activate),
+        "move_kinematic" => {
+            let (position, rotation) = (line.rvec3(), line.quat());
+            interface.move_kinematic(id, position, rotation, 1.0 / 60.0);
+        }
+        _ => panic!("unknown command {command}"),
+    }
+}
+
+fn add(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) {
+    let motion_type = match line.word() {
+        "static" => EMotionType::Static,
+        "kinematic" => EMotionType::Kinematic,
+        "dynamic" => EMotionType::Dynamic,
+        word => panic!("unknown motion type {word}"),
+    };
+    let shape: Shape = match line.word() {
+        "sphere" => SphereShape::new(line.get(), None).unwrap().into(),
+        "box" => {
+            let half_extent = line.vec3();
+            BoxShape::new(half_extent, line.get(), None).unwrap().into()
+        }
+        word => panic!("unknown shape {word}"),
+    };
+    let position = line.rvec3();
+    let is_static = motion_type == EMotionType::Static;
+    let layer = if is_static { NON_MOVING } else { MOVING };
+    let mut settings = BodyCreationSettings::new(shape, position, Quat::identity(), motion_type, layer);
+    let mut activation = if is_static { EActivation::DontActivate } else { EActivation::Activate };
+    let (mut grid, mut spacing) = ([1; 3], RVec3::zero());
+    while let Some(word) = line.0.next() {
+        match word.as_str() {
+            "rotation" => settings.rotation = line.quat(),
+            "velocity" => settings.linear_velocity = line.vec3(),
+            "angular_velocity" => settings.angular_velocity = line.vec3(),
+            "friction" => settings.friction = line.get(),
+            "restitution" => settings.restitution = line.get(),
+            "damping" => [settings.linear_damping, settings.angular_damping] = std::array::from_fn(|_| line.get()),
+            "gravity_factor" => settings.gravity_factor = line.get(),
+            "dofs" => settings.allowed_dofs = EAllowedDOFs(line.get()),
+            "sensor" => settings.is_sensor = true,
+            "linear_cast" => settings.motion_quality = EMotionQuality::LinearCast,
+            "no_sleep" => settings.allow_sleeping = false,
+            "asleep" => activation = EActivation::DontActivate,
+            "grid" => {
+                grid = std::array::from_fn(|_| line.get());
+                spacing = line.rvec3();
+            }
+            _ => panic!("unknown option {word}"),
+        }
+    }
+    for x in 0..grid[0] {
+        for y in 0..grid[1] {
+            for z in 0..grid[2] {
+                settings.position = position + spacing * RVec3::new(x as Real, y as Real, z as Real);
+                settings.user_data = bodies.len() as u64;
+                bodies.push(interface.create_and_add_body(&settings, activation).unwrap_or(BodyID::INVALID));
+            }
+        }
+    }
+}
