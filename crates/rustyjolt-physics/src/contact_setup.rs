@@ -280,3 +280,60 @@ fn create<const A: u8, const B: u8>(
         (c.friction1, c.friction2, c.distances) = Default::default();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustyjolt_math::{Quat, RVec3};
+
+    struct Layers;
+
+    impl BroadPhaseLayerInterface for Layers {
+        fn get_num_broad_phase_layers(&self) -> u32 {
+            1
+        }
+
+        fn get_broad_phase_layer(&self, _: ObjectLayer) -> BroadPhaseLayer {
+            BroadPhaseLayer(0)
+        }
+    }
+
+    fn body(motion_type: EMotionType, allowed_dofs: EAllowedDOFs) -> Body {
+        let shape = SphereShape::new(1.0, None).unwrap();
+        let (position, rotation) = (RVec3::zero(), Quat::identity());
+        let mut settings = BodyCreationSettings::new(shape, position, rotation, motion_type, ObjectLayer(0));
+        settings.allowed_dofs = allowed_dofs;
+        Body::new(&settings, &Layers).unwrap()
+    }
+
+    /// The memory of a contact is used again, and nothing of the old contact may stay.
+    #[test]
+    fn reused_contact_is_like_a_new_one() {
+        // It can still turn around the normal, so that all parts of the friction are active
+        let dofs = EAllowedDOFs::TRANSLATION_X.0 | EAllowedDOFs::TRANSLATION_Y.0 | EAllowedDOFs::ROTATION_Y.0;
+        let locked = body(EMotionType::Dynamic, EAllowedDOFs(dofs));
+        let free = body(EMotionType::Dynamic, EAllowedDOFs::ALL);
+        let fixed = body(EMotionType::Static, EAllowedDOFs::ALL);
+        let physics_settings = PhysicsSettings::default();
+        let setup = ContactSetup { settings: &physics_settings, gravity: Vec3::new(0.0, -9.8, 0.0), delta_time: 0.1 };
+        let create = |contact: &mut Contact, bodies: [&Body; 2], num_points, combined_friction| {
+            let r = [Quad([1.0, 1.0, -1.0, -1.0]), Quad([-1.0; 4]), Quad([1.0, -1.0, 1.0, -1.0])];
+            let lambdas = Quad([1.0, 2.0, 3.0, 4.0]);
+            let points =
+                ContactSetupPoints { num_points, r: [r; 2], penetration: Quad([0.1; 4]), local: [r; 2], lambdas };
+            let settings = ContactSettings { combined_friction, ..ContactSettings::default() };
+            let bodies = bodies.map(Body::as_ref);
+            setup.create(contact, bodies, [Mat44::identity(); 2], Vec3::axis_y(), &points, [5.0, 6.0, 7.0], &settings);
+        };
+        for bodies in [[&free, &fixed], [&fixed, &free], [&free, &free]] {
+            for (num_points, friction) in [(4, 0.0), (1, 0.0), (1, 0.5), (4, 0.5)] {
+                let (mut reused, mut new) = (Contact::default(), Contact::default());
+                create(&mut reused, [&locked, &locked], 4, 0.8);
+                assert!(reused.flags == 7 && reused.dofs1 == dofs && reused.dofs2 == dofs);
+                create(&mut reused, bodies, num_points, friction);
+                create(&mut new, bodies, num_points, friction);
+                assert_eq!(format!("{reused:?}"), format!("{new:?}"), "{num_points} points, friction {friction}");
+            }
+        }
+    }
+}
