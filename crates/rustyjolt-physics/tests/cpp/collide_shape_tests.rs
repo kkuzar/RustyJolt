@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+mod p068;
+
 use crate::common::{Approx, assert_approx};
 use rustyjolt_math::{Mat44, Vec3};
 use rustyjolt_physics::*;

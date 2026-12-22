@@ -16,6 +16,8 @@ mod body_interface;
 mod body_manager;
 #[path = "golden/broad_phase.rs"]
 mod broad_phase;
+#[path = "golden/collision_response.rs"]
+mod collision_response;
 #[path = "golden/contact_solver.rs"]
 mod contact_solver;
 #[path = "golden/islands.rs"]
@@ -24,6 +26,8 @@ mod islands;
 mod manifold;
 #[path = "golden/mass.rs"]
 mod mass;
+#[path = "golden/narrow_phase.rs"]
+mod narrow_phase;
 #[path = "golden/process_pair.rs"]
 mod process_pair;
 #[path = "golden/quad_tree.rs"]
