@@ -17,27 +17,42 @@ pub const JPH_PI: f32 = std::f32::consts::PI;
 pub const LARGE_FLOAT: f32 = 1.0e15;
 
 /// `_mm_min_ps`: returns `b` when the values are equal or one is NaN.
+///
+/// LLVM 22 (Rust 1.95) and older compile `if a < 0.0 { a } else { 0.0 }` to `fminnm` on arm64, which gives -0 for
+/// `a` = -0. The extra comparison prevents this. LLVM 23 is correct.
 #[inline]
 pub fn sse_min<T: PartialOrd>(a: T, b: T) -> T {
-    if a < b { a } else { b }
+    if cfg!(target_arch = "aarch64") && a == b {
+        b
+    } else if a < b {
+        a
+    } else {
+        b
+    }
 }
 
-/// `_mm_max_ps`: returns `b` when the values are equal or one is NaN.
+/// `_mm_max_ps`: returns `b` when the values are equal or one is NaN. See [`sse_min`] for the extra comparison.
 #[inline]
 pub fn sse_max<T: PartialOrd>(a: T, b: T) -> T {
-    if a > b { a } else { b }
+    if cfg!(target_arch = "aarch64") && a == b {
+        b
+    } else if a > b {
+        a
+    } else {
+        b
+    }
 }
 
 /// `std::min`: returns `a` when the values are equal or one is NaN.
 #[inline]
 pub fn std_min<T: PartialOrd>(a: T, b: T) -> T {
-    if b < a { b } else { a }
+    sse_min(b, a)
 }
 
 /// `std::max`: returns `a` when the values are equal or one is NaN.
 #[inline]
 pub fn std_max<T: PartialOrd>(a: T, b: T) -> T {
-    if a < b { b } else { a }
+    sse_max(b, a)
 }
 
 /// Converts degrees to radians.

@@ -14,8 +14,8 @@ static Register sMat44("math.mat44", {
 	{ "rotation_axis_angle", [](In &i, Out &o) { Vec3 a = i.Dir(); float s = i.F(cAngle); o(Mat44::sRotation(a, s)); } },
 	{ "rotation_translation", [](In &i, Out &o) { Quat q = i.Rot(); Vec3 t = i.V3(); o(Mat44::sRotationTranslation(q, t), Mat44::sInverseRotationTranslation(q, t)); } },
 	{ "construct", [](In &i, Out &o) { Vec3 a = i.V3(), b = i.V3(); float s = i.F(); o(Mat44::sTranslation(a), Mat44::sScale(a), Mat44::sScale(s), Mat44::sOuterProduct(a, b)); } },
-	// For a component of 0 SSE gives 0, but NEON -0
-	{ "cross_product", [](In &i, Out &o) { o(Mat44::sCrossProduct(i.V3([](float v) { return v != 0.0f; }))); } },
+	// For a component of +0 SSE gives 0, but NEON -0
+	{ "cross_product", [](In &i, Out &o) { o(Mat44::sCrossProduct(i.V3([](float v) { return v != 0.0f || std::signbit(v); }))); } },
 	{ "quat_multiply", [](In &i, Out &o) { Quat q(i.V4()); o(Mat44::sQuatLeftMultiply(q), Mat44::sQuatRightMultiply(q)); } },
 	{ "look_at", [](In &i, Out &o) { Vec3 a = i.V3(), b = i.V3(), c = i.V3(); o(Mat44::sLookAt(a, b, c)); } },
 	{ "perspective", [](In &i, Out &o) { float a = i.Range(0.1f, 3), b = i.Range(0.5f, 2), c = i.Range(0.01f, 1), d = i.Range(10, 1000); o(Mat44::sPerspective(a, b, c, d)); } },

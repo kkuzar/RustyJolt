@@ -60,3 +60,40 @@ fn cross_product_of_zero_is_positive_zero() {
     let m = Mat44::cross_product(Vec3::zero());
     assert!((0..3).all(|c| bits(m.get_column4(c)) == [0; 4]));
 }
+
+#[test]
+fn min_max_with_a_constant_zero() {
+    // The compiler sees the constant and not the variable: see `sse_min` for the wrong code this gave on arm64.
+    #[inline(never)]
+    fn min_max(v: Vec4) -> [Vec4; 8] {
+        let (zero, negative) = (Vec4::zero(), Vec4::replicate(-0.0));
+        [
+            Vec4::min(v, zero),
+            Vec4::min(v, negative),
+            Vec4::max(v, zero),
+            Vec4::max(v, negative),
+            Vec4::min(zero, v),
+            Vec4::min(negative, v),
+            Vec4::max(zero, v),
+            Vec4::max(negative, v),
+        ]
+    }
+    #[inline(never)]
+    fn scalar_min_max(v: f64) -> [f64; 4] {
+        [sse_min(v, 0.0), sse_max(v, -0.0), std_min(0.0, v), std_max(-0.0, v)]
+    }
+    for v in [0.0, -0.0] {
+        let (z, n, v4) = ([0; 4], [0x8000_0000; 4], Vec4::replicate(v));
+        assert_eq!(min_max(v4).map(bits), [z, n, z, n, bits(v4), bits(v4), bits(v4), bits(v4)]);
+        let expected = [0.0_f64, -0.0, 0.0, -0.0].map(f64::to_bits);
+        assert_eq!(scalar_min_max(f64::from(v)).map(f64::to_bits), expected);
+    }
+}
+
+#[test]
+fn sin_cos_of_a_huge_angle() {
+    // The quadrant 0.6366 * 1e10 + 0.5 does not fit in an int. cvttps2dq gives 0x80000000 and cvtdq2ps -2147483648. The
+    // result has no use, but it must be the same on all CPUs. The values come from a separate calculation in Python.
+    let (sin, cos) = Vec4::replicate(1.0e10).sin_cos();
+    assert_eq!((bits(sin), bits(cos)), ([0xff800000; 4], [0x7f800000; 4]));
+}

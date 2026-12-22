@@ -36,6 +36,7 @@ fn test_vec4_construct() {
 // CPP: Vec4Tests::TestVec4LoadStoreFloat4
 #[test]
 fn test_vec4_load_store_float4() {
+    // One function stands for the aligned and the unaligned load.
     let f4 = Float4::new(1.0, 2.0, 3.0, 4.0);
     assert_eq!(Vec4::from(f4), Vec4::new(1.0, 2.0, 3.0, 4.0));
 

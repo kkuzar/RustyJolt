@@ -39,6 +39,7 @@ fn test_uvec4_components() {
 // CPP: UVec4Tests::TestUVec4LoadStoreInt4
 #[test]
 fn test_uvec4_load_store_int4() {
+    // One function stands for the aligned and the unaligned load, and one for both stores.
     let i4 = [1, 2, 3, 4];
     assert_eq!(UVec4::load_int(i4[0]), UVec4::new(1, 0, 0, 0));
     assert_eq!(UVec4::load_int4(&i4), UVec4::new(1, 2, 3, 4));
