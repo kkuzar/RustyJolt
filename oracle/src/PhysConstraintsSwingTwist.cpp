@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+#include "Oracle.h"
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
+
+namespace {
+
+enum EAxisState { Limited, Locked, Free };
+
+/// Minimum and maximum of one axis. Cones must be symmetric.
+void sLimits(In &i, int inState, bool inSymmetric, float &outMin, float &outMax)
+{
+	switch (inState)
+	{
+	case Locked:
+		outMax = i.Int(0, 1) == 0? 0.0f : i.Range(0, 0.008f);
+		outMin = -outMax;
+		break;
+
+	case Free:
+		outMax = i.Range(3.135f, 3.1415f);
+		outMin = -outMax;
+		break;
+
+	default:
+		float a = i.Range(0.02f, 3.1f), b = i.Range(-3.1f, 3.1f);
+		int kind = inSymmetric? 0 : i.Int(0, 5);
+		outMin = kind == 0? -a : kind == 1? 0.0f : kind == 2? a : min(a, b); // Symmetric, from 0, or both equal
+		outMax = kind < 3? a : max(a, b);
+		break;
+	}
+}
+
+/// inSwing: one of the 9 pairs of EAxisState
+void sSetLimits(In &i, SwingTwistConstraintPart &ioPart, int inSwing)
+{
+	ESwingType type = ESwingType(i.Int(0, 1));
+	int y = inSwing % 3, z = inSwing / 3;
+	bool cone = type == ESwingType::Cone && y != Locked && z != Locked;
+	float limits[6];
+	sLimits(i, i.Int(0, 2), false, limits[0], limits[1]);
+	sLimits(i, y, cone, limits[2], limits[3]);
+	sLimits(i, z, cone, limits[4], limits[5]);
+	for (float l : limits)
+		sPush(i.mWords, l);
+	ioPart.SetSwingType(type);
+	ioPart.SetLimits(limits[0], limits[1], limits[2], limits[3], limits[4], limits[5]);
+}
+
+struct Layers final : BroadPhaseLayerInterface
+{
+	uint		GetNumBroadPhaseLayers() const override						{ return 1; }
+	BroadPhaseLayer GetBroadPhaseLayer(ObjectLayer) const override			{ return BroadPhaseLayer(0); }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+	const char *GetBroadPhaseLayerName(BroadPhaseLayer) const override		{ return ""; }
+#endif
+};
+
+struct System
+{
+				System()													{ mSystem.Init(2, 0, 1, 1, mLayers, mObjectVsBroadPhase, mObjectPairs); }
+
+	Body &		Create(In &i, EMotionType inType)
+	{
+		Vec3 half_extent = i.V3(0.5f, 1.5f), position = i.V3(-2, 2);
+		Quat rotation = i.Rot();
+		BodyCreationSettings b(new BoxShape(half_extent), RVec3(position), rotation, inType, 0);
+		b.mAllowedDOFs = EAllowedDOFs(i.Int(0, 2) == 0? i.Int(1, 63) : i.Int(63, 63));
+		b.mLinearVelocity = i.V3(-3, 3);
+		b.mAngularVelocity = i.V3(-3, 3);
+		return *mSystem.GetBodyInterface().CreateBody(b);
+	}
+
+	void		Destroy(const Body &inBody)									{ mSystem.GetBodyInterface().DestroyBody(inBody.GetID()); }
+
+	Layers		mLayers;
+	ObjectVsBroadPhaseLayerFilter mObjectVsBroadPhase;
+	ObjectLayerPairFilter mObjectPairs;
+	PhysicsSystem mSystem;
+};
+
+constexpr EMotionType S = EMotionType::Static, K = EMotionType::Kinematic, D = EMotionType::Dynamic;
+constexpr EMotionType cPairs[][2] = { { D, D }, { D, K }, { D, S }, { K, D }, { S, D } };
+
+/// Two steps with the part as SwingTwistConstraint does them. Writes the impulses, and a hash of the velocities and poses.
+/// Returns false when a value is not finite: a matrix that is almost singular can give that.
+bool sPartCase(In &i, Out &o, System &ioSystem, int inSwing)
+{
+	const EMotionType *types = cPairs[i.Int(0, 4)];
+	Body &b1 = ioSystem.Create(i, types[0]);
+	Body &b2 = ioSystem.Create(i, types[1]);
+	Quat constraint_to_body1 = i.Rot(), constraint_to_body2 = i.Rot();
+	SwingTwistConstraintPart part;
+	sSetLimits(i, part, inSwing);
+	StateRecorderImpl recorder;
+	recorder.Write(i.V3(-5, 5));
+	part.RestoreState(recorder);
+
+	Out log;
+	auto rotation = [&] { return (b1.GetRotation() * constraint_to_body1).Conjugated() * (b2.GetRotation() * constraint_to_body2); };
+	auto velocities = [&] { log(b1.GetLinearVelocity(), b1.GetAngularVelocity(), b2.GetLinearVelocity(), b2.GetAngularVelocity()); };
+	auto lambdas = [&] { o(part.GetTotalSwingYLambda(), part.GetTotalSwingZLambda(), part.GetTotalTwistLambda()); };
+	for (int step = 0; step < 2; ++step)
+	{
+		part.CalculateConstraintProperties(b1, b2, rotation(), b1.GetRotation() * constraint_to_body1);
+		o(part.IsActive());
+		lambdas();
+		part.WarmStart(b1, b2, step == 0? 0.5f : 1.0f);
+		velocities();
+		for (int k = 0; k < 3; ++k)
+		{
+			o(part.SolveVelocityConstraint(b1, b2));
+			velocities();
+		}
+		lambdas();
+		for (int k = 0; k < 2; ++k)
+		{
+			o(part.SolvePositionConstraint(b1, b2, rotation(), constraint_to_body1, constraint_to_body2, 0.2f));
+			log(b1.GetRotation(), b2.GetRotation());
+		}
+	}
+	part.Deactivate();
+	o(part.IsActive());
+	o(HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
+	bool finite = isfinite(b1.GetAngularVelocity().LengthSq() + b2.GetAngularVelocity().LengthSq() + b1.GetRotation().LengthSq() + b2.GetRotation().LengthSq());
+	ioSystem.Destroy(b1);
+	ioSystem.Destroy(b2);
+	return finite;
+}
+
+Register sPart("phys.swing_twist_part", {
+	{ "clamp", [](In &i, Out &o) {
+		for (int n = 0; n < 18; ++n)
+		{
+			SwingTwistConstraintPart part;
+			sSetLimits(i, part, n % 9);
+			// No component is 0 in most cases, because NEON orders -0 before 0 when a limit is 0
+			float x = i.Range(0.01f, 1), y = i.Range(0.01f, 1), z = i.Range(-1, -0.01f), w = i.Range(-1, 1);
+			switch (i.Int(0, 7))
+			{
+			case 0:		w = 0.0f; break; // Half a turn
+			case 1:		x = 0.0f; break; // No twist
+			case 2:		y *= 0.01f; z *= 0.01f; break; // Little swing
+			case 3:		y *= 0.01f; x *= 0.01f; break;
+			case 4:		if (cIsReference) { y = 0.0f; z = -0.0f; } break; // No swing
+			default:	break;
+			}
+			Quat q = Quat(x, y, z, w).Normalized();
+			sPush(i.mWords, q);
+			Quat swing, twist;
+			q.GetSwingTwist(swing, twist);
+			uint clamped;
+			part.ClampSwingTwist(swing, twist, clamped);
+			o(swing, twist, clamped);
+		}
+	} },
+	{ "part", [](In &i, Out &o) {
+		System system;
+		for (int swing = 0; swing < 9; ++swing)
+			for (;;)
+			{
+				size_t in_size = i.mWords.size(), out_size = o.mWords.size();
+				if (sPartCase(i, o, system, swing))
+					break;
+				i.mWords.resize(in_size);
+				o.mWords.resize(out_size);
+			}
+	} },
+});
+
+} // namespace
