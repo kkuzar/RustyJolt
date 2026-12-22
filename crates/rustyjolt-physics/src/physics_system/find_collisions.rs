@@ -3,19 +3,18 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-#![allow(dead_code)] // Step 0: remove it when the callers exist
-
 use super::step_world::{Step, StepWorld};
 use rustyjolt_core::JobScope;
+use rustyjolt_core::sync::Ordering::Release;
 use std::sync::Arc;
 
-/// The job that finds pairs of bodies and their contacts. `job` is its number, below `max_concurrency`.
-pub fn find_collisions(world: &Arc<StepWorld>, step: &Step, job: u32, scope: &JobScope) {
-    todo!()
-}
+/// The number of active bodies that a job takes at once.
+pub const ACTIVE_BODIES_BATCH_SIZE: u32 = 16;
 
-/// Starts one more of these jobs if there is work and not all of them run.
-pub fn try_spawn_job_find_collisions(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
-    todo!()
+/// The job that finds pairs of bodies and their contacts. `job` is its number, below `max_concurrency`.
+pub fn find_collisions(_world: &Arc<StepWorld>, step: &Step, job: u32, _scope: &JobScope) {
+    // PR-051: here only the end of the job
+    step.active_find_collision_jobs.0.fetch_and(!(1 << job), Release);
+    step.jobs.update_broad_phase_finalize.remove_dependency();
+    step.jobs.finalize_islands.remove_dependency();
 }
