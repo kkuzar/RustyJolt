@@ -5,13 +5,19 @@
 
 use super::step_world::{CCDBody, Step, StepWorld, lock};
 use crate::{EBodyType, EMotionQuality};
+use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_math::{square, std_min};
 
 /// The number of bodies that a job takes at once.
 pub const BATCH_SIZE: u32 = 64;
 
 /// The job that prepares the next jobs.
-pub fn pre_integrate_velocity(_world: &StepWorld, step: &Step) {
+pub fn pre_integrate_velocity(world: &StepWorld, step: &Step) {
+    let active_bodies = world.active_bodies();
+    if active_bodies.get_num_active_ccd_bodies() > 0 {
+        let map = (0..active_bodies.len(EBodyType::RigidBody)).map(|_| AtomicU32::new(Step::NO_CCD_BODY)).collect();
+        assert!(step.active_body_to_ccd_body.set(map).is_ok());
+    }
     if let Some(splitter) = step.splitter.get() {
         splitter.prepare_for_solve_positions();
     }
@@ -47,7 +53,10 @@ pub fn integrate_velocity(world: &StepWorld, step: &Step) {
                         std_min(settings.penetration_slop, settings.linear_cast_max_penetration * inner_radius);
                     let ccd_body =
                         CCDBody::new(body.get_id(), delta_position, linear_cast_threshold_sq, max_penetration);
-                    lock(&step.found_ccd_bodies).push(ccd_body);
+                    let mut ccd_bodies = lock(&step.found_ccd_bodies);
+                    let map = step.active_body_to_ccd_body.get().expect("the body is in the number of these bodies");
+                    map[i as usize].store(ccd_bodies.len() as u32, Relaxed);
+                    ccd_bodies.push(ccd_body);
                     continue;
                 }
             }

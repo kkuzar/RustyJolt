@@ -148,11 +148,17 @@ pub struct Step {
     pub found_ccd_bodies: Mutex<Vec<CCDBody>>,
     /// The same, set after these jobs.
     pub ccd_bodies: OnceLock<Vec<Mutex<CCDBody>>>,
+    /// By place in the list of active bodies: the place in [`Self::ccd_bodies`], or [`Self::NO_CCD_BODY`]. Not set when no
+    /// active body has [`EMotionQuality::LinearCast`].
+    pub active_body_to_ccd_body: OnceLock<Box<[AtomicU32]>>,
 
     pub jobs: StepJobs,
 }
 
 impl Step {
+    /// The body is not cast.
+    pub const NO_CCD_BODY: u32 = u32::MAX;
+
     pub fn new(index: u32, num_steps: u32, body_pairs: super::body_pair_queue::BodyPairQueues) -> Self {
         Self { index, is_first: index == 0, is_last: index + 1 == num_steps, body_pairs, ..Self::default() }
     }
