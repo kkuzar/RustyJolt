@@ -10,6 +10,7 @@
 //! load or store with a special alignment have no separate version here.
 
 mod bvec16;
+mod color;
 mod dmat44;
 mod dvec3;
 mod eigen_value_symmetric;
@@ -30,6 +31,7 @@ mod vec4;
 mod vector;
 
 pub use bvec16::BVec16;
+pub use color::Color;
 pub use dmat44::DMat44;
 pub use dvec3::DVec3;
 pub use eigen_value_symmetric::eigen_value_symmetric;

@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 rustyjolt-core = { path = "crates/rustyjolt-core" }
 rustyjolt-math = { path = "crates/rustyjolt-math" }
+rustyjolt-stream = { path = "crates/rustyjolt-stream" }
 rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
 
 [workspace.lints.rust]
