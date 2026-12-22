@@ -8,8 +8,8 @@ use rustyjolt_core::sync::{AtomicBool, AtomicU32, AtomicU64, Mutex, MutexGuard, 
 use rustyjolt_core::{Batch, FixedSizeFreeList};
 use rustyjolt_geometry::*;
 use rustyjolt_math::{LARGE_FLOAT, UVec4, Vec3, Vec4, square};
-use std::array::from_fn;
 use std::sync::{Arc, PoisonError};
+use std::{array::from_fn, hint::black_box};
 
 /// Marks the index of a node, else it is the ID of a body.
 const IS_NODE: u32 = BodyID::BROAD_PHASE_BIT;
@@ -194,7 +194,7 @@ impl QuadTreeNode {
 
 /// What a query still has to visit. The first entries are local, more go to the heap.
 struct Stack<T> {
-    local: [T; 128],
+    local: [T; 64],
     len: usize,
     more: Vec<T>,
 }
@@ -202,7 +202,7 @@ struct Stack<T> {
 impl<T: Copy> Stack<T> {
     #[inline(always)]
     fn new(first: T) -> Self {
-        Self { local: [first; 128], len: 1, more: Vec::new() }
+        Self { local: [first; 64], len: 1, more: Vec::new() }
     }
 
     /// Adds the first `n` of `values`.
@@ -263,16 +263,30 @@ pub struct QuadTreeAddState {
     leaf_bounds: AABox,
 }
 
+/// Changes the bits of a float to an integer with the same order, and back. The minimum of integers is one instruction,
+/// that of floats is more: see [`sse_min`](rustyjolt_math::sse_min).
+fn order(bits: u32) -> i32 {
+    bits as i32 ^ (bits as i32 >> 31 & i32::MAX)
+}
+
 /// Divides the IDs into 2 groups by the centers of their boxes, and returns the start of the second.
-fn partition<T>(ids: &mut [T], centers: &mut [Vec3]) -> usize {
+fn partition<T>(ids: &mut [T], centers: &mut [Vec4]) -> usize {
     let n = ids.len();
     if n <= 4 {
         return n / 2;
     }
-    let mut bounds = EMPTY;
-    centers.iter().for_each(|&c| bounds.encapsulate(c));
-    let dimension = (bounds.max - bounds.min).get_highest_component_index();
-    let split = 0.5 * (bounds.min + bounds.max)[dimension];
+    let (mut min, mut max) = ([order(LARGE_FLOAT.to_bits()); 4], [order((-LARGE_FLOAT).to_bits()); 4]);
+    for center in &*centers {
+        let center = center.reinterpret_as_int().store_int4().map(order);
+        (min, max) = (from_fn(|i| min[i].min(center[i])), from_fn(|i| max[i].max(center[i])));
+    }
+    // All 4 components are used, because the compiler makes slow code for 3
+    let [min, max] = black_box([min, max]).map(|v| {
+        let [x, y, z, w] = v.map(|v| f32::from_bits(order(v as u32) as u32));
+        Vec4::new(x, y, z, w)
+    });
+    let dimension = Vec3::from(max - min).get_highest_component_index();
+    let split = 0.5 * (min + max)[dimension];
 
     let (mut start, mut end) = (0, n);
     while start < end {
@@ -294,7 +308,7 @@ fn partition<T>(ids: &mut [T], centers: &mut [Vec3]) -> usize {
 }
 
 /// Divides the IDs into 4 groups: group `i` is from element `i` of the result up to the next.
-fn partition4<T>(ids: &mut [T], centers: &mut [Vec3]) -> [usize; 5] {
+fn partition4<T>(ids: &mut [T], centers: &mut [Vec4]) -> [usize; 5] {
     let middle = partition(ids, centers);
     let ((ids1, ids2), (centers1, centers2)) = (ids.split_at_mut(middle), centers.split_at_mut(middle));
     [0, partition(ids1, centers1), middle, middle + partition(ids2, centers2), ids1.len() + ids2.len()]
@@ -322,7 +336,7 @@ impl<F> Build<'_, F> {
         if let [id] = ids {
             return Ok(((self.get_id)(*id), get_bounds(id)));
         }
-        let mut centers: Vec<_> = ids.iter().map(|id| get_bounds(id).get_center()).collect();
+        let mut centers: Vec<_> = ids.iter().map(|id| Vec4::from_vec3(get_bounds(id).get_center(), 0.0)).collect();
         self.build_node(ids, &mut centers, 0)
     }
 
@@ -330,7 +344,7 @@ impl<F> Build<'_, F> {
     fn build_node<T: Copy>(
         &mut self,
         ids: &mut [T],
-        centers: &mut [Vec3],
+        centers: &mut [Vec4],
         depth: u32,
     ) -> Result<(u32, AABox), OutOfNodes>
     where
@@ -766,8 +780,10 @@ impl QuadTree {
         test: impl Fn(&AABox4) -> Vec4,
     ) {
         let mut stack = Stack::new((self.get_root_node() | IS_NODE, f32::NEG_INFINITY));
+        // Only a hit changes it
+        let mut early_out_fraction = get_early_out_fraction(collector);
         while let Some((id, fraction)) = stack.pop() {
-            if fraction >= get_early_out_fraction(collector) {
+            if fraction >= early_out_fraction {
                 continue;
             }
             if id & IS_NODE == 0 {
@@ -778,14 +794,17 @@ impl QuadTree {
                     if collector.should_early_out() {
                         return;
                     }
+                    early_out_fraction = get_early_out_fraction(collector);
                 }
             } else if id != INVALID {
                 let node = self.allocator.get(id & !IS_NODE);
-                let mut fractions = test(&node.load_child_bounds());
+                // `black_box` puts the boxes in memory. Without it, the compiler makes vectors of 2 components from the
+                // pairs, and that is slower.
+                let mut fractions = test(&black_box(node.load_child_bounds()));
                 // C++ `SortReverseAndStore`: from high to low, without those that are too far
                 let mut children = UVec4::load_int4(&node.load_children());
                 Vec4::sort4_reverse(&mut fractions, &mut children);
-                let limit = Vec4::replicate(get_early_out_fraction(collector));
+                let limit = Vec4::replicate(early_out_fraction);
                 let num_hits = Vec4::less(fractions, limit).count_trues() as usize;
                 let children = children.shift_components4_minus(num_hits).store_int4();
                 let fractions = fractions.reinterpret_as_int().shift_components4_minus(num_hits).store_int4();
@@ -887,12 +906,13 @@ impl QuadTree {
         collector: &mut BodyPairCollector,
     ) {
         let root = self.get_root_node();
+        let mut stack = Stack::new(INVALID);
         for &body_a in active_ids {
             let body1 = bodies.get(body_a.get_index());
             debug_assert!(!body1.is_static());
             let mut bounds = body1.get_world_space_bounds();
             bounds.expand_by(Vec3::replicate(speculative_contact_distance));
-            let mut stack = Stack::new(root | IS_NODE);
+            stack.push([root | IS_NODE; 4], 1);
             while let Some(id) = stack.pop() {
                 if id & IS_NODE == 0 {
                     let body_b = BodyID::new(id);
