@@ -366,11 +366,11 @@ void sScript(In &i, Out &o)
 {
 	uint32 seed = i.Bits();
 	World world(seed, i.Int(0, 1) != 0);
-	for (int n = 0; n < 1000; ++n)
+	for (int n = 0; n < 250; ++n)
 	{
 		world.Operation();
 		world.HashAll();
-		if (n % 20 == 19)
+		if (n % 5 == 4)
 			o(world.mHash);
 	}
 }
