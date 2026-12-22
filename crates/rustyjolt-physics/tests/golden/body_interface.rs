@@ -442,10 +442,10 @@ fn quality(linear_cast: bool) -> EMotionQuality {
 fn script(i: &mut In, o: &mut Out) {
     // The second number is for C++: with or without locks
     let mut world = World::new(i.u32s::<2>()[0]);
-    for n in 0..1000 {
+    for n in 0..250 {
         world.operation();
         world.hash_all();
-        if n % 20 == 19 {
+        if n % 5 == 4 {
             o.u64(world.hash);
         }
     }

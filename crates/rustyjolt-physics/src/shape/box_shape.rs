@@ -26,7 +26,6 @@ static UNIT_BOX_TRIANGLES: [Vec3; 36] = {
 };
 
 /// A box around the origin.
-#[derive(Default)]
 pub struct BoxShape {
     /// The base class of C++. Change its values before the shape becomes a [`Shape`].
     pub base: ConvexShape,
@@ -69,6 +68,11 @@ impl ShapeSettings for BoxShapeSettings {
 }
 
 impl BoxShape {
+    /// The value before it is restored. Not public and not `Default`, because such a shape collides with nothing.
+    pub(super) fn empty() -> Self {
+        Self { base: ConvexShape::default(), half_extent: Vec3::zero(), convex_radius: 0.0 }
+    }
+
     /// A box with the default density. The size can be 0. The convex radius, in C++ [`DEFAULT_CONVEX_RADIUS`] by default,
     /// gets smaller when the box is too small for it. `None` is the default material.
     pub fn new(
