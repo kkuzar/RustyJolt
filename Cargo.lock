@@ -165,6 +165,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustyjolt-perf"
+version = "0.0.0"
+dependencies = [
+ "rustyjolt-core",
+ "rustyjolt-math",
+ "rustyjolt-physics",
+ "rustyjolt-stream",
+ "rustyjolt-testkit",
+]
+
+[[package]]
 name = "rustyjolt-physics"
 version = "0.0.0"
 dependencies = [

@@ -97,6 +97,11 @@ impl Trace {
         self.steps.len()
     }
 
+    /// Keeps only the first steps.
+    pub fn truncate(&mut self, num_steps: usize) {
+        self.steps.truncate(num_steps);
+    }
+
     /// Compares step `index` with `bytes`, the same data from Rust. The error names the first field that differs.
     pub fn check(&self, index: usize, bytes: &[u8]) -> Result<(), String> {
         self.compare_step(index, &Step::Bytes(bytes.to_vec()))
