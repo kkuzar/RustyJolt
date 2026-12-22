@@ -1,0 +1,16 @@
+# A large island that a listener changes and gets the impulses of, with other time steps, which scale the warm start
+steps 40
+hashes
+change_contacts
+limits 1024 4096 4096
+add static box 20 1 20 0.05  0 -1 0
+add dynamic box 0.5 0.5 0.5 0.05  -3 0.5 -3  grid 7 4 7 1 1 1
+add dynamic sphere 0.5  0.2 5 0.1  velocity 0 -10 0
+step 5
+time_step 0.0125 1
+step 10
+time_step 0.03 2
+step 20
+time_step 0.008 1
+step 30
+time_step 0.0166666675 1

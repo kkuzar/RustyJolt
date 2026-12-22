@@ -22,7 +22,7 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `in_flight_body_pairs n` | `PhysicsSettings::mMaxInFlightBodyPairs`: places in the queues of all jobs together |
 | `change_contacts` | the listener asks for `OnContactSolved` and sets the inverse mass and inertia scales of row `(user data 1 + 2 * user data 2) % 4` in `CallbackLog::Change` |
 | `step n` | the lines below run before step n (from 0); lines above the first `step` run at the start |
-| `add motion shape x y z options` | creates and adds a body. `motion`: `static`, `kinematic`, `dynamic`. `shape`: `sphere radius` or `box hx hy hz convex_radius` |
+| `add motion shape x y z options` | creates and adds a body. `motion`: `static`, `kinematic`, `dynamic`. `shape`: see below |
 | `remove i`, `insert i`, `destroy i` | `RemoveBody`, `AddBody` (activates), `DestroyBody` |
 | `activate i`, `deactivate i` | |
 | `time_step t n` | from now on each update has `t` seconds and `n` collision steps |
@@ -41,6 +41,18 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `save`, `restore` | keeps the state of the system in memory and goes back to it. The step listeners do not go back |
 
 `i` is the number of the body in the order of `add`, from 0. It is also the user data. A body that did not fit has a number too.
+
+| Shape | Meaning |
+|---|---|
+| `sphere radius`, `box hx hy hz convex_radius` | |
+| `capsule half_height radius`, `tapered_capsule half_height top_radius bottom_radius` | the height is without the half spheres |
+| `cylinder half_height radius convex_radius`, `tapered_cylinder half_height top_radius bottom_radius convex_radius` | |
+| `hull convex_radius n x y z ...` | convex hull of n points; `convex_radius` is the largest one it can get |
+| `mesh_grid n size height` | mesh of n * n squares around the origin, each with 2 triangles and `size` wide. Vertex (x, z) has the height `height * ((3 * x + z * z) % 5) / 4`. Only for static bodies |
+| `height_field n size height block_size bits_per_sample` | n * n samples with the same heights. Only for static bodies |
+| `plane nx ny nz c half_extent` | half space below the plane with this normal and constant. Only for static bodies |
+| `compound static n children`, `compound mutable n children` | each child is `x y z qx qy qz qw shape`; its user data is its number from 0 |
+| `scaled sx sy sz shape`, `rotated_translated x y z qx qy qz qw shape`, `offset_center_of_mass x y z shape` | |
 
 Options of `add`; the rest has the defaults of `BodyCreationSettings`:
 
