@@ -4,11 +4,12 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{Hash, hash_combine_args};
+use std::fmt;
 use std::mem::needs_drop;
 use std::ops::{Deref, DerefMut};
 
 /// An array with a variable length of at most `N`, without heap memory. It has all functions of a slice.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct StaticArray<T, const N: usize> {
     elements: [T; N],
     size: usize,
@@ -45,6 +46,12 @@ impl<T: Default, const N: usize> StaticArray<T, N> {
     /// Removes all elements.
     pub fn clear(&mut self) {
         self.resize(0);
+    }
+}
+
+impl<T: fmt::Debug, const N: usize> fmt::Debug for StaticArray<T, N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(f)
     }
 }
 

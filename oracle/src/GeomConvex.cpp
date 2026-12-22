@@ -132,6 +132,16 @@ static Register sGJK("geom.gjk", {
 			hit = gjk.CastShape(start, direction, 1.0e-4f, b, a, lambda);
 			o(hit, lambda);
 		} } },
+	// A thin triangle for which the cast needs more than 32000 steps, the same in each record
+	{ "cast_ray_many_steps", [](In &i, Out &o) {
+		Vec3 origin(-1.25775375e-06f, 0.00167339598f, -147.431183f), direction(0.170620844f, -0.000526364776f, -0.00689226296f);
+		Vec3 v1(0.0259514954f, 0.000786291261f, 6.48587894f), v2(0.0107118841f, -0.000195177839f, -185.212021f), v3(-0.00140670012f, 0.0165602546f, -0.0796139091f);
+		for (Vec3 v : { origin, direction, v1, v2, v3 })
+			sPush(i.mWords, v);
+		float lambda = 1.0f;
+		bool hit = GJKClosestPoint().CastRay(origin, direction, 1.0e-4f, TriangleConvexSupport(v1, v2, v3), lambda);
+		o(hit, lambda);
+		} },
 });
 
 static Register sEPA("geom.epa", {

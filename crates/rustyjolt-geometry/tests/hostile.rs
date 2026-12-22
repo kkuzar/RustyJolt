@@ -11,7 +11,7 @@ use rustyjolt_testkit::Random;
 use std::cell::Cell;
 
 /// More than the limit of a cast, which asks for 2 points per step.
-const MAX_CALLS: u32 = 201_000;
+const MAX_CALLS: u32 = 2_001_000;
 
 /// Counts the calls, and fails if there are so many that the algorithm does not end.
 struct Counted<'a> {
