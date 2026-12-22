@@ -147,6 +147,7 @@ pub fn manifold_between_two_faces(
 ) {
     debug_assert!(max_contact_distance > 0.0);
 
+    let (shape1_face, shape2_face): (&[Vec3], &[Vec3]) = (shape1_face, shape2_face);
     let old_size = points_on1.len();
 
     // With fewer points there is at most 1 contact point, or 2 when two edges match exactly, which is not stable anyway
