@@ -22,7 +22,7 @@ impl LFHMAllocator {
     pub fn new(size_bytes: u32) -> Self {
         let size_bytes = size_bytes.min(u32::MAX << 24);
         Self {
-            // The system gives zeroed memory page by page, and this keeps it so: unused storage costs nothing
+            // In a release build the compiler removes this loop. Then the system adds the zeroed pages when they are used.
             words: vec![0; size_bytes as usize / 4].into_iter().map(AtomicU32::new).collect(),
             size_bytes,
             write_offset: AtomicU32::new(0),
@@ -115,6 +115,7 @@ impl<'a, const KEY_WORDS: usize> KeyValue<'a, KEY_WORDS> {
     ///
     /// `Relaxed` is right for what `init` of [`LockFreeHashMap::create`] wrote. Words that are written later are for the
     /// same thread, or for others after a barrier between the jobs.
+    /// If threads change parts of one word, such as the flags of a manifold beside its number of points, use `fetch_or`.
     #[inline]
     pub fn value(&self) -> &'a [AtomicU32] {
         &self.words[KEY_WORDS + 1..]
@@ -162,8 +163,8 @@ impl<const KEY_WORDS: usize, const ALIGNMENT: u32> LockFreeHashMap<KEY_WORDS, AL
         &self.buckets[hash as usize & (self.num_buckets as usize - 1)]
     }
 
-    /// Inserts a new key, or returns `None` when the storage is full. `init` gets the `value_words` words of the value,
-    /// with old data in them; what it writes is there for every thread that finds the entry.
+    /// Inserts a new key, or returns `None` when the storage is full. `init` gets the `value_words` words of the value.
+    /// They hold old data, so the caller must write all of them, here or later; what `init` writes is there for every thread that finds the entry.
     pub fn create<'a>(
         &self,
         context: &mut LFHMAllocatorContext<'a>,

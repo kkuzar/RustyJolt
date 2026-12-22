@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Model checks of the memory orderings:
-//! `RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core --test loom`
+//! `RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core --test 'loom*'`
 #![cfg(loom)]
 
 use loom::{model::Builder, thread};

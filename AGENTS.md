@@ -5,7 +5,7 @@ A Rust port of Jolt Physics. The C++ source in `legacy/` is the specification: d
 ## Commands
 
 - `cargo test --workspace`, then again with `--features double-precision`. Both must pass.
-- `RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core --test loom`: model checks of the lock-free code.
+- `RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core --test 'loom*'`: model checks of the lock-free code.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all`.
 - `cargo xtask manifest --check`: which C++ tests are ported. `--todo` lists the rest.
 - `oracle/golden.sh`: builds the C++ reference program and writes `golden/`. Needs cmake, ninja and clang.

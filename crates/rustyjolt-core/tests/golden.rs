@@ -40,7 +40,7 @@ fn free_list(i: &mut In, o: &mut Out) {
     while construct(&mut used, o) {}
 }
 
-/// Finds or creates; returns whether the key was there and the handle.
+/// Finds or creates, and records whether the key was there and the handle.
 fn insert<const N: usize, const A: u32>(
     map: &LockFreeHashMap<N, A>,
     allocator: &LFHMAllocator,
