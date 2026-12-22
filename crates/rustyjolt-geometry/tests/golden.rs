@@ -9,6 +9,8 @@
 mod closest_point;
 #[path = "golden/convex.rs"]
 mod convex;
+#[path = "golden/convex_hull.rs"]
+mod convex_hull;
 #[path = "golden/primitives.rs"]
 mod primitives;
 

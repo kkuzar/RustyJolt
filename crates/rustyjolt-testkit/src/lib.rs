@@ -3,10 +3,13 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Test helpers: reads the results that `oracle/` recorded from C++ Jolt, and the random generator of the C++ tests.
+//! Test helpers: reads the results that `oracle/` recorded from C++ Jolt, its scenes, and the random generator of the C++
+//! tests.
 
 mod golden;
 mod random;
+mod trace;
 
 pub use golden::{Golden, In, Out};
 pub use random::Random;
+pub use trace::{Trace, scene};

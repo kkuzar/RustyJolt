@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 struct Record {
     input: Vec<u32>,
@@ -25,13 +25,17 @@ pub struct In<'a>(&'a [u32]);
 #[derive(Default)]
 pub struct Out(Vec<u32>);
 
+/// `golden/<f|d>/<file>`. `RUSTYJOLT_GOLDEN` names another root, for the large nightly files.
+pub(crate) fn golden_path(file: &str) -> PathBuf {
+    let precision = if cfg!(feature = "double-precision") { "d" } else { "f" };
+    let default = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden");
+    std::env::var_os("RUSTYJOLT_GOLDEN").map_or(default, Into::into).join(precision).join(file)
+}
+
 impl Golden {
-    /// Loads `golden/<f|d>/<module>.jgv`. `RUSTYJOLT_GOLDEN` names another root, for the large nightly files.
+    /// Loads the file `<module>.jgv`, see `golden_path`.
     pub fn load(module: &str) -> Self {
-        let precision = if cfg!(feature = "double-precision") { "d" } else { "f" };
-        let default = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden");
-        let root = std::env::var_os("RUSTYJOLT_GOLDEN").map_or(default, Into::into);
-        let path = root.join(precision).join(format!("{module}.jgv"));
+        let path = golden_path(&format!("{module}.jgv"));
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Self::parse(module, &bytes)
     }
