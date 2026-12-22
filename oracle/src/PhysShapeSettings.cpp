@@ -50,7 +50,7 @@ static void sWriteCompound(Out &o, Vec3Arg inPosition, QuatArg inRotation, const
 
 static Register sShapeSettings("phys.shape_settings", {
 	{ "convex", [](In &i, Out &o) {
-		float a = i.F(), b = i.F(), c = i.F(), d = i.F(); Vec3 v = i.V3(), w = i.V3();
+		float a = i.Range(-1000, 1000), b = i.Range(-1000, 1000), c = i.Range(-1000, 1000), d = i.Range(-1000, 1000); Vec3 v = i.V3(-1000, 1000), w = i.V3(-1000, 1000);
 		PhysicsMaterialRefC material = new PhysicsMaterialSimple("Material", Color(i.Bits()));
 		sWrite(o, Ref(new CapsuleShapeSettings(a, b, material)));
 		sWrite(o, Ref(new TaperedCapsuleShapeSettings(a, b, c, material)));
@@ -60,7 +60,7 @@ static Register sShapeSettings("phys.shape_settings", {
 		sWrite(o, Ref(new ConvexHullShapeSettings({ v, w }, a, material)));
 		sWrite(o, Ref(new ConvexHullShapeSettings)); } },
 	{ "other", [](In &i, Out &o) {
-		float a = i.F(), b = i.F(); Vec3 v = i.V3(), w = i.V3(); Quat q(i.V4()); uint32 user_data = i.Bits();
+		float a = i.Range(-1000, 1000), b = i.Range(-1000, 1000); Vec3 v = i.V3(-1000, 1000), w = i.V3(-1000, 1000); Quat q(i.V4(-1000, 1000)); uint32 user_data = i.Bits();
 		PhysicsMaterialRefC material = new PhysicsMaterialSimple("Material", Color(i.Bits()));
 		Ref<ShapeSettings> sphere = new SphereShapeSettings(a);
 		sWrite(o, Ref(new PlaneShapeSettings(Plane(v, a), material, b)));
