@@ -63,6 +63,8 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
         contact_point_b: Vec3,
         contact_normal: Vec3,
     ) {
+        // Before the calculation: the call would make the compiler save all vectors
+        let body_id2 = TransformedShape::get_body_id(self.collector.get_context());
         let result = ShapeCastResult::new(
             fraction,
             self.center_of_mass_transform2 * (self.start + contact_point_a),
@@ -71,7 +73,7 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
             back_facing,
             self.sub_shape_id1,
             sub_shape_id2,
-            TransformedShape::get_body_id(self.collector.get_context()),
+            body_id2,
         );
         self.collector.add_hit(&result);
     }
@@ -153,6 +155,8 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
         active_edges: u8,
         sub_shape_id2: SubShapeID,
     ) {
+        // Before the calculation: the call would make the compiler save all vectors
+        let early_out_fraction = self.collector.get_early_out_fraction();
         let (direction, radius) = (self.direction, self.radius);
         let back_facing = normal_dot_direction > 0.0;
 
@@ -167,7 +171,7 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
                 // Early out if this hit is deeper than the collector's early out value
                 let q_len = q_len_sq.sqrt();
                 let penetration_depth = radius - q_len;
-                if -penetration_depth >= self.collector.get_early_out_fraction() {
+                if -penetration_depth >= early_out_fraction {
                     return;
                 }
 
@@ -197,7 +201,7 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
 
                 // Check if sphere will hit in the interval that we're interested in
                 if plane_intersection * abs_normal_dot_direction < -radius // Sphere hits the plane before the sweep
-                    || plane_intersection >= self.collector.get_early_out_fraction()
+                    || plane_intersection >= early_out_fraction
                 // Sphere hits the plane after the sweep / early out fraction
                 {
                     return;
@@ -232,7 +236,7 @@ impl<'a, 'c> CastSphereVsTriangles<'a, 'c> {
 
         // Check if we have a collision. NaN is no hit: a triangle of a wrong file can be so large that the numbers overflow
         debug_assert!(fraction >= 0.0 || fraction.is_nan());
-        if fraction < self.collector.get_early_out_fraction() {
+        if fraction < early_out_fraction {
             // Calculate the center of the sphere at the point of contact
             let p = fraction * direction;
 
