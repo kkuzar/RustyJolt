@@ -95,6 +95,7 @@ static Register sAABox("geom.aabox", {
 		AABox a = sBox(i), b = sBox(i); Vec3 p = i.V3(-10, 10); DVec3 d = i.D3();
 		AABox c = a.Intersect(b), e(p, p); e.Encapsulate(a);
 		o(a.Contains(p), a.Contains(d), a.Contains(b), a.Contains(c), e.Contains(a), e.Contains(p), a.Overlaps(b), a.Overlaps(c), a.Overlaps(e), AABox().Overlaps(a)); } },
+	{ "real", [](In &i, Out &o) { AABox a = sBox(i), b = a; Quat q = i.Rot(); RVec3 t(i.D3()); Vec3 n = i.V3(); b.Translate(t); o(b, a.Transformed(RMat44::sRotationTranslation(q, t)), Plane::sFromPointAndNormal(t, n)); } },
 	{ "overlaps_plane", [](In &i, Out &o) { AABox a = sBox(i); Plane p = sPlane(i); o(a.Overlaps(p)); } },
 	{ "translate", [](In &i, Out &o) { AABox a = sBox(i), b = a; Vec3 v = i.V3(); DVec3 d = i.D3(); a.Translate(v); b.Translate(d); o(a, b); } },
 	{ "transformed", [](In &i, Out &o) {
@@ -175,10 +176,10 @@ static Register sOrientedBoxModule("geom.oriented_box", {
 });
 
 /// Any direction, a unit vector or a ray along an axis
-static Vec3 sDirection(In &i)	{ return sRecord(i, [&i]() { return i.Int(0, 1) == 0? sV3(i) : i.Dir(); }); }
+static Vec3 sDirection(In &i)	{ return sRecord(i, [&i]() { return i.Int(0, 1) == 0? i.V3() : i.Dir(); }); }
 
 /// An origin, mostly near the boxes
-static Vec3 sOrigin(In &i)		{ return sRecord(i, [&i]() { return i.Int(0, 3) == 0? sV3(i) : i.V3(-12, 12); }); }
+static Vec3 sOrigin(In &i)		{ return sRecord(i, [&i]() { return i.Int(0, 3) == 0? i.V3() : i.V3(-12, 12); }); }
 
 static Register sRay("geom.ray", {
 	{ "inv_direction", [](In &i, Out &o) { RayInvDirection r(i.V3()); o(r.mInvDirection, r.mIsParallel.GetX(), r.mIsParallel.GetY(), r.mIsParallel.GetZ()); } },
@@ -194,11 +195,23 @@ static Register sRay("geom.ray", {
 		Vec3 e = a + w.GetX() * (b - a) + w.GetY() * (c - a) - p;
 		o(RayTriangle(p, d, a, b, c), RayTriangle(p, e, a, b, c), RayTriangle(p, e, a, c, b), RayTriangle(p, d, x, y, z), RayTriangle(p, a - p, a, b, c)); } },
 	{ "triangle4", [](In &i, Out &o) {
-		// Without a limit the determinant can be NaN. Its sign bit, which the CPU chooses, then changes the result.
-		auto limited = [&i]() { return sRecord(i, [&i]() { return Vec4::sMax(Vec4::sMin(i.V4(), Vec4::sReplicate(1.0e9f)), Vec4::sReplicate(-1.0e9f)); }); };
-		Vec3 p(limited()), d(limited()); Vec4 v[9]; for (Vec4 &c : v) c = i.V4(-5, 5);
-		Vec4 w[9]; for (Vec4 &c : w) c = limited();
-		Vec3 e = (1.0f / 3.0f) * Vec3((v[0] + v[3] + v[6]).GetX(), (v[1] + v[4] + v[7]).GetX(), (v[2] + v[5] + v[8]).GetX()) - p;
+		// The result depends on the sign bit of the determinant, which the CPU chooses for NaN: then draw again
+		auto nan_det = [](Vec3Arg inDirection, const Vec4 *inV) {
+			Vec4 a[3], b[3], n[3], x[3] = { inDirection.SplatX(), inDirection.SplatY(), inDirection.SplatZ() };
+			for (int c = 0; c < 3; ++c) a[c] = inV[c + 3] - inV[c], b[c] = inV[c + 6] - inV[c];
+			for (int c = 0; c < 3; ++c) { int j = (c + 1) % 3, k = (c + 2) % 3; n[c] = Vec4::sDifferenceOfProducts(x[j], b[k], x[k], b[j]); }
+			return (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]).IsNaN();
+		};
+		Vec3 p, d, e; Vec4 v[9], w[9];
+		size_t n = i.mWords.size();
+		do
+		{
+			i.mWords.resize(n);
+			p = sOrigin(i); d = i.V3();
+			for (Vec4 &c : v) c = i.V4(-5, 5);
+			for (Vec4 &c : w) c = i.V4();
+			e = (1.0f / 3.0f) * Vec3((v[0] + v[3] + v[6]).GetX(), (v[1] + v[4] + v[7]).GetX(), (v[2] + v[5] + v[8]).GetX()) - p;
+		} while (nan_det(d, v) || nan_det(e, v) || nan_det(d, w));
 		o(RayTriangle4(p, d, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]), RayTriangle4(p, e, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]), RayTriangle4(p, d, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8])); } },
 	{ "sphere", [](In &i, Out &o) {
 		Vec3 p = sOrigin(i), d = sDirection(i), c = sOrigin(i); float r = i.Range(0, 5);

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{IndexedTriangleNoMaterial, Plane, Triangle};
-use rustyjolt_math::{DMat44, DVec3, Float3, Mat44, UVec4, Vec3};
+use rustyjolt_math::{DMat44, DVec3, Float3, Mat44, RMat44, RVec3, UVec4, Vec3};
 
 /// An axis aligned box. The default is an empty box, that contains nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -194,6 +194,15 @@ impl AABox {
         *self = Self::new_d(DVec3::from(self.min) + translation, DVec3::from(self.max) + translation);
     }
 
+    /// [`AABox::translate`] or [`AABox::translate_d`], depending on the precision.
+    #[inline]
+    pub fn translate_r(&mut self, translation: RVec3) {
+        #[cfg(not(feature = "double-precision"))]
+        self.translate(translation);
+        #[cfg(feature = "double-precision")]
+        self.translate_d(translation);
+    }
+
     /// The box around the transformed box.
     #[inline]
     pub fn transformed(&self, matrix: Mat44) -> Self {
@@ -214,6 +223,16 @@ impl AABox {
     pub fn transformed_d(&self, matrix: DMat44) -> Self {
         let mut b = self.transformed(matrix.get_rotation());
         b.translate_d(matrix.get_translation());
+        b
+    }
+
+    /// [`AABox::transformed`] or [`AABox::transformed_d`], depending on the precision.
+    #[inline]
+    pub fn transformed_r(&self, matrix: RMat44) -> Self {
+        #[cfg(not(feature = "double-precision"))]
+        let b = self.transformed(matrix);
+        #[cfg(feature = "double-precision")]
+        let b = self.transformed_d(matrix);
         b
     }
 
