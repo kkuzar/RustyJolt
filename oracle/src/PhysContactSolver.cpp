@@ -140,7 +140,7 @@ struct World
 			BodyCreationSettings s(new BoxShape(half_extent), RVec3(position), rotation, kind == 0? EMotionType::Static : kind == 1? EMotionType::Kinematic : EMotionType::Dynamic, 0);
 			s.mIsSensor = mScript(10) == 0;
 			if (mScript(4) == 0)
-				s.mAllowedDOFs = EAllowedDOFs(1 + mScript(63));
+				s.mAllowedDOFs = mScript(2) == 0? EAllowedDOFs(1 + mScript(63)) : EAllowedDOFs(8 * (1 + mScript(7))); // Without translation a point can have no mass
 			s.mFriction = mScript(4) == 0? 0.0f : mScript.F(0, 1);
 			s.mRestitution = mScript(2) == 0? 0.0f : mScript.F(0, 1);
 			s.mGravityFactor = mScript(3) == 0? mScript.F(-1, 2) : 1.0f;
@@ -151,6 +151,12 @@ struct World
 			}
 			s.mLinearVelocity = mScript.V(speed);
 			s.mAngularVelocity = mScript.V(speed);
+			if (kind == 1 && mScript(2) == 0)
+			{
+				// Only the rotation makes the pair in the cache too old
+				s.mLinearVelocity = Vec3::sZero();
+				s.mAngularVelocity = mScript.V(3);
+			}
 			Vec3 force = mScript.V(100.0f);
 			Body *body = bi.CreateBody(s);
 			mBodies[b] = body;
@@ -177,7 +183,7 @@ struct World
 		Mat44 rotation = Mat44::sRotation(body.GetRotation());
 		ContactManifold m;
 		m.mWorldSpaceNormal = rotation.Multiply3x3(p.Dir()).Normalized();
-		m.mPenetrationDepth = p.F(-0.02f, mDepth);
+		m.mPenetrationDepth = p.F(p(4) == 0? -0.1f : -0.02f, mDepth);
 		m.mBaseOffset = body.GetCenterOfMassPosition() + p.V(1);
 		m.mSubShapeID1.SetValue(p(2) << 16 | inM);
 		m.mSubShapeID2.SetValue(p(3) - 1);
@@ -371,9 +377,21 @@ struct World
 
 static void sSteps(In &i, Out &o)
 {
-	World world(i.Bits());
-	for (int n = i.Int(1, 6); n > 0; --n)
-		world.Step(o);
+	uint32 seed = i.Bits();
+	int num_steps = i.Int(1, 6);
+	for (uint32 w = 0; w < 32; ++w)
+	{
+		Out log;
+		World world(seed + w * 0x9e3779b9);
+		for (int n = 0; n < num_steps; ++n)
+			world.Step(log);
+		// Only a hash for the other worlds, to find rare errors with a small file
+		if (w == 0)
+			for (uint32 v : log.mWords)
+				o(v);
+		else
+			o(HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
+	}
 }
 
 static Register sContactSolver("physics.contact_solver", {

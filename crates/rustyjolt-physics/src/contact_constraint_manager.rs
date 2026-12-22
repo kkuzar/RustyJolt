@@ -7,6 +7,7 @@
 
 use crate::*;
 use contact_constraint::*;
+use contact_setup::ContactSetupPoints;
 use rustyjolt_core::{
     Hash, StaticArray,
     sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard},
@@ -185,7 +186,8 @@ impl ContactConstraintManager {
         }
     }
 
-    /// Calls [`ContactListener::on_contact_solved`] with the impulses in the cache.
+    /// Calls [`ContactListener::on_contact_solved`] with the impulses in the cache. So each batch of the island must call
+    /// [`store_applied_impulses`](Self::store_applied_impulses) before `LargeIslandSplitter::mark_batch_processed`.
     pub fn report_contacts_solved(
         &self,
         context: StepContext,
@@ -410,17 +412,8 @@ impl ContactWriter<'_> {
             let manifold = old.get();
             let mut settings = self.default_settings(body1, key.sub_shape_id1, body2, key.sub_shape_id2);
             let normal = rotations[1].multiply_3x3(manifold.contact_normal.into()).normalized();
-            let points: StaticArray<_, MAX_CONTACT_POINTS> = manifold
-                .contact_points
-                .iter()
-                .map(|p| {
-                    let r1 = rotations[0].multiply_3x3(p.position1.into());
-                    let r2 = rotations[1].multiply_3x3(p.position2.into());
-                    let penetration = (r1 - r2 + delta_com).dot(normal);
-                    let (local1, local2) = (p.position1, p.position2);
-                    ContactSetupPoint { r1, r2, penetration, local1, local2, lambda: p.non_penetration_lambda }
-                })
-                .collect();
+            let points = CachedPoints { points: &manifold.contact_points, rotations: &rotations, delta_com, normal };
+            let num_points = manifold.contact_points.len();
 
             if let Some(listener) = &self.context.callbacks.listener {
                 let m = &mut self.manifold;
@@ -431,7 +424,7 @@ impl ContactWriter<'_> {
                 m.relative_contact_points_on2.clear();
                 // The cache does not have the depth
                 m.penetration_depth = -f32::MAX;
-                for point in points.iter() {
+                for point in (0..num_points).map(|i| points.get(i)) {
                     let on2 = point.r2 - delta_com;
                     m.relative_contact_points_on1.push(point.r1);
                     m.relative_contact_points_on2.push(on2);
@@ -449,7 +442,16 @@ impl ContactWriter<'_> {
                 else {
                     break;
                 };
-                setup.create(contact, [body1, body2], rotations, normal, &points, friction_lambdas, &settings);
+                setup.create(
+                    contact,
+                    [body1, body2],
+                    rotations,
+                    normal,
+                    num_points,
+                    &points,
+                    friction_lambdas,
+                    &settings,
+                );
             }
             old.add_flags(CachedManifold::CONTACT_PERSISTED);
             next = manifold.next_with_same_body_pair;
@@ -553,29 +555,16 @@ impl ContactWriter<'_> {
             contact_normal: inverse2.multiply_3x3(m.normal).normalized().store_float3(),
             ..Default::default()
         };
-        let mut points = StaticArray::<ContactSetupPoint, MAX_CONTACT_POINTS>::default();
         for (&p1, &p2) in m.on1.iter().zip(m.on2) {
-            let (local1, local2): (Float3, Float3) = ((inverse1 * p1).store_float3(), (inverse2 * p2).store_float3());
-            cached.contact_points.push(CachedContactPoint {
-                position1: local1,
-                position2: local2,
-                non_penetration_lambda: 0.0,
-            });
-            points.push(ContactSetupPoint {
-                r1: p1 - coms[0],
-                r2: p2 - coms[1],
-                penetration: (p1 - p2).dot(m.normal),
-                local1,
-                local2,
-                lambda: 0.0,
-            });
+            let (position1, position2) = ((inverse1 * p1).store_float3(), (inverse2 * p2).store_float3());
+            cached.contact_points.push(CachedContactPoint { position1, position2, non_penetration_lambda: 0.0 });
         }
         let Some(new) = self.allocator.create_manifold(&key, key_hash, &cached) else { return };
 
         let mut settings = self.default_settings(body1, m.sub_shape_id1, body2, m.sub_shape_id2);
         let old = self.read_cache.find_manifold(&key, key_hash);
         self.call_listener(old.is_some(), body1, body2, manifold, is_swapped, &mut settings);
-        let mut friction_lambdas = [0.0; 3];
+        let (mut friction_lambdas, mut lambdas) = ([0.0; 3], [0.0; MAX_CONTACT_POINTS]);
         if let Some(old) = old {
             old.add_flags(CachedManifold::CONTACT_PERSISTED);
             let old = old.get();
@@ -584,11 +573,11 @@ impl ContactWriter<'_> {
             // Take the impulse of a close point
             let max_dist_sq = self.context.settings.contact_point_preserve_lambda_max_dist_sq;
             let is_close = |a: Float3, b: Float3| Vec3::from(a).is_close(b.into(), max_dist_sq);
-            for point in points.iter_mut() {
+            for (lambda, new) in lambdas.iter_mut().zip(cached.contact_points.iter()) {
                 let mut old_points = old.contact_points.iter();
                 let close = old_points
-                    .find(|old| is_close(old.position1, point.local1) && is_close(old.position2, point.local2));
-                point.lambda = close.map_or(0.0, |old| old.non_penetration_lambda);
+                    .find(|old| is_close(old.position1, new.position1) && is_close(old.position2, new.position2));
+                *lambda = close.map_or(0.0, |old| old.non_penetration_lambda);
             }
         }
 
@@ -596,12 +585,23 @@ impl ContactWriter<'_> {
             let setup = self.context.setup();
             let Some(contact) = self.create_constraint(activate_and_link_bodies, body1, body2, key_hash, new.handle())
             else {
-                // The next step does not find this contact in the pair
-                new.clear_contact_points();
+                // The next step does not find this contact in the pair. C++ also clears its points, but their impulses
+                // are 0, so nobody sees them.
                 return;
             };
+            let points = NewPoints { m: &m, coms: &coms, new: &cached.contact_points, lambdas: &lambdas };
+            let num_points = m.on1.len();
             let rotations = [inverse1.transposed_3x3(), inverse2.transposed_3x3()];
-            setup.create(contact, [body1, body2], rotations, m.normal, &points, friction_lambdas, &settings);
+            setup.create(
+                contact,
+                [body1, body2],
+                rotations,
+                m.normal,
+                num_points,
+                &points,
+                friction_lambdas,
+                &settings,
+            );
         }
         if let Some(pair) = self.body_pair {
             pair.set_first_cached_manifold(new.handle());
@@ -692,6 +692,55 @@ struct ManifoldRef<'a> {
     sub_shape_id2: SubShapeID,
     on1: &'a [Vec3],
     on2: &'a [Vec3],
+}
+
+/// The points of a manifold in the cache.
+struct CachedPoints<'a> {
+    points: &'a [CachedContactPoint],
+    rotations: &'a [Mat44; 2],
+    delta_com: Vec3,
+    normal: Vec3,
+}
+
+impl ContactSetupPoints for CachedPoints<'_> {
+    #[inline(always)]
+    fn get(&self, i: usize) -> ContactSetupPoint {
+        let p = &self.points[i];
+        let r1 = self.rotations[0].multiply_3x3(p.position1.into());
+        let r2 = self.rotations[1].multiply_3x3(p.position2.into());
+        let penetration = (r1 - r2 + self.delta_com).dot(self.normal);
+        ContactSetupPoint {
+            r1,
+            r2,
+            penetration,
+            local1: p.position1,
+            local2: p.position2,
+            lambda: p.non_penetration_lambda,
+        }
+    }
+}
+
+/// The points of a new manifold.
+struct NewPoints<'a> {
+    m: &'a ManifoldRef<'a>,
+    coms: &'a [Vec3; 2],
+    new: &'a [CachedContactPoint],
+    lambdas: &'a [f32; MAX_CONTACT_POINTS],
+}
+
+impl ContactSetupPoints for NewPoints<'_> {
+    #[inline(always)]
+    fn get(&self, i: usize) -> ContactSetupPoint {
+        let (p1, p2, new) = (self.m.on1[i], self.m.on2[i], &self.new[i]);
+        ContactSetupPoint {
+            r1: p1 - self.coms[0],
+            r2: p2 - self.coms[1],
+            penetration: (p1 - p2).dot(self.m.normal),
+            local1: new.position1,
+            local2: new.position2,
+            lambda: self.lambdas[i],
+        }
+    }
 }
 
 impl<'a> ManifoldRef<'a> {

@@ -185,7 +185,8 @@ fn queries_during_updates() {
                     let _lock = loop {
                         let i = current.load(Acquire);
                         let lock = locks[i].read().unwrap();
-                        // C++ does not look again. When two updates happen between the load and the lock, it has the wrong one.
+                        // C++ does not look again. When an update and the next `frame_sync` happen between the load and the
+                        // lock, it has the lock of the old tree, and the update after that can free the tree it reads.
                         if current.load(Acquire) == i {
                             break lock;
                         }

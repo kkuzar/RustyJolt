@@ -8,7 +8,6 @@
 #[path = "common/scene.rs"]
 mod scene;
 
-use rustyjolt_core::JobSystem;
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_testkit::Trace;
@@ -95,7 +94,7 @@ impl ContactListener for Listener {
 /// A world without gravity. No body touches another one before a cast, so each contact is of a cast.
 struct World {
     system: PhysicsSystem,
-    jobs: Arc<dyn JobSystem>,
+    jobs: scene::Jobs,
     listener: Arc<Listener>,
 }
 
