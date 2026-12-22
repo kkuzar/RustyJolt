@@ -8,12 +8,26 @@
 
 #[path = "golden/attributes.rs"]
 mod attributes;
+#[path = "golden/body.rs"]
+mod body;
+#[path = "golden/body_interface.rs"]
+mod body_interface;
+#[path = "golden/body_manager.rs"]
+mod body_manager;
+#[path = "golden/broad_phase.rs"]
+mod broad_phase;
+#[path = "golden/contact_solver.rs"]
+mod contact_solver;
 #[path = "golden/islands.rs"]
 mod islands;
 #[path = "golden/manifold.rs"]
 mod manifold;
 #[path = "golden/mass.rs"]
 mod mass;
+#[path = "golden/process_pair.rs"]
+mod process_pair;
+#[path = "golden/quad_tree.rs"]
+mod quad_tree;
 #[path = "golden/shapes.rs"]
 mod shapes;
 #[path = "golden/transformed_shape.rs"]
@@ -76,7 +90,7 @@ fn collectors<R: CollisionResult + Clone, T: CollisionCollectorTraits>(
     let mut collectors: [&mut dyn CollisionCollector<R, T>; 4] = [&mut all, &mut closest, &mut per_body, &mut any];
     let mut count = 0;
     for _ in 0..i.u32() {
-        collectors.iter_mut().for_each(|c| c.on_body());
+        collectors.iter_mut().for_each(|c| c.on_body(Body::fixed_to_world()));
         for _ in 0..i.u32() {
             let v = i.i32();
             let hit = make_hit(if v == 5 { -0.0 } else { 0.25 * v as f32 }, BodyID::new(count));

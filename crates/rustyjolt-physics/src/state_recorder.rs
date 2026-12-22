@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::BodyID;
 use crate::bits::bit_field;
+use crate::{BodyID, BodyRef, Constraint};
 use std::io::{Error, ErrorKind, Read, Result, Write};
 
 /// The parts of the simulation to save.
@@ -26,6 +26,16 @@ bit_field!(EStateRecorderState);
 
 /// Selects what is saved and restored. `()` selects all.
 pub trait StateRecorderFilter {
+    /// If the state of a body must be saved.
+    fn should_save_body(&self, _body: BodyRef) -> bool {
+        true
+    }
+
+    /// If the state of a constraint must be saved.
+    fn should_save_constraint(&self, _constraint: &dyn Constraint) -> bool {
+        true
+    }
+
     /// If the contacts of two bodies must be saved.
     fn should_save_contact(&self, _body1: BodyID, _body2: BodyID) -> bool {
         true

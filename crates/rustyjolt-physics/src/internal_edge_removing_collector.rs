@@ -71,8 +71,8 @@ impl CollisionCollector<CollideShapeResult, CollisionCollectorTraitsCollideShape
         todo!()
     }
 
-    fn on_body(&mut self) {
-        self.chained.on_body();
+    fn on_body(&mut self, body: BodyRef) {
+        self.chained.on_body(body);
     }
 
     fn add_hit(&mut self, result: &CollideShapeResult) {

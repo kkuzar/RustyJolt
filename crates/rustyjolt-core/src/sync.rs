@@ -8,7 +8,7 @@
 
 #[cfg(loom)]
 pub use loom::{
-    sync::{Arc, Condvar, Mutex, RwLock, RwLockWriteGuard, atomic::Ordering},
+    sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, atomic::Ordering},
     thread,
 };
 #[cfg(loom)]
@@ -16,11 +16,16 @@ pub use model::{AtomicBool, AtomicU32, AtomicU64};
 #[cfg(not(loom))]
 pub use std::{
     sync::{
-        Arc, Condvar, Mutex, RwLock, RwLockWriteGuard, atomic::AtomicBool, atomic::AtomicU32, atomic::AtomicU64,
-        atomic::Ordering,
+        Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, atomic::AtomicBool, atomic::AtomicU32,
+        atomic::AtomicU64, atomic::Ordering,
     },
     thread,
 };
+
+#[cfg(loom)]
+pub use loom::sync::MutexGuard;
+#[cfg(not(loom))]
+pub use std::sync::MutexGuard;
 
 /// Loom 0.7.3 remembers only the last access to an atomic. In `load; compare_exchange` by one thread its own load hides
 /// an earlier load by another thread, so loom never tries the exchange before that other load: a test can pass
@@ -33,7 +38,7 @@ mod model {
 
     macro_rules! atomic {
         ($name:ident, $int:ty) => {
-            #[derive(Debug)]
+            #[derive(Debug, Default)]
             pub struct $name(atomic::$name, atomic::AtomicU32);
 
             impl $name {
@@ -64,6 +69,9 @@ mod model {
                 }
                 pub fn fetch_add(&self, v: $int, o: Ordering) -> $int {
                     self.order().fetch_add(v, o)
+                }
+                pub fn fetch_and(&self, v: $int, o: Ordering) -> $int {
+                    self.order().fetch_and(v, o)
                 }
                 pub fn fetch_or(&self, v: $int, o: Ordering) -> $int {
                     self.order().fetch_or(v, o)

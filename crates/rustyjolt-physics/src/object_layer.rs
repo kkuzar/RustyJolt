@@ -7,7 +7,7 @@
 #![cfg_attr(feature = "object-layer-32", allow(clippy::unnecessary_cast))]
 
 use crate::bits::{get_bit, set_bit};
-use rustyjolt_stream::{BinaryState, StreamIn};
+use rustyjolt_stream::{BinaryState, StreamIn, enum_attribute};
 use std::io::{Result, Write};
 
 #[cfg(not(feature = "object-layer-32"))]
@@ -19,6 +19,8 @@ type Bits = u32;
 /// `object-layer-32`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ObjectLayer(pub Bits);
+
+enum_attribute!(ObjectLayer(Bits));
 
 impl ObjectLayer {
     /// The number of bits of a layer.
