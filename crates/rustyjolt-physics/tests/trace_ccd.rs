@@ -430,3 +430,9 @@ fn bullets() {
 fn bullet_grid() {
     check("BulletGrid");
 }
+
+/// Also the impulses, and which bodies are active when the listener gets them.
+#[test]
+fn changed_masses() {
+    check("BulletListener");
+}

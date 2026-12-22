@@ -1,0 +1,8 @@
+# LinearCast with a listener that changes masses and gets the impulses. 90 sleeping boxes, each hit by two bullets
+steps 6
+hashes
+change_contacts
+limits 1024 4096 4096
+add dynamic box 0.3 0.3 0.3 0.05  0 0 0  asleep gravity_factor 0 friction 0.5 grid 1 90 1 0 2 0
+add dynamic box 0.1 0.15 0.2 0.02  -1.5 0.1 0.15  rotation 0.5 0.5 0.5 0.5 velocity 200 10 5 angular_velocity 3 9 2 linear_cast gravity_factor 0 friction 0.8 restitution 0.3 grid 1 90 1 0 2 0
+add dynamic sphere 0.1  0.1 0 -2.2  velocity 0 0 200 linear_cast gravity_factor 0 friction 0.8 grid 1 90 1 0 2 0

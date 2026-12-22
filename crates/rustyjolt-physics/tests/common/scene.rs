@@ -78,11 +78,14 @@ impl std::ops::Deref for Jobs {
 
 /// The callbacks of a step, see `CallbackLog` in `Trace.cpp`.
 #[derive(Default)]
-struct CallbackLog(Mutex<Vec<Vec<u32>>>);
+struct CallbackLog {
+    entries: Mutex<Vec<Vec<u32>>>,
+    change_contacts: bool,
+}
 
 impl CallbackLog {
     fn add(&self, entry: Vec<u32>) {
-        self.0.lock().unwrap().push(entry);
+        self.entries.lock().unwrap().push(entry);
     }
 
     fn add_manifold(&self, kind: u32, ids: [BodyID; 2], manifold: &ContactManifold, settings: &ContactSettings) {
@@ -107,6 +110,16 @@ impl CallbackLog {
         push_vec3(&mut o, settings.relative_linear_surface_velocity);
         push_vec3(&mut o, settings.relative_angular_surface_velocity);
         self.add(o);
+    }
+
+    /// Asks for the impulses and changes the masses.
+    fn change(&self, body1: BodyRef, body2: BodyRef, s: &mut ContactSettings) {
+        if self.change_contacts {
+            const SCALES: [[f32; 4]; 4] = [[1.0; 4], [0.0; 4], [0.5, 2.0, 2.0, 0.5], [0.0, 0.0, 1.0, 3.0]];
+            let row = (body1.get_user_data() + 2 * body2.get_user_data()) % 4;
+            s.report_contact_solved = true;
+            [s.inv_mass_scale1, s.inv_inertia_scale1, s.inv_mass_scale2, s.inv_inertia_scale2] = SCALES[row as usize];
+        }
     }
 }
 
@@ -165,6 +178,7 @@ impl ContactListener for CallbackLog {
         settings: &mut ContactSettings,
     ) {
         self.add_manifold(1, [body1.get_id(), body2.get_id()], manifold, settings);
+        self.change(body1, body2, settings);
     }
 
     fn on_contact_persisted(
@@ -176,6 +190,19 @@ impl ContactListener for CallbackLog {
         settings: &mut ContactSettings,
     ) {
         self.add_manifold(2, [body1.get_id(), body2.get_id()], manifold, settings);
+        self.change(body1, body2, settings);
+    }
+
+    fn on_contact_solved(&self, _: StepContext, body1: BodyRef, body2: BodyRef, m: &SolvedContactManifold) {
+        let mut o = pair(6, [body1.get_id(), body2.get_id()], [m.sub_shape_id1, m.sub_shape_id2]);
+        push_rvec3(&mut o, m.friction_point);
+        for v in [m.world_space_normal, m.linear_impulse, m.angular_impulse1, m.angular_impulse2, m.friction_impulse] {
+            push_vec3(&mut o, v);
+        }
+        push(&mut o, m.angular_friction_impulse);
+        m.relative_contact_points.iter().for_each(|&point| (0..4).for_each(|i| push(&mut o, point[i])));
+        o.extend([body1, body2].map(|body| u32::from(body.is_active())));
+        self.add(o);
     }
 
     fn on_contact_removed(&self, _: StepContext, p: &SubShapeIDPair) {
@@ -225,7 +252,7 @@ impl<'a> Line<'a> {
 pub fn trace(name: &str, num_threads: usize) -> Trace {
     let lines = rustyjolt_testkit::scene(name);
     let (mut num_steps, mut num_threads, mut limits) = (0, num_threads, [1024; 3]);
-    let mut settings = PhysicsSettings::default();
+    let (mut settings, mut change_contacts) = (PhysicsSettings::default(), false);
     let mut commands = Vec::new();
     let mut at = None;
     for words in &lines {
@@ -236,6 +263,7 @@ pub fn trace(name: &str, num_threads: usize) -> Trace {
             "limits" => limits = std::array::from_fn(|_| line.get()),
             "position_steps" => settings.num_position_steps = line.get(),
             "in_flight_body_pairs" => settings.max_in_flight_body_pairs = line.get(),
+            "change_contacts" => change_contacts = true,
             "step" => at = Some(line.get()),
             "hashes" | "expect" => {}
             _ => commands.push((at, words)),
@@ -243,7 +271,7 @@ pub fn trace(name: &str, num_threads: usize) -> Trace {
     }
 
     let system = system(limits);
-    let log = Arc::new(CallbackLog::default());
+    let log = Arc::new(CallbackLog { change_contacts, ..Default::default() });
     system.set_contact_listener(Some(log.clone()));
     system.set_body_activation_listener(Some(log.clone()));
     system.set_physics_settings(settings);
@@ -263,7 +291,7 @@ pub fn trace(name: &str, num_threads: usize) -> Trace {
     for step in 0..num_steps {
         execute(Some(step));
         let error = system.update(1.0 / 60.0, 1, &jobs);
-        trace.push(&record(&system, error, std::mem::take(&mut *log.0.lock().unwrap())));
+        trace.push(&record(&system, error, std::mem::take(&mut *log.entries.lock().unwrap())));
     }
     trace
 }
