@@ -33,7 +33,8 @@ pub fn restore_object<T: BinaryState + ?Sized + 'static>(stream: &mut StreamIn) 
     let mut hash = 0;
     hash.restore_binary_state(stream)?;
     let rtti = stream.factory().find_hash(hash).ok_or_else(|| invalid("Failed to create instance of type"))?;
-    let mut object = dynamic_cast::<T>((rtti.create)()).ok_or_else(|| invalid("Object is of another type"))?;
+    let create = rtti.create.ok_or_else(|| invalid("Abstract class"))?;
+    let mut object = dynamic_cast::<T>(create()).ok_or_else(|| invalid("Object is of another type"))?;
     let new = Arc::get_mut(&mut object).expect("a new object is not shared");
     stream.nested(|stream| new.restore_binary_state(stream))?;
     Ok(object)
