@@ -18,43 +18,43 @@ pub struct Vec4(pub(crate) [f32; 4]);
 
 impl Vec4 {
     /// Creates a vector from its components.
-    #[inline]
+    #[inline(always)]
     pub const fn new(x: f32, y: f32, z: f32, w: f32) -> Self {
         Self([x, y, z, w])
     }
 
     /// Creates a vector from `v` and a W component. C++: `Vec4(Vec3Arg, float)`.
-    #[inline]
+    #[inline(always)]
     pub const fn from_vec3(v: Vec3, w: f32) -> Self {
         Self([v.0[0], v.0[1], v.0[2], w])
     }
 
     /// All zeros.
-    #[inline]
+    #[inline(always)]
     pub const fn zero() -> Self {
-        Self([0.0; 4])
+        Self([0.0, 0.0, 0.0, 0.0])
     }
 
     /// All ones.
-    #[inline]
+    #[inline(always)]
     pub const fn one() -> Self {
-        Self([1.0; 4])
+        Self([1.0, 1.0, 1.0, 1.0])
     }
 
     /// All NaN. C++ calls it `sNaN`.
-    #[inline]
+    #[inline(always)]
     pub const fn nan() -> Self {
-        Self([f32::NAN; 4])
+        Self([f32::NAN, f32::NAN, f32::NAN, f32::NAN])
     }
 
     /// All components are `v`.
-    #[inline]
+    #[inline(always)]
     pub const fn replicate(v: f32) -> Self {
-        Self([v; 4])
+        Self([v, v, v, v])
     }
 
     /// Loads the 4 floats that start `offsets * SCALE` bytes after the start of `base`. The byte offsets must be multiples of 4.
-    #[inline]
+    #[inline(always)]
     pub fn gather_float4<const SCALE: usize>(base: &[f32], offsets: UVec4) -> Self {
         Self(offsets.0.map(|o| {
             debug_assert!((o as usize * SCALE).is_multiple_of(4));
@@ -63,97 +63,97 @@ impl Vec4 {
     }
 
     /// Minimum of each component, `b` when they are equal or one is NaN.
-    #[inline]
+    #[inline(always)]
     pub fn min(a: Self, b: Self) -> Self {
         Self(from_fn(|i| sse_min(a.0[i], b.0[i])))
     }
 
     /// Maximum of each component, `b` when they are equal or one is NaN.
-    #[inline]
+    #[inline(always)]
     pub fn max(a: Self, b: Self) -> Self {
         Self(from_fn(|i| sse_max(a.0[i], b.0[i])))
     }
 
     /// Clamps each component between `min` and `max`.
-    #[inline]
+    #[inline(always)]
     pub fn clamp(v: Self, min: Self, max: Self) -> Self {
         Self::max(Self::min(v, max), min)
     }
 
     /// `a == b` for each component.
-    #[inline]
+    #[inline(always)]
     pub fn equals(a: Self, b: Self) -> UVec4 {
         UVec4::mask(|i| a.0[i] == b.0[i])
     }
 
     /// `a < b` for each component.
-    #[inline]
+    #[inline(always)]
     pub fn less(a: Self, b: Self) -> UVec4 {
         UVec4::mask(|i| a.0[i] < b.0[i])
     }
 
     /// `a <= b` for each component.
-    #[inline]
+    #[inline(always)]
     pub fn less_or_equal(a: Self, b: Self) -> UVec4 {
         UVec4::mask(|i| a.0[i] <= b.0[i])
     }
 
     /// `a > b` for each component.
-    #[inline]
+    #[inline(always)]
     pub fn greater(a: Self, b: Self) -> UVec4 {
         UVec4::mask(|i| a.0[i] > b.0[i])
     }
 
     /// `a >= b` for each component.
-    #[inline]
+    #[inline(always)]
     pub fn greater_or_equal(a: Self, b: Self) -> UVec4 {
         UVec4::mask(|i| a.0[i] >= b.0[i])
     }
 
     /// `mul1 * mul2 + add`, rounded twice as in the deterministic mode of C++.
-    #[inline]
+    #[inline(always)]
     pub fn fused_multiply_add(mul1: Self, mul2: Self, add: Self) -> Self {
         mul1 * mul2 + add
     }
 
     /// Takes each component from `set` where the highest bit of `control` is set, else from `not_set`.
-    #[inline]
+    #[inline(always)]
     pub fn select(not_set: Self, set: Self, control: UVec4) -> Self {
         Self(from_fn(|i| if control.0[i] >> 31 != 0 { set.0[i] } else { not_set.0[i] }))
     }
 
     /// Bitwise or.
-    #[inline]
+    #[inline(always)]
     pub fn or(a: Self, b: Self) -> Self {
         UVec4::or(a.reinterpret_as_int(), b.reinterpret_as_int()).reinterpret_as_float()
     }
 
     /// Bitwise xor.
-    #[inline]
+    #[inline(always)]
     pub fn xor(a: Self, b: Self) -> Self {
         UVec4::xor(a.reinterpret_as_int(), b.reinterpret_as_int()).reinterpret_as_float()
     }
 
     /// Bitwise and.
-    #[inline]
+    #[inline(always)]
     pub fn and(a: Self, b: Self) -> Self {
         UVec4::and(a.reinterpret_as_int(), b.reinterpret_as_int()).reinterpret_as_float()
     }
 
     /// Sorts `value` from low to high and moves the components of `index` along.
-    #[inline]
+    #[inline(always)]
     pub fn sort4(value: &mut Self, index: &mut UVec4) {
         Self::sort(value, index, Self::less);
     }
 
     /// Sorts `value` from high to low and moves the components of `index` along.
-    #[inline]
+    #[inline(always)]
     pub fn sort4_reverse(value: &mut Self, index: &mut UVec4) {
         Self::sort(value, index, Self::greater);
     }
 
     /// The sorting network of `sSort4`: <http://en.wikipedia.org/wiki/Sorting_network>
-    #[inline]
+    #[inline(always)]
     fn sort(value: &mut Self, index: &mut UVec4, compare: impl Fn(Self, Self) -> UVec4) {
         // Pass 1, test 1st vs 3rd, 2nd vs 4th
         let v = value.swizzle::<2, 3, 0, 1>();
@@ -175,140 +175,140 @@ impl Vec4 {
     }
 
     /// The X component.
-    #[inline]
+    #[inline(always)]
     pub const fn get_x(self) -> f32 {
         self.0[0]
     }
 
     /// The Y component.
-    #[inline]
+    #[inline(always)]
     pub const fn get_y(self) -> f32 {
         self.0[1]
     }
 
     /// The Z component.
-    #[inline]
+    #[inline(always)]
     pub const fn get_z(self) -> f32 {
         self.0[2]
     }
 
     /// The W component.
-    #[inline]
+    #[inline(always)]
     pub const fn get_w(self) -> f32 {
         self.0[3]
     }
 
     /// Sets the X component.
-    #[inline]
+    #[inline(always)]
     pub fn set_x(&mut self, x: f32) {
         self.0[0] = x;
     }
 
     /// Sets the Y component.
-    #[inline]
+    #[inline(always)]
     pub fn set_y(&mut self, y: f32) {
         self.0[1] = y;
     }
 
     /// Sets the Z component.
-    #[inline]
+    #[inline(always)]
     pub fn set_z(&mut self, z: f32) {
         self.0[2] = z;
     }
 
     /// Sets the W component.
-    #[inline]
+    #[inline(always)]
     pub fn set_w(&mut self, w: f32) {
         self.0[3] = w;
     }
 
     /// Sets all components.
-    #[inline]
+    #[inline(always)]
     pub fn set(&mut self, x: f32, y: f32, z: f32, w: f32) {
         self.0 = [x, y, z, w];
     }
 
     /// Tests if the squared distance to `v` is at most `max_dist_sq`. The default of C++ is 1.0e-12.
-    #[inline]
+    #[inline(always)]
     pub fn is_close(self, v: Self, max_dist_sq: f32) -> bool {
         (v - self).length_sq() <= max_dist_sq
     }
 
     /// Tests if the squared length is at most `max_dist_sq`. The default of C++ is 1.0e-12.
-    #[inline]
+    #[inline(always)]
     pub fn is_near_zero(self, max_dist_sq: f32) -> bool {
         self.length_sq() <= max_dist_sq
     }
 
     /// Tests if the squared length is 1 with a `tolerance`. The default of C++ is 1.0e-6.
-    #[inline]
+    #[inline(always)]
     pub fn is_normalized(self, tolerance: f32) -> bool {
         (self.length_sq() - 1.0).abs() <= tolerance
     }
 
     /// Tests if any component is NaN.
-    #[inline]
+    #[inline(always)]
     pub fn is_nan(self) -> bool {
         self.0.into_iter().any(f32::is_nan)
     }
 
     /// Picks a component for each component.
-    #[inline]
+    #[inline(always)]
     pub fn swizzle<const X: usize, const Y: usize, const Z: usize, const W: usize>(self) -> Self {
         const { assert!(X < 4 && Y < 4 && Z < 4 && W < 4) };
         Self([self.0[X], self.0[Y], self.0[Z], self.0[W]])
     }
 
     /// X in all components.
-    #[inline]
+    #[inline(always)]
     pub fn splat_x(self) -> Self {
-        Self([self.0[0]; 4])
+        Self([self.0[0], self.0[0], self.0[0], self.0[0]])
     }
 
     /// Y in all components.
-    #[inline]
+    #[inline(always)]
     pub fn splat_y(self) -> Self {
-        Self([self.0[1]; 4])
+        Self([self.0[1], self.0[1], self.0[1], self.0[1]])
     }
 
     /// Z in all components.
-    #[inline]
+    #[inline(always)]
     pub fn splat_z(self) -> Self {
-        Self([self.0[2]; 4])
+        Self([self.0[2], self.0[2], self.0[2], self.0[2]])
     }
 
     /// W in all components.
-    #[inline]
+    #[inline(always)]
     pub fn splat_w(self) -> Self {
-        Self([self.0[3]; 4])
+        Self([self.0[3], self.0[3], self.0[3], self.0[3]])
     }
 
     /// X in all components of a `Vec3`.
-    #[inline]
+    #[inline(always)]
     pub fn splat_x3(self) -> Vec3 {
-        Vec3([self.0[0]; 4])
+        Vec3([self.0[0], self.0[0], self.0[0], self.0[0]])
     }
 
     /// Y in all components of a `Vec3`.
-    #[inline]
+    #[inline(always)]
     pub fn splat_y3(self) -> Vec3 {
-        Vec3([self.0[1]; 4])
+        Vec3([self.0[1], self.0[1], self.0[1], self.0[1]])
     }
 
     /// Z in all components of a `Vec3`.
-    #[inline]
+    #[inline(always)]
     pub fn splat_z3(self) -> Vec3 {
-        Vec3([self.0[2]; 4])
+        Vec3([self.0[2], self.0[2], self.0[2], self.0[2]])
     }
 
     /// W in all components of a `Vec3`.
-    #[inline]
+    #[inline(always)]
     pub fn splat_w3(self) -> Vec3 {
-        Vec3([self.0[3]; 4])
+        Vec3([self.0[3], self.0[3], self.0[3], self.0[3]])
     }
 
     /// The index of the first component that has the lowest value.
-    #[inline]
+    #[inline(always)]
     pub fn get_lowest_component_index(self) -> usize {
         let v = Self::min(self, self.swizzle::<1, 0, 3, 2>());
         let v = Self::min(v, v.swizzle::<2, 3, 0, 1>());
@@ -316,7 +316,7 @@ impl Vec4 {
     }
 
     /// The index of the first component that has the highest value.
-    #[inline]
+    #[inline(always)]
     pub fn get_highest_component_index(self) -> usize {
         let v = Self::max(self, self.swizzle::<1, 0, 3, 2>());
         let v = Self::max(v, v.swizzle::<2, 3, 0, 1>());
@@ -324,55 +324,55 @@ impl Vec4 {
     }
 
     /// Absolute value of each component. As with SSE4.1, -0 stays -0.
-    #[inline]
+    #[inline(always)]
     pub fn abs(self) -> Self {
         Self::max(-self, self)
     }
 
     /// `1 / v` for each component.
-    #[inline]
+    #[inline(always)]
     pub fn reciprocal(self) -> Self {
         Self::one() / self
     }
 
     /// `a * b - c * d` for each component, see [`crate::difference_of_products`].
-    #[inline]
+    #[inline(always)]
     pub fn difference_of_products(a: Self, b: Self, c: Self, d: Self) -> Self {
         a * b - c * d
     }
 
     /// The dot product in all components.
-    #[inline]
+    #[inline(always)]
     pub fn dot_v(self, rhs: Self) -> Self {
         Self::replicate(self.dot(rhs))
     }
 
     /// The dot product.
-    #[inline]
+    #[inline(always)]
     pub fn dot(self, rhs: Self) -> f32 {
         (self * rhs).reduce_sum()
     }
 
     /// The squared length.
-    #[inline]
+    #[inline(always)]
     pub fn length_sq(self) -> f32 {
         self.dot(self)
     }
 
     /// The length.
-    #[inline]
+    #[inline(always)]
     pub fn length(self) -> f32 {
         self.length_sq().sqrt()
     }
 
     /// The vector divided by its length.
-    #[inline]
+    #[inline(always)]
     pub fn normalized(self) -> Self {
         self / self.length()
     }
 
     /// The components for storage.
-    #[inline]
+    #[inline(always)]
     pub const fn store_float4(self) -> Float4 {
         let [x, y, z, w] = self.0;
         Float4 { x, y, z, w }
@@ -380,58 +380,58 @@ impl Vec4 {
 
     /// Rounds each component towards zero. Like `_mm_cvttps_epi32`, it gives a signed integer, and 0x80000000 when
     /// the value does not fit.
-    #[inline]
+    #[inline(always)]
     pub fn to_int(self) -> UVec4 {
-        UVec4(self.0.map(|v| if (-2147483648.0..2147483648.0).contains(&v) { v as i32 as u32 } else { 0x8000_0000 }))
+        UVec4(self.0.map(|v| if v < 2147483648.0 { v as i32 as u32 } else { 0x8000_0000 }))
     }
 
     /// The same bits as integers.
-    #[inline]
+    #[inline(always)]
     pub fn reinterpret_as_int(self) -> UVec4 {
         UVec4(self.0.map(f32::to_bits))
     }
 
     /// The sign bit of X in bit 0, of Y in bit 1, of Z in bit 2 and of W in bit 3.
-    #[inline]
+    #[inline(always)]
     pub fn get_sign_bits(self) -> u32 {
         self.reinterpret_as_int().get_trues()
     }
 
     /// The lowest component.
-    #[inline]
+    #[inline(always)]
     pub fn reduce_min(self) -> f32 {
         let [x, y, z, w] = self.0;
         sse_min(sse_min(x, y), sse_min(z, w))
     }
 
     /// The highest component.
-    #[inline]
+    #[inline(always)]
     pub fn reduce_max(self) -> f32 {
         let [x, y, z, w] = self.0;
         sse_max(sse_max(x, y), sse_max(z, w))
     }
 
     /// The sum of the components, in the order `(x + y) + (z + w)`.
-    #[inline]
+    #[inline(always)]
     pub fn reduce_sum(self) -> f32 {
         let [x, y, z, w] = self.0;
         (x + y) + (z + w)
     }
 
     /// The square root of each component.
-    #[inline]
+    #[inline(always)]
     pub fn sqrt(self) -> Self {
         Self(self.0.map(f32::sqrt))
     }
 
     /// 1 or -1 for each component, from its sign bit.
-    #[inline]
+    #[inline(always)]
     pub fn get_sign(self) -> Self {
         Self(self.0.map(|v| 1.0_f32.copysign(v)))
     }
 
     /// Flips the sign of the components whose parameter is -1. The others must be 1.
-    #[inline]
+    #[inline(always)]
     pub fn flip_sign<const X: i32, const Y: i32, const Z: i32, const W: i32>(self) -> Self {
         const { assert!(X * X == 1 && Y * Y == 1 && Z * Z == 1 && W * W == 1) };
         let [x, y, z, w] = self.0;
@@ -446,7 +446,7 @@ impl Vec4 {
     /// The sine and cosine of each component in radians.
     ///
     /// Based on `sinf.c` of the cephes library by Stephen L. Moshier (<http://www.moshier.net/>).
-    #[inline]
+    #[inline(always)]
     pub fn sin_cos(self) -> (Self, Self) {
         // Make the argument positive and remember the sign for sin only, since cos is symmetric around 0
         let mut sin_sign = UVec4::and(self.reinterpret_as_int(), SIGN);
@@ -496,7 +496,7 @@ impl Vec4 {
     }
 
     /// The tangent of each component in radians. Based on `tanf.c` of the cephes library, see [`Vec4::sin_cos`].
-    #[inline]
+    #[inline(always)]
     pub fn tan(self) -> Self {
         // Make the argument positive
         let tan_sign = Self::and(self, SIGN.reinterpret_as_float());
@@ -532,7 +532,7 @@ impl Vec4 {
 
     /// The arc sine of each component, in the range [-pi / 2, pi / 2]. The input is clamped to [-1, 1].
     /// Based on `asinf.c` of the cephes library.
-    #[inline]
+    #[inline(always)]
     pub fn asin(self) -> Self {
         // Make the argument positive
         let asin_sign = Self::and(self, SIGN.reinterpret_as_float());
@@ -562,14 +562,14 @@ impl Vec4 {
     }
 
     /// The arc cosine of each component, in the range [0, pi]. The input is clamped to [-1, 1].
-    #[inline]
+    #[inline(always)]
     pub fn acos(self) -> Self {
         // Not the most accurate, but simple
         Self::replicate(0.5 * JPH_PI) - self.asin()
     }
 
     /// The arc tangent of each component, in the range [-pi / 2, pi / 2]. Based on `atanf.c` of the cephes library.
-    #[inline]
+    #[inline(always)]
     pub fn atan(self) -> Self {
         // Make the argument positive
         let atan_sign = Self::and(self, SIGN.reinterpret_as_float());
@@ -605,7 +605,7 @@ impl Vec4 {
     }
 
     /// The arc tangent of `y / x` in the quadrant of (`x`, `y`), in the range [-pi, pi].
-    #[inline]
+    #[inline(always)]
     pub fn atan2(y: Self, x: Self) -> Self {
         // Split x and y in absolute value and sign
         let y_sign = UVec4::and(y.reinterpret_as_int(), SIGN);
@@ -629,7 +629,7 @@ impl Vec4 {
     }
 
     /// Compresses a unit vector to 32 bits. The precision is around 0.5e-3.
-    #[inline]
+    #[inline(always)]
     pub fn compress_unit_vector(self) -> u32 {
         const SCALE: f32 = MAX_VALUE as f32 / (2.0 * ONE_OVER_SQRT2);
 
@@ -662,7 +662,7 @@ impl Vec4 {
     }
 
     /// Reverses [`Vec4::compress_unit_vector`].
-    #[inline]
+    #[inline(always)]
     pub fn decompress_unit_vector(value: u32) -> Self {
         const SCALE: f32 = 2.0 * ONE_OVER_SQRT2 / MAX_VALUE as f32;
 
@@ -698,7 +698,7 @@ const MAX_VALUE: u32 = MASK - 1;
 
 /// W becomes equal to Z.
 impl From<Vec3> for Vec4 {
-    #[inline]
+    #[inline(always)]
     fn from(v: Vec3) -> Self {
         Self(v.0)
     }
@@ -706,7 +706,7 @@ impl From<Vec3> for Vec4 {
 
 /// C++ calls it `sLoadFloat4`.
 impl From<Float4> for Vec4 {
-    #[inline]
+    #[inline(always)]
     fn from(v: Float4) -> Self {
         Self([v.x, v.y, v.z, v.w])
     }
@@ -715,14 +715,14 @@ impl From<Float4> for Vec4 {
 impl Index<usize> for Vec4 {
     type Output = f32;
 
-    #[inline]
+    #[inline(always)]
     fn index(&self, coordinate: usize) -> &f32 {
         &self.0[coordinate]
     }
 }
 
 impl IndexMut<usize> for Vec4 {
-    #[inline]
+    #[inline(always)]
     fn index_mut(&mut self, coordinate: usize) -> &mut f32 {
         &mut self.0[coordinate]
     }

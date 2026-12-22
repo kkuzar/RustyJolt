@@ -18,7 +18,7 @@ A Rust port of Jolt Physics. The C++ source in `legacy/` is the specification: d
 - `clippy.toml` bans functions that give other bits (`f32::min`, `mul_add`, `sin`) or another order (`sort`, `HashMap`). Do not silence it.
 - Write every min and max as `sse_min`, `sse_max`, `std_min` or `std_max`, also `if x < 0.0 { x } else { 0.0 }`. LLVM 22 compiles the plain form wrongly on arm64 for -0.
 - Never change a golden file or a test to make a build pass. Goldens come only from `oracle/golden.sh`.
-- `JPH_ASSERT` becomes `debug_assert!`. Atomics will come from `rustyjolt_core::sync` (planned), so that loom can replace them.
+- `JPH_ASSERT` becomes `debug_assert!`. Atomics and locks come from `rustyjolt_core::sync`, so that loom can replace them.
 - Type names are Jolt's; functions are snake_case without the `s` prefix. The doc comment gives the C++ name when it differs.
 - Each file starts with the two copyright lines and the SPDX line.
 

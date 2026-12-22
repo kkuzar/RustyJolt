@@ -4,3 +4,5 @@
 // SPDX-License-Identifier: MIT
 
 //! Containers, hashes, sorts and threads of RustyJolt.
+
+pub mod sync;

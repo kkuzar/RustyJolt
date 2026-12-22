@@ -8,37 +8,37 @@
 use crate::{JPH_PI, Vec4, std_min};
 
 /// Sine of `x` in radians.
-#[inline]
+#[inline(always)]
 pub fn sin(x: f32) -> f32 {
     Vec4::replicate(x).sin_cos().0.get_x()
 }
 
 /// Cosine of `x` in radians.
-#[inline]
+#[inline(always)]
 pub fn cos(x: f32) -> f32 {
     Vec4::replicate(x).sin_cos().1.get_x()
 }
 
 /// Tangent of `x` in radians.
-#[inline]
+#[inline(always)]
 pub fn tan(x: f32) -> f32 {
     Vec4::replicate(x).tan().get_x()
 }
 
 /// Arc sine, in the range [-pi / 2, pi / 2]. `x` is clamped to [-1, 1].
-#[inline]
+#[inline(always)]
 pub fn asin(x: f32) -> f32 {
     Vec4::replicate(x).asin().get_x()
 }
 
 /// Arc cosine, in the range [0, pi]. `x` is clamped to [-1, 1].
-#[inline]
+#[inline(always)]
 pub fn acos(x: f32) -> f32 {
     Vec4::replicate(x).acos().get_x()
 }
 
 /// An approximation of [`acos`] with a maximum error of 4.2e-3.
-#[inline]
+#[inline(always)]
 pub fn acos_approximate(x: f32) -> f32 {
     // sqrt(1 - x) * (a + b x) with a = pi / 2 so that f(0) = pi / 2, and b fitted for the smallest error in [0, 1].
     // See: https://www.johndcook.com/blog/2022/09/06/inverse-cosine-near-1/
@@ -48,13 +48,13 @@ pub fn acos_approximate(x: f32) -> f32 {
 }
 
 /// Arc tangent, in the range [-pi / 2, pi / 2].
-#[inline]
+#[inline(always)]
 pub fn atan(x: f32) -> f32 {
     Vec4::replicate(x).atan().get_x()
 }
 
 /// Arc tangent of `y / x` in the quadrant of (`x`, `y`), in the range [-pi, pi].
-#[inline]
+#[inline(always)]
 pub fn atan2(y: f32, x: f32) -> f32 {
     Vec4::atan2(Vec4::replicate(y), Vec4::replicate(x)).get_x()
 }
