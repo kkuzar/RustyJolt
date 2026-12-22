@@ -17,7 +17,7 @@ pub(super) const VERTEX_SIZE: usize = 8;
 pub(super) const WINDOW_SIZE: usize = 256 * VERTEX_SIZE;
 
 const COMPONENT_BITS: u32 = 21;
-const COMPONENT_MASK: u32 = (1 << COMPONENT_BITS) - 1;
+pub(super) const COMPONENT_MASK: u32 = (1 << COMPONENT_BITS) - 1;
 const OFFSET_TO_VERTICES_BITS: u32 = 29;
 const OFFSET_TO_VERTICES_MASK: u32 = (1 << OFFSET_TO_VERTICES_BITS) - 1;
 

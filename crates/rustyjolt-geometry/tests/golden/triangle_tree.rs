@@ -11,6 +11,7 @@ use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_geometry::*;
 use rustyjolt_math::{Float3, UVec4, Vec3};
 use rustyjolt_testkit::{Golden, In, Out};
+use std::cell::Cell;
 use std::path::Path;
 
 /// The closest hit of a ray.
@@ -22,6 +23,8 @@ struct RayVisitor {
     fraction: f32,
     /// The block and the index in it.
     hit: (u32, u32),
+    /// Shows the nodes with a distance that is equal to `fraction`.
+    num_tests: Cell<u32>,
 }
 
 impl TreeVisitor for RayVisitor {
@@ -30,6 +33,7 @@ impl TreeVisitor for RayVisitor {
     }
 
     fn should_visit_node(&self, stack_top: usize) -> bool {
+        self.num_tests.set(self.num_tests.get() + 1);
         self.distances.get(stack_top) < self.fraction
     }
 
@@ -50,6 +54,8 @@ impl TreeVisitor for RayVisitor {
 struct BoxVisitor {
     bounds: AABox,
     scale: Vec3,
+    /// A ray goes there in each leaf.
+    target: Vec3,
     max: usize,
     num: usize,
     abort: bool,
@@ -72,7 +78,9 @@ impl TreeVisitor for BoxVisitor {
             return;
         }
         self.num += num_triangles;
-        self.words.push(block_id);
+        let direction = Vec3::new(1.0, 2.0, 3.0);
+        let (fraction, index) = block.test_ray(self.target + direction, -2.0 * direction, num_triangles, 1.0);
+        self.words.extend([block_id, fraction.to_bits(), index]);
         block.for_each(num_triangles, |_, vertices, flags| {
             self.words.extend(vertices.iter().flat_map(|v| [v[0], v[1], v[2]]).map(f32::to_bits));
             self.words.push(flags.into());
@@ -104,10 +112,13 @@ fn build(i: &mut In, o: &mut Out, vertices: &[Float3], triangles: &[IndexedTrian
 }
 
 fn walk(i: &mut In, o: &mut Out, tree: &TriangleTree, bounds: &AABox, only_hash: bool) {
-    let point = |i: &mut In| bounds.min + v3(i) * bounds.get_size();
+    let mut target = Vec3::zero();
     for n in 0..4 {
-        let (origin, to) = (point(i), point(i));
-        let down = Vec3::new(0.0, -2.2 * bounds.get_size().get_y() - 1.0, 0.0);
+        let (origin, to) = (v3(i), v3(i));
+        if n == 0 {
+            target = to;
+        }
+        let down = Vec3::new(0.0, -bounds.get_size().get_y() - 0.5, 0.0);
         let direction = if n == 3 { down } else { 1.5 * (to - origin) };
         let mut v = RayVisitor {
             origin,
@@ -116,10 +127,11 @@ fn walk(i: &mut In, o: &mut Out, tree: &TriangleTree, bounds: &AABox, only_hash:
             distances: DistanceStack::default(),
             fraction: 1.0,
             hit: (0, 0),
+            num_tests: Cell::new(0),
         };
         tree.walk(&mut v);
         o.f32(v.fraction);
-        o.u32s(&[v.hit.0, v.hit.1]);
+        o.u32s(&[v.hit.0, v.hit.1, v.num_tests.get()]);
         if v.fraction < 1.0 {
             let (block, index) = (tree.get_triangle_block(v.hit.0).unwrap(), v.hit.1 as usize);
             block.get_triangle(index).unwrap().iter().for_each(|&v| put(o, v));
@@ -129,10 +141,11 @@ fn walk(i: &mut In, o: &mut Out, tree: &TriangleTree, bounds: &AABox, only_hash:
     for n in 0..3 {
         // The last box finds everything, also the places in a node without a child
         let everything = Vec3::replicate(1.0e5);
-        let (a, b) = if n == 2 { (-everything, everything) } else { (point(i), point(i)) };
+        let (a, b) = if n == 2 { (-everything, everything) } else { (v3(i), v3(i)) };
         let mut v = BoxVisitor {
             bounds: AABox::from_two_points(a, b),
             scale: if n == 1 { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::one() },
+            target,
             max: i.u32() as usize,
             num: 0,
             abort: false,

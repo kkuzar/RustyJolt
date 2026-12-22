@@ -27,7 +27,7 @@ using Tree = AABBTreeToBuffer<TriangleCodec, NodeCodec>;
 struct RayVisitor
 {
 	JPH_INLINE bool	ShouldAbort() const					{ return mFraction <= 0.0f; }
-	JPH_INLINE bool	ShouldVisitNode(int inTop) const	{ return mDistances[inTop] < mFraction; }
+	JPH_INLINE bool	ShouldVisitNode(int inTop) const	{ ++mNumTests; return mDistances[inTop] < mFraction; }
 	JPH_INLINE int	VisitNodes(Vec4Arg inMinX, Vec4Arg inMinY, Vec4Arg inMinZ, Vec4Arg inMaxX, Vec4Arg inMaxY, Vec4Arg inMaxZ, UVec4 &ioProperties, int inTop)
 	{
 		return SortReverseAndStore(RayAABox4(mOrigin, mInvDirection, inMinX, inMinY, inMinZ, inMaxX, inMaxY, inMaxZ), mFraction, ioProperties, &mDistances[inTop]);
@@ -44,6 +44,7 @@ struct RayVisitor
 	RayInvDirection	mInvDirection { mDirection };
 	float			mFraction = 1.0f;
 	uint32			mBlock = 0, mIndex = 0;
+	mutable uint32	mNumTests = 0; ///< Shows the nodes with a distance that is equal to mFraction
 	float			mDistances[NodeCodec::StackSize];
 };
 
@@ -70,6 +71,9 @@ struct BoxVisitor
 		uint8 flags[8];
 		inContext.Unpack(inTriangles, inNum, vertices, flags);
 		sPush(mWords, inBlock);
+		uint32 index;
+		sPush(mWords, inContext.TestRay(mTarget + Vec3(1, 2, 3), Vec3(-2, -4, -6), inTriangles, inNum, 1.0f, index));
+		sPush(mWords, index);
 		for (int i = 0; i < inNum; ++i)
 		{
 			for (int j = 0; j < 3; ++j)
@@ -80,6 +84,7 @@ struct BoxVisitor
 
 	AABox			mBox;
 	Vec3			mScale;
+	Vec3			mTarget; ///< A ray goes there in each leaf
 	int				mMax;
 	int				mNum = 0;
 	bool			mAbort = false;
@@ -89,10 +94,12 @@ struct BoxVisitor
 static uint64 sHash(const void *inData, size_t inSize)	{ return HashBytes(inData, uint(inSize)); }
 
 /// Draws the settings, builds the tree and records its size and hash, or the error
-static bool sBuild(In &i, Out &o, const VertexList &inVertices, const IndexedTriangleList &inTriangles, Tree &outTree, bool &outUserData)
+static bool sBuild(In &i, Out &o, const VertexList &inVertices, const IndexedTriangleList &inTriangles, Tree &outTree, bool &outUserData, int inSplitter = -1, int inLeaf = 0)
 {
-	bool mean = i.Int(0, 2) == 0;
-	uint leaf = uint(i.Int(1, 8));
+	int random = i.Int(0, 2);
+	bool mean = (inSplitter < 0? random : inSplitter) == 0;
+	i.mWords.back() = mean? 0 : 1;
+	uint leaf = uint(inLeaf? i.Int(inLeaf, inLeaf) : i.Int(1, 8));
 	outUserData = i.Int(0, 1) != 0;
 	AABBTreeBuilderStats stats;
 	const char *error = "";
@@ -110,21 +117,33 @@ static bool sBuild(In &i, Out &o, const VertexList &inVertices, const IndexedTri
 }
 
 /// Walks through the tree with rays and boxes that are near the mesh
-static void sWalk(In &i, Out &o, const Tree &inTree, const AABox &inBounds, bool inUserData, bool inHash)
+static void sWalk(In &i, Out &o, const Tree &inTree, const AABox &inBounds, bool inUserData, bool inHash, Vec3Arg inTarget)
 {
 	const uint8 *data = inTree.GetBuffer().data();
 	const NodeCodec::Header *header = inTree.GetBuffer().Get<NodeCodec::Header>(0);
 	const TriangleCodec::DecodingContext triangles(inTree.GetBuffer().Get<TriangleCodec::TriangleHeader>(NodeCodec::HeaderSize));
-	auto point = [&]() { Vec3 f = i.V3(-0.1f, 1.1f); return inBounds.mMin + f * inBounds.GetSize(); };
+	auto record = [&](Vec3Arg inPoint) { sPush(i.mWords, inPoint); return inPoint; };
+	auto point = [&]() {
+		Vec3 f = i.V3(-0.1f, 1.1f);
+		i.mWords.resize(i.mWords.size() - 3); // Record the point instead
+		return record(inBounds.mMin + f * inBounds.GetSize());
+	};
 	for (int n = 0; n < 4; ++n)
 	{
-		Vec3 from = point(), to = point();
-		RayVisitor v { from, 1.5f * (to - from) };
+		Vec3 from = point();
 		if (n == 3)
-			v.mDirection = Vec3(0, -2.2f * inBounds.GetSize().GetY() - 1.0f, 0), v.mInvDirection.Set(v.mDirection);
+		{
+			from.SetY(inBounds.mMax.GetY() + 0.5f);
+			i.mWords.resize(i.mWords.size() - 3);
+			sPush(i.mWords, from);
+		}
+		Vec3 to = n < 2? record(inTarget) : point();
+		RayVisitor v { from, 1.5f * (to - from) };
+		if (n == 3) // Ends exactly at the lowest triangles, which do not count
+			v.mDirection = Vec3(0, -inBounds.GetSize().GetY() - 0.5f, 0), v.mInvDirection.Set(v.mDirection);
 		NodeCodec::DecodingContext walk(header);
 		walk.WalkTree(data, triangles, v);
-		o(v.mFraction, v.mBlock, v.mIndex);
+		o(v.mFraction, v.mBlock, v.mIndex, v.mNumTests);
 		if (v.mFraction < 1.0f)
 		{
 			const void *block = NodeCodec::DecodingContext::sGetTriangleBlockStart(data, v.mBlock);
@@ -141,6 +160,7 @@ static void sWalk(In &i, Out &o, const Tree &inTree, const AABox &inBounds, bool
 		v.mBox = AABox::sFromTwoPoints(a, b);
 		v.mScale = n == 1? Vec3(-1, 1, 1) : Vec3::sOne();
 		v.mMax = i.Int(8, 40);
+		v.mTarget = inTarget;
 		NodeCodec::DecodingContext walk(header);
 		int parts = 0;
 		for (; !walk.IsDoneWalking(); ++parts)
@@ -158,9 +178,22 @@ static void sWalk(In &i, Out &o, const Tree &inTree, const AABox &inBounds, bool
 /// Small meshes of all kinds
 static void sSmall(In &i, Out &o)
 {
-	int kind = i.Int(0, 9), num_vertices = i.Int(3, 40), num_triangles = i.Int(1, kind == 9? 80 : 40);
+	static int record = 0;
+	int kind = record++ % 13; // Each kind also in a small golden file
+	int num_vertices = i.Int(3, 40), num_triangles = kind < 9 && kind != 4 && kind != 6? i.Int(1, 40) : 2 * i.Int(20, 40) + 1;
+	int splitter = kind == 10 || kind == 6? 1 : kind > 10? 0 : -1;
+	int leaf = kind == 4? 1 : kind == 6? 8 : 0;
+	if (kind == 11)
+		num_vertices = num_triangles;
+	if (kind == 6)
+		num_vertices = 4, num_triangles = 64; // Full leaves
 	// Around 65504, the highest half float, and far above it; also smaller than the lowest one
 	float size = kind == 0? 1.0e-7f : kind == 1? 1.0e5f : kind == 2? 1.0e15f : 10.0f;
+	if (kind == 10)
+		size = i.Range(2.0e-6f, 1.5e-5f); // Around the smallest size of an axis that the splitter uses
+	if (kind == 12)
+		size = 3.0e-22f; // The mean of the squares of the distances is almost zero
+	float center = float(i.Int(1, 1000));
 	VertexList vertices;
 	for (int n = 0; n < num_vertices; ++n)
 	{
@@ -168,9 +201,13 @@ static void sSmall(In &i, Out &o)
 		if (kind == 3)
 			v = i.V3(1000.0f, 1000.125f); // Far from the origin
 		if (kind == 4)
-			v.SetY(2.5f); // Flat
+			v.SetY(n % 4 == 0? 3.0f : 2.5f); // Two layers
+		if (kind == 6 && n == 3)
+			v = (Vec3(vertices[0]) + Vec3(vertices[1]) + Vec3(vertices[2])) / 3.0f; // At the center of the triangle
 		if (kind == 5)
 			v = Vec3(float(n), 0, 0); // A line
+		if (kind == 11)
+			v = Vec3(center + float(n - num_vertices / 2), 0, 0); // The one in the middle is at the mean, except for the rounding
 		Float3 f;
 		v.StoreFloat3(&f);
 		vertices.push_back(f);
@@ -178,8 +215,12 @@ static void sSmall(In &i, Out &o)
 	IndexedTriangleList triangles;
 	for (int n = 0; n < num_triangles; ++n)
 	{
-		// Vertices that are equal make degenerate triangles, kind 6 has only equal triangles
+		// Vertices that are equal make degenerate triangles, kind 6 has equal triangles
 		uint32 a = uint32(kind == 6? 0 : i.Int(0, num_vertices - 1)), b = uint32(kind == 6? 1 : i.Int(0, num_vertices - 1)), c = uint32(kind == 6? 2 : i.Int(0, num_vertices - 1));
+		if (kind == 11)
+			a = b = c = uint32(n);
+		if (kind == 6 && i.Int(0, 3) <= record % 2)
+			a = b = c = 3; // No hit, but in the same leaves as the others
 		triangles.push_back(IndexedTriangle(a, b, c, uint32(i.Int(0, kind == 7? 257 : 255)), i.Bits()));
 	}
 
@@ -198,7 +239,7 @@ static void sSmall(In &i, Out &o)
 
 	Tree tree;
 	bool user_data;
-	if (!sBuild(i, o, vertices, triangles, tree, user_data))
+	if (!sBuild(i, o, vertices, triangles, tree, user_data, splitter, leaf))
 		return;
 	const ByteBuffer &buffer = tree.GetBuffer();
 	for (size_t n = 0; n < buffer.size(); n += 4)
@@ -206,7 +247,7 @@ static void sSmall(In &i, Out &o)
 	AABox bounds;
 	for (const IndexedTriangle &t : triangles)
 		bounds.Encapsulate(vertices, t);
-	sWalk(i, o, tree, bounds, user_data, false);
+	sWalk(i, o, tree, bounds, user_data, false, triangles[0].GetCentroid(vertices)); // Kind 6 has only equal hits there
 }
 
 /// A mesh of terrain1.bof, and where its vertices and triangles are in the file
@@ -247,7 +288,13 @@ static void sTerrain(In &i, Out &o)
 		if (meshes.empty())
 			abort();
 	}
-	const TerrainMesh &mesh = meshes[size_t(i.Int(0, int(meshes.size()) - 1))];
+	// Every second record has the largest mesh, which needs the highest number of bins
+	static int record = 0;
+	size_t largest = 0;
+	for (size_t n = 0; n < meshes.size(); ++n)
+		if (meshes[n].mSettings->mIndexedTriangles.size() > meshes[largest].mSettings->mIndexedTriangles.size())
+			largest = n;
+	const TerrainMesh &mesh = meshes[record++ % 2? largest : size_t(i.Int(0, int(meshes.size()) - 1))];
 	const VertexList &vertices = mesh.mSettings->mTriangleVertices;
 	const IndexedTriangleList &all = mesh.mSettings->mIndexedTriangles;
 	bool is_whole = i.Int(0, 15) == 0;
@@ -262,7 +309,7 @@ static void sTerrain(In &i, Out &o)
 	AABox bounds;
 	for (const IndexedTriangle &t : triangles)
 		bounds.Encapsulate(vertices, t);
-	sWalk(i, o, tree, bounds, user_data, true);
+	sWalk(i, o, tree, bounds, user_data, true, triangles[0].GetCentroid(vertices));
 }
 
 static Register sTriangleTree("geom.triangle_tree", { { "small", sSmall }, { "terrain", sTerrain } });

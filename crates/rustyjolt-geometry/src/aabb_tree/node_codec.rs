@@ -104,7 +104,8 @@ const FROM_BITS: [ChildrenToVisit; 16] = {
 };
 
 impl ChildrenToVisit {
-    /// The children for which `hits` is true. C++: `CountAndSortTrues`.
+    /// The children for which `hits` is true: only the highest bit of a component counts.
+    /// C++: `CountAndSortTrues`.
     #[inline(always)]
     pub fn from_hits(hits: UVec4) -> Self {
         FROM_BITS[lanes::get_trues(hits) as usize % 16]
@@ -114,15 +115,14 @@ impl ChildrenToVisit {
     /// order. C++: `SortReverseAndStore`.
     #[inline(always)]
     pub fn from_distances(
-        distances: Vec4,
+        mut distances: Vec4,
         max_distance: f32,
         sorted_distances: &mut DistanceStack,
         stack_top: usize,
     ) -> Self {
-        let mut distances = lanes::keep_vectors(distances);
+        let num = lanes::get_trues(lanes::less(distances, Vec4::replicate(max_distance))).count_ones() as usize;
         let mut order = UVec4::new(0, 1, 2, 3);
         Vec4::sort4_reverse(&mut distances, &mut order);
-        let num = Vec4::less(distances, Vec4::replicate(max_distance)).get_trues().count_ones() as usize;
         let last = order.get_w() as u8;
         if let Some(stack) = sorted_distances.0[stack_top % STACK_SIZE..].first_chunk_mut() {
             let distances = distances.reinterpret_as_int().shift_components4_minus(num);
