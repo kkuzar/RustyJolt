@@ -160,8 +160,7 @@ impl Body {
     /// The static body for constraints to the world. C++ calls it `sFixedToWorld`.
     pub fn fixed_to_world() -> BodyRef<'static> {
         static BODY: OnceLock<Body> = OnceLock::new();
-        // The PR of `EmptyShape` changes the shape
-        BODY.get_or_init(|| Self::with_shape(SphereShape::empty().into())).as_ref()
+        BODY.get_or_init(|| Self::with_shape(EmptyShape::empty().into())).as_ref()
     }
 
     /// Reads the body.
