@@ -79,7 +79,7 @@ private:
 	template <class T> T Rec(T inV)					{ sPush(mWords, inV); return inV; }
 
 	float		RawRange(float inMin, float inMax)	{ return inMin + (inMax - inMin) * (float(mRandom() >> 8) * 0x1p-24f); }
-	double		RawUnitD()							{ return double((uint64(mRandom()) << 21) ^ mRandom()) * 0x1p-53; }
+	double		RawUnitD()							{ uint64 high = mRandom(); return double((high << 21) ^ mRandom()) * 0x1p-53; }
 	double		D0()								{ return mRandom() % 4 == 0? double(RawF()) : 1000.0 * (2.0 * RawUnitD() - 1.0); }
 
 	float		RawF()

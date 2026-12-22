@@ -21,7 +21,7 @@ static void sWrite(std::ofstream &ioFile, const Words &inWords)
 
 /// File: "JGV1", number of functions; per function: name length, name padded to 4 bytes, number of records;
 /// per record: number of input words, number of output words, the words. All numbers are little endian u32.
-static void sWriteModule(const std::string &inPath, const std::vector<std::pair<std::string, Function>> &inFunctions, uint32 inSeed, uint32 inCount)
+static bool sWriteModule(const std::string &inPath, const std::vector<std::pair<std::string, Function>> &inFunctions, uint32 inSeed, uint32 inCount)
 {
 	std::ofstream file(inPath, std::ios::binary);
 	file.write("JGV1", 4);
@@ -43,6 +43,8 @@ static void sWriteModule(const std::string &inPath, const std::vector<std::pair<
 			sWrite(file, out.mWords);
 		}
 	}
+	file.close();
+	return file.good();
 }
 
 void InstallFillAllocator(int inFill);
@@ -50,8 +52,9 @@ int TraceScene(const std::string &inScene, int inSteps, int inThreads, const cha
 
 int main(int inArgc, char **inArgv)
 {
-	bool trace = inArgc >= 6 && std::string(inArgv[1]) == "trace";
-	if (!trace && (inArgc < 2 || inArgc > 4))
+	bool trace = inArgc > 1 && std::string(inArgv[1]) == "trace";
+	int count = inArgc > 2? atoi(inArgv[2]) : 32;
+	if (trace? inArgc < 6 || inArgc > 7 || atoi(inArgv[3]) < 1 || atoi(inArgv[4]) < 1 : inArgc < 2 || inArgc > 4 || count < 1)
 	{
 		fprintf(stderr, "usage: jolt-oracle <output directory> [records per function = 32] [seed = 1]\n"
 			"       jolt-oracle trace <scene> <steps> <threads> <output file> [byte that fills new memory]\n");
@@ -68,11 +71,14 @@ int main(int inArgc, char **inArgv)
 	if (trace)
 		return TraceScene(inArgv[2], atoi(inArgv[3]), atoi(inArgv[4]), inArgv[5]);
 
-	uint32 count = inArgc > 2? uint32(atoi(inArgv[2])) : 32;
 	uint32 seed = inArgc > 3? uint32(atoi(inArgv[3])) : 1;
 	std::filesystem::create_directories(inArgv[1]);
 	for (const auto &[module, functions] : GetModules())
-		sWriteModule(std::string(inArgv[1]) + "/" + module + ".jgv", functions, seed, count);
+		if (!sWriteModule(std::string(inArgv[1]) + "/" + module + ".jgv", functions, seed, uint32(count)))
+		{
+			fprintf(stderr, "cannot write %s\n", module.c_str());
+			return 1;
+		}
 
 	UnregisterTypes();
 	delete Factory::sInstance;
