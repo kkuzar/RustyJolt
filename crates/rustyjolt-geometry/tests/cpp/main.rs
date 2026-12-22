@@ -4,3 +4,6 @@
 // SPDX-License-Identifier: MIT
 
 //! The C++ unit tests of `legacy/UnitTests/Geometry`.
+
+mod closest_point_tests;
+mod common;

@@ -4,3 +4,5 @@
 // SPDX-License-Identifier: MIT
 
 //! Geometric shapes, closest points, collision detection of convex shapes and convex hulls.
+
+pub mod closest_point;
