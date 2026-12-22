@@ -5,4 +5,9 @@
 
 //! Containers, hashes, sorts and threads of RustyJolt.
 
+mod job_system;
+mod job_system_thread_pool;
 pub mod sync;
+
+pub use job_system::{Barrier, JobHandle, JobPanic, JobScope, JobSystem, JobSystemSingleThreaded};
+pub use job_system_thread_pool::JobSystemThreadPool;

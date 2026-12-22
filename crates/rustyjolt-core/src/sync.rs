@@ -6,11 +6,20 @@
 //! The only place that names atomics and locks. `--cfg loom` replaces them with the model checker loom.
 
 #[cfg(loom)]
-pub use loom::sync::{Arc, Condvar, Mutex, RwLock, atomic::Ordering};
+pub use loom::{
+    sync::{Arc, Condvar, Mutex, RwLock, RwLockWriteGuard, atomic::Ordering},
+    thread,
+};
 #[cfg(loom)]
-pub use model::{AtomicU32, AtomicU64};
+pub use model::{AtomicBool, AtomicU32, AtomicU64};
 #[cfg(not(loom))]
-pub use std::sync::{Arc, Condvar, Mutex, RwLock, atomic::AtomicU32, atomic::AtomicU64, atomic::Ordering};
+pub use std::{
+    sync::{
+        Arc, Condvar, Mutex, RwLock, RwLockWriteGuard, atomic::AtomicBool, atomic::AtomicU32, atomic::AtomicU64,
+        atomic::Ordering,
+    },
+    thread,
+};
 
 /// Loom 0.7.3 remembers only the last access to an atomic. In `load; compare_exchange` by one thread its own load hides
 /// an earlier load by another thread, so loom never tries the exchange before that other load: a test can pass
@@ -65,4 +74,20 @@ mod model {
     }
     atomic!(AtomicU32, u32);
     atomic!(AtomicU64, u64);
+
+    /// Only what is used.
+    #[derive(Debug)]
+    pub struct AtomicBool(AtomicU32);
+
+    impl AtomicBool {
+        pub fn new(v: bool) -> Self {
+            Self(AtomicU32::new(v.into()))
+        }
+        pub fn load(&self, o: Ordering) -> bool {
+            self.0.load(o) != 0
+        }
+        pub fn store(&self, v: bool, o: Ordering) {
+            self.0.store(v.into(), o)
+        }
+    }
 }
