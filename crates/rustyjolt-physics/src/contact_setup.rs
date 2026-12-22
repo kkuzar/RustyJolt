@@ -196,6 +196,8 @@ fn create<const A: u8, const B: u8>(
     c.tangent1 = quad(tangent1, 0.0);
     c.tangent2 = quad(tangent2, 0.0);
 
+    debug_assert!(normal.is_normalized(1.0e-5));
+
     let ([r1, r2], num_points) = (&points.r, points.num_points);
     // Without penetration the bodies can come closer until they touch.
     // See: GDC 2013: "Physics for Game Programmers; Continuous Collision" - Erin Catto
@@ -219,6 +221,7 @@ fn create<const A: u8, const B: u8>(
     // Without friction all of it is 0
     c.angular_friction = AngularPart::default();
     if settings.combined_friction > 0.0 {
+        debug_assert!(tangent1.is_normalized(1.0e-5) && tangent2.is_normalized(1.0e-5));
         // The average of the points of each body. A point in the middle of both bodies would be wrong for a contact that
         // does not touch yet.
         let average = |r: &Points| (1..num_points).fold(point(r, 0), |sum, i| sum + point(r, i)) / num_points as f32;
@@ -227,7 +230,7 @@ fn create<const A: u8, const B: u8>(
         let n = c.normal.0;
         let delta = |k: usize| lanes(|i| r1[k].0[i] - friction1[k]);
         let delta = [delta(0), delta(1), delta(2)];
-        let along = dot(&delta, &[lanes(|_| n[0]), lanes(|_| n[1]), lanes(|_| n[2])]);
+        let along = dot(&delta, &normals(normal));
         let across = |k: usize| lanes(|i| delta[k].0[i] - along.0[i] * n[k]);
         let across = [across(0), across(1), across(2)];
         let length_sq = dot(&across, &across);
@@ -254,6 +257,7 @@ fn create<const A: u8, const B: u8>(
         // One point has no friction around the normal
         if num_points > 1 {
             // C++ `AngularFrictionConstraintPart::CalculateConstraintProperties`
+            debug_assert!(normal.is_normalized(1.0e-4));
             let (i1, i2) = (point(&i[0], 2), point(&i[1], 2));
             let sum = if A != DYNAMIC {
                 i2
