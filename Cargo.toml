@@ -18,6 +18,7 @@ rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
@@ -38,3 +39,9 @@ lto = "thin"
 # Debug tests run the simulation; unoptimised code is too slow. Optimisation does not change IEEE results.
 [profile.dev]
 opt-level = 1
+
+# For `RUSTFLAGS="--cfg loom"`. Its own folder, because such a build would overwrite the normal binaries.
+[profile.loom]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true

@@ -12,14 +12,14 @@ macro_rules! vector_vector {
         impl $Op for $V {
             type Output = $V;
 
-            #[inline]
+            #[inline(always)]
             fn $op(self, rhs: $V) -> $V {
                 $V(from_fn(|i| self.0[i] $sign rhs.0[i]))
             }
         }
 
         impl $OpAssign for $V {
-            #[inline]
+            #[inline(always)]
             fn $op_assign(&mut self, rhs: $V) {
                 *self = *self $sign rhs;
             }
@@ -32,14 +32,14 @@ macro_rules! vector_scalar {
         impl $Op<$S> for $V {
             type Output = $V;
 
-            #[inline]
+            #[inline(always)]
             fn $op(self, rhs: $S) -> $V {
                 $V(from_fn(|i| self.0[i] $sign rhs))
             }
         }
 
         impl $OpAssign<$S> for $V {
-            #[inline]
+            #[inline(always)]
             fn $op_assign(&mut self, rhs: $S) {
                 *self = *self $sign rhs;
             }
@@ -56,7 +56,7 @@ macro_rules! vector_operators {
         impl Mul<$V> for $S {
             type Output = $V;
 
-            #[inline]
+            #[inline(always)]
             fn mul(self, rhs: $V) -> $V {
                 $V(from_fn(|i| self * rhs.0[i]))
             }
@@ -66,7 +66,7 @@ macro_rules! vector_operators {
         impl Neg for $V {
             type Output = $V;
 
-            #[inline]
+            #[inline(always)]
             fn neg(self) -> $V {
                 $V(from_fn(|i| 0.0 - self.0[i]))
             }
