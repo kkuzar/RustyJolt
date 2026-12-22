@@ -20,6 +20,7 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `limits b p c` | maximum number of bodies, body pairs and contact constraints (default 1024 each) |
 | `position_steps n` | `PhysicsSettings::mNumPositionSteps` |
 | `in_flight_body_pairs n` | `PhysicsSettings::mMaxInFlightBodyPairs`: places in the queues of all jobs together |
+| `change_contacts` | the listener asks for `OnContactSolved` and sets the inverse mass and inertia scales of row `(user data 1 + 2 * user data 2) % 4` in `CallbackLog::Change` |
 | `step n` | the lines below run before step n (from 0); lines above the first `step` run at the start |
 | `add motion shape x y z options` | creates and adds a body. `motion`: `static`, `kinematic`, `dynamic`. `shape`: `sphere radius` or `box hx hy hz convex_radius` |
 | `remove i`, `insert i`, `destroy i` | `RemoveBody`, `AddBody` (activates), `DestroyBody` |

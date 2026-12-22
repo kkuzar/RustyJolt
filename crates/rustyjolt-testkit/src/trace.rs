@@ -179,7 +179,7 @@ fn describe(step: &[u8], at: usize, real_size: usize) -> (String, usize, usize) 
         let num_callbacks = word(value("number of callbacks", 1, 4)?);
         for i in 0..num_callbacks {
             let size = value(&format!("size of callback {i}"), 1, 4)?;
-            let kind = ["validate", "added", "persisted", "removed", "activated", "deactivated"]
+            let kind = ["validate", "added", "persisted", "removed", "activated", "deactivated", "solved"]
                 .get(word(size + 4) as usize)
                 .unwrap_or(&"?");
             value(&format!("callback {i} ({kind}), word"), word(size) as usize, 4)?;

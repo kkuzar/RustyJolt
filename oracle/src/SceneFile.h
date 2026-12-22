@@ -56,6 +56,8 @@ public:
 				mPositionSteps = Get<uint>(line);
 			else if (word == "in_flight_body_pairs")
 				mMaxInFlightBodyPairs = Get<int>(line);
+			else if (word == "change_contacts")
+				mChangeContacts = true;
 			else if (word == "step")
 				step = Get<int>(line);
 			else
@@ -84,6 +86,7 @@ public:
 
 	int					mSteps = 0;
 	int					mMaxThreads = INT_MAX;
+	bool				mChangeContacts = false;									///< If the listener changes the settings of contacts
 	uint64				mExpect = 0;												///< Hash of the positions and rotations after the last step, 0 when not known
 
 private:
