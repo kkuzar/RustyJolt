@@ -303,6 +303,7 @@ impl SwingTwistConstraintPart {
     }
 
     /// Applies the impulse of the last step.
+    #[inline(always)]
     pub fn warm_start(&mut self, velocities: &mut VelocityPair, warm_start_impulse_ratio: f32) {
         self.swing_y_part.warm_start(velocities, warm_start_impulse_ratio);
         self.swing_z_part.warm_start(velocities, warm_start_impulse_ratio);
@@ -310,6 +311,7 @@ impl SwingTwistConstraintPart {
     }
 
     /// One iteration for the velocities. Returns true when an impulse was applied.
+    #[inline(always)]
     pub fn solve_velocity_constraint(&mut self, velocities: &mut VelocityPair) -> bool {
         let mut impulse = false;
         for (part, axis, limits) in [
