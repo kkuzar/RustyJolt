@@ -211,17 +211,12 @@ impl BodyCreationSettings {
 
     pub(crate) fn is_finite(&self) -> bool {
         let vectors = [self.linear_velocity, self.angular_velocity];
-        let numbers = [
-            self.friction,
-            self.restitution,
-            self.linear_damping,
-            self.angular_damping,
-            self.max_linear_velocity,
-            self.max_angular_velocity,
-            self.gravity_factor,
-        ];
+        let numbers = [self.friction, self.restitution, self.linear_damping, self.angular_damping, self.gravity_factor];
         (0..3).all(|i| self.position[i].is_finite() && vectors.iter().all(|v| v[i].is_finite()))
             && numbers.into_iter().all(f32::is_finite)
+            // Infinite is no maximum
+            && !self.max_linear_velocity.is_nan()
+            && !self.max_angular_velocity.is_nan()
     }
 
     /// Saves the settings with the shape, its materials and the group filter. Without a map the objects are left out.
@@ -364,3 +359,82 @@ rtti!(BodyCreationSettings, "BodyCreationSettings" {
     "mInertiaMultiplier": inertia_multiplier,
     "mMassPropertiesOverride": mass_properties_override,
 });
+
+#[cfg(all(test, not(loom)))]
+mod tests {
+    use super::*;
+
+    /// Each member counts.
+    #[test]
+    fn equality() {
+        type Change = fn(&mut BodyCreationSettings);
+        let shape = Shape::from(SphereShape::default());
+        let settings = BodyCreationSettings::new(
+            shape.clone(),
+            RVec3::zero(),
+            Quat::identity(),
+            EMotionType::Dynamic,
+            ObjectLayer(1),
+        );
+        assert!(settings == settings.clone());
+        let mut same_shape = settings.clone();
+        same_shape.set_shape(shape);
+        assert!(settings == same_shape);
+        let changes: [Change; 32] = [
+            |s| s.position = RVec3::one(),
+            |s| s.rotation = -s.rotation,
+            |s| s.linear_velocity = Vec3::one(),
+            |s| s.angular_velocity = Vec3::one(),
+            |s| s.user_data = 1,
+            |s| s.object_layer = ObjectLayer(2),
+            |s| s.collision_group.group_id = 1,
+            |s| s.collision_group.group_filter = Some(Arc::new(GroupFilterTable::default())),
+            |s| s.motion_type = EMotionType::Kinematic,
+            |s| s.allowed_dofs = EAllowedDOFs::PLANE_2D,
+            |s| s.allow_dynamic_or_kinematic = true,
+            |s| s.is_sensor = true,
+            |s| s.collide_kinematic_vs_non_dynamic = true,
+            |s| s.use_manifold_reduction = false,
+            |s| s.apply_gyroscopic_force = true,
+            |s| s.motion_quality = EMotionQuality::LinearCast,
+            |s| s.enhanced_internal_edge_removal = true,
+            |s| s.allow_sleeping = false,
+            |s| s.friction = 2.0,
+            |s| s.restitution = 2.0,
+            |s| s.linear_damping = 2.0,
+            |s| s.angular_damping = 2.0,
+            |s| s.max_linear_velocity = 2.0,
+            |s| s.max_angular_velocity = 2.0,
+            |s| s.gravity_factor = 2.0,
+            |s| s.num_velocity_steps_override = 2,
+            |s| s.num_position_steps_override = 2,
+            |s| s.override_mass_properties = EOverrideMassProperties::CalculateInertia,
+            |s| s.inertia_multiplier = 2.0,
+            |s| s.mass_properties_override.mass = 2.0,
+            |s| s.set_shape(SphereShape::default()),
+            |s| s.set_shape_settings(Arc::new(SphereShapeSettings::default())),
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            let mut other = settings.clone();
+            change(&mut other);
+            assert!(settings != other && other == other.clone(), "{i}");
+        }
+    }
+
+    #[test]
+    fn convert_shape_settings() {
+        let mut settings = BodyCreationSettings::default();
+        assert!(settings.convert_shape_settings().is_err() && settings.get_mass_properties().is_err());
+
+        settings.set_shape_settings(Arc::new(SphereShapeSettings::new(2.0, None)));
+        let shape = settings.convert_shape_settings().unwrap();
+        assert!(settings.get_shape_settings().is_none());
+        assert!(settings.get_shape().unwrap().ptr_eq(&shape));
+        assert!(settings.convert_shape_settings().unwrap().ptr_eq(&shape));
+
+        settings.set_shape_settings(Arc::new(SphereShapeSettings::new(-1.0, None)));
+        assert!(settings.get_shape().is_err());
+        assert!(settings.convert_shape_settings().is_err());
+        assert!(settings.get_shape_settings().is_none());
+    }
+}

@@ -30,7 +30,12 @@ pub struct CollisionGroup {
 
 // Without the filter
 binary_state!(CollisionGroup { group_id, sub_group_id });
-rtti!(CollisionGroup, "CollisionGroup");
+rtti!(CollisionGroup, "CollisionGroup" {
+    "mGroupFilter": group_filter,
+    "mGroupID": group_id,
+    "mSubGroupID": sub_group_id,
+});
+rtti!(dyn GroupFilter, "GroupFilter");
 
 impl CollisionGroup {
     /// The ID of no group.
@@ -135,7 +140,8 @@ impl GroupFilter for GroupFilterTable {
         }
         let bit = self.get_bit(group1.sub_group_id, group2.sub_group_id);
         debug_assert!(bit.is_some());
-        bit.is_none_or(|bit| get_bit(&self.table, bit))
+        // The table of an ObjectStream can be too short
+        bit.filter(|bit| bit / 8 < self.table.len()).is_none_or(|bit| get_bit(&self.table, bit))
     }
 }
 
@@ -155,4 +161,4 @@ impl BinaryState for GroupFilterTable {
     }
 }
 
-rtti!(GroupFilterTable, "GroupFilterTable": dyn GroupFilter);
+rtti!(GroupFilterTable, "GroupFilterTable": dyn GroupFilter { "mNumSubGroups": num_sub_groups, "mTable": table });
