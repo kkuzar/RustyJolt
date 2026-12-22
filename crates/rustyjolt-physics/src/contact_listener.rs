@@ -173,6 +173,12 @@ impl<'a> StepContext<'a> {
         self.broad_phase
     }
 
+    /// Finds collisions with the shapes of the bodies. A body that another job of the step moves at this time is tested where
+    /// it was or where it will be.
+    pub fn narrow_phase_query(self) -> NarrowPhaseQuery<'a> {
+        NarrowPhaseQuery::for_step(self.bodies, self.broad_phase)
+    }
+
     /// See [`PhysicsSystem::were_bodies_in_contact`].
     pub fn were_bodies_in_contact(self, id1: BodyID, id2: BodyID) -> bool {
         self.contacts.were_bodies_in_contact(id1, id2)
