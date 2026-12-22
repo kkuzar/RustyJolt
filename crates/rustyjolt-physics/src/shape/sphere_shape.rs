@@ -12,7 +12,6 @@ use rustyjolt_stream::{BinaryState, StreamIn, rtti};
 use std::io::{Error, ErrorKind, Result, Write};
 
 /// A sphere.
-#[derive(Default)]
 pub struct SphereShape {
     /// The base class of C++. Change its values before the shape becomes a [`Shape`].
     pub base: ConvexShape,
@@ -52,6 +51,11 @@ impl ShapeSettings for SphereShapeSettings {
 }
 
 impl SphereShape {
+    /// The value before it is restored. Not public and not `Default`, because such a shape collides with nothing.
+    pub(crate) fn empty() -> Self {
+        Self { base: ConvexShape::default(), radius: 0.0 }
+    }
+
     /// A sphere with the default density. The radius must be more than 0. `None` is the default material.
     pub fn new(radius: f32, material: Option<PhysicsMaterialRef>) -> std::result::Result<Self, ShapeError> {
         Self { base: ConvexShape::new(material), radius }.validated()

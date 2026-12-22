@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use super::convex_hull_shape::HullTriangles;
+use super::height_field_shape::HeightFieldTriangles;
+use super::mesh_shape::MeshTriangles;
+use super::tapered_cylinder_shape::TaperedCylinderTriangles;
 use crate::{CustomShape, ESupportMode, PhysicsMaterialRef, Shape, SupportBuffer};
 use rustyjolt_geometry::Support;
 use rustyjolt_math::{Float3, Mat44, Vec3};
@@ -10,16 +14,36 @@ use std::sync::OnceLock;
 
 /// The triangles of a shape, from [`Shape::get_triangles_start`]. The default has none.
 #[derive(Default)]
-pub struct GetTrianglesContext<'a>(Option<Triangles<'a>>);
+pub struct GetTrianglesContext<'a>(pub(super) Triangles<'a>);
 
-/// `GetTrianglesContextVertexList` and `CSGetTrianglesContext` in C++.
-struct Triangles<'a> {
-    local_to_world: Mat44,
+/// The triangles that were not returned yet. The larger variants are on the heap, so that the others stay small.
+#[derive(Default)]
+#[allow(dead_code, reason = "the shapes are not ported yet")]
+pub(super) enum Triangles<'a> {
+    #[default]
+    Empty,
+    VertexLists(VertexLists<'a>),
+    Fixed(Fixed),
+    TaperedCylinder(TaperedCylinderTriangles<'a>),
+    Hull(HullTriangles<'a>),
+    Mesh(Box<MeshTriangles<'a>>),
+    HeightField(Box<HeightFieldTriangles<'a>>),
+}
+
+/// `GetTrianglesContextVertexList`, `GetTrianglesContextMultiVertexList` and `CSGetTrianglesContext` in C++.
+pub(super) struct VertexLists<'a> {
     is_inside_out: bool,
-    /// The vertices that were not returned yet.
-    vertices: &'a [Vec3],
-    /// The support points of this shape in the directions `vertices` are the vertices. `None` for the vertices themselves.
+    /// The matrix to world space and the vertices of each part.
+    parts: [(Mat44, &'a [Vec3]); 3],
+    /// The support points of this shape in the directions `parts` are the vertices. `None` for the vertices themselves.
     shape: Option<&'a dyn CustomShape>,
+    material: PhysicsMaterialRef,
+}
+
+/// One or two triangles in world space.
+pub(super) struct Fixed {
+    vertices: [Float3; 6],
+    num_triangles: usize,
     material: PhysicsMaterialRef,
 }
 
@@ -31,7 +55,27 @@ impl<'a> GetTrianglesContext<'a> {
         shape: Option<&'a dyn CustomShape>,
         material: PhysicsMaterialRef,
     ) -> Self {
-        Self(Some(Triangles { local_to_world, is_inside_out, vertices, shape, material }))
+        let mut parts = [(Mat44::identity(), &[][..]); 3];
+        parts[0] = (local_to_world, vertices);
+        Self(Triangles::VertexLists(VertexLists { is_inside_out, parts, shape, material }))
+    }
+
+    /// At most 3 parts, each with its matrix to world space. C++ calls it `GetTrianglesContextMultiVertexList`.
+    #[allow(dead_code, reason = "for the capsule and the cylinder")]
+    pub(super) fn from_parts(is_inside_out: bool, list: &[(Mat44, &'a [Vec3])], material: PhysicsMaterialRef) -> Self {
+        let mut parts = [(Mat44::identity(), &[][..]); 3];
+        parts[..list.len()].copy_from_slice(list);
+        Self(Triangles::VertexLists(VertexLists { is_inside_out, parts, shape: None, material }))
+    }
+
+    /// One or two triangles in world space, for the triangle and the plane.
+    #[allow(dead_code, reason = "for the triangle and the plane")]
+    pub(super) fn fixed(triangles: &[[Vec3; 3]], material: PhysicsMaterialRef) -> Self {
+        let mut vertices = [Float3::default(); 6];
+        for (to, v) in vertices.iter_mut().zip(triangles.as_flattened()) {
+            *to = v.store_float3();
+        }
+        Self(Triangles::Fixed(Fixed { vertices, num_triangles: triangles.len(), material }))
     }
 
     /// Writes the next triangles, 3 vertices each, and returns their number. After the last triangle this is 0; it can be
@@ -46,26 +90,47 @@ impl<'a> GetTrianglesContext<'a> {
         materials: Option<&mut [PhysicsMaterialRef]>,
     ) -> usize {
         debug_assert!(max_triangles >= Shape::GET_TRIANGLES_MIN_TRIANGLES_REQUESTED);
-        let Some(t) = &mut self.0 else { return 0 };
-        let (next, rest) = t.vertices.split_at(t.vertices.len().min(max_triangles * 3));
-        t.vertices = rest;
-
-        let mut buffer = SupportBuffer::default();
-        let support =
-            t.shape.and_then(|s| s.get_support_function(ESupportMode::IncludeConvexRadius, &mut buffer, Vec3::one()));
-        let order = if t.is_inside_out { [0, 2, 1] } else { [0, 1, 2] };
-        for (out, triangle) in vertices[..next.len()].chunks_exact_mut(3).zip(next.chunks_exact(3)) {
-            for (out, i) in out.iter_mut().zip(order) {
-                let v = support.map_or(triangle[i], |s| s.get_support(triangle[i]));
-                *out = (t.local_to_world * v).store_float3();
+        let (num_triangles, material) = match &mut self.0 {
+            Triangles::Empty => return 0,
+            Triangles::VertexLists(t) => (t.get_vertices_next(max_triangles * 3, vertices) / 3, &t.material),
+            Triangles::Fixed(t) => {
+                let num_triangles = std::mem::take(&mut t.num_triangles);
+                vertices[..num_triangles * 3].copy_from_slice(&t.vertices[..num_triangles * 3]);
+                (num_triangles, &t.material)
             }
-        }
-
-        let num_triangles = next.len() / 3;
+            Triangles::TaperedCylinder(t) => return t.get_triangles_next(max_triangles, vertices, materials),
+            Triangles::Hull(t) => return t.get_triangles_next(max_triangles, vertices, materials),
+            Triangles::Mesh(t) => return t.get_triangles_next(max_triangles, vertices, materials),
+            Triangles::HeightField(t) => return t.get_triangles_next(max_triangles, vertices, materials),
+        };
         if let Some(materials) = materials {
-            materials[..num_triangles].fill(t.material.clone());
+            materials[..num_triangles].fill(material.clone());
         }
         num_triangles
+    }
+}
+
+impl VertexLists<'_> {
+    /// Writes at most `max_vertices` vertices and returns their number.
+    fn get_vertices_next(&mut self, max_vertices: usize, out: &mut [Float3]) -> usize {
+        let mut buffer = SupportBuffer::default();
+        let support = self
+            .shape
+            .and_then(|s| s.get_support_function(ESupportMode::IncludeConvexRadius, &mut buffer, Vec3::one()));
+        let order = if self.is_inside_out { [0, 2, 1] } else { [0, 1, 2] };
+        let mut length = 0;
+        for (local_to_world, vertices) in &mut self.parts {
+            let (next, rest) = vertices.split_at(vertices.len().min(max_vertices - length));
+            *vertices = rest;
+            for (out, triangle) in out[length..][..next.len()].chunks_exact_mut(3).zip(next.chunks_exact(3)) {
+                for (out, i) in out.iter_mut().zip(order) {
+                    let v = support.map_or(triangle[i], |s| s.get_support(triangle[i]));
+                    *out = (*local_to_world * v).store_float3();
+                }
+            }
+            length += next.len();
+        }
+        length
     }
 }
 

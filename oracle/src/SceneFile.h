@@ -6,7 +6,20 @@
 #include "SceneConstraints.h"
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/PlaneShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/TaperedCapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <PerformanceTest/Layers.h>
@@ -205,6 +218,137 @@ private:
 			Fail(ioLine);
 	}
 
+	/// The heights of `mesh_grid` and `height_field`: 5 different ones
+	static float		GetHeight(int inX, int inZ, float inHeight)					{ return inHeight * (float((3 * inX + inZ * inZ) % 5) / 4.0f); }
+
+	static Ref<ShapeSettings> GetShapeSettings(Line &ioLine)
+	{
+		std::string word = Get<std::string>(ioLine);
+		// The order in which arguments are evaluated is not defined, so read them first
+		float f[4];
+		auto floats = [&f, &ioLine](int inCount) { for (int i = 0; i < inCount; ++i) f[i] = Get<float>(ioLine); };
+		if (word == "sphere")
+			return new SphereShapeSettings(Get<float>(ioLine));
+		if (word == "box")
+		{
+			Vec3 half_extent = GetVec3(ioLine);
+			return new BoxShapeSettings(half_extent, Get<float>(ioLine));
+		}
+		if (word == "capsule")
+		{
+			floats(2);
+			return new CapsuleShapeSettings(f[0], f[1]);
+		}
+		if (word == "tapered_capsule")
+		{
+			floats(3);
+			return new TaperedCapsuleShapeSettings(f[0], f[1], f[2]);
+		}
+		if (word == "cylinder")
+		{
+			floats(3);
+			return new CylinderShapeSettings(f[0], f[1], f[2]);
+		}
+		if (word == "tapered_cylinder")
+		{
+			floats(4);
+			return new TaperedCylinderShapeSettings(f[0], f[1], f[2], f[3]);
+		}
+		if (word == "hull")
+		{
+			float convex_radius = Get<float>(ioLine);
+			Array<Vec3> points;
+			for (int n = Get<int>(ioLine); n > 0; --n)
+				points.push_back(GetVec3(ioLine));
+			return new ConvexHullShapeSettings(points, convex_radius);
+		}
+		if (word == "mesh_grid")
+		{
+			int n = Get<int>(ioLine);
+			floats(2);
+			VertexList vertices;
+			for (int z = 0; z <= n; ++z)
+				for (int x = 0; x <= n; ++x)
+					vertices.push_back(Float3((float(x) - 0.5f * float(n)) * f[0], GetHeight(x, z, f[1]), (float(z) - 0.5f * float(n)) * f[0]));
+			IndexedTriangleList triangles;
+			for (int z = 0; z < n; ++z)
+				for (int x = 0; x < n; ++x)
+				{
+					uint32 v = uint32(z * (n + 1) + x), next_row = v + uint32(n) + 1;
+					triangles.push_back(IndexedTriangle(v, next_row, next_row + 1));
+					triangles.push_back(IndexedTriangle(v, next_row + 1, v + 1));
+				}
+			return new MeshShapeSettings(vertices, triangles);
+		}
+		if (word == "height_field")
+		{
+			int n = Get<int>(ioLine);
+			floats(2);
+			Array<float> samples;
+			for (int z = 0; z < n; ++z)
+				for (int x = 0; x < n; ++x)
+					samples.push_back(GetHeight(x, z, f[1]));
+			float offset = -0.5f * float(n - 1) * f[0];
+			Ref<HeightFieldShapeSettings> settings = new HeightFieldShapeSettings(samples.data(), Vec3(offset, 0, offset), Vec3(f[0], 1, f[0]), uint32(n));
+			settings->mBlockSize = Get<uint32>(ioLine);
+			settings->mBitsPerSample = Get<uint32>(ioLine);
+			return settings.GetPtr();
+		}
+		if (word == "plane")
+		{
+			Vec3 normal = GetVec3(ioLine);
+			floats(2);
+			return new PlaneShapeSettings(Plane(normal, f[0]), nullptr, f[1]);
+		}
+		if (word == "compound")
+		{
+			word = Get<std::string>(ioLine);
+			if (word != "static" && word != "mutable")
+				Fail(ioLine);
+			Ref<CompoundShapeSettings> settings;
+			if (word == "static")
+				settings = new StaticCompoundShapeSettings;
+			else
+				settings = new MutableCompoundShapeSettings;
+			int n = Get<int>(ioLine);
+			for (int i = 0; i < n; ++i)
+			{
+				Vec3 position = GetVec3(ioLine);
+				Quat rotation = GetQuat(ioLine);
+				settings->AddShape(position, rotation, GetShapeSettings(ioLine), uint32(i));
+			}
+			return settings.GetPtr();
+		}
+		if (word == "scaled")
+		{
+			Vec3 scale = GetVec3(ioLine);
+			return new ScaledShapeSettings(GetShapeSettings(ioLine), scale);
+		}
+		if (word == "rotated_translated")
+		{
+			Vec3 position = GetVec3(ioLine);
+			Quat rotation = GetQuat(ioLine);
+			return new RotatedTranslatedShapeSettings(position, rotation, GetShapeSettings(ioLine));
+		}
+		if (word == "offset_center_of_mass")
+		{
+			Vec3 offset = GetVec3(ioLine);
+			return new OffsetCenterOfMassShapeSettings(offset, GetShapeSettings(ioLine));
+		}
+		Fail(ioLine);
+	}
+
+	static ShapeRefC	GetShape(Line &ioLine)
+	{
+		ShapeSettings::ShapeResult result = GetShapeSettings(ioLine)->Create();
+		if (result.HasError())
+		{
+			std::cerr << result.GetError() << std::endl;
+			Fail(ioLine);
+		}
+		return result.Get();
+	}
+
 	void				Add(BodyInterface &ioBodies, Line &ioLine)
 	{
 		BodyCreationSettings settings;
@@ -217,16 +361,7 @@ private:
 			Fail(ioLine);
 		settings.mObjectLayer = word == "static"? Layers::NON_MOVING : Layers::MOVING;
 
-		word = Get<std::string>(ioLine);
-		if (word == "sphere")
-			settings.SetShape(new SphereShape(Get<float>(ioLine)));
-		else if (word == "box")
-		{
-			Vec3 half_extent = GetVec3(ioLine);
-			settings.SetShape(new BoxShape(half_extent, Get<float>(ioLine)));
-		}
-		else
-			Fail(ioLine);
+		settings.SetShape(GetShape(ioLine));
 
 		RVec3 position = GetRVec3(ioLine), spacing = RVec3::sZero();
 		int nx = 1, ny = 1, nz = 1;

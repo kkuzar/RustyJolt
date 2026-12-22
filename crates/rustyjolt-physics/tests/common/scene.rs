@@ -9,7 +9,8 @@ mod scene_constraints;
 
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{JobSystem, JobSystemThreadPool, quick_sort};
-use rustyjolt_math::{Quat, RVec3, Real, Vec3};
+use rustyjolt_geometry::{IndexedTriangle, Plane};
+use rustyjolt_math::{Float3, Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::BinaryState;
 use rustyjolt_testkit::Trace;
@@ -407,6 +408,76 @@ fn execute(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) 
     }
 }
 
+/// The heights of `mesh_grid` and `height_field`: 5 different ones.
+fn height(x: u32, z: u32, height: f32) -> f32 {
+    height * (((3 * x + z * z) % 5) as f32 / 4.0)
+}
+
+fn mesh_grid(n: u32, size: f32, max_height: f32) -> MeshShapeSettings {
+    let position = |i: u32| (i as f32 - 0.5 * n as f32) * size;
+    let vertices = (0..=n).flat_map(|z| (0..=n).map(move |x| (x, z)));
+    let vertices = vertices.map(|(x, z)| Float3::new(position(x), height(x, z, max_height), position(z))).collect();
+    let squares = (0..n).flat_map(|z| (0..n).map(move |x| z * (n + 1) + x));
+    let triangles = squares.flat_map(|v| {
+        let next_row = v + n + 1;
+        [[v, next_row, next_row + 1], [v, next_row + 1, v + 1]].map(|[a, b, c]| IndexedTriangle::new(a, b, c, 0, 0))
+    });
+    MeshShapeSettings::from_indexed(vertices, triangles.collect(), Vec::new())
+}
+
+fn height_field(n: u32, size: f32, max_height: f32) -> HeightFieldShapeSettings {
+    let samples = (0..n).flat_map(|z| (0..n).map(move |x| height(x, z, max_height))).collect();
+    let offset = -0.5 * (n - 1) as f32 * size;
+    let (offset, scale) = (Vec3::new(offset, 0.0, offset), Vec3::new(size, 1.0, size));
+    HeightFieldShapeSettings::new(samples, offset, scale, n, Vec::new(), Vec::new())
+}
+
+fn shape_settings(line: &mut Line) -> Arc<dyn ShapeSettings> {
+    match line.word() {
+        "sphere" => Arc::new(SphereShapeSettings::new(line.get(), None)),
+        "box" => Arc::new(BoxShapeSettings::new(line.vec3(), line.get(), None)),
+        "capsule" => Arc::new(CapsuleShapeSettings::new(line.get(), line.get(), None)),
+        "tapered_capsule" => Arc::new(TaperedCapsuleShapeSettings::new(line.get(), line.get(), line.get(), None)),
+        "cylinder" => Arc::new(CylinderShapeSettings::new(line.get(), line.get(), line.get(), None)),
+        "tapered_cylinder" => {
+            Arc::new(TaperedCylinderShapeSettings::new(line.get(), line.get(), line.get(), line.get(), None))
+        }
+        "hull" => {
+            let convex_radius = line.get();
+            let points = (0..line.get()).map(|_| line.vec3()).collect();
+            Arc::new(ConvexHullShapeSettings::new(points, convex_radius, None))
+        }
+        "mesh_grid" => Arc::new(mesh_grid(line.get(), line.get(), line.get())),
+        "height_field" => {
+            let mut settings = height_field(line.get(), line.get(), line.get());
+            (settings.block_size, settings.bits_per_sample) = (line.get(), line.get());
+            Arc::new(settings)
+        }
+        "plane" => Arc::new(PlaneShapeSettings::new(Plane::new(line.vec3(), line.get()), None, line.get())),
+        "compound" => {
+            let kind = line.word();
+            let mut base = CompoundShapeSettings::default();
+            for i in 0..line.get() {
+                base.add_shape(line.vec3(), line.quat(), shape_settings(line), i);
+            }
+            match kind {
+                "static" => Arc::new(StaticCompoundShapeSettings { base }),
+                "mutable" => Arc::new(MutableCompoundShapeSettings { base }),
+                _ => panic!("unknown compound {kind}"),
+            }
+        }
+        "scaled" => {
+            let scale = line.vec3();
+            Arc::new(ScaledShapeSettings::new(shape_settings(line), scale))
+        }
+        "rotated_translated" => {
+            Arc::new(RotatedTranslatedShapeSettings::new(line.vec3(), line.quat(), shape_settings(line)))
+        }
+        "offset_center_of_mass" => Arc::new(OffsetCenterOfMassShapeSettings::new(line.vec3(), shape_settings(line))),
+        word => panic!("unknown shape {word}"),
+    }
+}
+
 fn add(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) {
     let motion_type = match line.word() {
         "static" => EMotionType::Static,
@@ -414,14 +485,7 @@ fn add(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) {
         "dynamic" => EMotionType::Dynamic,
         word => panic!("unknown motion type {word}"),
     };
-    let shape: Shape = match line.word() {
-        "sphere" => SphereShape::new(line.get(), None).unwrap().into(),
-        "box" => {
-            let half_extent = line.vec3();
-            BoxShape::new(half_extent, line.get(), None).unwrap().into()
-        }
-        word => panic!("unknown shape {word}"),
-    };
+    let shape = shape_settings(line).create().unwrap();
     let position = line.rvec3();
     let is_static = motion_type == EMotionType::Static;
     let layer = if is_static { NON_MOVING } else { MOVING };

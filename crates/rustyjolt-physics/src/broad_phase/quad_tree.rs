@@ -192,34 +192,35 @@ impl QuadTreeNode {
     }
 }
 
-/// What a query still has to visit. When `local` is full, all of it moves to the heap.
+/// What a query still has to visit. When `local` is full, all of it moves to the heap. The caller has the number of
+/// elements in `local`: as a field the compiler would keep it in memory, and that is slow.
 struct Stack<T> {
     local: [T; 64],
-    len: usize,
     older: Vec<T>,
 }
 
 impl<T: Copy> Stack<T> {
+    /// With 1 element.
     #[inline(always)]
     fn new(first: T) -> Self {
-        Self { local: [first; 64], len: 1, older: Vec::new() }
+        Self { local: [first; 64], older: Vec::new() }
     }
 
-    /// Adds the first `n` of `values`.
+    /// Adds the first `n` of `values` and returns the new length.
     #[inline(always)]
-    fn push(&mut self, values: [T; 4], n: usize) {
-        if self.len + 4 > self.local.len() {
-            self.older.extend_from_slice(&self.local[..self.len]);
-            self.len = 0;
+    fn push(&mut self, mut len: usize, values: [T; 4], n: usize) -> usize {
+        if len + 4 > self.local.len() {
+            self.older.extend_from_slice(&self.local[..len]);
+            len = 0;
         }
-        self.local[self.len..self.len + 4].copy_from_slice(&values);
-        self.len += n;
+        self.local[len..len + 4].copy_from_slice(&values);
+        len + n
     }
 
     #[inline(always)]
-    fn pop(&mut self) -> Option<T> {
-        let Some(last) = self.len.checked_sub(1) else { return self.older.pop() };
-        self.len = last;
+    fn pop(&mut self, len: &mut usize) -> Option<T> {
+        let Some(last) = len.checked_sub(1) else { return self.older.pop() };
+        *len = last;
         Some(self.local[last])
     }
 }
@@ -816,8 +817,8 @@ impl QuadTree {
         tracking: &[Tracking],
         test: impl Fn(&AABox4) -> UVec4,
     ) {
-        let mut stack = Stack::new(self.get_root_node() | IS_NODE);
-        while let Some(id) = stack.pop() {
+        let (mut stack, mut len) = (Stack::new(self.get_root_node() | IS_NODE), 1);
+        while let Some(id) = stack.pop(&mut len) {
             if id & IS_NODE == 0 {
                 let id = BodyID::new(id);
                 // The body is not locked: when it is being removed, it has no layer
@@ -832,7 +833,7 @@ impl QuadTree {
                 let node = self.allocator.get(id & !IS_NODE);
                 let hits = test(&node.load_child_bounds());
                 let children = UVec4::load_int4(&node.load_children());
-                stack.push(UVec4::sort4_true(hits, children).store_int4(), hits.count_trues() as usize);
+                len = stack.push(len, UVec4::sort4_true(hits, children).store_int4(), hits.count_trues() as usize);
             }
         }
     }
@@ -847,10 +848,10 @@ impl QuadTree {
         tracking: &[Tracking],
         test: impl Fn(&AABox4) -> Vec4,
     ) {
-        let mut stack = Stack::new((self.get_root_node() | IS_NODE, f32::NEG_INFINITY));
+        let (mut stack, mut len) = (Stack::new((self.get_root_node() | IS_NODE, f32::NEG_INFINITY)), 1);
         // Only a hit changes it
         let mut early_out_fraction = get_early_out_fraction(collector);
-        while let Some((id, fraction)) = stack.pop() {
+        while let Some((id, fraction)) = stack.pop(&mut len) {
             let is_closer = fraction < early_out_fraction; // Not for NaN
             if !is_closer {
                 continue;
@@ -877,7 +878,7 @@ impl QuadTree {
                 let num_hits = Vec4::less(fractions, limit).count_trues() as usize;
                 let children = children.shift_components4_minus(num_hits).store_int4();
                 let fractions = fractions.reinterpret_as_int().shift_components4_minus(num_hits).store_int4();
-                stack.push(from_fn(|i| (children[i], f32::from_bits(fractions[i]))), num_hits);
+                len = stack.push(len, from_fn(|i| (children[i], f32::from_bits(fractions[i]))), num_hits);
             }
         }
     }
@@ -974,36 +975,38 @@ impl QuadTree {
         filter: &dyn ObjectLayerPairFilter,
         collector: &mut BodyPairCollector,
     ) {
-        let root = self.get_root_node();
-        let mut stack = Stack::new(INVALID);
+        let (root, arrays) = (self.get_root_node(), bodies.arrays());
+        let has_filter = |id: BodyID| arrays.get_flag(id.get_index(), body_flags::HAS_GROUP_FILTER);
+        let (mut stack, mut len) = (Stack::new(INVALID), 0);
         for &body_a in active_ids {
             let body1 = bodies.get(body_a.get_index());
             debug_assert!(!body1.is_static());
-            let mut bounds = body1.get_world_space_bounds();
+            let has_filter1 = has_filter(body_a);
+            let (layer1, mut bounds) = (body1.get_object_layer(), body1.get_world_space_bounds());
             bounds.expand_by(Vec3::replicate(speculative_contact_distance));
-            stack.push([root | IS_NODE; 4], 1);
-            while let Some(id) = stack.pop() {
+            len = stack.push(len, [root | IS_NODE; 4], 1);
+            while let Some(id) = stack.pop(&mut len) {
                 if id & IS_NODE == 0 {
                     let body_b = BodyID::new(id);
-                    if body_a == body_b {
-                        continue;
-                    }
-                    let body2 = bodies.get(body_b.get_index());
-                    // The box in the tree can be larger than that of the body
-                    if filter.should_collide(body1.get_object_layer(), body2.get_object_layer())
-                        && body1.find_colliding_pairs_can_collide(body2)
-                        && bounds.overlaps(&body2.get_world_space_bounds())
+                    let index = body_b.get_index();
+                    // The box in the tree can be larger than that of the body. C++ tests it last. Here it comes before the cold
+                    // data of the body, which is far away in memory, if there is no group filter that could see it.
+                    let overlaps = || bounds.overlaps(&arrays.get_bounds(index));
+                    if body_a != body_b
+                        && filter.should_collide(layer1, arrays.get_object_layer(index))
+                        && (has_filter1 || has_filter(body_b) || overlaps())
+                        && body1.find_colliding_pairs_can_collide(bodies.get(index))
+                        && overlaps()
                     {
                         collector.add_hit(&BodyPair { body_a, body_b });
                     }
                 } else if id != INVALID {
                     let node = self.allocator.get(id & !IS_NODE);
                     let hits = aabox4_vs_box(&bounds, &node.load_child_bounds());
-                    let num_hits = hits.count_trues() as usize;
-                    if num_hits > 0 {
-                        let children = UVec4::load_int4(&node.load_children());
-                        stack.push(UVec4::sort4_true(hits, children).store_int4(), num_hits);
-                    }
+                    // Also without a hit: the CPU cannot guess a branch here
+                    let children = UVec4::load_int4(&node.load_children());
+                    let num_hits = hits.store_int4().iter().fold(0, |n: u32, &hit| n.wrapping_sub(hit));
+                    len = stack.push(len, UVec4::sort4_true(hits, children).store_int4(), num_hits as usize);
                 }
             }
         }
@@ -1191,7 +1194,7 @@ mod tests {
             tracking[b as usize].set_layers(BroadPhaseLayer(0), layer);
             arrays.set_flag(b, body_flags::IS_SENSOR, (r >> 4).is_multiple_of(8));
             arrays.set_flag(b, body_flags::COLLIDE_KINEMATIC_VS_NON_DYNAMIC, (r >> 4) % 8 == 1);
-            cold.push(Some(ColdBody { id: id(b), ..ColdBody::new(SphereShape::default().into()) }));
+            cold.push(Some(ColdBody { id: id(b), ..ColdBody::new(SphereShape::new(1.0, None).unwrap().into()) }));
             set_bounds(random, b);
             if !r.is_multiple_of(3) && !(r >> 8).is_multiple_of(4) {
                 active.push(id(b));
@@ -1259,21 +1262,21 @@ mod tests {
 
     #[test]
     fn stack_that_is_full() {
-        let (mut stack, mut expected, mut random) = (Stack::new(0), vec![0], Random::default());
+        let (mut stack, mut len, mut expected, mut random) = (Stack::new(0), 1, vec![0], Random::default());
         for round in 0..2000 {
             let n = random.bits() as usize % 5;
             let values: [u32; 4] = from_fn(|i| 4 * round + i as u32);
-            stack.push(values, n);
+            len = stack.push(len, values, n);
             expected.extend(&values[..n]);
             // First it grows, then it shrinks
             for _ in 0..if round < 1000 { 1 } else { 4 } {
-                assert_eq!(stack.pop(), expected.pop());
+                assert_eq!(stack.pop(&mut len), expected.pop());
             }
         }
         while let Some(v) = expected.pop() {
-            assert_eq!(stack.pop(), Some(v));
+            assert_eq!(stack.pop(&mut len), Some(v));
         }
-        assert_eq!(stack.pop(), None);
+        assert_eq!(stack.pop(&mut len), None);
     }
 
     /// `_mm_min_ps` forgets all values before a NaN. The golden files have no NaN, because C++ differs on arm64.
