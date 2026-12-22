@@ -5,6 +5,7 @@
 
 //! Both broad phases against each other, with too few nodes, and with queries of other threads during updates.
 #![cfg(not(loom))]
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use rustyjolt_geometry::{AABox, OrientedBox};
 use rustyjolt_math::*;

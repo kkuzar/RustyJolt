@@ -7,7 +7,7 @@
 
 use super::common::{Approx, assert_approx};
 use super::test_layers::{broad_phase_layers, layers};
-use rustyjolt_math::{Quat, RVec3, Vec3};
+use rustyjolt_math::{Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -51,9 +51,9 @@ fn test_broad_phase_optimize() {
             assert_approx!(collector.hits[0].fraction, 0.5);
         }
     };
-    let move_to = |x: f32| {
+    let move_to = |x: Real| {
         let mut lock = body_manager.body_lock_interface().write(id).unwrap();
-        let position = Vec3::new(x, 0.0, 0.0).into();
+        let position = RVec3::new(x, 0.0, 0.0);
         lock.body().set_position_and_rotation_internal(position, Quat::identity(), true);
         broad_phase.notify_bodies_aabb_changed(&mut [id], true);
     };

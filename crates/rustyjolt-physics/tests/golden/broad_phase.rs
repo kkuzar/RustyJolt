@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Random operations on both broad phases, equal to those of `oracle/src/PhysBroadPhase.cpp`.
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use rustyjolt_core::hash_combine;
 use rustyjolt_geometry::{AABox, OrientedBox};
