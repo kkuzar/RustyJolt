@@ -712,7 +712,8 @@ fn local_points(points: &[CachedContactPoint]) -> ([Points; 2], Quad) {
 }
 
 /// The same vector in all lanes.
-fn normals(v: Vec3) -> Points {
+#[inline(always)]
+pub(crate) fn normals(v: Vec3) -> Points {
     [lanes(|_| v[0]), lanes(|_| v[1]), lanes(|_| v[2])]
 }
 
