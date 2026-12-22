@@ -19,6 +19,7 @@ use rustyjolt_core::{
     sync::{AtomicU32, Ordering::Relaxed},
 };
 use rustyjolt_math::{Mat44, Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square, std_max};
+use std::hint::black_box;
 
 /// The compiler does not know that W is 0, so it keeps instructions with four lanes.
 #[inline(always)]
@@ -53,7 +54,8 @@ impl Velocities {
             let [linear, angular] = &velocities[place as usize];
             (v4(linear), v4(angular))
         };
-        let zero = (Vec4::zero(), Vec4::zero());
+        // When the compiler knows that a body does not move, it splits the vectors of the other body
+        let zero = (black_box(Vec4::zero()), Vec4::zero());
         let (linear1, angular1) = if A != STATIC { get(place1) } else { zero };
         let (linear2, angular2) = if B != STATIC { get(place2) } else { zero };
         Self { linear1, angular1, linear2, angular2 }
@@ -128,9 +130,9 @@ impl ContactPart {
     /// C++ `SolveVelocityConstraintGetTotalLambda`.
     #[inline(always)]
     fn get_total_lambda<const A: u8, const B: u8>(&self, v: &Velocities, axis: Vec4, lambda: f32) -> f32 {
-        // For a static body 1 C++ has `axis * -v2`. That gives W = -0; 0 - v2 differs only in the sign of zeros, which
-        // `sum` removes.
-        let mut acc = if B == STATIC { axis * v.linear1 } else { axis * (v.linear1 - v.linear2) };
+        // For a static body C++ has `axis * v1` or `axis * -v2`. The difference to 0 has other signs of zeros, which `sum`
+        // removes.
+        let mut acc = axis * (v.linear1 - v.linear2);
         if A != STATIC {
             acc += v4(&self.r1) * v.angular1;
         }
