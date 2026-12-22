@@ -358,7 +358,8 @@ impl HingeConstraint {
         if !is_active {
             part.deactivate();
         } else if self.motor_state.is_position_motor() {
-            let c = center_angle_around_zero(self.theta - self.target_angle);
+            // The remainder changes only angles above 65536 turns. In C++ the loop does not end for a huge angle.
+            let c = center_angle_around_zero((self.theta - self.target_angle) % (65536.0 * 2.0 * JPH_PI));
             part.calculate_constraint_properties_with_settings_for_motor(
                 delta_time,
                 bodies,
