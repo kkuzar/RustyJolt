@@ -130,7 +130,7 @@ impl Velocity<'_> {
 
     /// One iteration of a batch. Iteration 0 is the warm start.
     fn solve_batch(&self, splitter: &LargeIslandSplitter, batch: SplitBatch) {
-        let (contacts, bodies) = (self.contacts, self.world.bodies());
+        let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
         {
             let mut solver = lock(&self.step.batches(splitter)[batch.batch as usize]);
             let ratio = self.warm_start_impulse_ratio;
@@ -169,7 +169,7 @@ impl Velocity<'_> {
 
     /// Solves an island that is not split.
     fn solve_island(&self, island: u32, solver: &mut ContactSolver) {
-        let (contacts, bodies) = (self.contacts, self.world.bodies());
+        let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
         let constraints = self.islands.constraints(island);
         let ratio = self.warm_start_impulse_ratio;
         let mut steps = CalculateSolverSteps::new(&world.options.settings);
