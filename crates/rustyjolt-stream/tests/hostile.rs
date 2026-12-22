@@ -216,7 +216,7 @@ fn the_stream_sees_the_current_values() {
 fn a_factory_knows_each_class_once() {
     let mut factory = factory();
     assert!(factory.register(LinearCurve::RTTI));
-    static OTHER: RTTI = RTTI { name: "Other", create: LinearCurve::RTTI.create };
+    static OTHER: RTTI = RTTI { name: "Other", ..*LinearCurve::RTTI };
     assert!(factory.find_hash(OTHER.get_hash()).is_none());
     assert!(factory.register(&OTHER));
     assert_eq!(factory.find_hash(OTHER.get_hash()).unwrap().name, "Other");

@@ -245,9 +245,14 @@ impl BinaryState for String {
         let mut bytes = std::mem::take(self).into_bytes();
         let length = restore_length(bytes.len(), stream)?;
         u8::restore_elements(&mut bytes, length, stream)?;
-        *self = Self::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect());
+        *self = string_from_bytes(bytes);
         Ok(())
     }
+}
+
+/// UTF-8, or else Latin-1.
+pub(crate) fn string_from_bytes(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| char::from(b)).collect())
 }
 
 pub(crate) fn save_length(length: usize, stream: &mut dyn Write) -> Result<()> {
