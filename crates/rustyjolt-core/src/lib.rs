@@ -5,4 +5,9 @@
 
 //! Containers, hashes, sorts and threads of RustyJolt.
 
+mod fixed_size_free_list;
+mod lock_free_hash_map;
 pub mod sync;
+
+pub use fixed_size_free_list::{Batch, FixedSizeFreeList};
+pub use lock_free_hash_map::{KeyValue, LFHMAllocator, LFHMAllocatorContext, LockFreeHashMap};
