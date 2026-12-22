@@ -20,7 +20,7 @@ public:
 };
 
 /// Two bodies with any motion types and locked axes, and points near them. The numbers of points are those of a manifold,
-/// or up to 64.
+/// or up to 64. A quarter has one point without friction, which always gets one iteration.
 void sEstimate(In &i, Out &o)
 {
 	Layers layers;
@@ -28,6 +28,7 @@ void sEstimate(In &i, Out &o)
 	ObjectLayerPairFilter object_vs_object;
 	PhysicsSystem system;
 	system.Init(2, 0, 64, 64, layers, object_vs_broad_phase, object_vs_object);
+	bool is_one_point = i.Int(0, 3) == 0;
 	RVec3 base = i.Int(0, 1) != 0? RVec3(1000, 0, -1000) : RVec3::sZero();
 	const Body *bodies[2];
 	for (const Body *&body : bodies)
@@ -35,9 +36,9 @@ void sEstimate(In &i, Out &o)
 		RefConst<Shape> shape = new BoxShape(i.V3(0.2f, 2.0f));
 		RVec3 position = base + i.V3(-1, 1);
 		Quat rotation = i.Rot();
-		EMotionType motion = EMotionType(i.Int(0, 2));
+		EMotionType motion = EMotionType(min(i.Int(0, 5), 2)); // Most are dynamic
 		BodyCreationSettings settings(shape, position, rotation, motion, 0);
-		if (i.Int(0, 3) == 0)
+		if (i.Int(0, 1) == 0)
 			settings.mAllowedDOFs = EAllowedDOFs(i.Int(1, 63));
 		Vec3 linear_velocity = i.V3(-5, 5), angular_velocity = i.V3(-3, 3);
 		if (motion != EMotionType::Static)
@@ -51,14 +52,14 @@ void sEstimate(In &i, Out &o)
 	ContactManifold manifold;
 	manifold.mBaseOffset = base;
 	manifold.mWorldSpaceNormal = i.Dir();
-	int num_points = i.Int(0, 7) == 0? i.Int(5, 64) : i.Int(0, 4);
+	int num_points = is_one_point? 1 : i.Int(0, 7) == 0? i.Int(5, 64) : i.Int(0, 4);
 	for (int p = 0; p < num_points; ++p)
 	{
 		manifold.mRelativeContactPointsOn1.push_back(i.V3(-1, 1));
 		manifold.mRelativeContactPointsOn2.push_back(i.V3(-1, 1));
 	}
 	ContactSettings settings;
-	settings.mCombinedFriction = i.Int(0, 3) == 0? 0.0f : i.Range(0, 1);
+	settings.mCombinedFriction = is_one_point || i.Int(0, 3) == 0? 0.0f : i.Range(0, 1);
 	settings.mCombinedRestitution = i.Int(0, 1) == 0? 0.0f : i.Range(0, 1);
 	if (i.Int(0, 1) != 0)
 	{
@@ -74,7 +75,7 @@ void sEstimate(In &i, Out &o)
 		settings.mRelativeAngularSurfaceVelocity = i.V3(-2, 2);
 	}
 	float min_velocity = i.Range(0, 2);
-	uint iterations = uint(i.Int(0, 10));
+	uint iterations = is_one_point && i.Int(0, 1) == 0? 0 : uint(i.Int(0, 10)); // More than one gives the same
 
 	CollisionEstimationResult result;
 	EstimateCollisionResponse(*bodies[0], *bodies[1], manifold, result, settings, min_velocity, iterations);

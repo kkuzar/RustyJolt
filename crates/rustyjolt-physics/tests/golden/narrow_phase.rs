@@ -349,7 +349,7 @@ fn narrow_phase() {
     });
     check("cast_shape", &|w, query, f, shape_filter| {
         let mut settings = ShapeCastSettings {
-            extra_convex_radius: if w.flags & 3 == 0 { 0.2 } else { 0.0 },
+            extra_convex_radius: if w.flags & 1 == 0 { 1.0 } else { 0.0 },
             use_shrunken_shape_and_convex_radius: w.flags & 4 != 0,
             return_deepest_point: w.flags & 8 != 0,
             ..Default::default()

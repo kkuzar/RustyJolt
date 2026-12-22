@@ -236,7 +236,13 @@ fn wrong_calls_panic() {
             break; // It has no collector
         }
         assert!(message(|| query(narrow_phase, i, &mut on_body(lock), &())).contains("PerBody"));
-        for wait in [&|| _ = system.update(0.01, 1, &jobs), &|| _ = system.optimize_broad_phase()] as [&dyn Fn(); 2] {
+        let waits: [&dyn Fn(); 4] = [
+            &|| _ = system.update(0.01, 1, &jobs),
+            &|| _ = system.optimize_broad_phase(),
+            &|| _ = system.save_state(&mut StateRecorder::default(), EStateRecorderState::ALL, None),
+            &|| _ = system.restore_state(&mut StateRecorder::default(), None),
+        ];
+        for wait in waits {
             let message = message(|| query(narrow_phase, i, &mut on_hit(|_| wait()), &()));
             assert!(message.contains("this thread runs a collector"), "{message}");
         }
@@ -388,6 +394,45 @@ fn a_query_in_each_callback_of_a_step() {
         }
         assert!(queries.counts.iter().all(|count| count.load(Relaxed) > 0), "{:?}", queries.counts);
         *queries.system.lock().unwrap() = None; // It has a reference to itself
+    }
+}
+
+/// The user can give another broad phase. This one has a lock for its list of bodies.
+#[test]
+fn the_brute_force_broad_phase_does_not_hang() {
+    for i in 0..NUM_QUERIES {
+        let manager = BodyManager::new(5, 0, Arc::new(scene::Layers));
+        let broad_phase = BroadPhaseBruteForce::new(&manager);
+        let mut ids: Vec<_> = (1..=5)
+            .map(|x| {
+                let position = RVec3::new((2 * x) as Real, 0.0, 0.0);
+                let settings = BodyCreationSettings::new(
+                    cube(0.5),
+                    position,
+                    Quat::identity(),
+                    EMotionType::Static,
+                    ObjectLayer(0),
+                );
+                manager.add_body(Body::new(&settings, &scene::Layers).unwrap()).ok().unwrap()
+            })
+            .collect();
+        let state = broad_phase.add_bodies_prepare(&mut ids).unwrap();
+        broad_phase.add_bodies_finalize(&mut ids, state).unwrap();
+        // The first call removes the other bodies, so no query sees them
+        let calls = Mutex::new(Vec::new());
+        let filter = CallFilter(
+            |id| {
+                let mut calls = calls.lock().unwrap();
+                if calls.is_empty() {
+                    broad_phase
+                        .remove_bodies(&mut ids.iter().copied().filter(|&other| other != id).collect::<Vec<_>>());
+                }
+                calls.push(id);
+            },
+            |_| {},
+        );
+        query(NarrowPhaseQuery::new(&manager, &broad_phase), i, &mut on_hit(|_| {}), &filter);
+        assert_eq!(calls.into_inner().unwrap(), [ids[0]], "query {i}");
     }
 }
 

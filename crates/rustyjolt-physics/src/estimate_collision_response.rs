@@ -34,6 +34,7 @@ pub struct CollisionEstimationResult {
 }
 
 /// A contact point of the estimation.
+#[derive(Default)]
 struct Point {
     part: ContactPart,
     lambda: f32,
@@ -92,7 +93,7 @@ pub fn estimate_collision_response(
     let com2 = Vec3::from(body2.get_center_of_mass_position() - manifold.base_offset);
     // Each body has its own friction point, because the distance of a speculative contact must not change the levers
     let (mut friction_point1, mut friction_point2) = (Vec3::zero(), Vec3::zero());
-    let mut points = Vec::with_capacity(num_points);
+    let mut points = StaticArray::<Point, 64>::default();
     for (&p1, &p2) in points1.iter().zip(points2.iter()) {
         friction_point1 += p1;
         friction_point2 += p2;
@@ -149,7 +150,7 @@ pub fn estimate_collision_response(
         // Friction first, with the normal impulses of the iteration before
         if has_friction {
             let (mut max_linear, mut max_angular) = (0.0, 0.0);
-            for point in &points {
+            for point in points.iter() {
                 max_linear += point.lambda;
                 max_angular += point.distance_to_friction_center * point.lambda;
             }
@@ -175,7 +176,7 @@ pub fn estimate_collision_response(
                 );
             }
         }
-        for Point { part, lambda, .. } in &mut points {
+        for Point { part, lambda, .. } in points.iter_mut() {
             let total = clamp(part.get_total_lambda::<DYNAMIC, DYNAMIC>(&v, normal_axis, *lambda), 0.0, f32::MAX);
             part.apply_total_lambda::<DYNAMIC, DYNAMIC>(&mut v, &contact, normal_axis, lambda, total);
         }
@@ -185,7 +186,7 @@ pub fn estimate_collision_response(
     result.angular_velocity1 = v.angular1.into();
     result.linear_velocity2 = v.linear2.into();
     result.angular_velocity2 = v.angular2.into();
-    result.contact_impulse.iter_mut().zip(&points).for_each(|(impulse, point)| *impulse = point.lambda);
+    result.contact_impulse.iter_mut().zip(points.iter()).for_each(|(impulse, point)| *impulse = point.lambda);
     result.friction_impulse = friction_lambda1 * tangent1 + friction_lambda2 * tangent2;
     result.angular_friction_impulse = angular_lambda;
     result

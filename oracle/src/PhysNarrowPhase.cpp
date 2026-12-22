@@ -243,7 +243,7 @@ void sCastShape(In &i, Out &o)
 	ShapeCastSettings settings;
 	settings.SetBackFaceMode(w.mBackFaces);
 	settings.mCollectFacesMode = w.mCollideFaces;
-	settings.mExtraConvexRadius = w.mFlags % 4 == 0? 0.2f : 0.0f;
+	settings.mExtraConvexRadius = w.mFlags % 2 == 0? 1.0f : 0.0f;
 	settings.mUseShrunkenShapeAndConvexRadius = (w.mFlags >> 2) % 2 != 0;
 	settings.mReturnDeepestPoint = (w.mFlags >> 3) % 2 != 0;
 	Log<CastShapeCollector> log(o, w.mMode);
