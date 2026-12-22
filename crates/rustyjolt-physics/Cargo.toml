@@ -1,0 +1,26 @@
+[package]
+name = "rustyjolt-physics"
+description = "RustyJolt: collision detection and rigid bodies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# The test kit has to read the golden files of the same precision.
+double-precision = ["rustyjolt-math/double-precision", "rustyjolt-testkit/double-precision"]
+# `ObjectLayer` has 32 bits, as with JPH_OBJECT_LAYER_BITS=32 of C++.
+object-layer-32 = []
+
+[dependencies]
+rustyjolt-core.workspace = true
+rustyjolt-math.workspace = true
+rustyjolt-stream.workspace = true
+
+[dev-dependencies]
+rustyjolt-testkit.workspace = true
+
+[lints]
+workspace = true
