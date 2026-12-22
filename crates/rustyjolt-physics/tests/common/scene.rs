@@ -224,7 +224,6 @@ impl<'a> Line<'a> {
 /// A scene of `oracle/scenes` with its world.
 pub struct SceneFile {
     pub system: PhysicsSystem,
-    pub num_steps: usize,
     /// With more threads the result is not always the same.
     pub max_threads: usize,
     commands: Vec<(Option<usize>, Vec<String>)>,
@@ -234,26 +233,25 @@ pub struct SceneFile {
 impl SceneFile {
     /// Reads the file and makes the world, without bodies.
     pub fn load(name: &str) -> Self {
-        let (mut num_steps, mut max_threads, mut limits) = (0, usize::MAX, [1024; 3]);
+        let (mut max_threads, mut limits) = (usize::MAX, [1024; 3]);
         let mut settings = PhysicsSettings::default();
         let mut commands = Vec::new();
         let mut at = None;
         for words in rustyjolt_testkit::scene(name) {
             let mut line = Line(words.iter());
             match line.word() {
-                "steps" => num_steps = line.get(),
                 "threads" => max_threads = line.get(),
                 "limits" => limits = std::array::from_fn(|_| line.get()),
                 "position_steps" => settings.num_position_steps = line.get(),
                 "in_flight_body_pairs" => settings.max_in_flight_body_pairs = line.get(),
                 "step" => at = Some(line.get()),
-                "hashes" | "expect" => {}
+                "steps" | "hashes" | "expect" => {}
                 _ => commands.push((at, words)),
             }
         }
         let system = system(limits);
         system.set_physics_settings(settings);
-        Self { system, num_steps, max_threads, commands, bodies: Vec::new() }
+        Self { system, max_threads, commands, bodies: Vec::new() }
     }
 
     /// Executes the commands before this step, or with `None` those at the start.
@@ -266,8 +264,8 @@ impl SceneFile {
     }
 }
 
-/// Runs a scene and records each step, for [`Trace::compare`] with the golden file.
-pub fn trace(name: &str, num_threads: usize) -> Trace {
+/// Runs as many steps of a scene as the golden trace has and records each one, for [`Trace::compare`].
+pub fn trace(name: &str, num_threads: usize, golden: &Trace) -> Trace {
     let mut scene = SceneFile::load(name);
     let log = Arc::new(CallbackLog::default());
     scene.system.set_contact_listener(Some(log.clone()));
@@ -277,7 +275,7 @@ pub fn trace(name: &str, num_threads: usize) -> Trace {
 
     let jobs = jobs(num_threads.min(scene.max_threads));
     let mut trace = Trace::default();
-    for step in 0..scene.num_steps {
+    for step in 0..golden.num_steps() {
         scene.execute(Some(step));
         let error = scene.system.update(1.0 / 60.0, 1, &jobs);
         trace.push(&record(&scene.system, error, std::mem::take(&mut *log.0.lock().unwrap())));
