@@ -1,0 +1,25 @@
+# Sleep and wake without contacts: many islands of one body, and calls that change bodies that move or sleep.
+steps 110
+hashes
+add static box 1 1 1 0.05  0 -100 0
+add dynamic box 0.5 0.4 0.3 0.05  0 0 0  gravity_factor 0 grid 10 10 3 3 3 3
+add dynamic sphere 0.5  100 0 0  gravity_factor 0 velocity 0.1 0 0
+add dynamic sphere 0.5  110 0 0  gravity_factor 0 no_sleep
+add kinematic box 1 1 1 0.05  120 0 0
+add dynamic box 0.5 0.5 0.5 0.05  130 0 0  gravity_factor 0 asleep linear_cast
+step 10
+activate 304
+velocity 17 0.5 0 0
+step 40
+move_kinematic 303  120 -0.5 0  0 0 0.6 0.8
+step 41
+move_kinematic 303  120 -0.5 0  0 0 0.6 0.8
+step 60
+force 5  0 10 0
+activate 100
+deactivate 302
+remove 200
+step 70
+insert 200
+deactivate 17
+position 120  0 50 50
