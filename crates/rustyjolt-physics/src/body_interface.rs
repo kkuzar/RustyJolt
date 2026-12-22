@@ -184,19 +184,27 @@ impl<'a> BodyInterface<'a> {
         todo!()
     }
 
-    /// Changes the shape. `update_mass_properties` calculates mass and inertia from it.
-    pub fn set_shape(&self, id: BodyID, shape: Shape, update_mass_properties: bool, activation: EActivation) {
+    /// Changes the shape. `update_mass_properties` calculates mass and inertia from it. When the shape has no mass, the
+    /// result is `Err` and the body did not change.
+    pub fn set_shape(
+        &self,
+        id: BodyID,
+        shape: Shape,
+        update_mass_properties: bool,
+        activation: EActivation,
+    ) -> Result<(), CreateBodyError> {
         todo!()
     }
 
-    /// Call it after a change in a mutable compound shape.
+    /// Call it after a change in a mutable compound shape. When the shape has no mass, the body keeps the old mass and the
+    /// result is `Err`.
     pub fn notify_shape_changed(
         &self,
         id: BodyID,
         previous_center_of_mass: Vec3,
         update_mass_properties: bool,
         activation: EActivation,
-    ) {
+    ) -> Result<(), CreateBodyError> {
         todo!()
     }
 
