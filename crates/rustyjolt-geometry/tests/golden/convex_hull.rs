@@ -74,6 +74,7 @@ fn convex_hull() {
         "close",
         "scale",
         "touching",
+        "coplanar_order",
     ] {
         g.check(function, build);
     }
