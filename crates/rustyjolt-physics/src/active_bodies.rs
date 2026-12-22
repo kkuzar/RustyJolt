@@ -126,13 +126,17 @@ impl ActiveBodies {
         }
     }
 
-    /// Removes bodies and sets their velocities to 0. C++ calls it `DeactivateBodies`.
+    /// Removes bodies and sets their velocities to 0. The IDs must not be old. C++ calls it `DeactivateBodies`.
     pub fn deactivate(&self, arrays: &BodyArrays, ids: &[BodyID]) {
-        if ids.is_empty() {
-            return;
+        if !ids.is_empty() {
+            self.deactivate_each(arrays, ids.iter().copied().filter(|id| !id.is_invalid()));
         }
+    }
+
+    /// As [`deactivate`](Self::deactivate), for valid IDs.
+    pub(crate) fn deactivate_each(&self, arrays: &BodyArrays, ids: impl Iterator<Item = BodyID>) {
         let (listener, _scope) = self.lock("ActiveBodies::deactivate");
-        for &id in ids.iter().filter(|id| !id.is_invalid()) {
+        for id in ids {
             let index = id.get_index();
             if arrays.get_index_in_active_bodies(index) != BodyArrays::INACTIVE_INDEX {
                 self.remove(arrays, id);
