@@ -328,15 +328,7 @@ impl ContactJob<'_> {
             allocator: self.write_cache.get_contact_allocator(),
             read_cache: &self.read_cache,
             body_pair: None,
-            manifold: ContactManifold {
-                base_offset: RVec3::zero(),
-                world_space_normal: Vec3::zero(),
-                penetration_depth: 0.0,
-                sub_shape_id1: SubShapeID::default(),
-                sub_shape_id2: SubShapeID::default(),
-                relative_contact_points_on1: ContactPoints::default(),
-                relative_contact_points_on2: ContactPoints::default(),
-            },
+            manifold: ContactManifold::default(),
         }
     }
 }

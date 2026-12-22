@@ -3,21 +3,25 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::physics_lock::{EPhysicsLockTypes, LockScope, PhysicsLockContext};
+#[path = "query_locks.rs"]
+mod query_locks;
+
+use crate::physics_lock::{EPhysicsLockTypes, LockScope, PhysicsLockContext, StepScope};
 use crate::*;
+use query_locks::QueryLocks;
 use rustyjolt_core::quick_sort;
-use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::*, RwLock, RwLockReadGuard, thread};
+use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::*, RwLockReadGuard};
 use rustyjolt_geometry::{AABox, OrientedBox};
 use rustyjolt_math::Vec3;
-use std::sync::{Arc, PoisonError, TryLockError};
+use std::sync::{Arc, PoisonError};
 
 /// The broad phase of the simulation: a [`QuadTree`] for each broad phase layer.
 ///
 /// Queries can run at any time. Changes wait for each other; in C++ they can run at the same time. `optimize` must not run
 /// at the same time as another `optimize`, a step, or a change of a body in another thread.
 ///
-/// Only an update or `optimize` frees nodes, and it needs some nodes itself. So after [`OutOfNodes`] these can fail too: call
-/// `optimize` in time when many bodies are added and removed without a step.
+/// Only a step or `optimize` frees the nodes of removed bodies. After [`OutOfNodes`] call `optimize` and try again. A step
+/// alone is not enough when a layer has no bodies any more. A collector must not call `optimize` or a step: it panics.
 pub struct BroadPhaseQuadTree {
     arrays: Arc<BodyArrays>,
     tracking: Box<[Tracking]>,
@@ -25,9 +29,7 @@ pub struct BroadPhaseQuadTree {
     /// The layers that a step updates in turn.
     next_layer_to_update: AtomicU32,
     update_lock: Mutex<()>,
-    /// A query has the current one for reading, and `frame_sync` waits for the other one before it frees the old trees.
-    query_locks: [RwLock<()>; 2],
-    query_lock_index: AtomicU32,
+    query_locks: QueryLocks,
     context: PhysicsLockContext,
 }
 
@@ -49,8 +51,7 @@ impl BroadPhaseQuadTree {
             layers: (0..num_layers).map(|_| QuadTree::new(allocator.clone())).collect(),
             next_layer_to_update: AtomicU32::new(0),
             update_lock: Mutex::new(()),
-            query_locks: [RwLock::new(()), RwLock::new(())],
-            query_lock_index: AtomicU32::new(0),
+            query_locks: QueryLocks::new(num_layers),
             context: manager.lock_context(),
         }
     }
@@ -69,29 +70,8 @@ impl BroadPhaseQuadTree {
 
     /// Keeps the nodes that a query can visit. It is not in the check of the order of the locks, because nothing waits for a
     /// query while it has another lock.
-    fn lock_query(&self) -> RwLockReadGuard<'_, ()> {
-        loop {
-            let i = self.query_lock_index.load(Acquire);
-            // It fails only when `frame_sync` wants the lock, and then there is a new index. To wait here would be a
-            // deadlock for a query in a collector of a query.
-            let lock = match self.query_locks[i as usize].try_read() {
-                Ok(lock) => lock,
-                Err(TryLockError::Poisoned(error)) => error.into_inner(),
-                Err(TryLockError::WouldBlock) => {
-                    thread::yield_now();
-                    continue;
-                }
-            };
-            // C++ does not look again. When a step ends between the load and the lock, it has the wrong lock.
-            if self.query_lock_index.load(Acquire) == i {
-                return lock;
-            }
-        }
-    }
-
-    /// Queries from now on use the other lock, so that `frame_sync` can wait for those before.
-    fn switch_query_lock(&self) {
-        self.query_lock_index.store(self.query_lock_index.load(Relaxed) ^ 1, Release);
+    fn lock_query(&self) -> (RwLockReadGuard<'_, ()>, StepScope) {
+        (self.query_locks.read(), self.context.enter_query())
     }
 
     /// Calls `query` for the trees with bodies in the layers of the filter, until it returns true.
@@ -242,26 +222,26 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
 impl BroadPhase for BroadPhaseQuadTree {
     fn optimize(&self) -> Result<(), OutOfNodes> {
         self.context.check("BroadPhase::optimize");
-        self.frame_sync();
-        let lock = self.lock_update("BroadPhase::optimize");
-        let mut trees = self.layers.iter().filter(|tree| tree.has_bodies() || tree.is_dirty());
-        let result = trees.try_for_each(|tree| {
-            let state = tree.update_prepare(&self.arrays, &self.tracking, true)?;
-            tree.update_finalize(&self.arrays, &self.tracking, state);
-            Ok(())
-        });
-        // Not in C++, where the next `frame_sync` then frees the nodes of queries that still run
-        self.switch_query_lock();
-        drop(lock);
+        for tree in &self.layers {
+            // Frees the nodes of the tree before. C++ frees them after all trees, and there it does not wait for the queries
+            // that still use them.
+            self.frame_sync();
+            let _lock = self.lock_update("BroadPhase::optimize");
+            if tree.has_bodies() || tree.is_dirty() {
+                let state = tree.update_prepare(&self.arrays, &self.tracking, true)?;
+                tree.update_finalize(&self.arrays, &self.tracking, state);
+                self.query_locks.switch();
+            }
+        }
         self.frame_sync();
         self.next_layer_to_update.store(0, Relaxed);
-        result
+        Ok(())
     }
 
     fn frame_sync(&self) {
+        self.context.check_query("BroadPhase::frame_sync");
         let _scope = self.context.lock(EPhysicsLockTypes::BroadPhaseQuery);
-        let old = self.query_lock_index.load(Relaxed) ^ 1;
-        let _lock = self.query_locks[old as usize].write().unwrap_or_else(PoisonError::into_inner);
+        self.query_locks.wait_for_old_queries();
         self.layers.iter().for_each(QuadTree::discard_old_tree);
     }
 
@@ -288,7 +268,7 @@ impl BroadPhase for BroadPhaseQuadTree {
         debug_assert!(self.update_lock.try_lock().is_err(), "call lock_modifications first");
         if let Some((layer, state)) = state.tree {
             self.layers[layer as usize].update_finalize(&self.arrays, &self.tracking, state);
-            self.switch_query_lock();
+            self.query_locks.switch();
         }
     }
 

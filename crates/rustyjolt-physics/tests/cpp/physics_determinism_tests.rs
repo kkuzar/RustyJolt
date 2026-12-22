@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+#[path = "../common/threads.rs"]
+mod threads;
+
 use crate::physics_step_listener_tests::physics_test_context::PhysicsTestContext;
 use crate::test_layers::layers;
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
@@ -65,4 +68,10 @@ fn test_grid_of_boxes_linear_cast() {
     let [c1, c2] =
         [0, 15].map(|threads| create_grid_of_boxes(threads, EMotionQuality::LinearCast, Vec3::new(0.0, 5.0, 0.0)));
     compare_simulations(&c1, &c2, 5.0);
+}
+
+#[test]
+fn the_context_has_its_threads() {
+    let c = PhysicsTestContext::with_limits(1.0 / 60.0, 1, 15, [1024, 4096, 1024]);
+    threads::check_threads(&c.jobs, 16);
 }

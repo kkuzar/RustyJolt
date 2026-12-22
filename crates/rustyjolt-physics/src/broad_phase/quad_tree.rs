@@ -225,8 +225,60 @@ impl<T: Copy> Stack<T> {
     }
 }
 
+/// Nodes that become free together.
+#[derive(Default)]
+struct NodeBatch {
+    nodes: Batch,
+    len: u32,
+}
+
 /// The nodes for the trees of all layers.
-pub type QuadTreeAllocator = FixedSizeFreeList<QuadTreeNode>;
+///
+/// Bodies can be added while fewer nodes are in use than C++ has, where the program ends without a node. An update can
+/// use the rest, so it never fails and frees the nodes of removed bodies. The rest is enough. With `n` bodies a tree has at
+/// least `(n - 1) / 3` nodes, a new one at most `max(1, (2 n - 1) / 3)`, and after some updates it has at most
+/// `max(1, n - 1)`, because each node has 2 children or more. So without new bodies all trees together grow by at most
+/// `2 / 3` of the number of bodies, and one new tree for each of them needs the same again. That is less than `2 * num_nodes`.
+pub struct QuadTreeAllocator {
+    nodes: FixedSizeFreeList<QuadTreeNode>,
+    /// Never less than the number of nodes in use.
+    num_used: AtomicU32,
+    max_used_to_add: u32,
+}
+
+impl QuadTreeAllocator {
+    /// The number of nodes in use, for tests.
+    #[doc(hidden)]
+    pub fn num_used(&self) -> u32 {
+        self.num_used.load(Relaxed)
+    }
+
+    fn get(&self, index: u32) -> &QuadTreeNode {
+        self.nodes.get(index)
+    }
+
+    fn allocate(&self, is_update: bool) -> Result<u32, OutOfNodes> {
+        let node = if self.num_used.fetch_add(1, Relaxed) < self.max_used_to_add || is_update {
+            self.nodes.construct_object()
+        } else {
+            None
+        };
+        node.ok_or_else(|| {
+            self.num_used.fetch_sub(1, Relaxed);
+            OutOfNodes
+        })
+    }
+
+    fn add_to_batch(&self, batch: &mut NodeBatch, node: u32) {
+        self.nodes.add_object_to_batch(&mut batch.nodes, node);
+        batch.len += 1;
+    }
+
+    fn free(&self, batch: NodeBatch) {
+        self.nodes.destruct_object_batch(batch.nodes);
+        self.num_used.fetch_sub(batch.len, Relaxed);
+    }
+}
 
 /// The tree of one broad phase layer.
 pub struct QuadTree {
@@ -235,7 +287,7 @@ pub struct QuadTree {
     roots: [AtomicU32; 2],
     root_index: AtomicU32,
     /// The nodes of the old tree.
-    free_nodes: Mutex<Batch>,
+    free_nodes: Mutex<NodeBatch>,
     changes: Changes,
 }
 
@@ -328,6 +380,8 @@ struct Build<'a, F> {
     tracking: &'a [Tracking],
     /// From an element of the list to the ID of a body or node.
     get_id: F,
+    /// Can use the nodes for updates.
+    is_update: bool,
     /// The nodes of so many levels are marked as changed.
     max_depth_mark_changed: u32,
     /// All nodes that were made.
@@ -357,7 +411,7 @@ impl<F> Build<'_, F> {
     where
         F: Fn(T) -> u32,
     {
-        let index = self.tree.allocator.construct_object().ok_or(OutOfNodes)?;
+        let index = self.tree.allocator.allocate(self.is_update)?;
         self.new_nodes.push(index);
         let split = partition4(ids, centers);
         let (mut children, mut bounds, mut node_bounds) = ([INVALID; 4], [EMPTY; 4], EMPTY);
@@ -389,8 +443,10 @@ impl QuadTree {
     pub fn new_allocator(max_bodies: u32) -> QuadTreeAllocator {
         let num_leaves = max_bodies.div_ceil(2).max(1); // Half full
         let num_nodes = num_leaves + num_leaves.div_ceil(3); // The sum of all levels
-        // Twice, because an update builds a new tree while the old one exists
-        let allocator = QuadTreeAllocator::new(2 * num_nodes, if cfg!(loom) { 1 } else { 256 }, QuadTreeNode::new);
+        // Twice, because an update builds a new tree while the old one exists. In whole pages as C++.
+        let max_used_to_add = (2 * num_nodes).next_multiple_of(if cfg!(loom) { 1 } else { 256 });
+        let nodes = FixedSizeFreeList::new(max_used_to_add + 2 * num_nodes, 1, QuadTreeNode::new);
+        let allocator = QuadTreeAllocator { nodes, num_used: AtomicU32::new(0), max_used_to_add };
         #[cfg(not(loom))]
         debug_assert!(std::ptr::from_ref(allocator.get(1)).addr().is_multiple_of(64));
         allocator
@@ -398,7 +454,7 @@ impl QuadTree {
 
     /// An empty tree. Panics when there is no node for its root.
     pub fn new(allocator: Arc<QuadTreeAllocator>) -> Self {
-        let root = allocator.construct_object().expect("there is no node for the root of the tree");
+        let root = allocator.allocate(false).expect("there is no node for the root of the tree");
         allocator.get(root).set(false, [INVALID; 4], &[EMPTY; 4]);
         Self {
             allocator,
@@ -419,14 +475,14 @@ impl QuadTree {
         self.get_current_root().load(Acquire)
     }
 
-    fn free_nodes(&self) -> MutexGuard<'_, Batch> {
+    fn free_nodes(&self) -> MutexGuard<'_, NodeBatch> {
         self.free_nodes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn free(&self, nodes: impl IntoIterator<Item = u32>) {
-        let mut batch = Batch::default();
-        nodes.into_iter().for_each(|node| self.allocator.add_object_to_batch(&mut batch, node));
-        self.allocator.destruct_object_batch(batch);
+        let mut batch = NodeBatch::default();
+        nodes.into_iter().for_each(|node| self.allocator.add_to_batch(&mut batch, node));
+        self.allocator.free(batch);
     }
 
     fn get_body_location(&self, tracking: &[Tracking], id: BodyID) -> (u32, usize) {
@@ -479,7 +535,7 @@ impl QuadTree {
 
     /// If the old tree of the last update was freed.
     pub fn can_be_updated(&self) -> bool {
-        self.free_nodes().is_empty()
+        self.free_nodes().len == 0
     }
 
     /// The bounding box of all bodies.
@@ -490,7 +546,7 @@ impl QuadTree {
     /// Frees the old tree. No query may run on it.
     pub fn discard_old_tree(&self) {
         self.roots[self.root_index.load(Relaxed) as usize ^ 1].store(INVALID, Relaxed);
-        self.allocator.destruct_object_batch(std::mem::take(&mut *self.free_nodes()));
+        self.allocator.free(std::mem::take(&mut *self.free_nodes()));
     }
 
     /// Builds a new tree. Without `full_rebuild` it keeps the nodes that did not change. After an error the tree is as
@@ -528,7 +584,8 @@ impl QuadTree {
 
         let (get_id, new_nodes) = (|id| id, Vec::new());
         let max_depth_mark_changed = MAX_DEPTH_MARK_CHANGED;
-        let mut build = Build { tree: self, arrays, tracking, get_id, max_depth_mark_changed, new_nodes };
+        let mut build =
+            Build { tree: self, arrays, tracking, get_id, is_update: true, max_depth_mark_changed, new_nodes };
         let root = match ids[..] {
             [] => Ok((INVALID, EMPTY)),
             _ => build.build_tree(&mut ids),
@@ -539,7 +596,7 @@ impl QuadTree {
                 return Ok(id & !IS_NODE);
             }
             // The root must be a node
-            let root = self.allocator.construct_object().ok_or(OutOfNodes)?;
+            let root = self.allocator.allocate(true)?;
             build.new_nodes.push(root);
             let (children, bounds) = ([id, INVALID, INVALID, INVALID], [bounds, EMPTY, EMPTY, EMPTY]);
             self.allocator.get(root).set(false, children, &bounds);
@@ -559,7 +616,7 @@ impl QuadTree {
     pub fn update_finalize(&self, arrays: &BodyArrays, tracking: &[Tracking], state: QuadTreeUpdateState) {
         {
             let mut free_nodes = self.free_nodes();
-            state.old_nodes.iter().for_each(|&node| self.allocator.add_object_to_batch(&mut free_nodes, node));
+            state.old_nodes.iter().for_each(|&node| self.allocator.add_to_batch(&mut free_nodes, node));
         }
         // Queries that run now can use the old tree until `discard_old_tree`
         let new_root_index = self.root_index.load(Relaxed) ^ 1;
@@ -595,7 +652,8 @@ impl QuadTree {
         debug_assert!(!ids.is_empty());
         // No node is marked as changed. So they stay together, and the next update is faster.
         let (get_id, new_nodes) = (BodyID::get_index_and_sequence_number, Vec::new());
-        let mut build = Build { tree: self, arrays, tracking, get_id, max_depth_mark_changed: 0, new_nodes };
+        let mut build =
+            Build { tree: self, arrays, tracking, get_id, is_update: false, max_depth_mark_changed: 0, new_nodes };
         match build.build_tree(ids) {
             Ok((leaf, leaf_bounds)) => Ok(QuadTreeAddState { leaf, leaf_bounds }),
             Err(error) => {
@@ -659,7 +717,7 @@ impl QuadTree {
         // The largest box for the old root, because other threads can change it now
         const EVERYTHING: AABox = AABox::new(Vec3::replicate(-LARGE_FLOAT), Vec3::replicate(LARGE_FLOAT));
         let QuadTreeAddState { leaf, leaf_bounds } = *state;
-        let new = self.allocator.construct_object().ok_or(OutOfNodes)?;
+        let new = self.allocator.allocate(false)?;
         let children = [old | IS_NODE, leaf, INVALID, INVALID];
         self.allocator.get(new).set(true, children, &[EVERYTHING, leaf_bounds, EMPTY, EMPTY]);
         if leaf & IS_NODE != 0 {
@@ -667,7 +725,7 @@ impl QuadTree {
         }
         // Release: publishes the new root and the nodes below the leaf
         if root.compare_exchange(old, new, Release, Relaxed).is_err() {
-            self.allocator.destruct_object(new);
+            self.free([new]);
             return Ok(false);
         }
         if leaf & IS_NODE == 0 {
@@ -1066,8 +1124,8 @@ mod tests {
 
         /// How many nodes can be allocated.
         fn num_free_nodes(&self) -> usize {
-            let nodes: Vec<_> = std::iter::from_fn(|| self.tree.allocator.construct_object()).collect();
-            nodes.iter().for_each(|&node| self.tree.allocator.destruct_object(node));
+            let nodes: Vec<_> = std::iter::from_fn(|| self.tree.allocator.allocate(false).ok()).collect();
+            self.tree.free(nodes.iter().copied());
             nodes.len()
         }
     }

@@ -18,7 +18,8 @@ mod step_world;
 mod update;
 
 use crate::*;
-use rustyjolt_core::sync::{Mutex, RwLock, RwLockReadGuard};
+use physics_lock::EPhysicsLockTypes;
+use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Mat44, Vec3};
 use std::sync::{Arc, PoisonError};
@@ -74,6 +75,8 @@ pub(crate) struct SystemShared {
     pub islands: IslandBuilder,
     pub object_vs_broad_phase_layer_filter: Arc<dyn ObjectVsBroadPhaseLayerFilter>,
     pub object_layer_pair_filter: Arc<dyn ObjectLayerPairFilter>,
+    /// The first lock of an update, for its whole time.
+    pub update_lock: Mutex<()>,
     pub step_listeners: Mutex<Vec<Arc<dyn PhysicsStepListener>>>,
     pub options: RwLock<Options>,
 }
@@ -95,7 +98,7 @@ pub(crate) struct Options {
     pub sim_shape_filter: Option<Arc<dyn SimShapeFilter>>,
     pub sim_collide_body_vs_body: SimCollideBodyVsBody,
     #[cfg(test)]
-    pub panic_in_job: Option<&'static str>,
+    pub before_job: Option<Arc<dyn Fn(u32, &'static str) + Send + Sync>>,
 }
 
 impl PhysicsSystem {
@@ -122,6 +125,7 @@ impl PhysicsSystem {
                 contacts,
                 object_vs_broad_phase_layer_filter: settings.object_vs_broad_phase_layer_filter,
                 object_layer_pair_filter: settings.object_layer_pair_filter,
+                update_lock: Mutex::default(),
                 step_listeners: Mutex::default(),
                 options: RwLock::new(Options {
                     settings: PhysicsSettings::default(),
@@ -130,10 +134,28 @@ impl PhysicsSystem {
                     sim_shape_filter: None,
                     sim_collide_body_vs_body: Arc::new(Self::default_sim_collide_body_vs_body),
                     #[cfg(test)]
-                    panic_in_job: None,
+                    before_job: None,
                 }),
             }),
         })
+    }
+
+    /// For a function that waits for an update. The update takes all other locks, so a thread that has one would wait
+    /// forever: it panics.
+    #[track_caller]
+    fn check_locks(&self, function: &str) {
+        let context = self.shared.bodies.lock_context();
+        context.check(function);
+        drop(context.lock(EPhysicsLockTypes::BroadPhaseQuery)); // The lowest one, only for its check
+    }
+
+    /// Waits for the end of an update, and blocks the next one. An update waits for the queries, so a collector must not
+    /// call this: it panics.
+    #[track_caller]
+    fn lock_update(&self, function: &str) -> MutexGuard<'_, ()> {
+        self.check_locks(function);
+        self.shared.bodies.lock_context().check_query(function);
+        lock(&self.shared.update_lock)
     }
 
     fn options(&self) -> RwLockReadGuard<'_, Options> {
@@ -287,12 +309,13 @@ impl PhysicsSystem {
 
     /// Makes queries faster after many bodies were added. Do not call it in each update.
     pub fn optimize_broad_phase(&self) -> Result<(), OutOfNodes> {
+        let _update = self.lock_update("PhysicsSystem::optimize_broad_phase");
         self.shared.broad_phase.optimize()
     }
 
     /// Adds a listener for the start of a step.
     pub fn add_step_listener(&self, listener: Arc<dyn PhysicsStepListener>) {
-        self.shared.bodies.lock_context().check("PhysicsSystem::add_step_listener");
+        self.check_locks("PhysicsSystem::add_step_listener");
         let mut listeners = lock(&self.shared.step_listeners);
         debug_assert!(!listeners.iter().any(|l| std::ptr::addr_eq(Arc::as_ptr(l), Arc::as_ptr(&listener))));
         listeners.push(listener);
@@ -300,7 +323,7 @@ impl PhysicsSystem {
 
     /// Removes a listener. The last one takes its place.
     pub fn remove_step_listener(&self, listener: &Arc<dyn PhysicsStepListener>) {
-        self.shared.bodies.lock_context().check("PhysicsSystem::remove_step_listener");
+        self.check_locks("PhysicsSystem::remove_step_listener");
         let mut listeners = lock(&self.shared.step_listeners);
         // Not `Arc::ptr_eq`, which also compares the function tables: a type can have several
         let i = listeners.iter().position(|l| std::ptr::addr_eq(Arc::as_ptr(l), Arc::as_ptr(listener)));

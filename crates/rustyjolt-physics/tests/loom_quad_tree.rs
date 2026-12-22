@@ -120,8 +120,7 @@ fn new_root_and_new_root() {
         world.change(6, cube(-60.0, 52.0));
         world.assert_found(cube(-59.0, -58.0), &[6]);
         // The thread that must try again gives its node back
-        let num_free_nodes = std::iter::from_fn(|| world.allocator.construct_object()).count();
-        assert_eq!(num_free_nodes + world.tree.dump().len(), 2 * (4 + 2));
+        assert_eq!(world.allocator.num_used() as usize, world.tree.dump().len());
     });
 }
 

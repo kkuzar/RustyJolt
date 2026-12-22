@@ -43,7 +43,12 @@ impl<'s> BodyLockInterface<'s> {
 
     /// Locks a body for reading. `None` when it does not exist.
     pub fn read(&self, id: BodyID) -> Option<BodyLockRead<'s>> {
-        self.manager.lock_context().check("BodyLockInterface::read");
+        self.read_for("BodyLockInterface::read", id)
+    }
+
+    /// `function` is the name for the message when this would be a deadlock.
+    pub(crate) fn read_for(&self, function: &str, id: BodyID) -> Option<BodyLockRead<'s>> {
+        self.manager.lock_context().check(function);
         let scope = self.manager.lock_context().lock(PerBody);
         let (slot, shard) = (self.manager.slot(id.get_index()), read(self.manager.shard(id.get_index())));
         find(&shard, slot, id)?;
@@ -52,7 +57,12 @@ impl<'s> BodyLockInterface<'s> {
 
     /// Locks a body for writing. `None` when it does not exist.
     pub fn write(&self, id: BodyID) -> Option<BodyLockWrite<'s>> {
-        self.manager.lock_context().check("BodyLockInterface::write");
+        self.write_for("BodyLockInterface::write", id)
+    }
+
+    /// `function` is the name for the message when this would be a deadlock.
+    pub(crate) fn write_for(&self, function: &str, id: BodyID) -> Option<BodyLockWrite<'s>> {
+        self.manager.lock_context().check(function);
         let scope = self.manager.lock_context().lock(PerBody);
         let (slot, shard) = (self.manager.slot(id.get_index()), write(self.manager.shard(id.get_index())));
         find(&shard, slot, id)?;
@@ -61,7 +71,12 @@ impl<'s> BodyLockInterface<'s> {
 
     /// Locks bodies for reading.
     pub fn read_multi(&self, ids: &[BodyID]) -> BodyLockMultiRead<'s> {
-        self.manager.lock_context().check("BodyLockInterface::read_multi");
+        self.read_multi_for("BodyLockInterface::read_multi", ids)
+    }
+
+    /// `function` is the name for the message when this would be a deadlock.
+    pub(crate) fn read_multi_for(&self, function: &str, ids: &[BodyID]) -> BodyLockMultiRead<'s> {
+        self.manager.lock_context().check(function);
         let scope = self.manager.lock_context().lock(PerBody);
         let shards = self.manager.lock_shards(ids, read);
         BodyLockMultiRead { manager: self.manager, ids: ids.into(), shards, _scope: scope }
@@ -69,7 +84,12 @@ impl<'s> BodyLockInterface<'s> {
 
     /// Locks bodies for writing.
     pub fn write_multi(&self, ids: &[BodyID]) -> BodyLockMultiWrite<'s> {
-        self.manager.lock_context().check("BodyLockInterface::write_multi");
+        self.write_multi_for("BodyLockInterface::write_multi", ids)
+    }
+
+    /// `function` is the name for the message when this would be a deadlock.
+    pub(crate) fn write_multi_for(&self, function: &str, ids: &[BodyID]) -> BodyLockMultiWrite<'s> {
+        self.manager.lock_context().check(function);
         let scope = self.manager.lock_context().lock(PerBody);
         let shards = self.manager.lock_shards(ids, write);
         BodyLockMultiWrite { manager: self.manager, ids: ids.into(), shards, _scope: scope }

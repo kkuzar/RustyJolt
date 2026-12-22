@@ -9,7 +9,7 @@ use rustyjolt_stream::*;
 use std::io::Result;
 
 impl PhysicsSystem {
-    /// Saves the state of the simulation, to return to it later in the same world.
+    /// Saves the state of the simulation, to return to it later in the same world. No update runs until it ends.
     pub fn save_state(
         &self,
         stream: &mut StateRecorder,
@@ -18,7 +18,7 @@ impl PhysicsSystem {
     ) -> Result<()> {
         let shared = &self.shared;
         let context = shared.bodies.lock_context();
-        context.check("PhysicsSystem::save_state");
+        let _update = self.lock_update("PhysicsSystem::save_state");
         state.0.save_binary_state(stream)?;
         let has = |part| (state & part).0 != 0;
         if has(EStateRecorderState::GLOBAL) {
@@ -46,7 +46,7 @@ impl PhysicsSystem {
     pub fn restore_state(&self, stream: &mut StateRecorder, filter: Option<&dyn StateRecorderFilter>) -> Result<()> {
         let shared = &self.shared;
         let context = shared.bodies.lock_context();
-        context.check("PhysicsSystem::restore_state");
+        let _update = self.lock_update("PhysicsSystem::restore_state");
         // The current values are for the validation, which needs all parts
         let mut state = EStateRecorderState::ALL;
         state.0.restore_binary_state(&mut StreamIn::without_factory(stream))?;

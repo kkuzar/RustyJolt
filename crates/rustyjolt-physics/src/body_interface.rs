@@ -26,21 +26,17 @@ impl<'a> BodyInterface<'a> {
         Self { bodies, broad_phase }
     }
 
-    /// `function` is the name for the message when this would be a deadlock.
-    #[track_caller]
-    fn lock(&self, function: &str) -> BodyLockInterface<'a> {
-        self.bodies.lock_context().check(function);
+    fn locks(&self) -> BodyLockInterface<'a> {
         self.bodies.body_lock_interface()
     }
 
-    #[track_caller]
+    /// `function` is the name for the message when this would be a deadlock.
     fn read<R>(&self, function: &str, id: BodyID, default: R, f: impl FnOnce(BodyRef) -> R) -> R {
-        self.lock(function).read(id).map_or(default, |lock| f(lock.body()))
+        self.locks().read_for(function, id).map_or(default, |lock| f(lock.body()))
     }
 
-    #[track_caller]
     fn write<R: Default>(&self, function: &str, id: BodyID, f: impl FnOnce(&mut BodyMut) -> R) -> R {
-        self.lock(function).write(id).map_or_else(R::default, |mut lock| f(&mut lock.body()))
+        self.locks().write_for(function, id).map_or_else(R::default, |mut lock| f(&mut lock.body()))
     }
 
     /// Without a lock of the list when the body is active. C++ calls it `ActivateBodyInternal`.
@@ -52,7 +48,7 @@ impl<'a> BodyInterface<'a> {
     /// Activates a body in the world that got one of these velocities. The sleep timer of an active body does not change.
     fn activate_moving(&self, body: &BodyMut, velocities: &[Vec3]) {
         let body = body.as_step();
-        if !body.is_active() && velocities.iter().any(|v| !v.is_near_zero(NEAR_ZERO)) && body.is_in_broad_phase() {
+        if !body.is_active() && velocities.iter().any(|v| !v.is_near_zero(NEAR_ZERO)) {
             self.bodies.activate_bodies([body]);
         }
     }
@@ -161,10 +157,15 @@ impl<'a> BodyInterface<'a> {
         self.bodies.destroy_bodies(ids);
     }
 
-    /// Adds a body to the world. To add many use [`add_bodies_prepare`](Self::add_bodies_prepare), or the queries
+    /// Adds a body to the world, which must not be in it. To add many use [`add_bodies_prepare`](Self::add_bodies_prepare), or the queries
     /// become slow.
     pub fn add_body(&self, id: BodyID, activation: EActivation) -> Result<(), OutOfNodes> {
-        let Some(mut lock) = self.lock("BodyInterface::add_body").write(id) else { return Ok(()) };
+        let Some(mut lock) = self.locks().write_for("BodyInterface::add_body", id) else { return Ok(()) };
+        let is_added = lock.body().as_ref().is_in_broad_phase();
+        debug_assert!(!is_added, "{id:?} is already in the world");
+        if is_added {
+            return Ok(());
+        }
         let state = self.broad_phase.add_bodies_prepare(&mut [id])?;
         self.broad_phase.add_bodies_finalize(&mut [id], state)?;
         let body = lock.body();
@@ -221,7 +222,7 @@ impl<'a> BodyInterface<'a> {
         state: AddState,
         activation: EActivation,
     ) -> Result<(), OutOfNodes> {
-        let lock = self.lock("BodyInterface::add_bodies_finalize").write_multi(ids);
+        let lock = self.locks().write_multi_for("BodyInterface::add_bodies_finalize", ids);
         debug_assert_eq!(lock.steps().count(), ids.len(), "a body does not exist");
         self.broad_phase.add_bodies_finalize(ids, state)?;
         if activation == EActivation::Activate {
@@ -237,7 +238,7 @@ impl<'a> BodyInterface<'a> {
 
     /// Takes bodies out of the world. Each ID must be there only once.
     pub fn remove_bodies(&self, ids: &mut [BodyID]) {
-        let lock = self.lock("BodyInterface::remove_bodies").write_multi(ids);
+        let lock = self.locks().write_multi_for("BodyInterface::remove_bodies", ids);
         let in_world = || lock.steps().filter(|body| body.is_in_broad_phase());
         let mut ids: Vec<_> = in_world().map(|body| body.get_id()).collect();
         self.bodies.deactivate_bodies(in_world());
@@ -251,7 +252,7 @@ impl<'a> BodyInterface<'a> {
 
     /// Lets bodies move.
     pub fn activate_bodies(&self, ids: &[BodyID]) {
-        self.bodies.activate_bodies(self.lock("BodyInterface::activate_bodies").write_multi(ids).steps());
+        self.bodies.activate_bodies(self.locks().write_multi_for("BodyInterface::activate_bodies", ids).steps());
     }
 
     /// Lets the bodies in a box move.
@@ -278,7 +279,7 @@ impl<'a> BodyInterface<'a> {
 
     /// Lets bodies sleep.
     pub fn deactivate_bodies(&self, ids: &[BodyID]) {
-        self.bodies.deactivate_bodies(self.lock("BodyInterface::deactivate_bodies").write_multi(ids).steps());
+        self.bodies.deactivate_bodies(self.locks().write_multi_for("BodyInterface::deactivate_bodies", ids).steps());
     }
 
     /// If a body moves.
@@ -299,7 +300,7 @@ impl<'a> BodyInterface<'a> {
         id1: BodyID,
         id2: BodyID,
     ) -> Option<Box<dyn TwoBodyConstraint>> {
-        let lock = self.lock("BodyInterface::create_constraint").read_multi(&[id1, id2]);
+        let lock = self.locks().read_multi_for("BodyInterface::create_constraint", &[id1, id2]);
         if id1 == id2 {
             return None;
         }
@@ -307,10 +308,12 @@ impl<'a> BodyInterface<'a> {
         Some(settings.create(body(0, id1)?, body(1, id2)?))
     }
 
-    /// Lets the bodies of a constraint move.
-    pub fn activate_constraint(&self, constraint: &dyn TwoBodyConstraint) {
-        self.bodies.lock_context().check("BodyInterface::activate_constraint");
-        self.activate_bodies(&[constraint.get_body1(), constraint.get_body2()]);
+    /// Lets the bodies of a constraint move, for example after a change of its motor. Call it after
+    /// [`PhysicsSystem::with_constraint`] with the bodies of the constraint, because it panics inside.
+    pub fn activate_constraint(&self, body1: BodyID, body2: BodyID) {
+        self.bodies.activate_bodies(
+            self.locks().write_multi_for("BodyInterface::activate_constraint", &[body1, body2]).steps(),
+        );
     }
 
     /// The shape.
@@ -327,7 +330,7 @@ impl<'a> BodyInterface<'a> {
         update_mass_properties: bool,
         activation: EActivation,
     ) -> Result<(), CreateBodyError> {
-        self.lock("BodyInterface::set_shape").write(id).map_or(Ok(()), |mut lock| {
+        self.locks().write_for("BodyInterface::set_shape", id).map_or(Ok(()), |mut lock| {
             let mut body = lock.body();
             if body.as_ref().get_shape().ptr_eq(&shape) {
                 return Ok(());
@@ -348,7 +351,7 @@ impl<'a> BodyInterface<'a> {
         update_mass_properties: bool,
         activation: EActivation,
     ) -> Result<(), CreateBodyError> {
-        self.lock("BodyInterface::notify_shape_changed").write(id).map_or(Ok(()), |mut lock| {
+        self.locks().write_for("BodyInterface::notify_shape_changed", id).map_or(Ok(()), |mut lock| {
             let mut body = lock.body();
             // Also after an error the center of mass has moved
             let result = body.update_center_of_mass_internal(previous_center_of_mass, update_mass_properties);
@@ -361,7 +364,7 @@ impl<'a> BodyInterface<'a> {
 
     /// Changes the object layer. After an error the body is not in the world.
     pub fn set_object_layer(&self, id: BodyID, layer: ObjectLayer) -> Result<(), OutOfNodes> {
-        self.lock("BodyInterface::set_object_layer").write(id).map_or(Ok(()), |mut lock| {
+        self.locks().write_for("BodyInterface::set_object_layer", id).map_or(Ok(()), |mut lock| {
             let mut body = lock.body();
             // To update the broad phase is slow
             if body.as_ref().get_object_layer() == layer {

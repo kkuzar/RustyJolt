@@ -131,7 +131,7 @@ fn random_position(random: &mut Random) -> RVec3 {
     if !r.is_multiple_of(2) {
         return range3(random, 0.0, 40.0).into();
     }
-    (Vec3::new(((r >> 1) % 10) as f32, ((r >> 5) % 10) as f32, ((r >> 9) % 10) as f32) * 4.0).into()
+    (Vec3::new(((r >> 1) % 5) as f32, ((r >> 5) % 5) as f32, ((r >> 9) % 5) as f32) * 4.0).into()
 }
 
 impl World {
@@ -187,11 +187,19 @@ impl World {
         let filter = &Filter(random.bits());
         let limit = if random.bits().is_multiple_of(3) { 1 + random.bits() % 6 } else { 0 };
         let closest = random.bits().is_multiple_of(2);
-        let [center, half] = [(-5.0, 45.0), (0.1, 20.0)].map(|(min, max)| range3(random, min, max));
-        let direction = range3(random, -60.0, 60.0);
-        let radius = range(random, 0.1, 20.0);
+        let [mut center, half] = [(-5.0, 45.0), (0.1, 20.0)].map(|(min, max)| range3(random, min, max));
+        let mut direction = range3(random, -60.0, 60.0);
+        let mut radius = range(random, 0.1, 20.0);
         let x = range(random, 0.1, 1.0);
         let [y, z, w] = [(); 3].map(|()| range(random, -1.0, 1.0));
+        let r = random.bits();
+        if r.is_multiple_of(2) {
+            // Spheres that touch a box, and boxes at the same fraction
+            let step = |shift: u32| 2.0 * ((r >> shift) % 12) as f32 - 4.0;
+            center = Vec3::new(step(1), step(6), step(11));
+            radius = (1 + (r >> 16) % 8) as f32;
+            direction = Vec3::new(if (r >> 19).is_multiple_of(2) { 64.0 } else { -64.0 }, 0.0, 0.0);
+        }
         let orientation = Mat44::rotation_translation(Quat::new(x, y, z, w).normalized(), center);
         let oriented_box = OrientedBox { orientation, half_extents: half };
         let box_ = AABox::new(center - half, center + half);
@@ -256,7 +264,7 @@ impl World {
                 self.inside.extend(ids);
             }
             12 => self.broad_phase.optimize().unwrap(),
-            13..15 => self.queries(),
+            13..15 => (0..8).for_each(|_| self.queries()),
             _ => {
                 let mut ids = self.bodies.active_bodies().get_active_bodies(EBodyType::RigidBody);
                 ids.truncate(ids.len().div_ceil(2));

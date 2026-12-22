@@ -60,6 +60,8 @@ void InstallFillAllocator(int inFill)
 ///   points, points on 1, points on 2, and the ContactSettings that the listener gets, without mReportContactSolved
 /// - contact removed (3): body 1, sub shape 1, body 2, sub shape 2
 /// - body activated (4), deactivated (5): body, user data
+/// - contact solved (6): body 1, sub shape 1, body 2, sub shape 2, friction point, normal, linear impulse, angular
+///   impulse on 1 and on 2, friction impulse, angular friction impulse, points with impulse, 1 if active for each body
 class CallbackLog : public ContactListener, public BodyActivationListener
 {
 public:
@@ -81,11 +83,25 @@ public:
 	void				OnContactAdded(const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, ContactSettings &ioSettings) override
 	{
 		AddManifold(1, inBody1, inBody2, inManifold, ioSettings);
+		Change(inBody1, inBody2, ioSettings);
 	}
 
 	void				OnContactPersisted(const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, ContactSettings &ioSettings) override
 	{
 		AddManifold(2, inBody1, inBody2, inManifold, ioSettings);
+		Change(inBody1, inBody2, ioSettings);
+	}
+
+	void				OnContactSolved(const Body &inBody1, const Body &inBody2, const SolvedContactManifold &inManifold) override
+	{
+		Out o;
+		o(6, ToWord(inBody1.GetID()), inManifold.mSubShapeID1.GetValue(), ToWord(inBody2.GetID()), inManifold.mSubShapeID2.GetValue());
+		o(inManifold.mFrictionPoint, inManifold.mWorldSpaceNormal, inManifold.mLinearImpulse, inManifold.mAngularImpulse1, inManifold.mAngularImpulse2);
+		o(inManifold.mFrictionImpulse, inManifold.mAngularFrictionImpulse);
+		for (Vec4 v : inManifold.mRelativeContactPoints)
+			o(Vec3(v), v.GetW());
+		o(uint32(inBody1.IsActive()), uint32(inBody2.IsActive()));
+		Add(o);
 	}
 
 	void				OnContactRemoved(const SubShapeIDPair &inPair) override
@@ -112,8 +128,23 @@ public:
 	static uint32		ToWord(const BodyID &inBodyID)								{ return inBodyID.GetIndexAndSequenceNumber(); }
 
 	std::vector<Words>	mEntries;
+	bool				mChangeContacts = false;
 
 private:
+	/// Asks for the impulses and changes the masses, see `change_contacts` in oracle/scenes/README.md
+	void				Change(const Body &inBody1, const Body &inBody2, ContactSettings &ioSettings) const
+	{
+		if (!mChangeContacts)
+			return;
+		static constexpr float cScales[4][4] = { { 1, 1, 1, 1 }, { 0, 0, 0, 0 }, { 0.5f, 2, 2, 0.5f }, { 0, 0, 1, 3 } };
+		const float *scales = cScales[(inBody1.GetUserData() + 2 * inBody2.GetUserData()) % 4];
+		ioSettings.mReportContactSolved = true;
+		ioSettings.mInvMassScale1 = scales[0];
+		ioSettings.mInvInertiaScale1 = scales[1];
+		ioSettings.mInvMassScale2 = scales[2];
+		ioSettings.mInvInertiaScale2 = scales[3];
+	}
+
 	void				AddManifold(int inType, const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, const ContactSettings &inSettings)
 	{
 		Out o;
@@ -195,6 +226,7 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 	PhysicsSystem system;
 	system.Init(scene->GetMaxBodies(), 0, scene->GetMaxBodyPairs(), scene->GetMaxContactConstraints(), broad_phase_layers, object_vs_broad_phase, object_vs_object);
 	CallbackLog log;
+	log.mChangeContacts = scene_file != nullptr && scene_file->mChangeContacts;
 	system.SetContactListener(&log);
 	system.SetBodyActivationListener(&log);
 	scene->StartTest(system, quality);
@@ -208,7 +240,9 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 	for (int i = 0; i < inSteps; ++i)
 	{
 		scene->UpdateTest(system, temp_allocator, 1.0f / 60.0f);
-		EPhysicsUpdateError error = system.Update(1.0f / 60.0f, 1, &temp_allocator, &jobs);
+		float delta_time = scene_file != nullptr? scene_file->mDeltaTime : 1.0f / 60.0f;
+		int collision_steps = scene_file != nullptr? scene_file->mCollisionSteps : 1;
+		EPhysicsUpdateError error = system.Update(delta_time, collision_steps, &temp_allocator, &jobs);
 
 		Out o;
 		uint32 num_bodies = 0;
