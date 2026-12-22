@@ -274,7 +274,117 @@ fn numbers_in_text() {
             assert_eq!((object.base.float.to_bits(), object.base.double), (bits, float.into()));
         }
     }
+    for word in ["nan", "-nan", "NaN"] {
+        assert!(f32::from_bits(read(word).unwrap()).is_nan(), "{word}"); // C++ on Linux can write -nan
+    }
     assert!(read("1e39").is_err() && read("-1e39").is_err() && read("1.5.").is_err());
+}
+
+/// What `write_object` accepts, `read_object` accepts too.
+#[test]
+fn limits_of_the_writer() {
+    let max = StreamIn::MAX_DEPTH as usize;
+    let both = |node: &Node, good: bool| {
+        for stream_type in [EStreamType::Text, EStreamType::Binary] {
+            let mut bytes = Vec::new();
+            assert_eq!(write_object(node, stream_type, &mut bytes).is_ok(), good);
+            assert_eq!(read_object::<Node>(&bytes, &factory()).is_ok(), good);
+        }
+    };
+    // Objects in a chain, the first with some levels of instances around the reference
+    let chain = |objects: usize| (0..objects).fold(None, |next, _| Some(Arc::new(Node { next, ..Default::default() })));
+    let instances = |levels: usize, next: Option<Arc<Node>>| {
+        let inner = Node { next, ..Default::default() };
+        (1..levels).fold(inner, |node, _| Node { children: vec![node], ..Default::default() })
+    };
+    for levels in [1, 2, 50, max] {
+        both(&instances(levels, chain(max - levels)), true);
+        both(&instances(levels, chain(max - levels + 1)), false);
+    }
+    // The end of the chain is read before the start
+    let long = chain(max).unwrap();
+    let last = std::iter::successors(Some(&long), |node| node.next.as_ref()).last().cloned();
+    both(&Node { children: vec![instances(1, last), instances(1, Some(long))], ..Default::default() }, false);
+    // Each object has a weak reference to the one before it: the reader follows these too
+    let siblings = |count: usize| {
+        let mut parent = Weak::new();
+        let mut children = Vec::new();
+        for _ in 0..count {
+            let node = Arc::new(Node { parent, ..Default::default() });
+            parent = Arc::downgrade(&node);
+            children.push(Node { next: Some(node), ..Default::default() });
+        }
+        Node { children, ..Default::default() }
+    };
+    both(&siblings(max - 2), true);
+    both(&siblings(max - 1), false);
+    let mut many = siblings(100_000);
+    many.children.reverse();
+    both(&many, false);
+    // A cycle is no chain
+    let cycle = Arc::new_cyclic(|parent| {
+        let next = Some(Arc::new(Node { parent: parent.clone(), ..Default::default() }));
+        Node { next, ..Default::default() }
+    });
+    both(&cycle, true);
+
+    let text = |count: usize| Node { text: vec!["x".repeat(400); count], ..Default::default() };
+    both(&text(1000), true);
+    let empty = |count: usize| Many { all: vec![Empty; count] };
+    let mut factory = Factory::default();
+    assert!(factory.register(Many::RTTI));
+    let mut bytes = Vec::new();
+    write_object(&empty(500_000), EStreamType::Binary, &mut bytes).unwrap();
+    assert_eq!(read_object::<Many>(&bytes, &factory).unwrap().all.len(), 500_000);
+    bytes.clear();
+    assert!(write_object(&empty(550_000), EStreamType::Binary, &mut bytes).is_err());
+    assert!(read_object::<Many>(&bytes, &factory).is_err());
+}
+
+#[derive(Clone, Default)]
+struct Empty;
+rtti!(Empty, "Empty");
+
+#[derive(Default)]
+struct Many {
+    all: Vec<Empty>,
+}
+rtti!(Many, "Many" { "all": all });
+
+/// `WheelSettings` is a base class that can also be created. The order of the classes in the factory must not matter.
+#[test]
+fn a_base_class_that_can_be_created() {
+    trait Wheel: SerializableObject {}
+    #[derive(Default)]
+    struct WheelSettings {
+        radius: f32,
+    }
+    #[derive(Default)]
+    struct WheelSettingsWV {
+        base: WheelSettings,
+    }
+    #[derive(Default)]
+    struct Car {
+        wheels: Vec<Option<Arc<dyn Wheel>>>,
+    }
+    impl Wheel for WheelSettings {}
+    impl Wheel for WheelSettingsWV {}
+    rtti!(dyn Wheel, "WheelSettings" { ..WheelSettings, });
+    rtti!(WheelSettings, "WheelSettings": dyn Wheel { "mRadius": radius });
+    rtti!(WheelSettingsWV, "WheelSettingsWV": dyn Wheel { ..base });
+    rtti!(Car, "Car" { "mWheels": wheels });
+
+    let wheel = || WheelSettings { radius: 2.0 };
+    let car = Car { wheels: vec![Some(Arc::new(wheel())), Some(Arc::new(WheelSettingsWV { base: wheel() }))] };
+    let bytes = write(&car, EStreamType::Binary);
+    let classes = [Car::RTTI, WheelSettings::RTTI, WheelSettingsWV::RTTI];
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let mut factory = Factory::default();
+        assert!(order.into_iter().all(|class: usize| factory.register(classes[class])));
+        let car: Arc<Car> = read_object(&bytes, &factory).unwrap();
+        assert!(car.wheels.iter().all(Option::is_some), "{order:?}");
+        assert_eq!(write(&*car, EStreamType::Binary), bytes);
+    }
 }
 
 #[test]

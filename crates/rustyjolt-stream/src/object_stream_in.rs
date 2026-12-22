@@ -44,7 +44,15 @@ enum Object<'a> {
 }
 
 /// Deeper arrays of arrays are an error: each level of an array that is skipped uses the stack.
-const MAX_ARRAY_DEPTH: u32 = 8;
+pub(crate) const MAX_ARRAY_DEPTH: u32 = 8;
+
+/// What a file of this length can ask for without data of its own.
+pub(crate) fn budget(length: usize) -> usize {
+    length.saturating_add(1 << 20).saturating_mul(64)
+}
+
+/// The cost of an instance without data.
+pub(crate) const EMPTY_COST: usize = 64;
 
 /// The state of [`read_object`], for [`Attribute::read`].
 pub struct ObjectStreamIn<'a> {
@@ -73,15 +81,18 @@ pub struct ObjectStreamIn<'a> {
 /// their default value, and `Vec3` becomes `DVec3` or the other way round. An unknown attribute of the type `Ref` is
 /// always an error, because the file does not tell that it is one.
 ///
-/// C++ returns what it has when it cannot go on; here a file with an error gives no object. It is also an error when:
+/// C++ returns what it has when it cannot go on; here a file with an error gives no object. This includes bytes after the
+/// last object, which C++ ignores when they are not a type. It is also an error when:
 /// - more than [`StreamIn::MAX_DEPTH`] objects and instances are in each other, or a chain of references is longer.
 ///   Reading and dropping them uses the stack;
 /// - an array is in more than 7 other arrays;
 /// - a name of a class or attribute has more than 255 bytes;
 /// - the binary file repeats too much. An earlier string costs 4 bytes in the file, and an object without attributes
-///   nothing. The strings with 1 per byte and these objects with 64 may be 64 times the size of the file.
+///   nothing. The strings with 1 per byte and these objects with 64 may be 64 times the size of the file plus 64 MiB.
 ///
-/// So the time is at most proportional to the size of the file, and so is the memory, with a factor for the size of the
+/// [`write_object`](crate::write_object) gives an error instead of such a file.
+///
+/// So the time is at most proportional to the size of the file, and so is the memory, plus these 64 MiB and with a factor for the size of the
 /// classes: an array element with one `uint8` in the file can be a large struct. A cycle of references, which only C++
 /// can have, becomes null at the reference that closes it, also when that is a `Weak`.
 pub fn read_object<T: ?Sized + 'static>(data: &[u8], factory: &Factory) -> Result<Arc<T>> {
@@ -100,7 +111,7 @@ pub fn read_object<T: ?Sized + 'static>(data: &[u8], factory: &Factory) -> Resul
         objects: BTreeMap::new(),
         depth: 0,
         height: 0,
-        budget: 64 * data.len(),
+        budget: budget(data.len()),
     };
     // First find all objects. Then each can be read when the first reference to it is read, so that it is complete
     // before others share it
@@ -237,7 +248,7 @@ impl<'a> ObjectStreamIn<'a> {
             })
         })?;
         // Without this, 100 classes that each contain the next one twice are 2^100 instances
-        if self.data.len() == length { self.charge(64) } else { Ok(()) }
+        if self.data.len() == length { self.charge(EMPTY_COST) } else { Ok(()) }
     }
 
     fn convert(&mut self, attribute: &mut dyn Any) -> Result<()> {
