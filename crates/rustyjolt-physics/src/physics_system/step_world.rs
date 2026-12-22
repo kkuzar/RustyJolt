@@ -3,15 +3,17 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![allow(dead_code)] // Step 0: remove it when the callers exist
+#![allow(dead_code)] // Step 0: PR-051 and PR-052 use the rest
+
 //! What the jobs of an update share. C++ calls it `PhysicsUpdateContext`.
 
 use super::{Options, SystemShared};
 use crate::*;
-use rustyjolt_core::JobHandle;
-use rustyjolt_core::sync::{AtomicU32, Mutex, RwLock};
+use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard};
+use rustyjolt_core::{JobHandle, JobScope};
 use rustyjolt_math::{RVec3, Vec3};
-use std::sync::{Arc, OnceLock};
+use std::ops::Range;
+use std::sync::{Arc, OnceLock, PoisonError};
 
 /// The maximum number of jobs of one kind. C++ calls it `cMaxConcurrency`.
 pub const MAX_CONCURRENCY: u32 = 32;
@@ -35,6 +37,26 @@ pub struct StepWorld {
 }
 
 impl StepWorld {
+    /// The function of a job of `step`, for [`JobScope::create_job`] with the same name. In it a function that locks a part
+    /// of this system panics.
+    pub fn job<F>(
+        self: &Arc<Self>,
+        step: &Step,
+        _name: &'static str,
+        function: F,
+    ) -> impl FnOnce(&JobScope) + Clone + Send + use<F>
+    where
+        F: FnOnce(&Arc<Self>, &Step, &JobScope) + Clone + Send + 'static,
+    {
+        let (world, index) = (self.clone(), step.index as usize);
+        move |scope: &JobScope| {
+            let _step_scope = world.shared.bodies.lock_context().enter_step();
+            #[cfg(test)]
+            assert!(world.options.panic_in_job != Some(_name), "a panic of the test");
+            function(&world, &world.steps[index], scope);
+        }
+    }
+
     pub fn bodies(&self) -> Bodies<'_> {
         Bodies::new(self.shared.bodies.arrays(), &self.cold)
     }
@@ -68,6 +90,19 @@ const _: () = assert_send_sync::<StepWorld>();
 #[repr(align(128))]
 pub struct Padded(pub AtomicU32);
 
+impl Padded {
+    /// Takes the next items of `0..end` for a job.
+    pub fn take(&self, batch_size: u32, end: u32) -> Option<Range<u32>> {
+        let begin = self.0.fetch_add(batch_size, Relaxed);
+        (begin < end).then(|| begin..end.min(begin.saturating_add(batch_size)))
+    }
+}
+
+/// Locks, also after a panic in a job.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// One collision step.
 #[derive(Default)]
 pub struct Step {
@@ -76,8 +111,7 @@ pub struct Step {
     pub is_first: bool,
     pub is_last: bool,
     pub broad_phase_update: Mutex<Option<UpdateState>>,
-    /// Only these get gravity: the first of the list of active bodies.
-    pub num_active_bodies_at_step_start: AtomicU32,
+    num_active_bodies_at_step_start: AtomicU32,
 
     // The next item for the jobs of each kind
     pub step_listener_read: Padded,
@@ -90,10 +124,9 @@ pub struct Step {
     pub solve_position_next_island: Padded,
     pub next_ccd_body: Padded,
 
-    /// Places in [`StepWorld::constraints`]. The jobs that find them add to the first, and the last of these jobs sets
-    /// the second.
+    /// Places in [`StepWorld::constraints`], from the jobs that find them. [`Self::active_constraints`] takes them.
     pub found_active_constraints: Mutex<Vec<u32>>,
-    pub active_constraints: OnceLock<Vec<u32>>,
+    active_constraints: OnceLock<Vec<u32>>,
     /// For [`IslandBuilder::finalize`].
     pub constraint_links: OnceLock<Vec<u32>>,
 
@@ -104,18 +137,64 @@ pub struct Step {
     pub num_manifolds: AtomicU32,
 
     /// Set by the job that finalizes the islands. The next step gives the memory back to the manager.
-    pub contacts: RwLock<Contacts>,
-    pub islands: OnceLock<Islands>,
+    contacts: RwLock<Contacts>,
+    islands: OnceLock<Islands>,
+    /// Not set when the settings do not want it.
     pub splitter: OnceLock<LargeIslandSplitter>,
     /// By batch of the splitter: the memory of the batch between two iterations.
-    pub batches: OnceLock<Box<[Mutex<ContactSolver>]>>,
+    batches: OnceLock<Box<[Mutex<ContactSolver>]>>,
 
     /// The bodies for continuous collision detection, found by the jobs that integrate.
     pub found_ccd_bodies: Mutex<Vec<CCDBody>>,
     /// The same, set after these jobs.
     pub ccd_bodies: OnceLock<Vec<Mutex<CCDBody>>>,
 
-    pub jobs: OnceLock<StepJobs>,
+    pub jobs: StepJobs,
+}
+
+impl Step {
+    pub fn new(index: u32, num_steps: u32, body_pairs: super::body_pair_queue::BodyPairQueues) -> Self {
+        Self { index, is_first: index == 0, is_last: index + 1 == num_steps, body_pairs, ..Self::default() }
+    }
+
+    /// Only these bodies get gravity: the first of the list of active bodies.
+    pub fn num_active_bodies_at_step_start(&self) -> u32 {
+        self.num_active_bodies_at_step_start.load(Relaxed)
+    }
+
+    /// Call it before the first job of the step.
+    pub fn set_num_active_bodies_at_step_start(&self, active_bodies: &ActiveBodies) {
+        self.num_active_bodies_at_step_start.store(active_bodies.len(EBodyType::RigidBody), Relaxed);
+    }
+
+    /// The constraints to solve: those that were active at the start of the step. Their order depends on the threads. Call
+    /// it after all jobs that find them.
+    pub fn active_constraints(&self) -> &[u32] {
+        self.active_constraints.get_or_init(|| std::mem::take(&mut lock(&self.found_active_constraints)))
+    }
+
+    /// Call it once, after all contacts were found.
+    pub fn set_islands(&self, islands: Islands, contacts: Contacts) {
+        *self.contacts.write().unwrap_or_else(PoisonError::into_inner) = contacts;
+        assert!(self.islands.set(islands).is_ok());
+    }
+
+    pub fn islands(&self) -> &Islands {
+        self.islands.get().expect("the islands are made before the jobs that use them")
+    }
+
+    pub fn contacts(&self) -> RwLockReadGuard<'_, Contacts> {
+        self.contacts.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the memory for the next step.
+    pub fn take_contacts(&self) -> Contacts {
+        std::mem::take(&mut self.contacts.write().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn batches(&self, splitter: &LargeIslandSplitter) -> &[Mutex<ContactSolver>] {
+        self.batches.get_or_init(|| (0..splitter.max_batches()).map(|_| Mutex::default()).collect())
+    }
 }
 
 /// A body that is cast through the world, and its first hit.
@@ -140,19 +219,71 @@ pub struct CCDBody {
     pub contact_settings: ContactSettings,
 }
 
-/// The jobs that start other jobs or wait for a number of jobs that is not known before.
+impl CCDBody {
+    /// A body that did not hit anything yet.
+    pub fn new(body_id1: BodyID, delta_position: Vec3, linear_cast_threshold_sq: f32, max_penetration: f32) -> Self {
+        Self {
+            delta_position,
+            body_id1,
+            linear_cast_threshold_sq,
+            max_penetration,
+            fraction: 1.0,
+            fraction_plus_slop: 1.0,
+            contact_normal: Vec3::zero(),
+            contact_point_on2: RVec3::zero(),
+            body_id2: BodyID::INVALID,
+            sub_shape_id1: SubShapeID::default(),
+            sub_shape_id2: SubShapeID::default(),
+            contact_settings: ContactSettings::default(),
+        }
+    }
+}
+
+/// The jobs of one kind. They are set before a job can run that removes one of their dependencies.
+#[derive(Default)]
+pub struct Jobs(OnceLock<Vec<JobHandle>>);
+
+impl Jobs {
+    pub fn set(&self, jobs: impl Into<Vec<JobHandle>>) {
+        assert!(self.0.set(jobs.into()).is_ok());
+    }
+
+    pub fn get(&self) -> &[JobHandle] {
+        self.0.get().expect("the job is made before those that start it")
+    }
+
+    /// Adds dependencies to each job. They must still have one.
+    pub fn add_dependency(&self, count: u32) {
+        self.get().iter().for_each(|job| job.add_dependency(count));
+    }
+
+    /// Removes a dependency of each job. A job starts when none is left.
+    pub fn remove_dependency(&self) {
+        JobHandle::remove_dependencies(self.get());
+    }
+}
+
+/// All jobs of a step, in the order in which they run. Some of them run in parallel.
+#[derive(Default)]
 pub struct StepJobs {
-    pub find_collisions: Vec<JobHandle>,
-    pub update_broad_phase_finalize: JobHandle,
-    pub finalize_islands: JobHandle,
-    pub body_set_island_index: JobHandle,
-    pub solve_velocity_constraints: Vec<JobHandle>,
-    pub pre_integrate_velocity: JobHandle,
-    pub integrate_velocity: Vec<JobHandle>,
-    pub post_integrate_velocity: JobHandle,
-    pub resolve_ccd_contacts: JobHandle,
-    pub contact_removed_callbacks: JobHandle,
-    pub solve_position_constraints: Vec<JobHandle>,
-    /// `None` in the last step.
-    pub start_next_step: Option<JobHandle>,
+    pub broad_phase_prepare: Jobs,
+    pub step_listeners: Jobs,
+    pub determine_active_constraints: Jobs,
+    pub apply_gravity: Jobs,
+    pub find_collisions: Jobs,
+    pub update_broad_phase_finalize: Jobs,
+    pub setup_velocity_constraints: Jobs,
+    pub build_islands_from_constraints: Jobs,
+    pub finalize_islands: Jobs,
+    pub body_set_island_index: Jobs,
+    pub solve_velocity_constraints: Jobs,
+    pub pre_integrate_velocity: Jobs,
+    pub integrate_velocity: Jobs,
+    pub post_integrate_velocity: Jobs,
+    pub resolve_ccd_contacts: Jobs,
+    pub solve_position_constraints: Jobs,
+    pub contact_removed_callbacks: Jobs,
+    pub soft_body_prepare: Jobs,
+    /// Empty in the last step.
+    pub start_next_step: Jobs,
 }

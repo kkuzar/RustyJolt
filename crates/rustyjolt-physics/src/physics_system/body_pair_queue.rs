@@ -20,9 +20,10 @@ pub struct BodyPairQueues {
 }
 
 impl BodyPairQueues {
-    /// `max_in_flight_body_pairs` is divided over the queues. It must be at least `num_queues`.
+    /// `max_in_flight_body_pairs` is divided over the queues.
     pub fn new(num_queues: u32, max_in_flight_body_pairs: u32) -> Self {
-        todo!()
+        // PR-051
+        Self::default()
     }
 
     /// Adds a pair to the queue of a job. False when it is full: then the job processes the pair itself.

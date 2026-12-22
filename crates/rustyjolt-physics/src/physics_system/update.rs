@@ -3,44 +3,622 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-#![allow(dead_code)] // Step 0: remove it when the callers exist
-
 //! `PhysicsSystem::update`: the locks, the graph of the jobs, and what happens after a panic.
 
-// Step 0: after the merge of the manifold cache add here
-//     #[must_use]
-//     pub fn update(&self, delta_time: f32, collision_steps: u32, jobs: &Arc<dyn JobSystem>) -> EPhysicsUpdateError
-// and change the errors from `u32` to `EPhysicsUpdateError`
+use super::step_world::{MAX_CONCURRENCY, Step, StepJobs, StepWorld, lock};
+use super::{SystemShared, body_pair_queue::BodyPairQueues, ccd, find_collisions, gravity, integrate, solve};
+use crate::*;
+use rustyjolt_core::sync::{AtomicU32, MutexGuard, Ordering::Relaxed};
+use rustyjolt_core::{Barrier, JobHandle, JobScope, JobSystem};
+use rustyjolt_math::std_min;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::Arc;
 
-use super::step_world::{Step, StepWorld};
+/// The number of constraints that a job takes at once.
+const DETERMINE_ACTIVE_CONSTRAINTS_BATCH_SIZE: u32 = 64;
+
+/// The number of batches of the splitter: the contacts and constraints in one of them.
+const SPLIT_BATCH_SIZE: u32 = 32;
+
+impl PhysicsSystem {
+    /// Simulates `delta_time` seconds in `collision_steps` equal steps. The world stays valid after an error.
+    ///
+    /// A panic in a callback stops the step and comes back to the caller. Then some bodies have moved and others not, and
+    /// the contacts are forgotten, but the next update works.
+    #[must_use]
+    pub fn update(&self, delta_time: f32, collision_steps: u32, jobs: &Arc<dyn JobSystem>) -> EPhysicsUpdateError {
+        debug_assert!(collision_steps > 0 && delta_time >= 0.0);
+        let shared = &self.shared;
+        shared.bodies.lock_context().check("PhysicsSystem::update");
+        // The first lock, so that two updates wait for each other
+        let step_listeners = lock(&shared.step_listeners);
+        // Cleans up while nothing else is locked
+        shared.broad_phase.frame_sync();
+
+        let active_bodies = shared.bodies.active_bodies();
+        let is_active = !active_bodies.is_empty(EBodyType::RigidBody) || !active_bodies.is_empty(EBodyType::SoftBody);
+        if !is_active && step_listeners.is_empty() || delta_time <= 0.0 {
+            shared.update_without_step(delta_time > 0.0);
+            return EPhysicsUpdateError::NONE;
+        }
+
+        // The impulses of the last step are the first guess for this one. They depend on the time. After a hit they are too
+        // large, so the ratio has a limit: the solver could not correct more.
+        let num_steps = collision_steps.max(1);
+        let step_delta_time = delta_time / num_steps as f32;
+        let (previous, options) = self.change_options(|options| {
+            (std::mem::replace(&mut options.previous_step_delta_time, step_delta_time), options.clone())
+        });
+        let warm_start_impulse_ratio = if previous > 0.0 { std_min(step_delta_time / previous, 4.0) } else { 0.0 };
+
+        let max_concurrency = jobs.max_concurrency().clamp(1, MAX_CONCURRENCY as usize) as u32;
+        let max_pairs = options.settings.max_in_flight_body_pairs.max(0) as u32;
+        let steps =
+            (0..num_steps).map(|i| Step::new(i, num_steps, BodyPairQueues::new(max_concurrency, max_pairs))).collect();
+        let callbacks = shared.contacts.get_callbacks();
+        let step_listeners_copy = step_listeners.clone();
+
+        let mut locks = StepLocks::new(shared);
+        let world = Arc::new(StepWorld {
+            shared: shared.clone(),
+            options,
+            callbacks,
+            cold: locks.bodies.take_cold(),
+            constraints: std::mem::take(&mut *locks.constraints),
+            step_listeners: step_listeners_copy,
+            step_delta_time,
+            warm_start_impulse_ratio,
+            max_concurrency,
+            errors: AtomicU32::new(0),
+            steps,
+        });
+        locks.world = Some(world.clone());
+
+        let barrier = Barrier::new(jobs);
+        build_jobs(&world, &barrier);
+        if let Err(panic) = barrier.wait() {
+            drop(world);
+            resume_unwind(panic.payload); // `locks` cleans up
+        }
+
+        let last = &world.steps[world.steps.len() - 1];
+        world.validate_bounds();
+        shared.contacts.recycle(last.take_contacts());
+        locks.is_done = true;
+        EPhysicsUpdateError(world.errors.load(Relaxed))
+    }
+}
+
+impl SystemShared {
+    /// For an update in which nothing moves.
+    fn update_without_step(&self, time_passes: bool) {
+        let bodies = self.bodies.lock_all_bodies();
+        let _modifications = self.broad_phase.lock_modifications();
+        self.broad_phase.update_finalize(self.update_prepare());
+        if time_passes {
+            // The contacts of the last step are gone
+            let _step_scope = self.bodies.lock_context().enter_step();
+            let context = StepContext::new(bodies.bodies(), &*self.broad_phase, &self.contacts);
+            let callbacks = self.contacts.get_callbacks();
+            let finalize = || self.contacts.finalize_cache_and_call_contact_removed(context, &callbacks, 0, 0);
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(finalize)) {
+                self.contacts.clear();
+                resume_unwind(panic);
+            }
+        }
+    }
+
+    fn update_prepare(&self) -> UpdateState {
+        self.broad_phase.update_prepare().expect("the broad phase has nodes for all bodies")
+    }
+}
+
+/// What an update locks. `drop` puts bodies and constraints back, and cleans up when the update did not finish.
+struct StepLocks<'a> {
+    shared: &'a SystemShared,
+    world: Option<Arc<StepWorld>>,
+    is_done: bool,
+    constraints: MutexGuard<'a, ConstraintList>,
+    _modifications: MutexGuard<'a, ()>,
+    bodies: BodiesLock<'a>,
+}
+
+impl<'a> StepLocks<'a> {
+    fn new(shared: &'a SystemShared) -> Self {
+        let bodies = shared.bodies.lock_all_bodies();
+        let modifications = shared.broad_phase.lock_modifications();
+        let constraints = shared.constraints.lock_all();
+        Self { shared, world: None, is_done: false, constraints, _modifications: modifications, bodies }
+    }
+
+    /// Makes the world valid after a panic in a job.
+    fn clean_up(&mut self, steps: &[Step]) {
+        let shared = self.shared;
+        for state in steps.iter().filter_map(|step| lock(&step.broad_phase_update).take()) {
+            shared.broad_phase.update_finalize(state);
+        }
+        shared.contacts.clear();
+        shared.islands.reset();
+        // Some bodies have moved without an update of the bounding box
+        let bodies = self.bodies.bodies();
+        let mut ids = shared.bodies_in_broad_phase(bodies);
+        ids.iter().for_each(|id| bodies.get_step(id.get_index()).calculate_world_space_bounds_internal());
+        shared.broad_phase.notify_bodies_aabb_changed(&mut ids, false);
+        // A constraint of the user can panic again
+        let _ = catch_unwind(AssertUnwindSafe(|| self.constraints.reset_warm_start()));
+    }
+}
+
+impl Drop for StepLocks<'_> {
+    fn drop(&mut self) {
+        // The barrier has dropped all jobs, so this is the last one
+        if let Some(world) = self.world.take().and_then(Arc::into_inner) {
+            self.bodies.put_cold(world.cold);
+            *self.constraints = world.constraints;
+            if !self.is_done {
+                self.clean_up(&world.steps);
+            }
+        }
+    }
+}
+
+impl StepWorld {
+    /// For assertions, between two steps.
+    fn validate_bounds(&self) {
+        // See `solve_position_constraints`: then those of large islands are old
+        let settings = &self.options.settings;
+        if settings.num_position_steps > 0 || !settings.use_large_island_splitter {
+            self.shared.bodies.validate_active_body_bounds(self.bodies());
+        }
+    }
+}
+
+/// The number of jobs for `num_items`, at least 1.
+fn num_jobs(num_items: u32, batch_size: u32, max_jobs: u32) -> u32 {
+    num_items.div_ceil(batch_size).min(max_jobs).max(1)
+}
+
+/// Makes the jobs of all steps, in the order of C++. The first can start before the last exists, so a job must have one
+/// dependency more until all the jobs that it starts exist.
+fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
+    let active_bodies = world.active_bodies();
+    let (settings, max_concurrency) = (&world.options.settings, world.max_concurrency);
+    let num_active_bodies = active_bodies.len(EBodyType::RigidBody);
+    let num_constraints = world.constraints.len();
+    let num_step_listener_jobs = match world.step_listeners.len() as u32 {
+        0 => 0,
+        n => {
+            let listeners_per_job = step_listeners_batch_size(settings)
+                .saturating_mul(settings.step_listener_batches_per_job.max(1) as u32);
+            (n / listeners_per_job).min(max_concurrency).max(1)
+        }
+    };
+    // The first two leave a thread for the preparation of the broad phase and one for each other
+    let num_apply_gravity_jobs = num_jobs(num_active_bodies, gravity::BATCH_SIZE, max_concurrency.saturating_sub(2));
+    let num_determine_active_constraints_jobs =
+        num_jobs(num_constraints, DETERMINE_ACTIVE_CONSTRAINTS_BATCH_SIZE, max_concurrency.saturating_sub(2));
+    let num_setup_velocity_constraints_jobs = num_jobs(num_constraints, solve::SETUP_BATCH_SIZE, max_concurrency);
+    // The first job waits for the islands of the constraints, which can activate bodies. The second does not.
+    let num_find_collisions_jobs =
+        num_jobs(num_active_bodies, find_collisions::ACTIVE_BODIES_BATCH_SIZE, max_concurrency)
+            .max(max_concurrency.min(2));
+    let num_integrate_velocity_jobs = num_jobs(num_active_bodies, integrate::BATCH_SIZE, max_concurrency);
+
+    world.steps[0].set_num_active_bodies_at_step_start(active_bodies);
+
+    for step in &world.steps {
+        let jobs = &step.jobs;
+        let create = Create { world, step, scope };
+        // The first step starts at once
+        let num_previous_step = u32::from(!step.is_first);
+        let num_step_listeners_or_previous_step =
+            if num_step_listener_jobs > 0 { num_step_listener_jobs } else { num_previous_step };
+
+        // This job ends before the bodies move, are added or removed.
+        // It waits for: find collisions, broad phase prepare, end of build
+        jobs.update_broad_phase_finalize.set(create.jobs(
+            "UpdateBroadPhaseFinalize",
+            1,
+            num_find_collisions_jobs + 2,
+            |world, step, _| {
+                debug_assert_eq!(step.active_find_collision_jobs.0.load(Relaxed), 0);
+                let state = lock(&step.broad_phase_update).take();
+                world.shared.broad_phase.update_finalize(state.expect("the update is prepared"));
+                step.jobs.pre_integrate_velocity.remove_dependency();
+            },
+        ));
+
+        jobs.broad_phase_prepare.set(create.jobs("UpdateBroadPhasePrepare", 1, num_previous_step, |world, step, _| {
+            *lock(&step.broad_phase_update) = Some(world.shared.update_prepare());
+            step.jobs.update_broad_phase_finalize.remove_dependency();
+        }));
+
+        // Waits for: apply gravity, determine active constraints, end of build, the first also for build islands
+        step.active_find_collision_jobs.0.store(u32::MAX >> (32 - num_find_collisions_jobs), Relaxed);
+        let find_collisions = |i| {
+            let num_dependencies =
+                num_apply_gravity_jobs + num_determine_active_constraints_jobs + 1 + u32::from(i == 0);
+            let job = world.job(step, "FindCollisions", move |world, step, scope| {
+                find_collisions::find_collisions(world, step, i, scope)
+            });
+            scope.create_job("FindCollisions", num_dependencies, job)
+        };
+        jobs.find_collisions.set((0..num_find_collisions_jobs).map(find_collisions).collect::<Vec<_>>());
+
+        // Waits for: step listeners or previous step
+        jobs.apply_gravity.set(create.jobs(
+            "ApplyGravity",
+            num_apply_gravity_jobs,
+            num_step_listeners_or_previous_step,
+            |world, step, _| {
+                gravity::apply_gravity(world, step);
+                step.jobs.find_collisions.remove_dependency();
+            },
+        ));
+
+        // Waits for: determine active constraints, end of build
+        jobs.setup_velocity_constraints.set(create.jobs(
+            "SetupVelocityConstraints",
+            num_setup_velocity_constraints_jobs,
+            num_determine_active_constraints_jobs + 1,
+            |world, step, _| {
+                solve::setup_velocity_constraints(world, step);
+                step.jobs.solve_velocity_constraints.remove_dependency();
+            },
+        ));
+
+        // Waits for: determine active constraints, end of build
+        jobs.build_islands_from_constraints.set(create.jobs(
+            "BuildIslandsFromConstraints",
+            1,
+            num_determine_active_constraints_jobs + 1,
+            |world, step, _| {
+                build_islands_from_constraints(world, step);
+                step.jobs.find_collisions.get()[0].remove_dependency(); // Now all bodies are active
+                step.jobs.finalize_islands.remove_dependency();
+            },
+        ));
+
+        // Waits for: step listeners or previous step
+        jobs.determine_active_constraints.set(create.jobs(
+            "DetermineActiveConstraints",
+            num_determine_active_constraints_jobs,
+            num_step_listeners_or_previous_step,
+            |world, step, _| {
+                determine_active_constraints(world, step);
+                step.jobs.build_islands_from_constraints.remove_dependency();
+                // The last, because they can use all threads. The setup is more urgent.
+                step.jobs.setup_velocity_constraints.remove_dependency();
+                step.jobs.find_collisions.remove_dependency();
+            },
+        ));
+
+        jobs.step_listeners.set(create.jobs(
+            "StepListeners",
+            num_step_listener_jobs,
+            num_previous_step,
+            |world, step, _| {
+                step_listeners(world, step);
+                step.jobs.start_after_step_listeners();
+            },
+        ));
+
+        // Now the previous step can start this one
+        if !step.is_first {
+            world.steps[step.index as usize - 1].jobs.start_next_step.remove_dependency();
+        }
+
+        // Waits for: find collisions, build islands from constraints, end of build
+        jobs.finalize_islands.set(create.jobs("FinalizeIslands", 1, num_find_collisions_jobs + 2, |world, step, _| {
+            debug_assert_eq!(step.active_find_collision_jobs.0.load(Relaxed), 0);
+            finalize_islands(world, step);
+            step.jobs.solve_velocity_constraints.remove_dependency();
+            step.jobs.body_set_island_index.remove_dependency();
+        }));
+
+        // Find collisions could start too, but then it could take the thread for the setup of the constraints
+        jobs.build_islands_from_constraints.remove_dependency();
+
+        // Waits for: find continuous collisions
+        jobs.contact_removed_callbacks.set(create.jobs("ContactRemovedCallbacks", 1, 1, |world, step, _| {
+            contact_removed_callbacks(world, step);
+            if !step.is_last {
+                step.jobs.start_next_step.remove_dependency();
+            }
+        }));
+
+        // Waits for: finalize islands, end of build
+        jobs.body_set_island_index.set(create.jobs("BodySetIslandIndex", 1, 2, |world, step, _| {
+            body_set_island_index(world, step);
+            step.jobs.solve_position_constraints.remove_dependency();
+        }));
+
+        // Waits for: soft bodies, contact removed callbacks, build of the next step
+        if !step.is_last {
+            jobs.start_next_step.set(create.jobs("StartNextStep", 1, 3, |world, step, _| start_next_step(world, step)));
+        }
+
+        // Waits for: finalize islands, setup velocity constraints, end of build
+        jobs.solve_velocity_constraints.set(create.jobs(
+            "SolveVelocityConstraints",
+            max_concurrency,
+            num_setup_velocity_constraints_jobs + 2,
+            |world, step, scope| {
+                solve::solve_velocity_constraints(world, step, scope);
+                step.jobs.pre_integrate_velocity.remove_dependency();
+            },
+        ));
+
+        jobs.setup_velocity_constraints.remove_dependency(); // The first, see above
+        jobs.find_collisions.remove_dependency();
+        jobs.finalize_islands.remove_dependency();
+
+        // Waits for: broad phase finalize, solve velocity constraints, end of build
+        jobs.pre_integrate_velocity.set(create.jobs(
+            "PreIntegrateVelocity",
+            1,
+            2 + max_concurrency,
+            |world, step, _| {
+                integrate::pre_integrate_velocity(world, step);
+                step.jobs.integrate_velocity.remove_dependency();
+            },
+        ));
+
+        jobs.update_broad_phase_finalize.remove_dependency();
+        jobs.solve_velocity_constraints.remove_dependency();
+
+        // Waits for: pre integrate velocity, end of build
+        jobs.integrate_velocity.set(create.jobs(
+            "IntegrateVelocity",
+            num_integrate_velocity_jobs,
+            2,
+            |world, step, _| {
+                integrate::integrate_velocity(world, step);
+                step.jobs.post_integrate_velocity.remove_dependency();
+            },
+        ));
+
+        jobs.pre_integrate_velocity.remove_dependency();
+
+        // Waits for: integrate velocity, end of build
+        jobs.post_integrate_velocity.set(create.jobs(
+            "PostIntegrateVelocity",
+            1,
+            num_integrate_velocity_jobs + 1,
+            |world, step, scope| {
+                ccd::post_integrate_velocity(world, step, scope);
+                step.jobs.resolve_ccd_contacts.remove_dependency();
+            },
+        ));
+
+        jobs.integrate_velocity.remove_dependency();
+
+        // Waits for: post integrate velocity, find continuous collisions (which that job adds), end of build
+        jobs.resolve_ccd_contacts.set(create.jobs("ResolveCCDContacts", 1, 2, |world, step, _| {
+            ccd::resolve_ccd_contacts(world, step);
+            step.jobs.solve_position_constraints.remove_dependency();
+        }));
+
+        jobs.post_integrate_velocity.remove_dependency();
+
+        // Waits for: resolve continuous collisions, body set island index, end of build
+        jobs.solve_position_constraints.set(create.jobs(
+            "SolvePositionConstraints",
+            max_concurrency,
+            3,
+            |world, step, scope| {
+                solve::solve_position_constraints(world, step, scope);
+                step.jobs.soft_body_prepare.remove_dependency();
+            },
+        ));
+
+        jobs.resolve_ccd_contacts.remove_dependency();
+        jobs.body_set_island_index.remove_dependency();
+
+        // Waits for: solve position constraints
+        jobs.soft_body_prepare.set(create.jobs("SoftBodyPrepare", 1, max_concurrency, |_, step, _| {
+            // There are no soft bodies yet
+            if !step.is_last {
+                step.jobs.start_next_step.remove_dependency();
+            }
+        }));
+
+        jobs.solve_position_constraints.remove_dependency();
+    }
+}
+
+/// Makes jobs of a step.
+struct Create<'a> {
+    world: &'a Arc<StepWorld>,
+    step: &'a Step,
+    scope: &'a JobScope,
+}
+
+impl Create<'_> {
+    fn jobs(
+        &self,
+        name: &'static str,
+        num_jobs: u32,
+        num_dependencies: u32,
+        function: fn(&Arc<StepWorld>, &Step, &JobScope),
+    ) -> Vec<JobHandle> {
+        self.scope.create_jobs(name, num_jobs as usize, num_dependencies, self.world.job(self.step, name, function))
+    }
+}
+
+impl StepJobs {
+    fn start_after_step_listeners(&self) {
+        self.apply_gravity.remove_dependency();
+        self.determine_active_constraints.remove_dependency();
+    }
+}
+
+/// The number of listeners that a job takes at once.
+fn step_listeners_batch_size(settings: &PhysicsSettings) -> u32 {
+    settings.step_listeners_batch_size.max(1) as u32
+}
 
 /// The job that calls the step listeners.
-pub fn step_listeners(world: &StepWorld, step: &Step) {
-    todo!()
+fn step_listeners(world: &StepWorld, step: &Step) {
+    let context = StepListenerContext::new(
+        world.context(),
+        (world.step_delta_time, world.options.gravity),
+        (step.is_first, step.is_last),
+        world.active_bodies(),
+        &world.constraints,
+    );
+    let (batch_size, end) = (step_listeners_batch_size(&world.options.settings), world.step_listeners.len() as u32);
+    while let Some(batch) = step.step_listener_read.take(batch_size, end) {
+        batch.for_each(|i| world.step_listeners[i as usize].on_step(&context));
+    }
 }
 
 /// The job that finds the active constraints.
-pub fn determine_active_constraints(world: &StepWorld, step: &Step) {
-    todo!()
+fn determine_active_constraints(world: &StepWorld, step: &Step) {
+    let read = &step.determine_active_constraint_read;
+    while let Some(batch) = read.take(DETERMINE_ACTIVE_CONSTRAINTS_BATCH_SIZE, world.constraints.len()) {
+        // The step only uses these. A body that it activates can make more constraints active.
+        let active = world.constraints.get_active_constraints(batch, world.bodies());
+        lock(&step.found_active_constraints).extend(active);
+    }
 }
 
 /// The job that links the bodies of constraints.
-pub fn build_islands_from_constraints(world: &StepWorld, step: &Step) {
-    todo!()
+fn build_islands_from_constraints(world: &StepWorld, step: &Step) {
+    let active = step.active_constraints();
+    let links = world.constraints.build_islands(active, &world.shared.islands, world.bodies(), world.active_bodies());
+    assert!(step.constraint_links.set(links).is_ok());
 }
 
-/// The job that makes the islands after all contacts were found.
-pub fn finalize_islands(world: &StepWorld, step: &Step) {
-    todo!()
+/// The job that makes the islands after all contacts were found. Now the list of active bodies does not change.
+fn finalize_islands(world: &StepWorld, step: &Step) {
+    let active_bodies = world.active_bodies();
+    let num_active_bodies = active_bodies.len(EBodyType::RigidBody);
+    let indices = (0..num_active_bodies).map(|i| active_bodies.get(EBodyType::RigidBody, i).get_index());
+    let links = step.constraint_links.get().expect("the constraints are linked");
+    let contacts = world.shared.contacts.take_contacts();
+    let islands = world.shared.islands.finalize(indices, links, contacts.len());
+    if world.options.settings.use_large_island_splitter {
+        let splitter = LargeIslandSplitter::new(&islands, num_active_bodies, SPLIT_BATCH_SIZE);
+        assert!(step.splitter.set(splitter).is_ok());
+    }
+    step.set_islands(islands, contacts);
 }
 
 /// The job that gives each body its island, for drawing.
-pub fn body_set_island_index(world: &StepWorld, step: &Step) {
-    todo!()
+fn body_set_island_index(world: &StepWorld, step: &Step) {
+    let (bodies, islands) = (world.bodies(), step.islands());
+    for island in 0..islands.len() {
+        islands.bodies(island).iter().for_each(|&index| bodies.get_step(index).set_island_index_internal(island));
+    }
 }
 
 /// The job that calls the contact listener for contacts that are gone.
-pub fn contact_removed_callbacks(world: &StepWorld, step: &Step) {
-    todo!()
+fn contact_removed_callbacks(world: &StepWorld, step: &Step) {
+    let shared = &world.shared;
+    shared.bodies.validate_contact_cache_for_all_bodies();
+    shared.contacts.finalize_cache_and_call_contact_removed(
+        world.context(),
+        &world.callbacks,
+        step.num_body_pairs.load(Relaxed),
+        step.num_manifolds.load(Relaxed),
+    );
+}
+
+/// The job that starts the step after `step`.
+fn start_next_step(world: &StepWorld, step: &Step) {
+    world.validate_bounds();
+    let next = &world.steps[step.index as usize + 1];
+    next.set_num_active_bodies_at_step_start(world.active_bodies());
+    world.shared.contacts.recycle(step.take_contacts());
+
+    // In the order of the first step
+    next.jobs.broad_phase_prepare.remove_dependency();
+    if world.step_listeners.is_empty() {
+        next.jobs.start_after_step_listeners();
+    } else {
+        next.jobs.step_listeners.remove_dependency();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustyjolt_core::{JobSystemSingleThreaded, JobSystemThreadPool};
+    use rustyjolt_math::{Quat, RVec3, Vec3};
+
+    const JOBS: [&str; 18] = [
+        "UpdateBroadPhasePrepare",
+        "UpdateBroadPhaseFinalize",
+        "FindCollisions",
+        "ApplyGravity",
+        "SetupVelocityConstraints",
+        "BuildIslandsFromConstraints",
+        "DetermineActiveConstraints",
+        "FinalizeIslands",
+        "ContactRemovedCallbacks",
+        "BodySetIslandIndex",
+        "StartNextStep",
+        "SolveVelocityConstraints",
+        "PreIntegrateVelocity",
+        "IntegrateVelocity",
+        "PostIntegrateVelocity",
+        "ResolveCCDContacts",
+        "SolvePositionConstraints",
+        "SoftBodyPrepare",
+    ];
+
+    fn check_panics(jobs: &Arc<dyn JobSystem>) {
+        let table = Arc::new(BroadPhaseLayerInterfaceTable::new(1, 1));
+        let system = PhysicsSystem::new(PhysicsSystemSettings {
+            max_bodies: 200,
+            num_body_mutexes: 0,
+            max_body_pairs: 100,
+            max_contact_constraints: 100,
+            broad_phase_layer_interface: table,
+            object_vs_broad_phase_layer_filter: Arc::new(()),
+            object_layer_pair_filter: Arc::new(()),
+        })
+        .unwrap();
+        let shape: Shape = SphereShape::new(0.5, None).unwrap().into();
+        for i in 0..200 {
+            let position = RVec3::new(4.0 * i as rustyjolt_math::Real, 0.0, 0.0);
+            let motion = EMotionType::Dynamic;
+            let mut body = BodyCreationSettings::new(shape.clone(), position, Quat::identity(), motion, ObjectLayer(0));
+            body.allow_sleeping = false;
+            system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap();
+        }
+        let bodies = system.get_bodies();
+        for job in JOBS {
+            system.change_options(|options| options.panic_in_job = Some(job));
+            let panic = catch_unwind(AssertUnwindSafe(|| system.update(0.1, 3, jobs))).unwrap_err();
+            assert_eq!(panic.downcast_ref(), Some(&"a panic of the test"), "{job}");
+            system.change_options(|options| options.panic_in_job = None);
+
+            // The world is complete, and also the broad phase knows where the bodies are
+            assert_eq!(system.get_num_active_bodies(EBodyType::RigidBody), 200);
+            for &id in &bodies {
+                let lock = system.get_body_lock_interface().read(id).unwrap();
+                let bounds = lock.body().get_world_space_bounds();
+                lock.body().validate_cached_bounds();
+                assert!(system.get_bounds().contains_box(&bounds), "{job}");
+            }
+            let velocity = system.get_body_interface().get_linear_velocity(bodies[0]);
+            for _ in 0..100 {
+                assert_eq!(system.update(0.001, 1, jobs), EPhysicsUpdateError::NONE);
+            }
+            assert!(system.get_body_interface().get_linear_velocity(bodies[0]).get_y() < velocity.get_y(), "{job}");
+            for &id in &bodies {
+                system.get_body_interface().set_linear_velocity(id, Vec3::zero());
+            }
+        }
+    }
+
+    #[test]
+    fn a_panic_in_a_job_ends_the_update() {
+        check_panics(&(Arc::new(JobSystemSingleThreaded) as Arc<dyn JobSystem>));
+        for threads in [0, 1, 7] {
+            check_panics(&JobSystemThreadPool::new(Some(threads)).unwrap().job_system());
+        }
+    }
 }

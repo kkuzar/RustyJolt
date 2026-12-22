@@ -5,6 +5,7 @@
 
 //! The data of a contact for the solver. See `ContactConstraint` in `ContactConstraintManager.h`.
 
+use crate::BodyID;
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 
 /// Four numbers, aligned for SIMD.
@@ -43,15 +44,41 @@ pub struct AngularPart {
 /// memory.
 pub type Lambdas = [f32; 8];
 
+// The places in `Lambdas`. The two frictions are apart, or LLVM packs both in one vector, which is slower
+pub(crate) const FRICTION1: usize = 0;
+pub(crate) const POINTS: usize = 1;
+pub(crate) const FRICTION2: usize = 5;
+pub(crate) const ANGULAR_FRICTION: usize = 6;
+
+// The parameters for the motion types of the two bodies, as the template arguments of C++
+pub(crate) const STATIC: u8 = 0;
+pub(crate) const KINEMATIC: u8 = 1;
+pub(crate) const DYNAMIC: u8 = 2;
+
+/// Calls a function with the motion types of a contact as parameters.
+macro_rules! dispatch {
+    ($kind:expr, $f:ident($($arg:expr),*)) => {
+        match $kind {
+            2 => $f::<STATIC, DYNAMIC>($($arg),*),
+            5 => $f::<KINEMATIC, DYNAMIC>($($arg),*),
+            6 => $f::<DYNAMIC, STATIC>($($arg),*),
+            7 => $f::<DYNAMIC, KINEMATIC>($($arg),*),
+            8 => $f::<DYNAMIC, DYNAMIC>($($arg),*),
+            _ => unreachable!("a contact without a dynamic body"),
+        }
+    };
+}
+pub(crate) use dispatch;
+
 /// A contact. After it was made it does not change and is never copied. The position phase needs only the first 160
 /// bytes.
 #[derive(Clone, Debug, Default)]
 #[repr(C, align(16))]
 pub struct Contact {
-    /// The index of body 1.
-    pub body1: u32,
-    /// The index of body 2.
-    pub body2: u32,
+    /// Body 1.
+    pub body1: BodyID,
+    /// Body 2. Its ID is higher.
+    pub body2: BodyID,
     /// The motion type of body 1 times 3, plus that of body 2.
     pub kind: u8,
     /// The number of points, at most 4.
