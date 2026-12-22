@@ -12,7 +12,8 @@ use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::{ErrorKind, Result};
 use std::sync::PoisonError;
 
-/// The maximum number of contact constraints. C++ divides 4 GB by the size of its largest constraint.
+/// The maximum number of contact constraints. C++ divides 4 GB by the size of its largest constraint: 512 bytes on arm64
+/// macOS, and 504 on other platforms.
 pub const MAX_CONTACT_CONSTRAINTS_LIMIT: u32 = u32::MAX / 512;
 /// The maximum number of body pairs: 4 GB of entries.
 pub const MAX_BODY_PAIRS_LIMIT: u32 = u32::MAX / 40;

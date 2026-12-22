@@ -191,10 +191,50 @@ static void sState(Out &o, const Manager &inManager, uint32 inNumBodies)
 	sData(o, recorder);
 }
 
+/// If there is space in ioManager for the contacts of inFrom. This adds them in the order of RestoreState.
+/// RestoreState itself cannot tell: when the cache is full in a list of manifolds, it goes on at the wrong place in the
+/// stream, and a wrong number there can keep it busy for minutes.
+static bool sFits(Manager &ioManager, const Manager &inFrom, const Filter *inFilter)
+{
+	Cache &write = ioManager.mCache[ioManager.mCacheWriteIdx];
+	const Cache &from = inFrom.mCache[inFrom.mCacheWriteIdx ^ 1];
+	Manager::ContactAllocator allocator(write.GetContactAllocator());
+	auto add = [&](const Array<const Manager::MKeyValue *> &inManifolds) {
+		for (const Manager::MKeyValue *kv : inManifolds)
+			if (inFilter == nullptr || inFilter->Should(kv->GetKey().GetBody1ID(), kv->GetKey().GetBody2ID()))
+				if (write.Create(allocator, kv->GetKey(), kv->GetKey().GetHash(), kv->GetValue().mNumContactPoints) == nullptr)
+					return false;
+		return true;
+	};
+
+	Array<const Manager::BPKeyValue *> pairs;
+	from.GetAllBodyPairsSorted(pairs);
+	for (const Manager::BPKeyValue *kv : pairs)
+		if (inFilter == nullptr || inFilter->Should(kv->GetKey().mBodyA, kv->GetKey().mBodyB))
+		{
+			if (write.Create(allocator, kv->GetKey(), kv->GetKey().GetHash()) == nullptr)
+				return false;
+			Array<const Manager::MKeyValue *> manifolds;
+			from.GetAllManifoldsSorted(kv->GetValue(), manifolds);
+			if (!add(manifolds))
+				return false;
+		}
+	Array<const Manager::MKeyValue *> ccd;
+	from.GetAllCCDManifoldsSorted(ccd);
+	return add(ccd);
+}
+
+/// RestoreState, which must succeed because there is space
+static void sRestore(Manager &ioManager, StateRecorderImpl &ioRecorder, const Filter *inFilter)
+{
+	if (!ioManager.RestoreState(ioRecorder, inFilter))
+		abort();
+}
+
 static void sCache(In &i, Out &o)
 {
 	PhysicsSettings settings;
-	Manager manager(settings), other(settings);
+	Manager manager(settings), other(settings), trial(settings);
 	// 4 is the minimum. The large ones use more than one block of storage
 	uint32 max_body_pairs = uint32(i.Int(0, 120)), max_constraints = uint32(i.Int(0, 160));
 	// Sometimes so large that the number of buckets changes in each step
@@ -208,6 +248,7 @@ static void sCache(In &i, Out &o)
 	manager.Init(max_body_pairs, max_constraints);
 	uint32 other_constraints = i.Int(0, 3) == 0? max_constraints / 2 : max_constraints;
 	other.Init(max_body_pairs, other_constraints);
+	trial.Init(max_body_pairs, other_constraints);
 
 	Script script { i.Bits() };
 	for (int n = i.Int(1, 4); n > 0; --n)
@@ -227,9 +268,10 @@ static void sCache(In &i, Out &o)
 	switch (i.Int(0, 2))
 	{
 	case 0:
-		success = other.RestoreState(all, nullptr);
+		success = sFits(trial, manager, nullptr);
 		if (success)
 		{
+			sRestore(other, all, nullptr);
 			// Again, now compared with what is there
 			all.Rewind();
 			all.SetValidating(true);
@@ -239,11 +281,18 @@ static void sCache(In &i, Out &o)
 
 	case 1:
 		part1.SetIsLastPart(false);
-		success = other.RestoreState(part1, nullptr) && other.RestoreState(part0, nullptr);
+		success = sFits(trial, manager, &filter1) && sFits(trial, manager, &filter0);
+		if (success)
+		{
+			sRestore(other, part1, nullptr);
+			sRestore(other, part0, nullptr);
+		}
 		break;
 
 	default:
-		success = other.RestoreState(all, &filter1);
+		success = sFits(trial, manager, &filter1);
+		if (success)
+			sRestore(other, all, &filter1);
 		break;
 	}
 	o(success);
@@ -255,9 +304,12 @@ static void sCache(In &i, Out &o)
 	}
 }
 
+// The size of a constraint depends on the platform: 512 on arm64 macOS, elsewhere 504. Rust always uses 512
+static_assert(Manager::cMaxConstraintSize == 512 || Manager::cMaxConstraintSize == 504);
+
 static void sLimits(In &, Out &o)
 {
-	o(uint32(Manager::cMaxContactConstraintsLimit), uint32(Manager::cMaxBodyPairsLimit), uint32(Manager::MaxContactPoints));
+	o(uint32(Manager::cMaxBodyPairsLimit), uint32(Manager::MaxContactPoints));
 	o(uint32(sizeof(Manager::MKeyValue)), uint32(sizeof(Manager::BPKeyValue)), Manifold::sGetRequiredTotalSize(4));
 }
 
