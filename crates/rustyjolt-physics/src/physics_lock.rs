@@ -32,6 +32,7 @@ enum Mark {
     Lock(EPhysicsLockTypes),
     Step,
     ActivationCallback,
+    Query,
 }
 
 thread_local! {
@@ -71,6 +72,21 @@ impl PhysicsLockContext {
     /// Marks this thread as one that calls a [`BodyActivationListener`](crate::BodyActivationListener).
     pub fn enter_activation_callback(self) -> StepScope {
         StepScope(self.enter(Mark::ActivationCallback))
+    }
+
+    /// Marks this thread as one that runs a query of the broad phase.
+    pub fn enter_query(self) -> StepScope {
+        StepScope(self.enter(Mark::Query))
+    }
+
+    /// Panics in a collector of the broad phase, for a function that waits for the queries.
+    #[track_caller]
+    pub fn check_query(self, function: &str) {
+        assert!(
+            !self.has(Mark::Query),
+            "`{function}` waits for the end of all queries, but this thread runs a collector of a query of the same \
+             system; do it after the query"
+        );
     }
 
     /// Panics when this thread runs a callback of this system. `function` is the name for the message, such as

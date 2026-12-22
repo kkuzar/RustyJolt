@@ -241,10 +241,7 @@ fn calls(world: &World, id: BodyID) -> Calls<'_> {
         is_active(id);
         reset_sleep_timer(id);
         create_constraint(&JointSettings::default(), id, BodyID::INVALID);
-        activate_constraint(&Joint {
-            base: ConstraintBase::new(&ConstraintSettingsBase::default()),
-            bodies: [id, BodyID::INVALID]
-        });
+        activate_constraint(id, BodyID::INVALID);
         get_shape(id);
         set_shape(id, sphere(), true, ACTIVATE);
         notify_shape_changed(id, v, true, ACTIVATE);
@@ -493,6 +490,38 @@ fn out_of_nodes() {
     assert!(bi.is_added(first) && bi.is_active(first));
     assert!(bi.set_object_layer(first, ObjectLayer(1)).is_err());
     assert!(!bi.is_added(first) && !bi.is_active(first) && bi.get_object_layer(first) == ObjectLayer(1));
+
+    // Now there are nodes again
+    world.broad_phase.optimize().unwrap();
+    bi.add_body(first, ACTIVATE).unwrap();
+    bi.create_and_add_body(&settings(), ACTIVATE).unwrap();
+}
+
+/// A full world, where bodies leave and come back without an update. `optimize` or a step then helps.
+#[test]
+fn out_of_nodes_in_a_full_world() {
+    for is_step in [false, true] {
+        let world = World::new(1000);
+        let bi = world.interface();
+        let ids: Vec<_> = (0..1000).map(|_| world.add()).collect();
+        for _ in 0..3 {
+            let readd = |&&id: &&BodyID| {
+                bi.remove_body(id);
+                bi.add_body(id, ACTIVATE).is_err()
+            };
+            let failed = *ids.iter().cycle().take(10_000).find(readd).unwrap();
+            if is_step {
+                world.broad_phase.frame_sync();
+                let _lock = world.broad_phase.lock_modifications();
+                world.broad_phase.update_finalize(world.broad_phase.update_prepare().unwrap());
+            } else {
+                world.broad_phase.optimize().unwrap();
+            }
+            world.broad_phase.frame_sync();
+            bi.add_body(failed, ACTIVATE).unwrap();
+            assert_eq!(world.find(&ALL).len(), 1000);
+        }
+    }
 }
 
 #[test]
@@ -503,16 +532,55 @@ fn constraints() {
     let create = |id1, id2| bi.create_constraint(&JointSettings::default(), id1, id2);
     let constraint = create(ids[1], ids[0]).unwrap();
     assert_eq!([constraint.get_body1(), constraint.get_body2()], [ids[1], ids[0]]);
-    bi.activate_constraint(&*constraint);
+    bi.activate_constraint(constraint.get_body1(), constraint.get_body2());
     assert_eq!(world.state().1, [ids[1], ids[0]]);
     let constraint = create(ids[0], BodyID::INVALID).unwrap();
     assert!(constraint.get_body2().is_invalid());
     bi.deactivate_bodies(&ids);
-    bi.activate_constraint(&*constraint);
+    bi.activate_constraint(constraint.get_body1(), constraint.get_body2());
     assert_eq!(world.state().1, [ids[0]]);
     for [id1, id2] in [[ids[0]; 2], [ids[0], BodyID::new(2)], [BodyID::new(2), ids[0]], [BodyID::INVALID; 2]] {
         assert!(create(id1, id2).is_none());
     }
+}
+
+/// The constraint belongs to the system, which gives it only to a closure.
+#[test]
+fn activate_a_constraint_of_the_system() {
+    let system = PhysicsSystem::new(PhysicsSystemSettings {
+        max_bodies: 2,
+        num_body_mutexes: 0,
+        max_body_pairs: 1,
+        max_contact_constraints: 1,
+        broad_phase_layer_interface: Arc::new(Layers),
+        object_vs_broad_phase_layer_filter: Arc::new(()),
+        object_layer_pair_filter: Arc::new(()),
+    })
+    .unwrap();
+    let bi = system.get_body_interface();
+    let [id1, id2] = [(); 2].map(|()| bi.create_and_add_body(&settings(), EActivation::DontActivate).unwrap());
+    let constraint = system.add_constraint(bi.create_constraint(&JointSettings::default(), id1, id2).unwrap());
+    let bodies = system.with_constraint(constraint, |constraint| {
+        let constraint = constraint.as_two_body_constraint().unwrap();
+        (constraint.get_body1(), constraint.get_body2())
+    });
+    let (body1, body2) = bodies.unwrap();
+    bi.activate_constraint(body1, body2);
+    assert!(bi.is_active(id1) && bi.is_active(id2));
+}
+
+#[test]
+fn add_a_body_twice() {
+    let world = World::new(1);
+    let id = world.add();
+    if cfg!(debug_assertions) {
+        assert!(message(|| world.interface().add_body(id, ACTIVATE)).contains("already in the world"));
+    } else {
+        world.interface().add_body(id, ACTIVATE).unwrap();
+    }
+    assert_eq!(world.find(&ALL), [id]);
+    world.interface().remove_body(id);
+    assert!(world.find(&ALL).is_empty());
 }
 
 /// Each thread has its own bodies, and all use the same lists, locks and trees.

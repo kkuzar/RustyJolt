@@ -103,7 +103,7 @@ struct World
 	{
 		uint32 r = mRandom();
 		if (r % 2 == 0)
-			return RVec3(Vec3(float((r >> 1) % 10), float((r >> 5) % 10), float((r >> 9) % 10)) * 4.0f);
+			return RVec3(Vec3(float((r >> 1) % 5), float((r >> 5) % 5), float((r >> 9) % 5)) * 4.0f);
 		return RVec3(Range3(0, 40));
 	}
 
@@ -138,6 +138,14 @@ struct World
 		Vec3 center = Range3(-5, 45), half = Range3(0.1f, 20), direction = Range3(-60, 60);
 		float radius = Range(0.1f, 20);
 		float x = Range(0.1f, 1), y = Range(-1, 1), z = Range(-1, 1), w = Range(-1, 1);
+		uint32 r = mRandom();
+		if (r % 2 == 0)
+		{
+			// Spheres that touch a box, and boxes at the same fraction
+			center = 2.0f * Vec3(float((r >> 1) % 12), float((r >> 6) % 12), float((r >> 11) % 12)) - Vec3::sReplicate(4);
+			radius = float(1 + (r >> 16) % 8);
+			direction = Vec3((r >> 19) % 2 == 0? 64.0f : -64.0f, 0, 0);
+		}
 		OrientedBox oriented_box(Mat44::sRotationTranslation(Quat(x, y, z, w).Normalized(), center), half);
 		AABox box(center - half, center + half);
 		{ Hits<RayCastBodyCollector> c(mHash, limit, closest); mBroadPhase->CastRay(RayCast { center, direction }, c, filter, filter); }
@@ -200,7 +208,8 @@ struct World
 		else if (operation == 12)
 			mBroadPhase->Optimize();
 		else if (operation < 15)
-			Queries();
+			for (int n = 0; n < 8; ++n)
+				Queries();
 		else
 		{
 			BodyIDVector ids;
