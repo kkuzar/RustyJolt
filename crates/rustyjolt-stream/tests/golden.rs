@@ -3,9 +3,12 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Compares the bytes with C++, and when reading them fails. See `oracle/src/CoreStream.cpp`.
+//! Compares the bytes with C++, and when reading them fails. See `oracle/src/CoreStream.cpp` and
+//! `CoreObjectStream.cpp`.
 
 mod common;
+#[path = "common/test_serializable.rs"]
+mod test_serializable;
 
 use common::PhysicsMaterialSimple;
 use rustyjolt_math::*;
@@ -13,6 +16,7 @@ use rustyjolt_stream::*;
 use rustyjolt_testkit::{Golden, In, Out};
 use std::io::{ErrorKind, Result, Write};
 use std::sync::Arc;
+use test_serializable::*;
 
 /// `write` and `read` do the same as the arguments of `sWriteRead`. `read` also has to give the bytes back.
 fn write_read(
@@ -35,6 +39,11 @@ fn write_read(
     assert!(result.as_ref().err().is_none_or(|e| e.kind() == ErrorKind::UnexpectedEof));
     o.bool(result.is_err());
 
+    push_bytes(o, bytes);
+}
+
+/// The number of bytes and the bytes, padded to 4.
+fn push_bytes(o: &mut Out, mut bytes: Vec<u8>) {
     o.u32(bytes.len() as u32);
     bytes.resize(bytes.len().next_multiple_of(4), 0);
     bytes.chunks(4).for_each(|c| o.u32(u32::from_le_bytes([c[0], c[1], c[2], c[3]])));
@@ -164,5 +173,128 @@ fn stream() {
                 write(&array, [one[0].as_ref(), one[1].as_ref()], again)
             },
         );
+    });
+}
+
+fn fill(i: &mut In) -> TestSerializable {
+    let base = TestSerializableBase {
+        uint8: i.u32() as u8,
+        uint16: i.u32() as u16,
+        int: i.i32(),
+        uint32: i.u32(),
+        uint64: u64::from(i.u32()) | u64::from(i.u32()) << 32,
+        float: i.f32(),
+        double: i.f64(),
+        bool: i.u32() != 0,
+        float3: float3(i),
+        float4: vec4(i).store_float4(),
+        double3: double3(i),
+        quat: vec4(i).into(),
+        vec3: float3(i).into(),
+        dvec3: double3(i).into(),
+        vec4: vec4(i),
+        uvec4: UVec4::load_int4(&i.u32s()),
+        mat44: Mat44::new(vec4(i), vec4(i), vec4(i), vec4(i)),
+        dmat44: dmat44(i),
+        string: list(i, |i| i.u32()).into_iter().map(|c| char::from(b"\"\\\n\t ntx{"[c as usize])).collect(),
+    };
+    TestSerializable {
+        base,
+        second: TestSerializableBase2 { base2: i.u32() },
+        test_enum: [TestEnum::A, TestEnum::B, TestEnum::C][i.u32() as usize],
+        int_vector: list(i, |i| i.i32()),
+        bool_vector: list(i, |i| i.u32() != 0).into_iter().collect(),
+        float_vector: i.f32s(),
+        array_of_vector: std::array::from_fn(|_| list(i, |i| i.f32())),
+        vector_of_vector: list(i, |i| list(i, |i| i.i32())),
+        ..Default::default()
+    }
+}
+
+/// Writes the object, and checks that reading the bytes gives an object with the same bytes.
+fn write_and_read<T: SerializableObject + HasRTTI>(object: &T, stream_type: EStreamType) -> Vec<u8> {
+    let mut factory = Factory::default();
+    assert!(factory.register(T::RTTI));
+    let (mut bytes, mut again) = (Vec::new(), Vec::new());
+    write_object(object, stream_type, &mut bytes).unwrap();
+    write_object(&*read_object::<T>(&bytes, &factory).unwrap(), stream_type, &mut again).unwrap();
+    assert_eq!(bytes, again);
+    bytes
+}
+
+/// The text that a float has as `mFloat`, or a double as `mDouble`.
+fn text_of(base: TestSerializableBase, line: usize) -> Vec<u8> {
+    let bytes = write_and_read(&base, EStreamType::Text);
+    let text = String::from_utf8(bytes).unwrap();
+    // The attributes are the last lines
+    text.lines().rev().nth(TestSerializableBase::default().attributes().len() - 1 - line).unwrap().trim().into()
+}
+
+fn push_f32(o: &mut Out, float: f32) {
+    push_bytes(o, text_of(TestSerializableBase { float, ..Default::default() }, 5));
+}
+
+fn push_f64(o: &mut Out, double: f64) {
+    push_bytes(o, text_of(TestSerializableBase { double, ..Default::default() }, 6));
+}
+
+#[test]
+fn object_stream() {
+    let g = Golden::load("core.object_stream");
+    g.check("float_text", |i, o| {
+        (0..16).for_each(|_| push_f32(o, i.f32()));
+    });
+    g.check("double_text", |i, o| {
+        (0..12).for_each(|_| push_f64(o, i.f64()));
+    });
+    g.check("special_text", |_, o| {
+        let (inf, nan) = (f32::INFINITY, f32::NAN);
+        for v in [0.0, -0.0, inf, -inf, nan, f32::MIN_POSITIVE, f32::MAX, -f32::MAX, 1.0e-45, -1.0e-45] {
+            push_f32(o, v);
+        }
+        for v in [0.0001, 0.00001, 999999999.0, 1.0e9, 123456789.0, 100000.0] {
+            push_f32(o, v);
+        }
+        let (inf, nan) = (f64::INFINITY, f64::NAN);
+        for v in [0.0, -0.0, inf, -inf, nan, f64::MIN_POSITIVE, f64::MAX, -f64::MAX, f64::from_bits(1)] {
+            push_f64(o, v);
+        }
+        for v in [0.0001, 0.00001, 99999999999999999.0, 1.0e16, 1.0e17, 0.1] {
+            push_f64(o, v);
+        }
+    });
+    g.check("write_object", |i, o| {
+        let mut objects = [fill(i), fill(i), TestSerializable::default()];
+        let links: [[usize; 2]; 3] = std::array::from_fn(|_| i.u32s().map(|n| n as usize));
+        // The last object first, because an object must be complete before others share it
+        let mut shared: [Option<Arc<TestSerializable>>; 4] = [const { None }; 4];
+        for n in (0..3).rev() {
+            let mut object = std::mem::take(&mut objects[n]);
+            object.reference = shared[links[n][0]].clone();
+            object.pointer = object.reference.as_ref().map(Arc::downgrade).unwrap_or_default();
+            object.reference_const = shared[links[n][1]].clone();
+            shared[n] = Some(Arc::new(object));
+        }
+        let stream_type = if i.u32() != 0 { EStreamType::Text } else { EStreamType::Binary };
+        push_bytes(o, write_and_read(&**shared[0].as_ref().unwrap(), stream_type));
+    });
+    g.check("write_curve", |i, o| {
+        let curve = LinearCurve { points: list(i, |i| LinearCurvePoint { x: i.f32(), y: i.f32() }) };
+        push_bytes(o, write_and_read(&curve, EStreamType::Text));
+        push_bytes(o, write_and_read(&curve, EStreamType::Binary));
+    });
+    g.check("read_other", |i, o| {
+        let length = i.u32() as usize;
+        let mut file: Vec<u8> = (0..length.div_ceil(4)).flat_map(|_| i.u32().to_le_bytes()).collect();
+        file.truncate(length);
+        let mut factory = Factory::default();
+        assert!(factory.register(TestSerializable::RTTI));
+        let object = read_object::<TestSerializable>(&file, &factory);
+        o.bool(object.is_ok());
+        if let Ok(object) = object {
+            let mut again = Vec::new();
+            write_object(&*object, EStreamType::Binary, &mut again).unwrap();
+            push_bytes(o, again);
+        }
     });
 }
