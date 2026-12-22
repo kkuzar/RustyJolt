@@ -57,8 +57,8 @@ fn collision_response() {
             manifold.relative_contact_points_on1.push(vec3(i));
             manifold.relative_contact_points_on2.push(vec3(i));
         }
-        let mut settings = ContactSettings::default();
-        settings.combined_friction = if is_one_point || i.u32() == 0 { 0.0 } else { i.f32() };
+        let combined_friction = if is_one_point || i.u32() == 0 { 0.0 } else { i.f32() };
+        let mut settings = ContactSettings { combined_friction, ..Default::default() };
         if i.u32() != 0 {
             settings.combined_restitution = i.f32();
         }
