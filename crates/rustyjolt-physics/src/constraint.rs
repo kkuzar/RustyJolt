@@ -3,13 +3,11 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-
 use crate::*;
 use rustyjolt_math::Vec3;
-use rustyjolt_stream::{SerializableObject, StreamIn, enum_attribute, rtti};
+use rustyjolt_stream::{BinaryState, SerializableObject, StreamIn, binary_state, dynamic_cast, enum_attribute, rtti};
 use std::any::Any;
-use std::io::{Result, Write};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::sync::Arc;
 
 /// The kind of a constraint.
@@ -71,7 +69,7 @@ pub trait ConstraintSettings: SerializableObject {
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()>;
 }
 
-/// The values that all [`ConstraintSettings`] have.
+/// The values that all [`ConstraintSettings`] have. As in C++, the binary state has no user data.
 #[derive(Clone, Debug)]
 pub struct ConstraintSettingsBase {
     /// See [`ConstraintBase::enabled`].
@@ -98,6 +96,14 @@ rtti!(ConstraintSettingsBase, "ConstraintSettings" {
 });
 rtti!(dyn ConstraintSettings, "ConstraintSettings" { ..ConstraintSettingsBase });
 
+binary_state!(ConstraintSettingsBase {
+    enabled,
+    draw_constraint_size,
+    constraint_priority,
+    num_velocity_steps_override,
+    num_position_steps_override,
+});
+
 impl Default for ConstraintSettingsBase {
     fn default() -> Self {
         Self {
@@ -114,18 +120,27 @@ impl Default for ConstraintSettingsBase {
 impl ConstraintSettingsBase {
     /// Saves the hash of the class and these values.
     pub fn save_binary_state(&self, hash: u32, stream: &mut dyn Write) -> Result<()> {
-        todo!()
+        hash.save_binary_state(stream)?;
+        BinaryState::save_binary_state(self, stream)
     }
 
     /// Restores these values, after the hash.
     pub fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        todo!()
+        BinaryState::restore_binary_state(self, stream)
     }
 }
 
 /// Restores settings of any class that is registered. C++ calls it `ConstraintSettings::sRestoreFromBinaryState`.
 pub fn restore_constraint_settings(stream: &mut StreamIn) -> Result<Arc<dyn ConstraintSettings>> {
-    todo!()
+    let mut hash = 0_u32;
+    hash.restore_binary_state(stream)?;
+    let create = stream.factory().find_hash(hash).and_then(|rtti| rtti.create);
+    let mut settings = create
+        .and_then(|create| dynamic_cast::<dyn ConstraintSettings>(create()))
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Not a class of constraint settings"))?;
+    let new = Arc::get_mut(&mut settings).expect("a new object is not shared");
+    stream.nested(|stream| new.restore_binary_state(stream))?;
+    Ok(settings)
 }
 
 /// The values that all constraints have.
@@ -148,22 +163,36 @@ pub struct ConstraintBase {
 impl ConstraintBase {
     /// The values of the settings.
     pub fn new(settings: &ConstraintSettingsBase) -> Self {
-        todo!()
+        Self {
+            constraint_priority: settings.constraint_priority,
+            num_velocity_steps_override: settings.num_velocity_steps_override as u8,
+            num_position_steps_override: settings.num_position_steps_override as u8,
+            enabled: settings.enabled,
+            draw_constraint_size: settings.draw_constraint_size,
+            user_data: settings.user_data,
+        }
     }
 
     /// The opposite of [`new`](Self::new).
     pub fn to_constraint_settings(&self) -> ConstraintSettingsBase {
-        todo!()
+        ConstraintSettingsBase {
+            enabled: self.enabled,
+            constraint_priority: self.constraint_priority,
+            num_velocity_steps_override: self.num_velocity_steps_override.into(),
+            num_position_steps_override: self.num_position_steps_override.into(),
+            draw_constraint_size: self.draw_constraint_size,
+            user_data: self.user_data,
+        }
     }
 
     /// Saves what can change.
     pub fn save_state(&self, stream: &mut StateRecorder) -> Result<()> {
-        todo!()
+        self.enabled.save_binary_state(stream)
     }
 
     /// Restores it.
     pub fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
-        todo!()
+        self.enabled.restore_binary_state(&mut StreamIn::without_factory(stream))
     }
 }
 

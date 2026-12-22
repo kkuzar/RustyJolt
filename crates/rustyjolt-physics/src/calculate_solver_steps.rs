@@ -3,8 +3,6 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables, dead_code)] // Step 0: remove it with the last `todo!()` of this file
-
 use crate::{BodyRef, ConstraintBase, PhysicsSettings};
 
 /// Finds the number of iterations for an island: the highest of its bodies and constraints.
@@ -20,27 +18,43 @@ pub struct CalculateSolverSteps {
 impl CalculateSolverSteps {
     /// For a new island.
     pub fn new(settings: &PhysicsSettings) -> Self {
-        todo!()
+        Self {
+            default_steps: [settings.num_velocity_steps, settings.num_position_steps],
+            steps: [0; 2],
+            apply_default: [false; 2],
+            num_on_contact_solved_callbacks: 0,
+        }
+    }
+
+    fn add(&mut self, overrides: [u32; 2]) {
+        for (i, steps) in overrides.into_iter().enumerate() {
+            self.steps[i] = self.steps[i].max(steps);
+            self.apply_default[i] |= steps == 0;
+        }
     }
 
     /// Uses the overrides of a dynamic body. C++ calls it `operator ()`.
     pub fn add_body(&mut self, body: BodyRef) {
-        todo!()
+        self.add([body.get_num_velocity_steps_override(), body.get_num_position_steps_override()]);
     }
 
     /// Uses the overrides of a constraint. C++ calls it `operator ()`.
     pub fn add_constraint(&mut self, constraint: &ConstraintBase) {
-        todo!()
+        self.add([constraint.num_velocity_steps_override, constraint.num_position_steps_override].map(u32::from));
     }
 
     /// Counts a contact with [`ContactSettings::report_contact_solved`](crate::ContactSettings::report_contact_solved).
     pub fn mark_on_contact_solved_callback(&mut self) {
-        todo!()
+        self.num_on_contact_solved_callbacks += 1;
     }
 
     /// Uses the default when an object without override needs it. Call it before the functions below.
     pub fn finalize(&mut self) {
-        todo!()
+        for i in 0..2 {
+            if self.apply_default[i] {
+                self.steps[i] = self.steps[i].max(self.default_steps[i]);
+            }
+        }
     }
 
     /// The number of velocity iterations.

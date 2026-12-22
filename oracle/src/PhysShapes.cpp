@@ -192,10 +192,12 @@ static void sSetCollector(In &i, C &ioCollector, TransformedShape &ioContext, st
 		ioCollector.ResetEarlyOutFraction(inValues[size_t(early_out)]);
 }
 
+namespace { // Another file has a type with this name
 struct Filter final : public ShapeFilter
 {
 	bool				ShouldCollide(const Shape *, const SubShapeID &inID) const override { return inID.GetValue() != SubShapeIDCreator().PushID(0, 4).GetID().GetValue(); }
 };
+}
 
 static const std::array<float, 4> cFractions { 0.0f, 0.25f, 0.5f, -0.1f };
 
