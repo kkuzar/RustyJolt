@@ -44,16 +44,16 @@ pub(crate) trait ContactSetupPoints {
 }
 
 #[inline(always)]
-fn quad(v: Vec3, w: f32) -> Quad {
+pub(crate) fn quad(v: Vec3, w: f32) -> Quad {
     Quad([v.get_x(), v.get_y(), v.get_z(), w])
 }
 
 /// Mass and inertia with the scale of the settings.
-struct Masses {
-    inv_mass1: f32,
-    inv_mass2: f32,
-    inv_inertia1: [Vec4; 3],
-    inv_inertia2: [Vec4; 3],
+pub(crate) struct Masses {
+    pub inv_mass1: f32,
+    pub inv_mass2: f32,
+    pub inv_inertia1: [Vec4; 3],
+    pub inv_inertia2: [Vec4; 3],
 }
 
 /// `Mat44::multiply_3x3`.
@@ -70,7 +70,7 @@ fn effective_mass(inverse: f32) -> f32 {
 impl Masses {
     /// C++ `ContactConstraintPart::CalculateConstraintProperties`.
     #[inline(always)]
-    fn part<const A: u8, const B: u8>(&self, r1: Vec3, r2: Vec3, axis: Vec3, bias: f32) -> ContactPart {
+    pub(crate) fn part<const A: u8, const B: u8>(&self, r1: Vec3, r2: Vec3, axis: Vec3, bias: f32) -> ContactPart {
         debug_assert!(axis.is_normalized(1.0e-5));
         let [mut r1_axis, mut r2_axis, mut i1, mut i2] = [Vec3::zero(); 4];
         let mut inverse = 0.0;
@@ -98,7 +98,7 @@ impl Masses {
 
     /// C++ `AngularFrictionConstraintPart::CalculateConstraintProperties`.
     #[inline(always)]
-    fn angular_part<const A: u8, const B: u8>(&self, axis: Vec3, bias: f32) -> AngularPart {
+    pub(crate) fn angular_part<const A: u8, const B: u8>(&self, axis: Vec3, bias: f32) -> AngularPart {
         debug_assert!(axis.is_normalized(1.0e-4));
         let [mut i1, mut i2] = [Vec3::zero(); 2];
         if A == DYNAMIC {
