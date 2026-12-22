@@ -634,7 +634,8 @@ impl Mul for Mat44 {
 
     #[inline(always)]
     fn mul(self, m: Self) -> Self {
-        Self(m.0.map(|c| self * c))
+        // Not `map`: it writes the columns to memory one float at a time, and the reader waits for 4 stores
+        Self([self * m.0[0], self * m.0[1], self * m.0[2], self * m.0[3]])
     }
 }
 
