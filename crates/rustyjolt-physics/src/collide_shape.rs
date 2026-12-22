@@ -65,21 +65,18 @@ impl Face {
             Self::Many(many) => many.push(v),
         }
     }
-
-    /// Removes all vertices.
-    #[inline]
-    pub fn clear(&mut self) {
-        match self {
-            Self::Few(few) => few.clear(),
-            Self::Many(many) => many.clear(),
-        }
-    }
 }
 
 impl Default for Face {
     #[inline]
     fn default() -> Self {
         Self::Few(StaticArray::default())
+    }
+}
+
+impl PartialEq for Face {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
     }
 }
 
@@ -253,10 +250,7 @@ mod tests {
         assert_eq!(*face, *vertices);
         face[31] = Vec3::zero();
         assert_eq!(face[31], Vec3::zero());
-        face.clear();
-        assert!(face.is_empty());
-        face.push(vertices[7]);
-        assert_eq!(*face, [vertices[7]]);
+        assert_eq!(Face::Few([vertices[7]].into_iter().collect()), Face::Many([vertices[7]].into_iter().collect()));
     }
 
     #[test]
