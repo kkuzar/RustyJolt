@@ -8,7 +8,7 @@ use rustyjolt_math::{Quat, Vec3};
 use rustyjolt_stream::rtti;
 
 /// A child in the settings of a compound shape.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SubShapeSettings {
     /// The shape.
     pub shape: ShapeSource,
@@ -23,6 +23,12 @@ pub struct SubShapeSettings {
 rtti!(SubShapeSettings, "CompoundShapeSettings::SubShapeSettings" {
     "mShape": shape.settings, "mPosition": position, "mRotation": rotation, "mUserData": user_data
 });
+
+impl Default for SubShapeSettings {
+    fn default() -> Self {
+        Self { shape: ShapeSource::default(), position: Vec3::zero(), rotation: Quat::identity(), user_data: 0 }
+    }
+}
 
 /// The values that all settings of compound shapes have.
 #[derive(Clone, Default)]
