@@ -48,6 +48,21 @@ struct BodyList {
     sequence_numbers: Box<[u8]>,
 }
 
+/// The guards of some shards.
+pub(crate) struct ShardLocks<G> {
+    /// A bit for each shard that is locked, as `MutexMask` of C++.
+    mask: u64,
+    pub guards: Vec<G>,
+}
+
+impl<G> ShardLocks<G> {
+    /// The place of a shard in `guards`.
+    pub fn place(&self, shard: usize) -> Option<usize> {
+        let bit = 1 << shard;
+        (self.mask & bit != 0).then(|| (self.mask & (bit - 1)).count_ones() as usize)
+    }
+}
+
 impl BodyList {
     fn has(&self, id: BodyID) -> bool {
         !id.is_invalid() && self.ids.get(id.get_index() as usize) == Some(&id)
@@ -97,28 +112,21 @@ impl BodyManager {
         self.lock_list().0.ids.iter().copied().filter(|id| !id.is_invalid()).collect()
     }
 
-    /// Those of the IDs that are not old.
-    fn existing(&self, ids: &[BodyID]) -> Vec<BodyID> {
-        if ids.is_empty() {
-            return Vec::new();
-        }
-        let list = self.lock_list().0;
-        ids.iter().copied().filter(|&id| list.has(id)).collect()
-    }
-
     pub(crate) fn shard_index(&self, index: u32) -> usize {
         index as usize & (self.shards.len() - 1)
     }
 
     /// Locks the shards of these bodies in ascending order.
-    pub(crate) fn lock_shards<'s, G>(
-        &'s self,
-        ids: &[BodyID],
-        lock: impl Fn(&'s RwLock<Shard>) -> G,
-    ) -> Vec<Option<G>> {
+    pub(crate) fn lock_shards<'s, G>(&'s self, ids: &[BodyID], lock: impl Fn(&'s RwLock<Shard>) -> G) -> ShardLocks<G> {
         let valid = ids.iter().filter(|id| !id.is_invalid());
         let mask = valid.fold(0_u64, |mask, id| mask | 1 << self.shard_index(id.get_index()));
-        self.shards.iter().enumerate().map(|(i, shard)| (mask >> i & 1 != 0).then(|| lock(shard))).collect()
+        let mut guards = Vec::with_capacity(mask.count_ones() as usize);
+        let mut rest = mask;
+        while rest != 0 {
+            guards.push(lock(&self.shards[rest.trailing_zeros() as usize]));
+            rest &= rest - 1;
+        }
+        ShardLocks { mask, guards }
     }
 
     /// Puts a body at the free index of `id`. The caller has the scope of `PerBody`.
@@ -147,10 +155,14 @@ impl BodyManager {
         let mut list = self.lock_list();
         let take = |&id: &BodyID| {
             let index = id.get_index();
-            let shard = shards[self.shard_index(index)].as_mut()?;
-            let cold = shard.get_mut(self.slot(index))?.take_if(|cold| cold.id == id)?;
-            debug_assert!(self.arrays.get_index_in_active_bodies(index) == BodyArrays::INACTIVE_INDEX);
-            debug_assert!(!self.arrays.get_flag(index, body_flags::IS_IN_BROAD_PHASE), "remove the body first");
+            let place = shards.place(self.shard_index(index))?;
+            let place = shards.guards[place].get_mut(self.slot(index))?;
+            place.as_ref().filter(|cold| cold.id == id)?;
+            // The list of active bodies and the broad phase must never have an old ID
+            let is_in_use = self.arrays.get_index_in_active_bodies(index) != BodyArrays::INACTIVE_INDEX
+                || self.arrays.get_flag(index, body_flags::IS_IN_BROAD_PHASE);
+            debug_assert!(!is_in_use, "remove the body from the world first");
+            let cold = place.take_if(|_| !is_in_use)?;
             list.0.ids[index as usize] = BodyID::INVALID;
             list.0.free.push(index);
             Some(convert(index, cold))
@@ -213,8 +225,10 @@ impl BodyManager {
         &self.layer_interface
     }
 
-    /// Gives the body an ID. `Err` returns the body when the maximum is reached. In C++ this thread can have another body
-    /// locked; here not, because the new body needs a lock too.
+    /// Gives the body an ID. `Err` returns the body when the maximum is reached.
+    ///
+    /// The new body needs a lock. In C++ this thread can have another body locked, but here it panics. A thread that has
+    /// a body locked must also not wait for a thread that adds or removes a body: both can wait forever.
     pub fn add_body(&self, body: Body) -> std::result::Result<BodyID, Body> {
         self.lock_context().check("BodyManager::add_body");
         let _scope = self.lock_context().lock(EPhysicsLockTypes::PerBody);
@@ -258,12 +272,13 @@ impl BodyManager {
         Ok(())
     }
 
-    /// Takes bodies out, `None` for an ID without body. They must not be in the broad phase.
+    /// Takes bodies out, `None` for an ID without body. They must not be active or in the broad phase: that panics in a
+    /// debug build, and else they stay and give `None`. The rule for locks is that of [`add_body`](Self::add_body).
     pub fn remove_bodies(&self, ids: &[BodyID]) -> Vec<Option<Body>> {
         self.take_bodies("BodyManager::remove_bodies", ids, |index, cold| Body::from_parts(&self.arrays, index, cold))
     }
 
-    /// Removes and destroys bodies. They must not be in the broad phase.
+    /// As [`remove_bodies`](Self::remove_bodies), and destroys the bodies.
     pub fn destroy_bodies(&self, ids: &[BodyID]) {
         // Shapes and filters of the user are dropped after the locks
         self.take_bodies("BodyManager::destroy_bodies", ids, |_, cold| cold);
@@ -282,10 +297,11 @@ impl BodyManager {
         self.active.activate_each(&self.arrays, bodies.into_iter());
     }
 
-    /// As [`ActiveBodies::deactivate`]. The caller has the bodies locked.
-    pub fn deactivate_bodies(&self, ids: &[BodyID]) {
+    /// As [`ActiveBodies::deactivate`], for bodies that the caller has locked, see
+    /// [`activate_bodies`](Self::activate_bodies).
+    pub fn deactivate_bodies<'a>(&self, bodies: impl IntoIterator<Item = BodyStep<'a>>) {
         self.lock_context().check("BodyManager::deactivate_bodies");
-        self.active.deactivate(&self.arrays, &self.existing(ids));
+        self.active.deactivate_each(&self.arrays, bodies.into_iter().map(|body| body.get_id()));
     }
 
     /// Locks bodies.

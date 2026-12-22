@@ -54,10 +54,10 @@ int main(int inArgc, char **inArgv)
 {
 	bool trace = inArgc > 1 && std::string(inArgv[1]) == "trace";
 	int count = inArgc > 2? atoi(inArgv[2]) : 32;
-	if (trace? inArgc < 6 || inArgc > 7 || atoi(inArgv[3]) < 1 || atoi(inArgv[4]) < 1 : inArgc < 2 || inArgc > 4 || count < 1)
+	if (trace? inArgc < 6 || inArgc > 7 || atoi(inArgv[3]) < 0 || atoi(inArgv[4]) < 1 : inArgc < 2 || inArgc > 4 || count < 1)
 	{
 		fprintf(stderr, "usage: jolt-oracle <output directory> [records per function = 32] [seed = 1]\n"
-			"       jolt-oracle trace <scene> <steps> <threads> <output file> [byte that fills new memory]\n");
+			"       jolt-oracle trace <scene or *.scene> <steps, 0 = as in the file> <threads> <output file, *.jgt or *.jgh> [byte that fills new memory]\n");
 		return 1;
 	}
 

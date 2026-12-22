@@ -211,17 +211,12 @@ impl BodyCreationSettings {
 
     pub(crate) fn is_finite(&self) -> bool {
         let vectors = [self.linear_velocity, self.angular_velocity];
-        let numbers = [
-            self.friction,
-            self.restitution,
-            self.linear_damping,
-            self.angular_damping,
-            self.max_linear_velocity,
-            self.max_angular_velocity,
-            self.gravity_factor,
-        ];
+        let numbers = [self.friction, self.restitution, self.linear_damping, self.angular_damping, self.gravity_factor];
         (0..3).all(|i| self.position[i].is_finite() && vectors.iter().all(|v| v[i].is_finite()))
             && numbers.into_iter().all(f32::is_finite)
+            // Infinite is no maximum
+            && !self.max_linear_velocity.is_nan()
+            && !self.max_angular_velocity.is_nan()
     }
 
     /// Saves the settings with the shape, its materials and the group filter. Without a map the objects are left out.
