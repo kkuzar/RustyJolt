@@ -79,8 +79,11 @@ impl<'a> Bodies<'a> {
         BodyStep::new(self.get(index))
     }
 
-    /// For the bodies of a constraint: an invalid ID is [`Body::fixed_to_world`].
+    /// For the bodies of a constraint: an invalid ID is [`Body::fixed_to_world`]. Panics when the body was destroyed.
     pub fn get_or_fixed_to_world(self, id: BodyID) -> BodyStep<'a> {
-        if id.is_invalid() { BodyStep::new(Body::fixed_to_world()) } else { self.get_step(id.get_index()) }
+        if id.is_invalid() {
+            return BodyStep::new(Body::fixed_to_world());
+        }
+        BodyStep::new(self.try_get(id).expect("a body of a constraint was destroyed: remove or disable the constraint"))
     }
 }
