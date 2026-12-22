@@ -3,80 +3,153 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)]
-
 use crate::*;
-use rustyjolt_math::{Mat44, Quat, Vec3};
-use rustyjolt_stream::StreamIn;
+use rustyjolt_math::{Mat44, Quat, Vec3, Vec4};
+use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::{Result, Write};
 
 /// Removes the 3 degrees of freedom of the rotation, with Euler angles.
 #[derive(Clone, Debug, Default)]
-pub struct RotationEulerConstraintPart {}
+pub struct RotationEulerConstraintPart {
+    /// The inverse inertia in world space, 0 for a body that is not dynamic.
+    inv_i: [Columns; 2],
+    effective_mass: Columns,
+    /// In C++ the last element of the effective mass.
+    is_active: bool,
+    total_lambda: Vec3,
+}
 
 impl RotationEulerConstraintPart {
+    #[inline(always)]
+    fn apply_velocity_step(&self, velocities: &mut VelocityPair, lambda: Vec3) -> bool {
+        if lambda == Vec3::zero() {
+            return false;
+        }
+        velocities.sub_angular(0, self.inv_i[0].multiply_3x3(lambda));
+        velocities.add_angular(1, self.inv_i[1].multiply_3x3(lambda));
+        true
+    }
+
     /// The inverse of the present rotation from body 1 to body 2.
     pub fn get_inv_initial_orientation(body1: BodyRef, body2: BodyRef) -> Quat {
-        todo!()
+        body2.get_rotation().conjugated() * body1.get_rotation()
     }
 
     /// The inverse of the rotation from body 1 to body 2 where the axes X and Y of both are equal.
     pub fn get_inv_initial_orientation_xy(axis_x1: Vec3, axis_y1: Vec3, axis_x2: Vec3, axis_y2: Vec3) -> Quat {
-        todo!()
+        if axis_x1 == axis_x2 && axis_y1 == axis_y2 {
+            return Quat::identity();
+        }
+        // c is the rotation from the space of the constraint to that of a body: q2 c2 = q1 c1 <=> (q1^-1 q2)^-1 = c2 c1^-1
+        let c = |x: Vec3, y: Vec3| {
+            let columns = [x, y, x.cross(y)].map(|v| Vec4::from_vec3(v, 0.0));
+            Mat44::new(columns[0], columns[1], columns[2], Vec4::new(0.0, 0.0, 0.0, 1.0)).get_quaternion()
+        };
+        c(axis_x2, axis_y2) * c(axis_x1, axis_y1).conjugated()
     }
 
     /// The same for the axes X and Z.
     pub fn get_inv_initial_orientation_xz(axis_x1: Vec3, axis_z1: Vec3, axis_x2: Vec3, axis_z2: Vec3) -> Quat {
-        todo!()
+        if axis_x1 == axis_x2 && axis_z1 == axis_z2 {
+            return Quat::identity();
+        }
+        // c is the rotation from the space of the constraint to that of a body: q2 c2 = q1 c1 <=> (q1^-1 q2)^-1 = c2 c1^-1
+        let c = |x: Vec3, z: Vec3| {
+            let columns = [x, z.cross(x), z].map(|v| Vec4::from_vec3(v, 0.0));
+            Mat44::new(columns[0], columns[1], columns[2], Vec4::new(0.0, 0.0, 0.0, 1.0)).get_quaternion()
+        };
+        c(axis_x2, axis_z2) * c(axis_x1, axis_z1).conjugated()
     }
 
     /// Calculates what does not change in the velocity phase.
+    #[inline]
     pub fn calculate_constraint_properties(&mut self, bodies: &[BodyStep; 2], rotation1: Mat44, rotation2: Mat44) {
-        todo!()
+        let inv_i = [inverse_inertia_or_zero(bodies[0], rotation1), inverse_inertia_or_zero(bodies[1], rotation2)];
+        self.inv_i = inv_i.map(Columns::from);
+        // K = J M^-1 J^T
+        let mut inertia_sum = inv_i[0] + inv_i[1];
+        let effective_mass = inertia_sum.try_inversed_3x3().or_else(|| {
+            // The column of a locked axis is 0. Any other value is good, because the inverse inertia makes the impulse 0.
+            for i in 0..3 {
+                if inertia_sum.get_column4(i) == Vec4::zero() {
+                    inertia_sum.set_column4(i, Mat44::identity().get_column4(i));
+                }
+            }
+            inertia_sum.try_inversed_3x3()
+        });
+        match effective_mass {
+            Some(effective_mass) => (self.effective_mass, self.is_active) = (effective_mass.into(), true),
+            None => self.deactivate(),
+        }
     }
 
     /// Forgets the impulse and does nothing until the properties are calculated again.
+    #[inline]
     pub fn deactivate(&mut self) {
-        todo!()
+        self.effective_mass = Columns::default();
+        self.is_active = false;
+        self.total_lambda = Vec3::zero();
     }
 
     /// If the constraint part does something.
+    #[inline]
     pub fn is_active(&self) -> bool {
-        todo!()
+        self.is_active
     }
 
     /// Applies the impulse of the last step.
+    #[inline(always)]
     pub fn warm_start(&mut self, velocities: &mut VelocityPair, warm_start_impulse_ratio: f32) {
-        todo!()
+        self.total_lambda *= warm_start_impulse_ratio;
+        self.apply_velocity_step(velocities, self.total_lambda);
     }
 
     /// One iteration for the velocities. Returns true when an impulse was applied.
+    #[inline(always)]
     pub fn solve_velocity_constraint(&mut self, velocities: &mut VelocityPair) -> bool {
-        todo!()
+        let lambda = self.effective_mass.multiply_3x3(velocities.angular[0] - velocities.angular[1]);
+        self.total_lambda += lambda;
+        self.apply_velocity_step(velocities, lambda)
     }
 
     /// One iteration for the positions. Returns true when a body was moved.
+    #[inline]
     pub fn solve_position_constraint(
         &self,
         bodies: &[BodyStep; 2],
         inv_initial_orientation: Quat,
         baumgarte: f32,
     ) -> bool {
-        todo!()
+        let [body1, body2] = bodies;
+        // q2 = diff q1 r0. For a small angle, sin(x) = x.
+        let diff = body2.get_rotation() * inv_initial_orientation * body1.get_rotation().conjugated();
+        let error = 2.0 * diff.ensure_w_positive().get_xyz();
+        if error == Vec3::zero() {
+            return false;
+        }
+        let lambda = self.effective_mass.scaled(-baumgarte).multiply_3x3(error);
+        if body1.is_dynamic() {
+            body1.sub_rotation_step(self.inv_i[0].multiply_3x3(lambda));
+        }
+        if body2.is_dynamic() {
+            body2.add_rotation_step(self.inv_i[1].multiply_3x3(lambda));
+        }
+        true
     }
 
     /// The impulse of the last step, for the direction of the constraint.
+    #[inline]
     pub fn get_total_lambda(&self) -> Vec3 {
-        todo!()
+        self.total_lambda
     }
 
     /// Saves the impulse.
     pub fn save_state(&self, stream: &mut dyn Write) -> Result<()> {
-        todo!()
+        self.total_lambda.save_binary_state(stream)
     }
 
     /// Restores what [`save_state`](Self::save_state) saved.
     pub fn restore_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        todo!()
+        self.total_lambda.restore_binary_state(stream)
     }
 }
