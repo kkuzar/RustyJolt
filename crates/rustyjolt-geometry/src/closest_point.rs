@@ -109,7 +109,7 @@ pub fn get_closest_point_on_line(a: Vec3, b: Vec3) -> (Vec3, u32) {
 ///
 /// With `MUST_INCLUDE_C`, the function assumes that C is part of the closest feature and does less work. If this is
 /// not true, it returns a closest point on the other features.
-#[inline]
+#[inline(always)]
 pub fn get_closest_point_on_triangle<const MUST_INCLUDE_C: bool>(in_a: Vec3, b: Vec3, in_c: Vec3) -> (Vec3, u32) {
     // Taken from: Real-Time Collision Detection - Christer Ericson (Section: Closest Point on Triangle to Point)
     // With p = 0
@@ -226,7 +226,7 @@ pub fn get_closest_point_on_triangle<const MUST_INCLUDE_C: bool>(in_a: Vec3, b: 
 
 /// Tests for the planes abc, acd, adb and bdc of a tetrahedron if the origin is outside of them, with a small
 /// tolerance.
-#[inline]
+#[inline(always)]
 fn origin_outside_of_tetrahedron_planes(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> [bool; 4] {
     let ab = b - a;
     let ac = c - a;
@@ -261,7 +261,7 @@ fn origin_outside_of_tetrahedron_planes(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> [
 ///
 /// With `MUST_INCLUDE_D`, the function assumes that D is part of the closest feature and does less work. If this is
 /// not true, it returns a closest point on the other features.
-#[inline]
+#[inline(always)]
 pub fn get_closest_point_on_tetrahedron<const MUST_INCLUDE_D: bool>(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, u32) {
     // Taken from: Real-Time Collision Detection - Christer Ericson (Section: Closest Point on Tetrahedron to Point)
     // With p = 0
