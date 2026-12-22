@@ -87,6 +87,7 @@ static void sLinks(In &i, Out &o)
 }
 
 /// A contact or constraint between two bodies, at least one is dynamic
+namespace { // Another file has a type with this name
 struct Item
 {
 	uint32		mBody1;
@@ -94,6 +95,7 @@ struct Item
 	bool		mIsContact;
 	bool		mIsVehicle;														///< A constraint that must be in the non-parallel split
 };
+}
 
 /// Body 0 is static, body 1 is kinematic, the others are dynamic
 struct Graph

@@ -429,7 +429,7 @@ fn collide_settings(i: &mut In) -> CollideSettingsBase {
         ..Default::default()
     };
     if i.u32() == 0 {
-        settings.collision_tolerance = 1.0e-3;
+        settings.collision_tolerance = 0.05;
         settings.penetration_tolerance = 1.0e-2;
     }
     settings
