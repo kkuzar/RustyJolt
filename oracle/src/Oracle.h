@@ -32,6 +32,13 @@ inline void sPush(Words &w, DVec3Arg v)	{ for (int i = 0; i < 3; ++i) sPush(w, v
 inline void sPush(Words &w, Mat44Arg v)	{ for (int i = 0; i < 4; ++i) sPush(w, v.GetColumn4(i)); }
 inline void sPush(Words &w, DMat44Arg v) { for (int i = 0; i < 3; ++i) sPush(w, v.GetColumn4(i)); sPush(w, v.GetTranslation()); }
 
+// Rust follows the SSE4.1 code. There every input is allowed; elsewhere the inputs for which NEON differs are left out.
+#ifdef JPH_USE_SSE4_1
+inline constexpr bool cIsReference = true;
+#else
+inline constexpr bool cIsReference = false;
+#endif
+
 /// Draws random inputs and records them, so that the Rust side reads the same values in the same order.
 class In
 {
@@ -60,13 +67,13 @@ public:
 	template <class P> Vec4		V4(P inAccept)		{ float x = RawF(inAccept), y = RawF(inAccept), z = RawF(inAccept), w = RawF(inAccept); return Rec(Vec4(x, y, z, w)); }
 	template <class P> DVec3	D3(P inAccept)
 	{
-		auto draw = [&]() { double v; do v = D0(); while (!inAccept(v)); return v; };
+		auto draw = [&]() { double v; do v = D0(); while (!cIsReference && !inAccept(v)); return v; };
 		double x = draw(), y = draw(), z = draw();
 		return Rec(DVec3(x, y, z));
 	}
 
-	/// 4 words with a clear highest bit
-	UVec4		U4Positive()						{ uint32 x = RawU() >> 1, y = RawU() >> 1, z = RawU() >> 1, w = RawU() >> 1; return Rec(UVec4(x, y, z, w)); }
+	/// 4 words, on NEON with a clear highest bit
+	UVec4		U4Positive()						{ int s = cIsReference? 0 : 1; uint32 x = RawU() >> s, y = RawU() >> s, z = RawU() >> s, w = RawU() >> s; return Rec(UVec4(x, y, z, w)); }
 
 	/// A unit vector; one in four is an axis
 	Vec3		Dir()								{ return Rec(RawDir()); }
@@ -95,21 +102,30 @@ private:
 
 	float		RawRange(float inMin, float inMax)	{ return inMin + (inMax - inMin) * (float(mRandom() >> 8) * 0x1p-24f); }
 	double		RawUnitD()							{ uint64 high = mRandom(); return double((high << 21) ^ mRandom()) * 0x1p-53; }
-	double		D0()								{ return mRandom() % 4 == 0? double(RawF()) : 1000.0 * (2.0 * RawUnitD() - 1.0); }
+	double		D0()
+	{
+		uint32 r = mRandom();
+		if (cIsReference && r % 4 == 1) // Also values that do not fit in a float
+			return (r & 16? 1.0 : -1.0) * ldexp(1.0 + RawUnitD(), int(r >> 8) % 300 - 150);
+		return r % 4 == 0? double(RawF()) : 1000.0 * (2.0 * RawUnitD() - 1.0);
+	}
 
 	float		RawF()
 	{
-		static const float cSpecial[] = { 0.0f, -0.0f, 1.0f, -1.0f, 0.5f, -0.5f, 2.0f, FLT_MIN, -FLT_MIN, 0.5f * FLT_MIN, 1.0e-20f, -1.0e-20f, 1.0e10f, -1.0e10f, FLT_EPSILON, 1.0f + FLT_EPSILON };
+		static const float cSpecial[] = { 0.0f, -0.0f, 1.0f, -1.0f, 0.5f, -0.5f, 2.0f, FLT_MIN, -FLT_MIN, 0.5f * FLT_MIN, 1.0e-20f, -1.0e-20f, 1.0e10f, -1.0e10f, FLT_EPSILON, 1.0f + FLT_EPSILON,
+			// Only on the reference
+			NAN, INFINITY, -INFINITY, 3.0e9f, -3.0e9f, 2147483648.0f, -2147483648.0f, 1.0e15f, FLT_MAX, -FLT_MAX, 1.0e-45f, -1.0e-45f, 1.0e19f };
+		constexpr size_t cNumSpecial = cIsReference? std::size(cSpecial) : 16;
 		uint32 r = mRandom();
 		switch (r & 3)
 		{
-		case 0:		return cSpecial[(r >> 2) % std::size(cSpecial)];
+		case 0:		return cSpecial[(r >> 2) % cNumSpecial];
 		case 1:		return RawRange(-1000.0f, 1000.0f);
 		default:	return RawRange(-1.0f, 1.0f);
 		}
 	}
 
-	template <class P> float RawF(P inAccept)		{ float v; do v = RawF(); while (!inAccept(v)); return v; }
+	template <class P> float RawF(P inAccept)		{ float v; do v = RawF(); while (!cIsReference && !inAccept(v)); return v; }
 
 	uint32		RawU()
 	{
