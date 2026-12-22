@@ -63,7 +63,12 @@ pub fn solve_velocity_constraints(world: &StepWorld, step: &Step, scope: &JobSco
             contacts.sort(islands.contacts(island));
 
             match step.splitter.get() {
-                Some(splitter) if splitter.is_large_island(island) => velocity.split_island(splitter, island),
+                Some(splitter) if splitter.is_large_island(island) => {
+                    velocity.split_island(splitter, island);
+                    if world.max_concurrency == 1 && islands.constraints(island).is_empty() {
+                        velocity.solve_large_island(splitter, island, &mut solver);
+                    }
+                }
                 _ => velocity.solve_island(island, &mut solver),
             }
         } else if splitter.is_none() || scope.is_cancelled() {
@@ -144,6 +149,20 @@ impl Velocity<'_> {
         if splitter.mark_batch_processed(batch) {
             self.report_contacts_solved(island, splitter.num_on_contact_solved_callbacks(island));
         }
+    }
+
+    /// Solves a large island without batches. That is faster, because the velocities stay in the memory of the solver.
+    fn solve_large_island(&self, splitter: &LargeIslandSplitter, island: u32, solver: &mut ContactSolver) {
+        let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
+        let (handles, num_iterations) = splitter.take_all_contacts(island);
+        solver.load(contacts, handles, bodies);
+        solver.warm_start(contacts, bodies, self.warm_start_impulse_ratio, None);
+        for _ in 1..num_iterations {
+            solver.solve_velocity(contacts);
+        }
+        solver.store_velocities(bodies);
+        world.shared.contacts.store_applied_impulses(contacts, solver);
+        self.report_contacts_solved(island, splitter.num_on_contact_solved_callbacks(island));
     }
 
     /// Solves an island that is not split.
