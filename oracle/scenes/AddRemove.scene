@@ -1,0 +1,21 @@
+# Bodies come and go: remove and add again, destroy and use the index again, move, remove the support of a sleeping body
+steps 100
+add static box 20 1 20 0.05  0 -1 0
+add dynamic box 0.5 0.5 0.5 0.05  0 0.5 0
+add dynamic box 0.5 0.5 0.5 0.05  0 1.5 0
+add dynamic sphere 0.5  5 0.5 0
+step 10
+remove 1
+step 20
+insert 1
+step 25
+remove 3
+destroy 3
+step 30
+add dynamic box 0.5 0.5 0.5 0.05  5 1 0
+step 40
+position 2  -3 2 0
+step 90
+remove 0
+step 95
+activate 1
