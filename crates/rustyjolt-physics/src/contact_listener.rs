@@ -154,8 +154,12 @@ impl<'a> StepContext<'a> {
         Self { bodies, broad_phase, contacts }
     }
 
-    /// All bodies.
-    pub fn bodies(self) -> Bodies<'a> {
+    /// All bodies. A listener must not get them, because it could move a body in the step:
+    ///
+    /// ```compile_fail,E0624
+    /// fn on_contact(c: rustyjolt_physics::StepContext) { c.bodies(); }
+    /// ```
+    pub(crate) fn bodies(self) -> Bodies<'a> {
         self.bodies
     }
 
