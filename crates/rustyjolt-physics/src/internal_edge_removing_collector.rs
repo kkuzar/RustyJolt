@@ -29,7 +29,7 @@ struct Memory(Lists);
 
 impl Drop for Memory {
     fn drop(&mut self) {
-        if self.0.delayed_results.capacity() <= 64 {
+        if self.0.delayed_results.capacity() <= 64 && self.0.voided_features.capacity() <= 256 {
             self.0.voided_features.clear();
             self.0.delayed_results.clear();
             // An error means that the thread ends

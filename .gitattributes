@@ -3,3 +3,4 @@
 # Golden files are compared byte by byte.
 *.jgv binary
 *.jgt binary
+*.jgh binary

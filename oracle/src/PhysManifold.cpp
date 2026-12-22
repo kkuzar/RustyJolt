@@ -47,7 +47,8 @@ static Face sFace(In &i, float inY)
 		{
 			int n = i.Int(3, 12);
 			float radius = i.Range(0.5f, 2.0f), x = i.Range(-0.5f, 0.5f), z = i.Range(-0.5f, 0.5f), start = i.Range(0, 6);
-			Quat tilt = Quat::sRotation(i.Dir(), kind == 0? i.Range(0, 1.5f) : 0.01f);
+			Vec3 tilt_axis = i.Dir();
+			Quat tilt = Quat::sRotation(tilt_axis, kind == 0? i.Range(0, 1.5f) : 0.01f);
 			for (int v = 0; v < n; ++v)
 				p.push_back(tilt * (Quat::sRotation(Vec3::sAxisY(), start + 2.0f * JPH_PI * float(v) / float(n)) * Vec3(radius, 0, 0)) + Vec3(x, inY, z));
 		}
@@ -63,7 +64,11 @@ static Face sFace(In &i, float inY)
 			for (int v = 0; v < n; ++v)
 				p.push_back(kind == 7? i.V3(-1, 1) : kind == 8? float(i.Int(-2, 2)) * d : sGrid(i, 2));
 			if (kind == 9 && n > 0)
-				p[size_t(i.Int(0, n - 1))].SetComponent(i.Int(0, 2), i.Int(0, 1) == 0? NAN : INFINITY);
+			{
+				size_t v = size_t(i.Int(0, n - 1));
+				int component = i.Int(0, 2);
+				p[v].SetComponent(component, i.Int(0, 1) == 0? NAN : INFINITY);
+			}
 		}
 		return p;
 	});
@@ -74,6 +79,15 @@ static Face sFace(In &i, float inY)
 }
 
 static void sResult(Out &o, const ContactPoints &inPoints)	{ o(uint32(inPoints.size())); for (Vec3 v : inPoints) o(v); }
+
+/// The input is a list with a point on 1 and a point on 2 in turn
+static void sPrune(Out &o, Vec3Arg inAxis, const Array<Vec3> &inPoints)
+{
+	ContactPoints p1, p2;
+	for (size_t v = 0; v < inPoints.size(); v += 2) { p1.push_back(inPoints[v]); p2.push_back(inPoints[v + 1]); }
+	PruneContactPoints(inAxis, p1, p2);
+	sResult(o, p1); sResult(o, p2);
+}
 
 static Register sManifold("phys.manifold", {
 	{ "prune", [](In &i, Out &o) {
@@ -87,16 +101,43 @@ static Register sManifold("phys.manifold", {
 			{
 				Vec3 a = kind == 0? i.V3(-1, 1) : sGrid(i, kind - 1), b = kind == 0? i.V3(-1, 1) : a - 0.125f * float(i.Int(0, 2)) * axis;
 				if (kind == 4 && i.Int(0, 7) == 0)
-					a.SetComponent(i.Int(0, 2), i.Int(0, 1) == 0? NAN : INFINITY);
+				{
+					int component = i.Int(0, 2);
+					a.SetComponent(component, i.Int(0, 1) == 0? NAN : INFINITY);
+				}
 				p.push_back(a);
 				p.push_back(b);
 			}
 			return p;
 		});
-		ContactPoints p1, p2;
-		for (size_t v = 0; v < points.size(); v += 2) { p1.push_back(points[v]); p2.push_back(points[v + 1]); }
-		PruneContactPoints(axis, p1, p2);
-		sResult(o, p1); sResult(o, p2); } },
+		sPrune(o, axis, points); } },
+	{ "prune_small", [](In &i, Out &o) {
+		// Distances and depths around the minimum of 1 mm
+		Vec3 axis = i.Dir();
+		sPrune(o, axis, sPoints(i, [&i, axis]() {
+			Array<Vec3> p;
+			for (int v = 0; v < 8; ++v)
+			{
+				Vec3 a = i.V3(-0.003f, 0.003f);
+				p.push_back(a);
+				p.push_back(a - i.Range(0, 0.004f) * axis);
+			}
+			return p;
+		})); } },
+	{ "prune_line", [](In &i, Out &o) {
+		// All points are on one line, except for rounding errors
+		Vec3 axis = i.Dir();
+		sPrune(o, axis, sPoints(i, [&i, axis]() {
+			Array<Vec3> p;
+			Vec3 origin = i.V3(-1, 1), direction = i.V3(-1, 1);
+			for (int v = 0; v < 8; ++v)
+			{
+				Vec3 a = origin + i.Range(-1, 1) * direction;
+				p.push_back(a);
+				p.push_back(a - 0.1f * axis);
+			}
+			return p;
+		})); } },
 	{ "faces", [](In &i, Out &o) {
 		for (int k = 0; k < 8; ++k)
 		{
@@ -108,6 +149,23 @@ static Register sManifold("phys.manifold", {
 			ManifoldBetweenTwoFaces(c1, c2, axis, distance, f1, f2, p1, p2);
 			if (p1.size() <= 32)
 				ManifoldBetweenTwoFaces(c2, c1, -axis, 10.0f, f2, f1, p1, p2);
+			sResult(o, p1); sResult(o, p2);
+		} } },
+	{ "faces_edge_on", [](In &i, Out &o) {
+		// The cosine of the angle between the axis and the normal is around 1.0e-3
+		for (int k = 0; k < 4; ++k)
+		{
+			float slope = i.Range(-0.004f, 0.004f);
+			Vec3 axis = sRecord(i, [slope]() { return Vec3(1, slope, 0); });
+			Face f[2];
+			for (Face &face : f)
+				for (Vec3 v : sPoints(i, [&i, slope]() {
+					float x = i.Range(-1, 0), y = slope * i.Range(-0.5f, 0.5f), z = i.Range(-1, 0), size = i.Range(1, 2);
+					return Array<Vec3> { Vec3(x, y, z), Vec3(x, y, z + size), Vec3(x + size, y, z + size), Vec3(x + size, y, z) };
+				}))
+					face.push_back(v);
+			ContactPoints p1, p2;
+			ManifoldBetweenTwoFaces(Vec3::sReplicate(7), Vec3::sReplicate(8), axis, 2.0f, f[0], f[1], p1, p2);
 			sResult(o, p1); sResult(o, p2);
 		} } },
 });
@@ -135,6 +193,19 @@ static Register sActiveEdges("phys.active_edges", {
 					for (Vec3 m : { Vec3::sZero(), movement })
 						o(ActiveEdges::FixNormal(v0, v1, v2, triangle_normal, active, p, n, m));
 		} } },
+	{ "fix_normal_epsilon", [](In &i, Out &o) {
+		// Barycentric coordinates around the limit of 1.0e-4, near the edges and the vertices
+		Vec3 v[] = { i.V3(-1, 1), i.V3(-1, 1), i.V3(-1, 1) }, d = i.V3(-1, 1);
+		Vec3 triangle_normal = (v[1] - v[0]).Cross(v[2] - v[0]);
+		float u = i.Range(0.1f, 0.9f);
+		for (uint8 active = 1; active < 7; ++active)
+			for (int e = 0; e < 3; ++e)
+				for (float epsilon : { 0.5e-4f, 1.5e-4f })
+				{
+					Vec3 a = v[e], ab = v[(e + 1) % 3] - a, ac = v[(e + 2) % 3] - a;
+					o(ActiveEdges::FixNormal(v[0], v[1], v[2], triangle_normal, active, a + u * ab + epsilon * ac, d, Vec3::sZero()));
+					o(ActiveEdges::FixNormal(v[0], v[1], v[2], triangle_normal, active, a + 0.5f * epsilon * (ab + ac), d, Vec3::sZero()));
+				} } },
 });
 
 /// Writes each hit with the state at that moment
@@ -218,6 +289,86 @@ static Register sInternalEdges("phys.internal_edges", {
 				collector.Flush();
 			else
 				collector.OnBodyEnd();
+			o(collector.GetEarlyOutFraction());
+		} } },
+	{ "limits", [](In &i, Out &o) {
+		// The same inputs as above, with values around each limit of the algorithm
+		LogCollector log(o);
+		log.ResetEarlyOutFraction(5.0f);
+		InternalEdgeRemovingCollector collector(log, sRecord(i, []() { return 1.0e-8f; }));
+		o(collector.GetEarlyOutFraction());
+		TransformedShape context;
+		context.mBodyID = BodyID(0);
+		collector.SetContext(&context);
+		uint32 count = 0;
+		int num_bodies = sRecord(i, []() { return 16; });
+		for (int b = 0; b < num_bodies; ++b)
+		{
+			collector.OnBody(Body::sFixedToWorld);
+			CollideShapeResult hits[2];
+			int n = 0;
+			size_t recorded = i.mWords.size();
+
+			// A square of 1 m, 1 cm or 0.5 mm. The normal of the last is too short.
+			static const float cScale[] = { 1.0f, 1.0f, 1.0f, 0.01f, 0.0005f };
+			float scale = cScale[i.Int(0, 4)];
+			int start = i.Int(0, 3), which = i.Int(0, 7);
+			Vec3 square[4];
+			for (int v = 0; v < 4; ++v)
+			{
+				int corner = (start + v) & 3;
+				square[v] = scale * Vec3(corner == 1 || corner == 2? 1.0f : 0.0f, 0, corner >= 2? 1.0f : 0.0f);
+			}
+			int e = i.Int(0, 3);
+
+			// A face contact voids one or two vertices of the square, or misses them by little. Not always for this body.
+			if (which != 0)
+			{
+				CollideShapeResult &r = hits[n++];
+				int first = i.Int(0, 1), num = i.Int(1, 2);
+				static const float cOffset[] = { 0.0f, 0.5e-4f, 1.5e-4f };
+				float offset = cOffset[i.Int(0, 2)];
+				for (int v = 0; v < 3; ++v)
+					r.mShape2Face.push_back(v < num? square[(e + first + v) & 3] + Vec3(0, offset, 0) : Vec3(9, 0, v == 1? 9.0f : -9.0f));
+				Vec3 edge = r.mShape2Face[1] - r.mShape2Face[0];
+				Vec3 normal = edge.Cross(r.mShape2Face[2] - r.mShape2Face[0]).Normalized();
+				// The angle is 0 or around 1 degree
+				float tangent = i.Int(0, 1) == 0? 0.0f : i.Range(0.0165f, 0.0205f);
+				r.mPenetrationAxis = -(normal + tangent * edge.Normalized());
+			}
+
+			// Then a hit near an edge of the square, or near its end
+			if (which != 1)
+			{
+				CollideShapeResult &r = hits[n++];
+				for (Vec3 v : square)
+					r.mShape2Face.push_back(v);
+				if (i.Int(0, 1) == 0)
+					r.mShape2Face.push_back(square[0]);
+				static const float cFraction[] = { 0.5e-6f, 3.0e-5f, 0.5f, 1.0f - 3.0e-5f, 1.0f - 0.5e-6f };
+				static const float cHeight[] = { 0.0f, 0.5f, 3.0f };
+				float fraction = cFraction[i.Int(0, 4)], height = cHeight[i.Int(0, 2)];
+				r.mContactPointOn2 = square[e] + fraction * (square[(e + 1) & 3] - square[e]) + Vec3(0, height, 0);
+				r.mPenetrationAxis = Vec3(1, 0, 0);
+			}
+
+			i.mWords.resize(recorded);
+			sPush(i.mWords, 0); sPush(i.mWords, n);
+			for (CollideShapeResult *r = hits; r < hits + n; ++r)
+			{
+				sPush(i.mWords, 0);
+				sPush(i.mWords, uint32(r->mShape2Face.size()));
+				for (Vec3 v : r->mShape2Face)
+					sPush(i.mWords, v);
+				sPush(i.mWords, r->mContactPointOn2); sPush(i.mWords, r->mPenetrationAxis); sPush(i.mWords, r->mPenetrationDepth = 0.25f);
+				sPush(i.mWords, 0);
+				r->mSubShapeID1.SetValue(0);
+				r->mSubShapeID2.SetValue(count++);
+				collector.AddHit(*r);
+				o(collector.GetEarlyOutFraction());
+			}
+			sPush(i.mWords, 2);
+			collector.OnBodyEnd();
 			o(collector.GetEarlyOutFraction());
 		} } },
 });

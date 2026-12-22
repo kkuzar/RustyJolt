@@ -239,6 +239,8 @@ impl CollisionDispatch {
 
 /// Changes the hits and passes them to another collector, whose early out fraction and context it uses. C++ has
 /// `ReversedCollector` and `MyCollector` in the functions.
+///
+/// `reset` and `force_early_out` also change the other collector, unlike C++. No shape calls them.
 pub(crate) struct MapCollector<'a, 'b, R, T, F> {
     pub(crate) collector: &'a mut (dyn CollisionCollector<R, T> + 'b),
     pub(crate) map: F,
