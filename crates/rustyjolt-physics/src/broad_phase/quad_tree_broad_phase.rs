@@ -14,7 +14,10 @@ use std::sync::{Arc, PoisonError, TryLockError};
 /// The broad phase of the simulation: a [`QuadTree`] for each broad phase layer.
 ///
 /// Queries can run at any time. Changes wait for each other; in C++ they can run at the same time. `optimize` must not run
-/// at the same time as another `optimize` or a step.
+/// at the same time as another `optimize`, a step, or a change of a body in another thread.
+///
+/// Only an update or `optimize` frees nodes, and it needs some nodes itself. So after [`OutOfNodes`] these can fail too: call
+/// `optimize` in time when many bodies are added and removed without a step.
 pub struct BroadPhaseQuadTree {
     arrays: Arc<BodyArrays>,
     tracking: Box<[Tracking]>,
