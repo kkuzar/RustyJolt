@@ -3,15 +3,21 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables, dead_code)] // Step 0: remove it with the last `todo!()` of this file
-
+use crate::physics_lock::{EPhysicsLockTypes, LockScope, PhysicsLockContext};
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, RwLock};
+use rustyjolt_core::quick_sort;
+use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::*, RwLock, RwLockReadGuard, thread};
 use rustyjolt_geometry::{AABox, OrientedBox};
 use rustyjolt_math::Vec3;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, TryLockError};
 
 /// The broad phase of the simulation: a [`QuadTree`] for each broad phase layer.
+///
+/// Queries can run at any time. Changes wait for each other; in C++ they can run at the same time. `optimize` must not run
+/// at the same time as another `optimize`, a step, or a change of a body in another thread.
+///
+/// Only an update or `optimize` frees nodes, and it needs some nodes itself. So after [`OutOfNodes`] these can fail too: call
+/// `optimize` in time when many bodies are added and removed without a step.
 pub struct BroadPhaseQuadTree {
     arrays: Arc<BodyArrays>,
     tracking: Box<[Tracking]>,
@@ -22,12 +28,123 @@ pub struct BroadPhaseQuadTree {
     /// A query has the current one for reading, and `frame_sync` waits for the other one before it frees the old trees.
     query_locks: [RwLock<()>; 2],
     query_lock_index: AtomicU32,
+    context: PhysicsLockContext,
+}
+
+/// Sorts the IDs by layer and returns the IDs of each layer.
+fn split_by<K: PartialOrd>(ids: &mut [BodyID], key: impl Fn(BodyID) -> K) -> impl Iterator<Item = &mut [BodyID]> {
+    quick_sort(ids, |&a, &b| key(a) < key(b));
+    ids.chunk_by_mut(move |&a, &b| key(a) == key(b))
 }
 
 impl BroadPhaseQuadTree {
     /// For the bodies of `manager`. C++ calls it `Init`.
     pub fn new(manager: &BodyManager) -> Self {
-        todo!()
+        let num_layers = manager.get_broad_phase_layer_interface().get_num_broad_phase_layers();
+        debug_assert!(num_layers < BROAD_PHASE_LAYER_INVALID.0.into());
+        let allocator = Arc::new(QuadTree::new_allocator(manager.get_max_bodies()));
+        Self {
+            arrays: manager.arrays().clone(),
+            tracking: (0..manager.get_max_bodies()).map(|_| Tracking::default()).collect(),
+            layers: (0..num_layers).map(|_| QuadTree::new(allocator.clone())).collect(),
+            next_layer_to_update: AtomicU32::new(0),
+            update_lock: Mutex::new(()),
+            query_locks: [RwLock::new(()), RwLock::new(())],
+            query_lock_index: AtomicU32::new(0),
+            context: manager.lock_context(),
+        }
+    }
+
+    fn tracking(&self, id: BodyID) -> &Tracking {
+        &self.tracking[id.get_index() as usize]
+    }
+
+    /// For a function that a step never calls.
+    #[track_caller]
+    fn lock_update(&self, function: &str) -> (MutexGuard<'_, ()>, LockScope) {
+        self.context.check(function);
+        let scope = self.context.lock(EPhysicsLockTypes::BroadPhaseUpdate);
+        (self.lock_modifications(), scope)
+    }
+
+    /// Keeps the nodes that a query can visit. It is not in the check of the order of the locks, because nothing waits for a
+    /// query while it has another lock.
+    fn lock_query(&self) -> RwLockReadGuard<'_, ()> {
+        loop {
+            let i = self.query_lock_index.load(Acquire);
+            // It fails only when `frame_sync` wants the lock, and then there is a new index. To wait here would be a
+            // deadlock for a query in a collector of a query.
+            let lock = match self.query_locks[i as usize].try_read() {
+                Ok(lock) => lock,
+                Err(TryLockError::Poisoned(error)) => error.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    thread::yield_now();
+                    continue;
+                }
+            };
+            // C++ does not look again. When a step ends between the load and the lock, it has the wrong lock.
+            if self.query_lock_index.load(Acquire) == i {
+                return lock;
+            }
+        }
+    }
+
+    /// Queries from now on use the other lock, so that `frame_sync` can wait for those before.
+    fn switch_query_lock(&self) {
+        self.query_lock_index.store(self.query_lock_index.load(Relaxed) ^ 1, Release);
+    }
+
+    /// Calls `query` for the trees with bodies in the layers of the filter, until it returns true.
+    fn find(&self, filter: &dyn BroadPhaseLayerFilter, mut query: impl FnMut(&QuadTree) -> bool) {
+        for (layer, tree) in (0..).map(BroadPhaseLayer).zip(&self.layers) {
+            if tree.has_bodies() && filter.should_collide(layer) && query(tree) {
+                break;
+            }
+        }
+    }
+
+    fn reset_tracking(&self, ids: &[BodyID]) {
+        ids.iter().for_each(|&id| self.tracking(id).set_layers(BROAD_PHASE_LAYER_INVALID, OBJECT_LAYER_INVALID));
+    }
+
+    fn abort(&self, ids: &[BodyID], layers: impl IntoIterator<Item = (std::ops::Range<usize>, QuadTreeAddState)>) {
+        for (range, state) in layers {
+            let ids = &ids[range];
+            self.layers[self.tracking(ids[0]).broad_phase_layer().0 as usize].add_bodies_abort(&self.tracking, state);
+            self.reset_tracking(ids);
+        }
+    }
+
+    /// `remove_bodies` with the lock.
+    fn remove(&self, ids: &mut [BodyID]) {
+        for ids in split_by(ids, |id| self.tracking(id).broad_phase_layer()) {
+            let layer = self.tracking(ids[0]).broad_phase_layer();
+            assert!(layer != BROAD_PHASE_LAYER_INVALID, "{:?} is not in the broad phase", ids[0]);
+            self.layers[layer.0 as usize].remove_bodies(&self.tracking, ids);
+            self.reset_tracking(ids);
+            for id in ids {
+                self.arrays.set_flag(id.get_index(), body_flags::IS_IN_BROAD_PHASE, false);
+            }
+        }
+    }
+
+    /// `add_bodies_finalize` with the lock.
+    fn add(&self, ids: &[BodyID], state: AddState) -> Result<(), OutOfNodes> {
+        for (i, (range, tree_state)) in state.layers.iter().enumerate() {
+            let layer = self.tracking(ids[range.start]).broad_phase_layer();
+            let tree = &self.layers[layer.0 as usize];
+            if let Err(error) = tree.add_bodies_finalize(&self.tracking, range.len() as u32, *tree_state) {
+                self.remove(&mut ids[..range.start].to_vec());
+                self.abort(ids, state.layers.into_iter().skip(i));
+                return Err(error);
+            }
+            for id in &ids[range.clone()] {
+                let index = id.get_index();
+                debug_assert_eq!(self.tracking(*id).object_layer(), self.arrays.get_object_layer(index));
+                self.arrays.set_flag(index, body_flags::IS_IN_BROAD_PHASE, true);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -39,7 +156,11 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        let _lock = self.lock_query();
+        self.find(broad_phase_layer_filter, |tree| {
+            tree.cast_ray(ray, collector, object_layer_filter, &self.tracking);
+            collector.should_early_out()
+        });
     }
 
     fn collide_aabox(
@@ -49,7 +170,11 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        let _lock = self.lock_query();
+        self.find(broad_phase_layer_filter, |tree| {
+            tree.collide_aabox(box_, collector, object_layer_filter, &self.tracking);
+            collector.should_early_out()
+        });
     }
 
     fn collide_sphere(
@@ -60,7 +185,11 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        let _lock = self.lock_query();
+        self.find(broad_phase_layer_filter, |tree| {
+            tree.collide_sphere(center, radius, collector, object_layer_filter, &self.tracking);
+            collector.should_early_out()
+        });
     }
 
     fn collide_point(
@@ -70,7 +199,11 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        let _lock = self.lock_query();
+        self.find(broad_phase_layer_filter, |tree| {
+            tree.collide_point(point, collector, object_layer_filter, &self.tracking);
+            collector.should_early_out()
+        });
     }
 
     fn collide_oriented_box(
@@ -80,7 +213,11 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        let _lock = self.lock_query();
+        self.find(broad_phase_layer_filter, |tree| {
+            tree.collide_oriented_box(box_, collector, object_layer_filter, &self.tracking);
+            collector.should_early_out()
+        });
     }
 
     fn cast_aabox(
@@ -90,57 +227,137 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        let _lock = self.lock_query();
+        self.cast_aabox_no_lock(box_, collector, broad_phase_layer_filter, object_layer_filter);
     }
 
     fn get_bounds(&self) -> AABox {
-        todo!()
+        let _lock = self.lock_query();
+        let mut bounds = AABox::default();
+        self.layers.iter().for_each(|tree| bounds.encapsulate_box(&tree.get_bounds()));
+        bounds
     }
 }
 
 impl BroadPhase for BroadPhaseQuadTree {
     fn optimize(&self) -> Result<(), OutOfNodes> {
-        todo!()
+        self.context.check("BroadPhase::optimize");
+        self.frame_sync();
+        let lock = self.lock_update("BroadPhase::optimize");
+        let mut trees = self.layers.iter().filter(|tree| tree.has_bodies() || tree.is_dirty());
+        let result = trees.try_for_each(|tree| {
+            let state = tree.update_prepare(&self.arrays, &self.tracking, true)?;
+            tree.update_finalize(&self.arrays, &self.tracking, state);
+            Ok(())
+        });
+        // Not in C++, where the next `frame_sync` then frees the nodes of queries that still run
+        self.switch_query_lock();
+        drop(lock);
+        self.frame_sync();
+        self.next_layer_to_update.store(0, Relaxed);
+        result
     }
 
     fn frame_sync(&self) {
-        todo!()
+        let _scope = self.context.lock(EPhysicsLockTypes::BroadPhaseQuery);
+        let old = self.query_lock_index.load(Relaxed) ^ 1;
+        let _lock = self.query_locks[old as usize].write().unwrap_or_else(PoisonError::into_inner);
+        self.layers.iter().for_each(QuadTree::discard_old_tree);
     }
 
     fn lock_modifications(&self) -> MutexGuard<'_, ()> {
-        todo!()
+        self.update_lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn update_prepare(&self) -> Result<UpdateState, OutOfNodes> {
-        todo!()
+        debug_assert!(self.update_lock.try_lock().is_err(), "call lock_modifications first");
+        let num_layers = self.layers.len() as u32;
+        for _ in 0..num_layers {
+            let layer = self.next_layer_to_update.load(Relaxed);
+            self.next_layer_to_update.store((layer + 1) % num_layers, Relaxed);
+            let tree = &self.layers[layer as usize];
+            if tree.has_bodies() && tree.is_dirty() && tree.can_be_updated() {
+                let state = tree.update_prepare(&self.arrays, &self.tracking, false)?;
+                return Ok(UpdateState { tree: Some((layer, state)) });
+            }
+        }
+        Ok(UpdateState::default())
     }
 
     fn update_finalize(&self, state: UpdateState) {
-        todo!()
+        debug_assert!(self.update_lock.try_lock().is_err(), "call lock_modifications first");
+        if let Some((layer, state)) = state.tree {
+            self.layers[layer as usize].update_finalize(&self.arrays, &self.tracking, state);
+            self.switch_query_lock();
+        }
     }
 
     fn add_bodies_prepare(&self, ids: &mut [BodyID]) -> Result<AddState, OutOfNodes> {
-        todo!()
+        let mut state = AddState::default();
+        let mut start = 0;
+        let mut result = Ok(());
+        for ids in split_by(ids, |id| self.arrays.get_broad_phase_layer(id.get_index())) {
+            let layer = self.arrays.get_broad_phase_layer(ids[0].get_index());
+            debug_assert!(ids.iter().all(|&id| self.tracking(id).broad_phase_layer() == BROAD_PHASE_LAYER_INVALID));
+            match self.layers[layer.0 as usize].add_bodies_prepare(&self.arrays, &self.tracking, ids) {
+                Ok(tree_state) => state.layers.push((start..start + ids.len(), tree_state)),
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
+            }
+            for &mut id in &mut *ids {
+                self.tracking(id).set_layers(layer, self.arrays.get_object_layer(id.get_index()));
+            }
+            start += ids.len();
+        }
+        if let Err(error) = result {
+            self.abort(ids, state.layers);
+            return Err(error);
+        }
+        Ok(state)
     }
 
     fn add_bodies_finalize(&self, ids: &mut [BodyID], state: AddState) -> Result<(), OutOfNodes> {
-        todo!()
+        let _lock = self.lock_update("BroadPhase::add_bodies_finalize");
+        self.add(ids, state)
     }
 
     fn add_bodies_abort(&self, ids: &mut [BodyID], state: AddState) {
-        todo!()
+        self.abort(ids, state.layers);
     }
 
     fn remove_bodies(&self, ids: &mut [BodyID]) {
-        todo!()
+        let _lock = self.lock_update("BroadPhase::remove_bodies");
+        self.remove(ids);
     }
 
     fn notify_bodies_aabb_changed(&self, ids: &mut [BodyID], take_lock: bool) {
-        todo!()
+        let _lock = take_lock.then(|| self.lock_update("BroadPhase::notify_bodies_aabb_changed"));
+        debug_assert!(self.update_lock.try_lock().is_err(), "call lock_modifications first");
+        for ids in split_by(ids, |id| self.tracking(id).broad_phase_layer()) {
+            let layer = self.tracking(ids[0]).broad_phase_layer();
+            self.layers[layer.0 as usize].notify_bodies_aabb_changed(&self.arrays, &self.tracking, ids);
+        }
     }
 
     fn notify_bodies_layer_changed(&self, ids: &mut [BodyID]) -> Result<(), OutOfNodes> {
-        todo!()
+        let _lock = self.lock_update("BroadPhase::notify_bodies_layer_changed");
+        // The bodies that go to another tree move to the start
+        let mut num_changed = ids.len();
+        for i in (0..ids.len()).rev() {
+            let (index, tracking) = (ids[i].get_index(), self.tracking(ids[i]));
+            let layer = self.arrays.get_broad_phase_layer(index);
+            if tracking.broad_phase_layer() == layer {
+                tracking.set_layers(layer, self.arrays.get_object_layer(index));
+                num_changed -= 1;
+                ids.swap(i, num_changed);
+            }
+        }
+        let ids = &mut ids[..num_changed];
+        self.remove(ids);
+        let state = self.add_bodies_prepare(ids)?;
+        self.add(ids, state)
     }
 
     fn find_colliding_pairs(
@@ -152,7 +369,17 @@ impl BroadPhase for BroadPhaseQuadTree {
         object_layer_pair_filter: &dyn ObjectLayerPairFilter,
         collector: &mut BodyPairCollector,
     ) {
-        todo!()
+        // No lock, because the step does not change the tree during the search
+        for ids in split_by(active_ids, |id| self.tracking(id).object_layer()) {
+            let object_layer = self.tracking(ids[0]).object_layer();
+            debug_assert!(object_layer != OBJECT_LAYER_INVALID);
+            for (layer, tree) in (0..).map(BroadPhaseLayer).zip(&self.layers) {
+                if tree.has_bodies() && object_vs_broad_phase_layer_filter.should_collide(object_layer, layer) {
+                    let distance = speculative_contact_distance;
+                    tree.find_colliding_pairs(bodies, ids, distance, object_layer_pair_filter, collector);
+                }
+            }
+        }
     }
 
     fn cast_aabox_no_lock(
@@ -162,6 +389,9 @@ impl BroadPhase for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        self.find(broad_phase_layer_filter, |tree| {
+            tree.cast_aabox(box_, collector, object_layer_filter, &self.tracking);
+            collector.should_early_out()
+        });
     }
 }

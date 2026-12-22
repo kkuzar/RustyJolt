@@ -3,13 +3,20 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables, dead_code)] // Step 0: remove it with the last `todo!()` of this file
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, RwLock};
-use rustyjolt_math::{RVec3, Vec3};
+use contact_constraint::*;
+use rustyjolt_core::{
+    Hash, StaticArray,
+    sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard},
+};
+use rustyjolt_math::{Float3, Mat44, Quat, RVec3, Real, Vec3, Vec4, std_max};
 use std::io::Result;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
+
+/// The maximum number of jobs that find contacts. C++ calls it `cMaxConcurrency`.
+const MAX_JOBS: u32 = 32;
 
 /// Calculates friction or restitution of a contact from those of the bodies.
 pub type CombineFunction = fn(BodyRef, SubShapeID, BodyRef, SubShapeID) -> f32;
@@ -26,7 +33,11 @@ pub struct ContactCallbacks {
 /// The defaults of C++: friction `sqrt(f1 * f2)` and restitution `max(r1, r2)`.
 impl Default for ContactCallbacks {
     fn default() -> Self {
-        todo!()
+        Self {
+            listener: None,
+            combine_friction: |body1, _, body2, _| (body1.get_friction() * body2.get_friction()).sqrt(),
+            combine_restitution: |body1, _, body2, _| std_max(body1.get_restitution(), body2.get_restitution()),
+        }
     }
 }
 
@@ -40,8 +51,22 @@ impl ContactCallbacks {
         base_offset: RVec3,
         result: &CollideShapeResult,
     ) -> ValidateResult {
-        todo!()
+        match &self.listener {
+            Some(listener) => listener.on_contact_validate(context, body1, body2, base_offset, result),
+            None => ValidateResult::AcceptAllContactsForThisBodyPair,
+        }
     }
+}
+
+/// If there is a contact to solve. One of the bodies must have a mass.
+fn has_constraint(settings: &ContactSettings, body1: BodyRef, body2: BodyRef) -> bool {
+    debug_assert!(
+        settings.is_sensor || !(body1.is_sensor() || body2.is_sensor()),
+        "Sensors cannot be converted into regular bodies by a contact callback!"
+    );
+    !settings.is_sensor
+        && (body1.is_dynamic() && settings.inv_mass_scale1 != 0.0
+            || body2.is_dynamic() && settings.inv_mass_scale2 != 0.0)
 }
 
 /// What the functions of a [`ContactWriter`] need from the step.
@@ -55,6 +80,12 @@ pub struct ContactContext<'a> {
     pub delta_time: f32,
     pub active_bodies: &'a ActiveBodies,
     pub islands: &'a IslandBuilder,
+}
+
+impl<'a> ContactContext<'a> {
+    fn setup(&self) -> ContactSetup<'a> {
+        ContactSetup { settings: self.settings, gravity: self.gravity, delta_time: self.delta_time }
+    }
 }
 
 /// What a job added.
@@ -76,49 +107,82 @@ pub struct ContactConstraintManager {
     lists: Box<[Mutex<Vec<Contact>>]>,
     /// The handle for each index.
     handles: Box<[AtomicU32]>,
+    /// Also counts the contacts above the maximum.
     num_constraints: AtomicU32,
+    caches: ManifoldCaches,
 }
 
 impl ContactConstraintManager {
     /// Higher numbers than the limits of C++ are lowered. C++ calls it `Init`.
     pub fn new(max_body_pairs: u32, max_contact_constraints: u32) -> Self {
-        todo!()
+        let max_constraints = max_contact_constraints.clamp(4, MAX_CONTACT_CONSTRAINTS_LIMIT);
+        Self {
+            max_constraints,
+            callbacks: RwLock::default(),
+            lists: (0..MAX_JOBS).map(|_| Mutex::default()).collect(),
+            handles: (0..max_constraints).map(|_| AtomicU32::new(0)).collect(),
+            num_constraints: AtomicU32::new(0),
+            caches: ManifoldCaches::new(max_body_pairs, max_constraints),
+        }
     }
 
     /// Changes listener or combine functions.
     pub fn set_callbacks(&self, change: impl FnOnce(&mut ContactCallbacks)) {
-        todo!()
+        change(&mut self.callbacks.write().unwrap_or_else(PoisonError::into_inner));
     }
 
     /// The listener and the combine functions.
     pub fn get_callbacks(&self) -> ContactCallbacks {
-        todo!()
+        self.callbacks.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The maximum number of contacts.
     pub fn get_max_constraints(&self) -> u32 {
-        todo!()
+        self.max_constraints
+    }
+
+    fn list(&self, job: u32) -> MutexGuard<'_, Vec<Contact>> {
+        self.lists[job as usize].lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Locks what a job that finds contacts needs. `job` is the number of the job, below 32, and `None` for continuous
     /// collision detection. C++ calls it `GetContactAllocator`.
     pub fn begin_job(&self, job: Option<u32>) -> ContactJob<'_> {
-        todo!()
+        let step = self.caches.step();
+        ContactJob {
+            manager: self,
+            contacts: job.map(|job| (job, self.list(job))),
+            write_cache: self.caches.write(step),
+            read_cache: self.caches.read(step),
+        }
     }
 
     /// Takes the contacts after all jobs that find them. It does not take more than the maximum.
     pub fn take_contacts(&self) -> Contacts {
-        todo!()
+        let num_constraints = self.num_constraints.load(Relaxed).min(self.max_constraints);
+        let lists = (0..MAX_JOBS).map(|job| std::mem::take(&mut *self.list(job))).collect();
+        let handles = self.handles[..num_constraints as usize].iter().map(|handle| handle.load(Relaxed)).collect();
+        Contacts::new(lists, handles)
     }
 
     /// Gives the memory back for the next step. C++ calls it `RecycleConstraintBuffer`.
     pub fn recycle(&self, contacts: Contacts) {
-        todo!()
+        for (job, mut list) in (0..).zip(contacts.into_parts().0) {
+            list.clear();
+            *self.list(job) = list;
+        }
+        self.num_constraints.store(0, Relaxed);
     }
 
     /// Writes the impulses into the cache for the next step.
     pub fn store_applied_impulses(&self, contacts: &Contacts, solver: &ContactSolver) {
-        todo!()
+        let cache = self.caches.write(self.caches.step());
+        for (&handle, l) in solver.handles().iter().zip(solver.lambdas()) {
+            let c = contacts.get(handle);
+            let non_penetration = l[POINTS..].iter().copied().take(c.num_points.into());
+            let friction = [l[FRICTION1], l[FRICTION2]];
+            cache.from_handle(c.handle).store_applied_impulses(non_penetration, friction, l[ANGULAR_FRICTION]);
+        }
     }
 
     /// Calls [`ContactListener::on_contact_solved`] with the impulses in the cache.
@@ -130,7 +194,25 @@ impl ContactConstraintManager {
         handles: &[AtomicU32],
         num_to_report: u32,
     ) {
-        todo!()
+        let Some(listener) = &callbacks.listener else {
+            debug_assert!(false, "Only a listener can ask for this");
+            return;
+        };
+        let cache = self.caches.write(self.caches.step());
+        let contacts = handles.iter().map(|handle| contacts.get(handle.load(Relaxed)));
+        let reported = contacts.filter(|c| c.flags & Contact::REPORT_SOLVED != 0).take(num_to_report as usize);
+        let mut num_reported = 0;
+        for c in reported {
+            let (body1, body2) = (context.bodies().get(c.body1.get_index()), context.bodies().get(c.body2.get_index()));
+            listener.on_contact_solved(
+                context,
+                body1,
+                body2,
+                &solved_manifold(c, cache.from_handle(c.handle), body1, body2),
+            );
+            num_reported += 1;
+        }
+        debug_assert_eq!(num_reported, num_to_report);
     }
 
     /// Calls [`ContactListener::on_contact_removed`] and makes this cache the one of the last step. C++ calls it
@@ -142,40 +224,117 @@ impl ContactConstraintManager {
         expected_num_body_pairs: u32,
         expected_num_manifolds: u32,
     ) {
-        todo!()
+        let removed = |listener: &Arc<dyn ContactListener>| {
+            let listener = listener.clone();
+            move |pair: &SubShapeIDPair| listener.on_contact_removed(context, pair)
+        };
+        let removed = callbacks.listener.as_ref().map(removed);
+        let removed = removed.as_ref().map(|removed| removed as &dyn Fn(&SubShapeIDPair));
+        self.caches.finalize(expected_num_body_pairs, expected_num_manifolds, removed);
     }
 
     /// See [`PhysicsSystem::were_bodies_in_contact`].
     pub fn were_bodies_in_contact(&self, id1: BodyID, id2: BodyID) -> bool {
-        todo!()
+        self.caches.were_bodies_in_contact(id1, id2)
     }
 
     /// Forgets all contacts, after a panic in a step.
     pub fn clear(&self) {
-        todo!()
+        self.caches.clear();
+        (0..MAX_JOBS).for_each(|job| self.list(job).clear());
+        self.num_constraints.store(0, Relaxed);
     }
 
     /// Saves the contacts of the last step.
     pub fn save_state(&self, stream: &mut StateRecorder, filter: Option<&dyn StateRecorderFilter>) -> Result<()> {
-        todo!()
+        self.caches.save_state(stream, filter.unwrap_or(&()))
     }
 
     /// Restores them.
     pub fn restore_state(&self, stream: &mut StateRecorder, filter: Option<&dyn StateRecorderFilter>) -> Result<()> {
-        todo!()
+        self.caches.restore_state(stream, filter.unwrap_or(&()))
     }
+}
+
+/// The impulses of a contact, from the cache. C++ calls it `sReportContactSolved`.
+fn solved_manifold(c: &Contact, kv: MKeyValue, body1: BodyRef, body2: BodyRef) -> SolvedContactManifold {
+    let (key, manifold) = (kv.key(), kv.get());
+    let vec3 = |q: Quad| Vec3::new(q.0[0], q.0[1], q.0[2]);
+    let (normal, [lambda1, lambda2]) = (vec3(c.normal), manifold.friction_lambda);
+    let friction_impulse = lambda1 * vec3(c.tangent1) + lambda2 * vec3(c.tangent2);
+    let angular_friction_impulse = manifold.angular_friction_lambda;
+
+    // The bodies did not move since the setup, so these are the points of the solver
+    let (com1, com2) = (body1.get_center_of_mass_position(), body2.get_center_of_mass_position());
+    let (rotation1, rotation2) = (Mat44::rotation(body1.get_rotation()), Mat44::rotation(body2.get_rotation()));
+    let points: StaticArray<[Vec3; 2], MAX_CONTACT_POINTS> = manifold
+        .contact_points
+        .iter()
+        .map(|p| [rotation1.multiply_3x3(p.position1.into()), rotation2.multiply_3x3(p.position2.into())])
+        .collect();
+    let (mut friction_r1, mut friction_r2) = (Vec3::zero(), Vec3::zero());
+    for [r1, r2] in points.iter() {
+        friction_r1 += *r1;
+        friction_r2 += *r2;
+    }
+    let inv_num_points = 1.0 / points.len() as f32;
+    friction_r1 *= inv_num_points;
+    friction_r2 *= inv_num_points;
+    let friction_point = (0.5 as Real) * ((com1 + friction_r1) + (com2 + friction_r2));
+    let com1_plus_com2 = Vec3::from(com1 - friction_point) + Vec3::from(com2 - friction_point);
+
+    let angular_friction = angular_friction_impulse * normal;
+    let mut solved = SolvedContactManifold {
+        friction_point,
+        world_space_normal: normal,
+        linear_impulse: friction_impulse,
+        angular_impulse1: -friction_r1.cross(friction_impulse) - angular_friction,
+        angular_impulse2: friction_r2.cross(friction_impulse) + angular_friction,
+        friction_impulse,
+        angular_friction_impulse,
+        sub_shape_id1: key.sub_shape_id1,
+        sub_shape_id2: key.sub_shape_id2,
+        relative_contact_points: SolvedContactPoints::default(),
+    };
+    for ([r1, r2], point) in points.iter().zip(manifold.contact_points.iter()) {
+        let lambda = point.non_penetration_lambda;
+        let impulse = lambda * normal;
+        solved.linear_impulse += impulse;
+        solved.angular_impulse1 -= r1.cross(impulse);
+        solved.angular_impulse2 += r2.cross(impulse);
+        solved.relative_contact_points.push(Vec4::from_vec3(0.5 * (com1_plus_com2 + *r1 + *r2), lambda));
+    }
+    solved
 }
 
 /// The locks of a job that finds contacts.
 pub struct ContactJob<'a> {
     manager: &'a ContactConstraintManager,
     contacts: Option<(u32, MutexGuard<'a, Vec<Contact>>)>,
+    write_cache: RwLockReadGuard<'a, ManifoldCache>,
+    read_cache: RwLockReadGuard<'a, ManifoldCache>,
 }
 
 impl ContactJob<'_> {
     /// Adds contacts.
     pub fn writer<'b>(&'b mut self, context: ContactContext<'b>) -> ContactWriter<'b> {
-        todo!()
+        ContactWriter {
+            context,
+            manager: self.manager,
+            contacts: self.contacts.as_mut().map(|(job, list)| (*job, &mut **list)),
+            allocator: self.write_cache.get_contact_allocator(),
+            read_cache: &self.read_cache,
+            body_pair: None,
+            manifold: ContactManifold {
+                base_offset: RVec3::zero(),
+                world_space_normal: Vec3::zero(),
+                penetration_depth: 0.0,
+                sub_shape_id1: SubShapeID::default(),
+                sub_shape_id2: SubShapeID::default(),
+                relative_contact_points_on1: ContactPoints::default(),
+                relative_contact_points_on2: ContactPoints::default(),
+            },
+        }
     }
 }
 
@@ -184,18 +343,188 @@ pub struct ContactWriter<'a> {
     context: ContactContext<'a>,
     manager: &'a ContactConstraintManager,
     contacts: Option<(u32, &'a mut Vec<Contact>)>,
+    allocator: ContactAllocator<'a>,
+    read_cache: &'a ManifoldCache,
+    /// The pair that was started last. C++ calls it `BodyPairHandle`.
+    body_pair: Option<BPKeyValue<'a>>,
+    /// Memory for a manifold for the listener, because it is large.
+    manifold: ContactManifold,
+}
+
+/// The body with the lower ID is the first one.
+fn sort_bodies<'a>(body1: BodyRef<'a>, body2: BodyRef<'a>) -> (BodyRef<'a>, BodyRef<'a>, BodyPair) {
+    let (body1, body2) = if body1.get_id() < body2.get_id() { (body1, body2) } else { (body2, body1) };
+    (body1, body2, BodyPair { body_a: body1.get_id(), body_b: body2.get_id() })
+}
+
+/// Position and rotation of body 2 in the space of body 1.
+fn relative_pose(body1: BodyRef, body2: BodyRef) -> (Vec3, Quat) {
+    let inv_r1 = body1.get_rotation().conjugated();
+    let delta = Vec3::from(body2.get_center_of_mass_position() - body1.get_center_of_mass_position());
+    (inv_r1 * delta, inv_r1 * body2.get_rotation())
 }
 
 impl ContactWriter<'_> {
     /// Uses the contacts of the last step when the bodies did not move relative to each other. Returns true when the
     /// pair is done.
     pub fn get_contacts_from_cache(&mut self, body1: BodyRef, body2: BodyRef) -> bool {
-        todo!()
+        let (body1, body2, key) = sort_bodies(body1, body2);
+        let key_hash = key.get_hash();
+        let Some(old_pair) = self.read_cache.find_body_pair(&key, key_hash) else { return false };
+        let old_pair = old_pair.get();
+
+        let settings = self.context.settings;
+        let (delta_position, delta_rotation) = relative_pose(body1, body2);
+        let old_delta_position = Vec3::from(old_pair.delta_position);
+        if (delta_position - old_delta_position).length_sq() > settings.body_pair_cache_max_delta_position_sq {
+            return false;
+        }
+        // p q^* of two quaternions has W = cos(angle / 2) = p . q
+        let old_delta_rotation = Quat::load_float3(old_pair.delta_rotation);
+        if delta_rotation.dot(old_delta_rotation).abs() < settings.body_pair_cache_cos_max_delta_rotation_div2 {
+            return false;
+        }
+
+        if let Some(new_pair) = self.allocator.create_body_pair(&key, key_hash, &old_pair)
+            && old_pair.first_cached_manifold != INVALID_MANIFOLD_HANDLE
+        {
+            new_pair.set_first_cached_manifold(self.copy_manifolds(body1, body2, old_pair.first_cached_manifold));
+        }
+        true
+    }
+
+    /// Adds the manifolds of the last step again and returns the first one. C++ calls it
+    /// `TemplatedGetContactsFromCache`.
+    fn copy_manifolds(&mut self, body1: BodyRef, body2: BodyRef, first: u32) -> u32 {
+        let rotations = [Mat44::rotation(body1.get_rotation()), Mat44::rotation(body2.get_rotation())];
+        let delta_com = Vec3::from(body1.get_center_of_mass_position() - body2.get_center_of_mass_position());
+        let mut activate_and_link_bodies = true;
+        let (mut next, mut new_handle) = (first, INVALID_MANIFOLD_HANDLE);
+        while next != INVALID_MANIFOLD_HANDLE {
+            let old = self.read_cache.from_handle(next);
+            let key = old.key();
+            let key_hash = key.get_hash();
+            let Some(new) = self.allocator.copy_manifold(old, key_hash, new_handle) else { break };
+            new_handle = new.handle();
+
+            let manifold = old.get();
+            let mut settings = self.default_settings(body1, key.sub_shape_id1, body2, key.sub_shape_id2);
+            let normal = rotations[1].multiply_3x3(manifold.contact_normal.into()).normalized();
+            let points: StaticArray<_, MAX_CONTACT_POINTS> = manifold
+                .contact_points
+                .iter()
+                .map(|p| {
+                    let r1 = rotations[0].multiply_3x3(p.position1.into());
+                    let r2 = rotations[1].multiply_3x3(p.position2.into());
+                    let penetration = (r1 - r2 + delta_com).dot(normal);
+                    let (local1, local2) = (p.position1, p.position2);
+                    ContactSetupPoint { r1, r2, penetration, local1, local2, lambda: p.non_penetration_lambda }
+                })
+                .collect();
+
+            if let Some(listener) = &self.context.callbacks.listener {
+                let m = &mut self.manifold;
+                m.base_offset = body1.get_center_of_mass_position();
+                m.world_space_normal = normal;
+                (m.sub_shape_id1, m.sub_shape_id2) = (key.sub_shape_id1, key.sub_shape_id2);
+                m.relative_contact_points_on1.clear();
+                m.relative_contact_points_on2.clear();
+                // The cache does not have the depth
+                m.penetration_depth = -f32::MAX;
+                for point in points.iter() {
+                    let on2 = point.r2 - delta_com;
+                    m.relative_contact_points_on1.push(point.r1);
+                    m.relative_contact_points_on2.push(on2);
+                    m.penetration_depth = std_max(m.penetration_depth, (point.r1 - on2).dot(normal));
+                }
+                listener.on_contact_persisted(self.context.step, body1, body2, m, &mut settings);
+            }
+
+            if has_constraint(&settings, body1, body2) {
+                let setup = self.context.setup();
+                let [friction1, friction2] = manifold.friction_lambda;
+                let friction_lambdas = [friction1, friction2, manifold.angular_friction_lambda];
+                let Some(contact) =
+                    self.create_constraint(&mut activate_and_link_bodies, body1, body2, key_hash, new_handle)
+                else {
+                    break;
+                };
+                setup.create(contact, [body1, body2], rotations, normal, &points, friction_lambdas, &settings);
+            }
+            old.add_flags(CachedManifold::CONTACT_PERSISTED);
+            next = manifold.next_with_same_body_pair;
+        }
+        new_handle
+    }
+
+    /// Friction and restitution of a contact before the listener changes them.
+    fn default_settings(
+        &self,
+        body1: BodyRef,
+        sub_shape_id1: SubShapeID,
+        body2: BodyRef,
+        sub_shape_id2: SubShapeID,
+    ) -> ContactSettings {
+        let callbacks = self.context.callbacks;
+        ContactSettings {
+            combined_friction: (callbacks.combine_friction)(body1, sub_shape_id1, body2, sub_shape_id2),
+            combined_restitution: (callbacks.combine_restitution)(body1, sub_shape_id1, body2, sub_shape_id2),
+            is_sensor: body1.is_sensor() || body2.is_sensor(),
+            ..Default::default()
+        }
+    }
+
+    /// Makes space for a contact, activates and links the bodies. `None` when there are too many contacts.
+    fn create_constraint(
+        &mut self,
+        activate_and_link_bodies: &mut bool,
+        body1: BodyRef,
+        body2: BodyRef,
+        sort_key: u64,
+        handle: u32,
+    ) -> Option<&mut Contact> {
+        let index = self.manager.num_constraints.fetch_add(1, Relaxed);
+        if index >= self.manager.max_constraints {
+            self.allocator.errors |= EPhysicsUpdateError::CONTACT_CONSTRAINTS_FULL;
+            return None;
+        }
+
+        let context = &self.context;
+        let (dynamic1, dynamic2) = (body1.is_dynamic(), body2.is_dynamic());
+        if std::mem::take(activate_and_link_bodies) {
+            let wake_up = [(body1, dynamic1), (body2, dynamic2)].into_iter();
+            let wake_up = wake_up.filter(|(body, dynamic)| *dynamic && !body.is_active());
+            let ids: StaticArray<BodyID, 2> = wake_up.map(|(body, _)| body.get_id()).collect();
+            if !ids.is_empty() {
+                context.active_bodies.activate(context.step.bodies(), &ids);
+            }
+            // A contact cannot change a kinematic body, so that does not connect islands
+            if dynamic1 && dynamic2 {
+                let index = BodyRef::get_index_in_active_bodies_internal;
+                context.islands.link_bodies(index(body1), index(body2));
+            }
+        }
+        let first_dynamic = if dynamic1 { body1 } else { body2 };
+        debug_assert!(first_dynamic.is_dynamic());
+        context.islands.link_contact(index, first_dynamic.get_index_in_active_bodies_internal());
+
+        let (job, list) = self.contacts.as_mut().expect("continuous collision detection has no contacts to solve");
+        self.manager.handles[index as usize].store(*job << Contacts::SLOT_BITS | list.len() as u32, Relaxed);
+        list.push(Contact { sort_key: [sort_key as u32, (sort_key >> 32) as u32], handle, ..Default::default() });
+        list.last_mut()
     }
 
     /// Starts a pair of bodies. False when the cache is full.
     pub fn add_body_pair(&mut self, body1: BodyRef, body2: BodyRef) -> bool {
-        todo!()
+        let (body1, body2, key) = sort_bodies(body1, body2);
+        let (delta_position, delta_rotation) = relative_pose(body1, body2);
+        let pair = CachedBodyPair {
+            delta_position: delta_position.store_float3(),
+            delta_rotation: delta_rotation.store_float3(),
+            first_cached_manifold: INVALID_MANIFOLD_HANDLE,
+        };
+        self.body_pair = self.allocator.create_body_pair(&key, key.get_hash(), &pair);
+        self.body_pair.is_some()
     }
 
     /// Adds a contact of the pair that was started last, and calls the listener. The first contact that is not of a
@@ -207,7 +536,108 @@ impl ContactWriter<'_> {
         body2: BodyRef,
         manifold: &ContactManifold,
     ) {
-        todo!()
+        debug_assert!(manifold.world_space_normal.is_normalized(1.0e-6));
+        let is_swapped = body2.get_id() < body1.get_id();
+        let (body1, body2, _) = sort_bodies(body1, body2);
+        let m = ManifoldRef::new(manifold, is_swapped);
+        let key = m.key(body1, body2);
+        let key_hash = key.get_hash();
+
+        // The points in the space of the bodies
+        let coms = [body1, body2].map(|body| Vec3::from(body.get_center_of_mass_position() - manifold.base_offset));
+        let inverse1 = Mat44::inverse_rotation_translation(body1.get_rotation(), coms[0]);
+        let inverse2 = Mat44::inverse_rotation_translation(body2.get_rotation(), coms[1]);
+        debug_assert!(m.on1.len() <= MAX_CONTACT_POINTS && m.on1.len() == m.on2.len());
+        let mut cached = CachedManifold {
+            next_with_same_body_pair: self.body_pair.expect("no pair was started").get().first_cached_manifold,
+            contact_normal: inverse2.multiply_3x3(m.normal).normalized().store_float3(),
+            ..Default::default()
+        };
+        let mut points = StaticArray::<ContactSetupPoint, MAX_CONTACT_POINTS>::default();
+        for (&p1, &p2) in m.on1.iter().zip(m.on2) {
+            let (local1, local2): (Float3, Float3) = ((inverse1 * p1).store_float3(), (inverse2 * p2).store_float3());
+            cached.contact_points.push(CachedContactPoint {
+                position1: local1,
+                position2: local2,
+                non_penetration_lambda: 0.0,
+            });
+            points.push(ContactSetupPoint {
+                r1: p1 - coms[0],
+                r2: p2 - coms[1],
+                penetration: (p1 - p2).dot(m.normal),
+                local1,
+                local2,
+                lambda: 0.0,
+            });
+        }
+        let Some(new) = self.allocator.create_manifold(&key, key_hash, &cached) else { return };
+
+        let mut settings = self.default_settings(body1, m.sub_shape_id1, body2, m.sub_shape_id2);
+        let old = self.read_cache.find_manifold(&key, key_hash);
+        self.call_listener(old.is_some(), body1, body2, manifold, is_swapped, &mut settings);
+        let mut friction_lambdas = [0.0; 3];
+        if let Some(old) = old {
+            old.add_flags(CachedManifold::CONTACT_PERSISTED);
+            let old = old.get();
+            let [friction1, friction2] = old.friction_lambda;
+            friction_lambdas = [friction1, friction2, old.angular_friction_lambda];
+            // Take the impulse of a close point
+            let max_dist_sq = self.context.settings.contact_point_preserve_lambda_max_dist_sq;
+            let is_close = |a: Float3, b: Float3| Vec3::from(a).is_close(b.into(), max_dist_sq);
+            for point in points.iter_mut() {
+                let mut old_points = old.contact_points.iter();
+                let close = old_points
+                    .find(|old| is_close(old.position1, point.local1) && is_close(old.position2, point.local2));
+                point.lambda = close.map_or(0.0, |old| old.non_penetration_lambda);
+            }
+        }
+
+        if has_constraint(&settings, body1, body2) {
+            let setup = self.context.setup();
+            let Some(contact) = self.create_constraint(activate_and_link_bodies, body1, body2, key_hash, new.handle())
+            else {
+                // The next step does not find this contact in the pair
+                new.clear_contact_points();
+                return;
+            };
+            let rotations = [inverse1.transposed_3x3(), inverse2.transposed_3x3()];
+            setup.create(contact, [body1, body2], rotations, m.normal, &points, friction_lambdas, &settings);
+        }
+        if let Some(pair) = self.body_pair {
+            pair.set_first_cached_manifold(new.handle());
+        }
+    }
+
+    /// Tells the listener of a contact.
+    fn call_listener(
+        &mut self,
+        is_persisted: bool,
+        body1: BodyRef,
+        body2: BodyRef,
+        manifold: &ContactManifold,
+        is_swapped: bool,
+        settings: &mut ContactSettings,
+    ) {
+        let Some(listener) = &self.context.callbacks.listener else { return };
+        let mut m = manifold;
+        if is_swapped {
+            // As `swap_shapes`, without a copy of all points that are possible
+            let swapped = &mut self.manifold;
+            swapped.base_offset = manifold.base_offset;
+            swapped.world_space_normal = -manifold.world_space_normal;
+            swapped.penetration_depth = manifold.penetration_depth;
+            (swapped.sub_shape_id1, swapped.sub_shape_id2) = (manifold.sub_shape_id2, manifold.sub_shape_id1);
+            swapped.relative_contact_points_on1.clear();
+            swapped.relative_contact_points_on2.clear();
+            manifold.relative_contact_points_on2.iter().for_each(|&p| swapped.relative_contact_points_on1.push(p));
+            manifold.relative_contact_points_on1.iter().for_each(|&p| swapped.relative_contact_points_on2.push(p));
+            m = swapped;
+        }
+        if is_persisted {
+            listener.on_contact_persisted(self.context.step, body1, body2, m, settings);
+        } else {
+            listener.on_contact_added(self.context.step, body1, body2, m, settings);
+        }
     }
 
     /// For a contact of continuous collision detection: puts it in the cache, and calls the listener.
@@ -217,11 +647,67 @@ impl ContactWriter<'_> {
         body2: BodyRef,
         manifold: &ContactManifold,
     ) -> ContactSettings {
-        todo!()
+        debug_assert!(manifold.world_space_normal.is_normalized(1.0e-6));
+        let mut settings = self.default_settings(body1, manifold.sub_shape_id1, body2, manifold.sub_shape_id2);
+        settings.is_sensor = false; // CCD has no sensors
+        if self.context.callbacks.listener.is_some() {
+            let is_swapped = body2.get_id() < body1.get_id();
+            let (body1, body2, _) = sort_bodies(body1, body2);
+            let key = ManifoldRef::new(manifold, is_swapped).key(body1, body2);
+            let key_hash = key.get_hash();
+            // The entry only tells that the listener knows the contact, in this step and in the next one
+            let ccd_contact = CachedManifold::ccd_contact();
+            let is_new = self.allocator.find_or_create_manifold(&key, key_hash, &ccd_contact).1;
+            let old = if is_new { self.read_cache.find_manifold(&key, key_hash) } else { None };
+            // A contact can be persisted several times in a step, because only the listener gives the settings
+            self.call_listener(!is_new || old.is_some(), body1, body2, manifold, is_swapped, &mut settings);
+            if let Some(old) = old {
+                old.add_flags(CachedManifold::CONTACT_PERSISTED);
+            }
+            if is_swapped {
+                // CCD does not use the surface velocity
+                let s = &mut settings;
+                std::mem::swap(&mut s.inv_mass_scale1, &mut s.inv_mass_scale2);
+                std::mem::swap(&mut s.inv_inertia_scale1, &mut s.inv_inertia_scale2);
+            }
+        }
+        debug_assert!(
+            settings.is_sensor || !(body1.is_sensor() || body2.is_sensor()),
+            "Sensors cannot be converted into regular bodies by a contact callback!"
+        );
+        settings
     }
 
     /// The result of the job.
     pub fn finish(self) -> ContactCounts {
-        todo!()
+        let ContactAllocator { num_body_pairs, num_manifolds, errors, .. } = self.allocator;
+        ContactCounts { num_body_pairs, num_manifolds, errors: errors.0 }
+    }
+}
+
+/// A manifold for the body with the lower ID as body 1.
+struct ManifoldRef<'a> {
+    normal: Vec3,
+    sub_shape_id1: SubShapeID,
+    sub_shape_id2: SubShapeID,
+    on1: &'a [Vec3],
+    on2: &'a [Vec3],
+}
+
+impl<'a> ManifoldRef<'a> {
+    fn new(m: &'a ContactManifold, is_swapped: bool) -> Self {
+        let (on1, on2) = (&*m.relative_contact_points_on1, &*m.relative_contact_points_on2);
+        let (sub_shape_id1, sub_shape_id2) = (m.sub_shape_id1, m.sub_shape_id2);
+        if is_swapped {
+            let normal = -m.world_space_normal;
+            Self { normal, sub_shape_id1: sub_shape_id2, sub_shape_id2: sub_shape_id1, on1: on2, on2: on1 }
+        } else {
+            Self { normal: m.world_space_normal, sub_shape_id1, sub_shape_id2, on1, on2 }
+        }
+    }
+
+    fn key(&self, body1: BodyRef, body2: BodyRef) -> SubShapeIDPair {
+        let (sub_shape_id1, sub_shape_id2) = (self.sub_shape_id1, self.sub_shape_id2);
+        SubShapeIDPair { body1_id: body1.get_id(), sub_shape_id1, body2_id: body2.get_id(), sub_shape_id2 }
     }
 }

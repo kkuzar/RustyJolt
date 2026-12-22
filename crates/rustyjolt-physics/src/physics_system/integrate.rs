@@ -3,17 +3,55 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-#![allow(dead_code)] // Step 0: remove it when the callers exist
+use super::step_world::{CCDBody, Step, StepWorld, lock};
+use crate::{EBodyType, EMotionQuality};
+use rustyjolt_math::{square, std_min};
 
-use super::step_world::{Step, StepWorld};
+/// The number of bodies that a job takes at once.
+pub const BATCH_SIZE: u32 = 64;
 
 /// The job that prepares the next jobs.
-pub fn pre_integrate_velocity(world: &StepWorld, step: &Step) {
-    todo!()
+pub fn pre_integrate_velocity(_world: &StepWorld, step: &Step) {
+    if let Some(splitter) = step.splitter.get() {
+        splitter.prepare_for_solve_positions();
+    }
 }
 
 /// The job that moves the bodies and collects those for continuous collision detection.
 pub fn integrate_velocity(world: &StepWorld, step: &Step) {
-    todo!()
+    let (bodies, settings, delta_time) = (world.bodies(), &world.options.settings, world.step_delta_time);
+    // The list does not change now
+    let num_active_bodies = world.active_bodies().len(EBodyType::RigidBody);
+    while let Some(batch) = step.integrate_velocity_read.take(BATCH_SIZE, num_active_bodies) {
+        for i in batch {
+            // Symplectic Euler: x1' = x1 + h * v1' uses the new velocity
+            let body = bodies.get_step(world.active_bodies().get(EBodyType::RigidBody, i).get_index());
+            if body.is_dynamic() {
+                body.clamp_linear_velocity();
+                body.clamp_angular_velocity();
+            }
+
+            // Also a body that is cast rotates first. So a long thin body that hits something far from its center of mass
+            // can turn away from the contact. With the rotation at the end it would find the same collision in each step
+            // and stay there. A cast does not find collisions from the rotation in either case.
+            body.add_rotation_step(body.get_angular_velocity() * delta_time);
+
+            let delta_position = body.get_linear_velocity() * delta_time;
+            // Nothing stops a kinematic body, and sensors are not supported
+            if body.get_motion_quality() == EMotionQuality::LinearCast && body.is_dynamic() && !body.is_sensor() {
+                let inner_radius = body.get_shape().get_inner_radius();
+                debug_assert!(inner_radius > 0.0, "a shape without inner radius cannot have the quality `LinearCast`");
+                let linear_cast_threshold_sq = square(settings.linear_cast_threshold * inner_radius);
+                if delta_position.length_sq() > linear_cast_threshold_sq {
+                    let max_penetration =
+                        std_min(settings.penetration_slop, settings.linear_cast_max_penetration * inner_radius);
+                    let ccd_body =
+                        CCDBody::new(body.get_id(), delta_position, linear_cast_threshold_sq, max_penetration);
+                    lock(&step.found_ccd_bodies).push(ccd_body);
+                    continue;
+                }
+            }
+            body.add_position_step(delta_position);
+        }
+    }
 }
