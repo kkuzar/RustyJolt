@@ -326,6 +326,17 @@ impl LargeIslandSplitter {
         island.start_first_batch();
     }
 
+    /// For one thread and an island without constraints: all contacts in the order of the batches, and how often to solve
+    /// them. This phase of the island is then done.
+    pub fn take_all_contacts(&self, island: u32) -> (&[AtomicU32], u32) {
+        let island = &self.islands[island as usize];
+        let num_iterations = island.num_iterations.load(Relaxed);
+        island.status.store(u64::from(num_iterations) << ITERATION_SHIFT, Relaxed);
+        let last = &island.splits[NON_PARALLEL_SPLIT];
+        debug_assert_eq!(last.num_constraints(), 0);
+        (&self.indices[island.first_item as usize..last.end.load(Relaxed) as usize], num_iterations)
+    }
+
     /// Takes the next batch. Does not wait: on [`Fetch::Waiting`] the caller does other work or yields.
     pub fn fetch_next_batch(&self) -> Fetch<'_> {
         let mut result = Fetch::Done;

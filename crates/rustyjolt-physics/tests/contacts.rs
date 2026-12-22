@@ -136,7 +136,7 @@ impl World {
         (counts.iter().fold(0, |errors, c| errors | c.errors), num_contacts)
     }
 
-    /// As `PhysicsSystem` does it, with the only island.
+    /// The only island in batches, as `PhysicsSystem` does it when there are several threads.
     fn solve_large_island(
         &self,
         contacts: &Contacts,
@@ -163,13 +163,11 @@ impl World {
         let solve_velocity = |b: &SplitBatch| {
             let solver = &mut *solvers[b.batch as usize].lock().unwrap();
             if b.iteration == 0 {
-                solver.load(contacts, b.contacts, bodies);
-                solver.warm_start(contacts, bodies, 1.0, None);
+                solver.load_batch(contacts, b.contacts);
+                solver.warm_start_batch(contacts, bodies, 1.0);
             } else {
-                solver.load_velocities(bodies);
-                solver.solve_velocity(contacts);
+                solver.solve_velocity_batch(contacts, bodies);
             }
-            solver.store_velocities(bodies);
             if b.is_last_iteration {
                 self.contacts.store_applied_impulses(contacts, solver);
             }

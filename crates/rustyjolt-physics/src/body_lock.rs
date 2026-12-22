@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::body_manager::ShardLocks;
-use crate::physics_lock::{EPhysicsLockTypes::PerBody, LockScope};
+use crate::physics_lock::{EPhysicsLockTypes::PerBody, LockScope, PhysicsLockContext};
 use crate::*;
 use rustyjolt_core::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::sync::PoisonError;
@@ -39,6 +39,10 @@ impl<'s> BodyLockInterface<'s> {
     /// Locks the bodies of `manager`.
     pub fn new(manager: &'s BodyManager) -> Self {
         Self { manager }
+    }
+
+    pub(crate) fn context(&self) -> PhysicsLockContext {
+        self.manager.lock_context()
     }
 
     /// Locks a body for reading. `None` when it does not exist.
