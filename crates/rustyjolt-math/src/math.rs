@@ -20,7 +20,7 @@ pub const LARGE_FLOAT: f32 = 1.0e15;
 ///
 /// LLVM 22 (Rust 1.95) and older compile `if a < 0.0 { a } else { 0.0 }` to `fminnm` on arm64, which gives -0 for
 /// `a` = -0. The extra comparison prevents this. LLVM 23 is correct.
-#[inline]
+#[inline(always)]
 pub fn sse_min<T: PartialOrd>(a: T, b: T) -> T {
     if cfg!(target_arch = "aarch64") && a == b {
         b
@@ -32,7 +32,7 @@ pub fn sse_min<T: PartialOrd>(a: T, b: T) -> T {
 }
 
 /// `_mm_max_ps`: returns `b` when the values are equal or one is NaN. See [`sse_min`] for the extra comparison.
-#[inline]
+#[inline(always)]
 pub fn sse_max<T: PartialOrd>(a: T, b: T) -> T {
     if cfg!(target_arch = "aarch64") && a == b {
         b
@@ -44,32 +44,32 @@ pub fn sse_max<T: PartialOrd>(a: T, b: T) -> T {
 }
 
 /// `std::min`: returns `a` when the values are equal or one is NaN.
-#[inline]
+#[inline(always)]
 pub fn std_min<T: PartialOrd>(a: T, b: T) -> T {
     sse_min(b, a)
 }
 
 /// `std::max`: returns `a` when the values are equal or one is NaN.
-#[inline]
+#[inline(always)]
 pub fn std_max<T: PartialOrd>(a: T, b: T) -> T {
     sse_max(b, a)
 }
 
 /// Converts degrees to radians.
-#[inline]
+#[inline(always)]
 pub const fn degrees_to_radians(v: f32) -> f32 {
     v * (JPH_PI / 180.0)
 }
 
 /// Converts radians to degrees.
-#[inline]
+#[inline(always)]
 pub const fn radians_to_degrees(v: f32) -> f32 {
     v * (180.0 / JPH_PI)
 }
 
 /// Converts an angle in radians to the range [-pi, pi]. The number of steps grows with `v`, and like in C++ the
 /// loop does not end when `v` is so large that subtracting 2 pi does not change it.
-#[inline]
+#[inline(always)]
 pub fn center_angle_around_zero(mut v: f32) -> f32 {
     while v < -JPH_PI {
         v += 2.0 * JPH_PI;
@@ -82,38 +82,38 @@ pub fn center_angle_around_zero(mut v: f32) -> f32 {
 }
 
 /// `a * b - c * d`. The deterministic mode of C++ does not use fused multiply-add here either.
-#[inline]
+#[inline(always)]
 pub fn difference_of_products(a: f32, b: f32, c: f32, d: f32) -> f32 {
     a * b - c * d
 }
 
 /// Clamps `v` between `min` and `max`.
-#[inline]
+#[inline(always)]
 pub fn clamp<T: PartialOrd>(v: T, min: T, max: T) -> T {
     std_min(std_max(v, min), max)
 }
 
 /// `v * v`
-#[inline]
+#[inline(always)]
 pub fn square<T: Copy + Mul<Output = T>>(v: T) -> T {
     v * v
 }
 
 /// `v * v * v`
-#[inline]
+#[inline(always)]
 pub fn cubed<T: Copy + Mul<Output = T>>(v: T) -> T {
     v * v * v
 }
 
 /// `a / sqrt(b)`. The approximation of C++ is not deterministic, so its deterministic mode is exact too.
-#[inline]
+#[inline(always)]
 pub fn mul_rsqrt_approximate(a: f32, b: f32) -> f32 {
     debug_assert!(b >= f32::MIN_POSITIVE);
     a / b.sqrt()
 }
 
 /// -1 when `v` is negative, otherwise 1 (also for -0).
-#[inline]
+#[inline(always)]
 pub fn sign(v: f32) -> f32 {
     if v < 0.0 { -1.0 } else { 1.0 }
 }
