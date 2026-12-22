@@ -1,0 +1,26 @@
+# LinearCast with many bodies: bullets against sleeping boxes, each other, a moving wall, a sensor and two boxes at one distance
+steps 40
+hashes
+limits 2048 4096 4096
+add static box 50 1 50 0.05  0 -1 0
+add static box 0.05 5 20 0.05  12 5 0
+add kinematic box 0.05 3 3 0.05  -10 3 -10  velocity 20 0 0 linear_cast
+add static box 0.5 3 3 0.05  -6 3 14  sensor
+# Sleeping boxes, each hit by several bullets in one step
+add dynamic box 0.2 0.2 0.2 0.02  0 0.2 -10  asleep grid 2 3 24 3 0.4 0.8
+# More than 64 bullets, fast and slow, in both directions
+add dynamic sphere 0.05  -8 0.15 -10.1  velocity 300 0 0 linear_cast restitution 0.4 grid 3 6 30 0.7 0.2 0.67
+add dynamic sphere 0.05  9 0.25 -10.1  velocity -250 0 3 linear_cast friction 0.8 grid 2 4 30 0.5 0.3 0.67
+add dynamic box 0.05 0.05 0.1 0.01  -9 2 -10  velocity 90 -30 0 angular_velocity 5 9 2 linear_cast friction 0.1 grid 1 3 20 0 0.5 1
+# Pairs that meet head on at equal fractions, also with a slow body that has linear_cast
+add dynamic sphere 0.1  -10 8 -10  velocity 240 0 0 linear_cast gravity_factor 0 grid 1 1 10 0 0 1.5
+add dynamic sphere 0.1  -5 8 -10  velocity -240 0 0 linear_cast gravity_factor 0 grid 1 1 10 0 0 1.5
+add dynamic sphere 0.1  -7.5 10 -10  velocity 1 0 0 linear_cast gravity_factor 0 grid 1 1 10 0 0 1.5
+add dynamic sphere 0.1  -10 10 -10  velocity 240 0 0 linear_cast gravity_factor 0 grid 1 1 10 0 0 1.5
+# One bullet between two boxes: both are hit at the same fraction
+add dynamic box 0.5 0.5 0.5 0.05  3 12 0.55  gravity_factor 0
+add dynamic box 0.5 0.5 0.5 0.05  3 12 -0.55  gravity_factor 0
+add dynamic sphere 0.2  0 12 0  velocity 200 0 0 linear_cast gravity_factor 0
+step 20
+velocity 5 0 200 0
+velocity 160 -300 10 0
