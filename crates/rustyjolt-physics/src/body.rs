@@ -209,6 +209,7 @@ impl<'a> BodyRef<'a> {
         Vec3::from(point - self.get_center_of_mass_position())
     }
 
+    #[inline(always)]
     fn calculate_bounds(self) -> AABox {
         self.cold.shape.get_world_space_bounds_r(self.get_center_of_mass_transform(), Vec3::one())
     }
@@ -603,6 +604,7 @@ impl<'a> BodyRef<'a> {
     }
 
     /// Multiplies `v` with the inverse inertia in world space.
+    #[inline(always)]
     pub fn multiply_world_space_inverse_inertia_by_vector(self, body_rotation: Quat, v: Vec3) -> Vec3 {
         debug_assert!(self.is_dynamic());
         let inertia = &self.cold.inertia;
@@ -1164,6 +1166,7 @@ impl<'a> BodyStep<'a> {
     }
 
     /// For the simulation: force, torque, gravity and damping of one step.
+    #[inline(always)]
     pub fn apply_force_torque_and_drag_internal(self, body_rotation: Quat, gravity: Vec3, delta_time: f32) {
         debug_assert!(self.is_rigid_body() && self.is_dynamic());
         let (arrays, index) = (self.arrays, self.index);
@@ -1187,6 +1190,7 @@ impl<'a> BodyStep<'a> {
     }
 
     /// For the simulation: updates the bounding box after a change of the position.
+    #[inline(always)]
     pub fn calculate_world_space_bounds_internal(self) {
         self.assert_can_move();
         self.arrays.set_bounds(self.index, &self.calculate_bounds());
