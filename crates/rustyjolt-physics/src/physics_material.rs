@@ -24,6 +24,8 @@ pub trait PhysicsMaterial: SerializableObject + BinaryState {
     }
 }
 
+rtti!(dyn PhysicsMaterial, "PhysicsMaterial");
+
 static DEFAULT: OnceLock<Arc<dyn PhysicsMaterial>> = OnceLock::new();
 
 /// The material of shapes without materials. C++ calls it `PhysicsMaterial::sDefault`.
@@ -81,4 +83,6 @@ impl PhysicsMaterial for PhysicsMaterialSimple {
 }
 
 binary_state!(PhysicsMaterialSimple { debug_name, debug_color });
-rtti!(PhysicsMaterialSimple, "PhysicsMaterialSimple": dyn PhysicsMaterial);
+rtti!(PhysicsMaterialSimple, "PhysicsMaterialSimple": dyn PhysicsMaterial {
+    "mDebugName": debug_name, "mDebugColor": debug_color
+});

@@ -1,0 +1,716 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
+
+use crate::shape::scale_helpers::{is_zero_scale, make_non_zero_scale};
+use crate::*;
+use rustyjolt_core::sync::{AtomicU64, Ordering};
+use rustyjolt_geometry::{AABox, Plane};
+use rustyjolt_math::{DMat44, Mat44, Quat, RMat44, Vec3};
+use rustyjolt_stream::{BinaryState, IDToObjectMap, ObjectToIDMap, SerializableObject, StreamIn, rtti};
+use std::any::Any;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Debug, Display, Formatter};
+use std::io::{Result, Write};
+use std::ops::Deref;
+use std::sync::{Arc, OnceLock};
+
+/// The group of a shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum EShapeType {
+    /// Shapes with a support function, such as [`SphereShape`].
+    Convex,
+    /// Shapes that consist of other shapes.
+    Compound,
+    /// Shapes that change one other shape.
+    Decorated,
+    /// Triangles.
+    Mesh,
+    /// Terrain.
+    HeightField,
+    /// The shape of a soft body.
+    SoftBody,
+    /// For the application.
+    User1,
+    /// For the application.
+    User2,
+    /// For the application.
+    User3,
+    /// For the application.
+    User4,
+    /// A half space.
+    Plane,
+    /// A shape without volume that collides with nothing.
+    Empty,
+}
+
+macro_rules! sub_types {
+    ($($name:ident)*) => {
+        /// The type of a shape. The number is part of the saved data.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        #[repr(u8)]
+        pub enum EShapeSubType {
+            $(#[doc = concat!("`", stringify!($name), "Shape`; `User` types are for the application.")] $name,)*
+        }
+
+        impl EShapeSubType {
+            /// All types, in the order of their numbers. C++ calls it `sAllSubShapeTypes`.
+            pub const ALL: [Self; 34] = [$(Self::$name),*];
+
+            /// The name. C++ calls it `sSubShapeTypeNames`.
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$name => stringify!($name),)*
+                }
+            }
+        }
+    };
+}
+
+sub_types! {
+    Sphere Box Triangle Capsule TaperedCapsule Cylinder ConvexHull StaticCompound MutableCompound RotatedTranslated
+    Scaled OffsetCenterOfMass Mesh HeightField SoftBody User1 User2 User3 User4 User5 User6 User7 User8 UserConvex1
+    UserConvex2 UserConvex3 UserConvex4 UserConvex5 UserConvex6 UserConvex7 UserConvex8 Plane TaperedCylinder Empty
+}
+
+impl EShapeSubType {
+    /// The types of [`EShapeType::Convex`]. C++ calls it `sConvexSubShapeTypes`.
+    pub const CONVEX: [Self; 16] = [
+        Self::Sphere,
+        Self::Box,
+        Self::Triangle,
+        Self::Capsule,
+        Self::TaperedCapsule,
+        Self::Cylinder,
+        Self::ConvexHull,
+        Self::TaperedCylinder,
+        Self::UserConvex1,
+        Self::UserConvex2,
+        Self::UserConvex3,
+        Self::UserConvex4,
+        Self::UserConvex5,
+        Self::UserConvex6,
+        Self::UserConvex7,
+        Self::UserConvex8,
+    ];
+
+    /// The types of [`EShapeType::Compound`]. C++ calls it `sCompoundSubShapeTypes`.
+    pub const COMPOUND: [Self; 2] = [Self::StaticCompound, Self::MutableCompound];
+
+    /// The types of [`EShapeType::Decorated`]. C++ calls it `sDecoratorSubShapeTypes`.
+    pub const DECORATOR: [Self; 3] = [Self::RotatedTranslated, Self::Scaled, Self::OffsetCenterOfMass];
+}
+
+/// Why a shape cannot be created.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShapeError(pub Cow<'static, str>);
+
+impl Display for ShapeError {
+    fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ShapeError {}
+
+/// A new shape.
+pub type ShapeResult = std::result::Result<Shape, ShapeError>;
+/// A material of a shape. In C++ `PhysicsMaterialRefC`.
+pub type PhysicsMaterialRef = Arc<dyn PhysicsMaterial>;
+/// The numbers of the shapes that were saved, by address. The map holds the shapes, so that no other shape gets the
+/// address.
+pub type ShapeToIDMap = BTreeMap<*const (), (u32, Shape)>;
+/// The shapes that were restored, by number. `None` is a shape whose children are not restored yet.
+pub type IDToShapeMap = Vec<Option<Shape>>;
+/// The numbers of the materials that were saved.
+pub type MaterialToIDMap = ObjectToIDMap<dyn PhysicsMaterial>;
+/// The materials that were restored, by number.
+pub type IDToMaterialMap = IDToObjectMap<dyn PhysicsMaterial>;
+
+/// The result of [`CustomShape::get_submerged_volume`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SubmergedVolume {
+    /// The volume of the shape.
+    pub total_volume: f32,
+    /// The volume below the surface.
+    pub submerged_volume: f32,
+    /// The center of the volume below the surface, in world space.
+    pub center_of_buoyancy: Vec3,
+}
+
+/// The result of [`CustomShape::get_stats`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// The memory of the shape without its children, in bytes.
+    pub size_bytes: usize,
+    /// The number of triangles, if the shape has them.
+    pub num_triangles: u32,
+}
+
+/// The values that all shapes have.
+pub struct ShapeBase {
+    user_data: AtomicU64,
+}
+
+impl Default for ShapeBase {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl ShapeBase {
+    /// The values of a shape with this user data.
+    pub fn new(user_data: u64) -> Self {
+        Self { user_data: AtomicU64::new(user_data) }
+    }
+
+    /// The user data, for the application.
+    pub fn get_user_data(&self) -> u64 {
+        self.user_data.load(Ordering::Relaxed)
+    }
+
+    /// Sets the user data, also of a shape that is in use.
+    pub fn set_user_data(&self, user_data: u64) {
+        self.user_data.store(user_data, Ordering::Relaxed);
+    }
+
+    /// Saves the type and the user data. [`CustomShape::save_binary_state`] calls it first.
+    pub fn save_binary_state(&self, sub_type: EShapeSubType, stream: &mut dyn Write) -> Result<()> {
+        (sub_type as u8).save_binary_state(stream)?;
+        self.get_user_data().save_binary_state(stream)
+    }
+
+    /// Restores the user data. [`CustomShape::restore_binary_state`] calls it first.
+    pub fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
+        let mut user_data = 0;
+        user_data.restore_binary_state(stream)?;
+        self.set_user_data(user_data);
+        Ok(())
+    }
+}
+
+/// The functions of a shape. In C++ these are the virtual functions of `Shape`; [`Shape`] calls them.
+///
+/// The user implements it for the types `User*` and `UserConvex*`, see [`Shape::custom`]. To save such a shape it needs
+/// `rtti!(MyShape, "MyShape": dyn CustomShape)` and `Factory::register_sub_type`. A convex shape calls the functions of
+/// [`ConvexShape`] for what it does not know better.
+///
+/// All positions are relative to the center of mass, and a scale is in the local space of the shape. `this` is the
+/// [`Shape`] that holds `self`: the filters and results need it.
+pub trait CustomShape: Any + Send + Sync {
+    /// The group.
+    fn get_type(&self) -> EShapeType;
+
+    /// The type.
+    fn get_sub_type(&self) -> EShapeSubType;
+
+    /// The values that all shapes have.
+    fn base(&self) -> &ShapeBase;
+
+    /// The values that all shapes have.
+    fn base_mut(&mut self) -> &mut ShapeBase;
+
+    /// Tells if only static bodies can have this shape.
+    fn must_be_static(&self) -> bool {
+        false
+    }
+
+    /// The center of mass in the space in which the shape was created.
+    fn get_center_of_mass(&self) -> Vec3 {
+        Vec3::zero()
+    }
+
+    /// 1 for a shape without children, otherwise 1 more than the largest value of the children. C++ does not have it.
+    fn get_depth(&self) -> u32 {
+        1
+    }
+
+    /// The bounding box, with the convex radius.
+    fn get_local_bounds(&self) -> AABox;
+
+    /// The largest number of bits that a [`SubShapeID`] in this shape needs.
+    fn get_sub_shape_id_bits_recursive(&self) -> u32;
+
+    /// The bounding box in world space.
+    fn get_world_space_bounds(&self, center_of_mass_transform: Mat44, scale: Vec3) -> AABox {
+        self.get_local_bounds().scaled(scale).transformed(center_of_mass_transform)
+    }
+
+    /// The radius of the largest sphere in the shape, for shapes with children the smallest one of the children.
+    fn get_inner_radius(&self) -> f32;
+
+    /// The volume. For meshes it is 0.
+    fn get_volume(&self) -> f32;
+
+    /// The mass and inertia.
+    fn get_mass_properties(&self) -> MassProperties;
+
+    /// The size, without the children.
+    fn get_stats(&self) -> Stats;
+
+    /// The shape without children on the path `id`, and what remains of the path (for example a triangle). `None` when the
+    /// path is wrong.
+    fn get_leaf_shape(&self, this: &Shape, id: SubShapeID) -> Option<(Shape, SubShapeID)> {
+        Some((this.clone(), id))
+    }
+
+    /// The material of an element.
+    fn get_material(&self, id: SubShapeID) -> PhysicsMaterialRef;
+
+    /// The normal of the face at a position on the surface.
+    fn get_surface_normal(&self, id: SubShapeID, local_surface_position: Vec3) -> Vec3;
+
+    /// Adds the vertices, transformed with `center_of_mass_transform`, of the face that is furthest against `direction`
+    /// (in local space). There are none when the shape has no flat face there.
+    fn get_supporting_face(
+        &self,
+        _id: SubShapeID,
+        _direction: Vec3,
+        _scale: Vec3,
+        _center_of_mass_transform: Mat44,
+        _vertices: &mut Face,
+    ) {
+    }
+
+    /// The user data of the shape without children on the path `id`.
+    fn get_sub_shape_user_data(&self, _id: SubShapeID) -> u64 {
+        self.base().get_user_data()
+    }
+
+    /// The direct child on the path `id`, and what remains of the path. The child has no body and no path.
+    fn get_sub_shape_transformed_shape(
+        &self,
+        this: &Shape,
+        id: SubShapeID,
+        position_com: Vec3,
+        rotation: Quat,
+        scale: Vec3,
+    ) -> (TransformedShape, SubShapeID) {
+        todo!()
+    }
+
+    /// The part of the shape that is below a surface.
+    fn get_submerged_volume(&self, center_of_mass_transform: Mat44, scale: Vec3, surface: &Plane) -> SubmergedVolume;
+
+    /// The support function of a convex shape, `None` for others. It can use `buffer` for its points.
+    fn get_support_function<'a>(
+        &'a self,
+        _mode: ESupportMode,
+        _buffer: &'a mut SupportBuffer,
+        _scale: Vec3,
+    ) -> Option<ConvexSupport<'a>> {
+        None
+    }
+
+    /// See [`TransformedShape::cast_ray`].
+    fn cast_ray(&self, ray: &RayCast, id: SubShapeIDCreator, hit: &mut RayCastResult) -> bool;
+
+    /// Finds all hits of a ray. C++ calls it `CastRay`.
+    fn cast_ray_all(
+        &self,
+        this: &Shape,
+        ray: &RayCast,
+        settings: &RayCastSettings,
+        id: SubShapeIDCreator,
+        collector: &mut CastRayCollector,
+        filter: ShapeFilterArg,
+    );
+
+    /// Adds a hit if the point is in the shape. A mesh must be closed for this.
+    fn collide_point(
+        &self,
+        this: &Shape,
+        point: Vec3,
+        id: SubShapeIDCreator,
+        collector: &mut CollidePointCollector,
+        filter: ShapeFilterArg,
+    );
+
+    /// Collides the vertices of a soft body. `center_of_mass_transform` is relative to the vertices.
+    fn collide_soft_body_vertices(
+        &self,
+        center_of_mass_transform: Mat44,
+        scale: Vec3,
+        vertices: &mut [CollideSoftBodyVertex],
+        colliding_shape_index: i32,
+    );
+
+    /// Finds the shapes without children that touch a box in world space.
+    fn collect_transformed_shapes(
+        &self,
+        this: &Shape,
+        bounds: &AABox,
+        position_com: Vec3,
+        rotation: Quat,
+        scale: Vec3,
+        id: SubShapeIDCreator,
+        collector: &mut TransformedShapeCollector,
+        filter: ShapeFilterArg,
+    ) {
+        todo!()
+    }
+
+    /// Gives the shapes without children after a transform, which can have a scale. Not all shapes can have each scale;
+    /// they get the closest one.
+    fn transform_shape(
+        &self,
+        this: &Shape,
+        center_of_mass_transform: Mat44,
+        collector: &mut TransformedShapeCollector,
+    ) {
+        todo!()
+    }
+
+    /// The triangles that are about in a box in world space. Shapes with children give none.
+    fn get_triangles_start<'a>(
+        &'a self,
+        bounds: &AABox,
+        position_com: Vec3,
+        rotation: Quat,
+        scale: Vec3,
+    ) -> GetTrianglesContext<'a>;
+
+    /// Tells if the shape can have this scale. For example, a sphere needs a uniform scale.
+    fn is_valid_scale(&self, scale: Vec3) -> bool {
+        !is_zero_scale(scale)
+    }
+
+    /// The closest scale that the shape can have.
+    fn make_scale_valid(&self, scale: Vec3) -> Vec3 {
+        make_non_zero_scale(scale)
+    }
+
+    /// Saves the shape without its materials and children. It starts with [`ShapeBase::save_binary_state`].
+    fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
+        self.base().save_binary_state(self.get_sub_type(), stream)
+    }
+
+    /// Restores what [`Self::save_binary_state`] saved after the type. It starts with
+    /// [`ShapeBase::restore_binary_state`]. Values that cannot make a shape are errors.
+    fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
+        self.base_mut().restore_binary_state(stream)
+    }
+
+    /// The materials, for the application to save.
+    fn save_material_state(&self) -> Vec<Option<PhysicsMaterialRef>> {
+        Vec::new()
+    }
+
+    /// Sets the materials of [`Self::save_material_state`]. A wrong number is an error.
+    fn restore_material_state(&mut self, materials: &[Option<PhysicsMaterialRef>]) -> Result<()> {
+        todo!()
+    }
+
+    /// The children, for the application to save.
+    fn save_sub_shape_state(&self) -> Vec<Option<Shape>> {
+        Vec::new()
+    }
+
+    /// Sets the children of [`Self::save_sub_shape_state`]. A wrong number is an error.
+    fn restore_sub_shape_state(&mut self, sub_shapes: &[Option<Shape>]) -> Result<()> {
+        todo!()
+    }
+}
+
+/// A [`Shape`] of the application.
+#[derive(Clone)]
+pub struct CustomShapeRef {
+    sub_type: EShapeSubType,
+    shape: Arc<dyn CustomShape>,
+}
+
+impl Deref for CustomShapeRef {
+    type Target = dyn CustomShape;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.shape
+    }
+}
+
+/// The collision volume of a body: a reference to a shape that does not change. In C++ `Ref<Shape>`.
+///
+/// It has all functions of [`CustomShape`]. A clone is the same shape.
+#[derive(Clone)]
+pub enum Shape {
+    /// A sphere.
+    Sphere(Arc<SphereShape>),
+    /// A box.
+    Box(Arc<BoxShape>),
+    /// A shape of the application.
+    Custom(CustomShapeRef),
+}
+
+/// The only list of all variants, apart from [`Shape::get_sub_type`] and the restore function.
+macro_rules! with_shape {
+    ($shape:expr, $s:ident => $call:expr) => {
+        match $shape {
+            Shape::Sphere($s) => $call,
+            Shape::Box($s) => $call,
+            Shape::Custom($s) => $call,
+        }
+    };
+}
+
+macro_rules! from_shape {
+    ($($variant:ident($type:ty)),*) => {
+        $(impl From<Arc<$type>> for Shape {
+            fn from(shape: Arc<$type>) -> Self {
+                Self::$variant(shape)
+            }
+        }
+
+        impl From<$type> for Shape {
+            fn from(shape: $type) -> Self {
+                Arc::new(shape).into()
+            }
+        })*
+    };
+}
+
+from_shape!(Sphere(SphereShape), Box(BoxShape));
+
+impl Debug for Shape {
+    fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
+        write!(f, "Shape::{}({:p})", self.get_sub_type().name(), self.as_ptr())
+    }
+}
+
+/// Functions with the parameters of [`CustomShape`]; `with this` gives `self` for `this`.
+macro_rules! forward {
+    ($($name:ident($($arg:ident: $type:ty),*) $(-> $result:ty)?;)*) => {
+        $(#[doc = concat!("See [`CustomShape::", stringify!($name), "`].")]
+        pub fn $name(&self, $($arg: $type),*) $(-> $result)? {
+            with_shape!(self, s => s.$name($($arg),*))
+        })*
+    };
+    (with this: $($name:ident($($arg:ident: $type:ty),*) $(-> $result:ty)?;)*) => {
+        $(#[doc = concat!("See [`CustomShape::", stringify!($name), "`].")]
+        pub fn $name(&self, $($arg: $type),*) $(-> $result)? {
+            with_shape!(self, s => s.$name(self, $($arg),*))
+        })*
+    };
+}
+
+impl Shape {
+    /// The smallest number of triangles for [`GetTrianglesContext::get_triangles_next`]. C++ calls it
+    /// `cGetTrianglesMinTrianglesRequested`.
+    pub const GET_TRIANGLES_MIN_TRIANGLES_REQUESTED: usize = 32;
+
+    /// A shape of the application. Its type must be `User*`, or `UserConvex*` with [`EShapeType::Convex`].
+    pub fn custom(shape: Arc<dyn CustomShape>) -> ShapeResult {
+        todo!()
+    }
+
+    forward! {
+        get_type() -> EShapeType;
+        must_be_static() -> bool;
+        get_center_of_mass() -> Vec3;
+        get_depth() -> u32;
+        get_local_bounds() -> AABox;
+        get_sub_shape_id_bits_recursive() -> u32;
+        get_world_space_bounds(center_of_mass_transform: Mat44, scale: Vec3) -> AABox;
+        get_inner_radius() -> f32;
+        get_volume() -> f32;
+        get_mass_properties() -> MassProperties;
+        get_stats() -> Stats;
+        get_material(id: SubShapeID) -> PhysicsMaterialRef;
+        get_surface_normal(id: SubShapeID, local_surface_position: Vec3) -> Vec3;
+        get_supporting_face(
+            id: SubShapeID, direction: Vec3, scale: Vec3, center_of_mass_transform: Mat44, vertices: &mut Face
+        );
+        get_sub_shape_user_data(id: SubShapeID) -> u64;
+        get_submerged_volume(center_of_mass_transform: Mat44, scale: Vec3, surface: &Plane) -> SubmergedVolume;
+        cast_ray(ray: &RayCast, id: SubShapeIDCreator, hit: &mut RayCastResult) -> bool;
+        collide_soft_body_vertices(
+            center_of_mass_transform: Mat44,
+            scale: Vec3,
+            vertices: &mut [CollideSoftBodyVertex],
+            colliding_shape_index: i32
+        );
+        get_triangles_start(
+            bounds: &AABox, position_com: Vec3, rotation: Quat, scale: Vec3
+        ) -> GetTrianglesContext<'_>;
+        is_valid_scale(scale: Vec3) -> bool;
+        make_scale_valid(scale: Vec3) -> Vec3;
+        save_binary_state(stream: &mut dyn Write) -> Result<()>;
+        save_material_state() -> Vec<Option<PhysicsMaterialRef>>;
+        save_sub_shape_state() -> Vec<Option<Shape>>;
+    }
+
+    forward! {
+        with this:
+        get_leaf_shape(id: SubShapeID) -> Option<(Shape, SubShapeID)>;
+        get_sub_shape_transformed_shape(
+            id: SubShapeID, position_com: Vec3, rotation: Quat, scale: Vec3
+        ) -> (TransformedShape, SubShapeID);
+        cast_ray_all(
+            ray: &RayCast,
+            settings: &RayCastSettings,
+            id: SubShapeIDCreator,
+            collector: &mut CastRayCollector,
+            filter: ShapeFilterArg
+        );
+        collide_point(
+            point: Vec3, id: SubShapeIDCreator, collector: &mut CollidePointCollector, filter: ShapeFilterArg
+        );
+        collect_transformed_shapes(
+            bounds: &AABox,
+            position_com: Vec3,
+            rotation: Quat,
+            scale: Vec3,
+            id: SubShapeIDCreator,
+            collector: &mut TransformedShapeCollector,
+            filter: ShapeFilterArg
+        );
+        transform_shape(center_of_mass_transform: Mat44, collector: &mut TransformedShapeCollector);
+    }
+
+    /// See [`CustomShape::get_support_function`].
+    pub fn get_support_function<'a>(
+        &'a self,
+        mode: ESupportMode,
+        buffer: &'a mut SupportBuffer,
+        scale: Vec3,
+    ) -> Option<ConvexSupport<'a>> {
+        with_shape!(self, s => s.get_support_function(mode, buffer, scale))
+    }
+
+    /// The type.
+    pub fn get_sub_type(&self) -> EShapeSubType {
+        match self {
+            Self::Sphere(_) => EShapeSubType::Sphere,
+            Self::Box(_) => EShapeSubType::Box,
+            Self::Custom(shape) => shape.sub_type,
+        }
+    }
+
+    /// See [`ShapeBase::get_user_data`].
+    pub fn get_user_data(&self) -> u64 {
+        with_shape!(self, s => s.base().get_user_data())
+    }
+
+    /// See [`ShapeBase::set_user_data`]. All clones of the shape get the value.
+    pub fn set_user_data(&self, user_data: u64) {
+        with_shape!(self, s => s.base().set_user_data(user_data));
+    }
+
+    /// The address, which is the identity of the shape.
+    pub fn as_ptr(&self) -> *const () {
+        with_shape!(self, s => (&raw const **s).cast())
+    }
+
+    /// Tells if both are the same shape.
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        self.as_ptr() == other.as_ptr()
+    }
+
+    /// As [`Self::get_world_space_bounds`], in double precision. C++ calls it `GetWorldSpaceBounds(DMat44Arg)`.
+    pub fn get_world_space_bounds_d(&self, center_of_mass_transform: DMat44, scale: Vec3) -> AABox {
+        let mut bounds = self.get_world_space_bounds(center_of_mass_transform.get_rotation(), scale);
+        bounds.translate_d(center_of_mass_transform.get_translation());
+        bounds
+    }
+
+    /// [`Self::get_world_space_bounds`] or [`Self::get_world_space_bounds_d`].
+    pub fn get_world_space_bounds_r(&self, center_of_mass_transform: RMat44, scale: Vec3) -> AABox {
+        #[cfg(not(feature = "double-precision"))]
+        return self.get_world_space_bounds(center_of_mass_transform, scale);
+        #[cfg(feature = "double-precision")]
+        return self.get_world_space_bounds_d(center_of_mass_transform, scale);
+    }
+
+    /// Restores a shape of [`Self::save_binary_state`]. The materials and children must follow. The factory of the stream
+    /// creates the shapes of the application. C++ calls it `sRestoreFromBinaryState`.
+    pub fn restore_from_binary_state(stream: &mut StreamIn) -> Result<Self> {
+        todo!()
+    }
+
+    /// Sets the materials of a restored shape. It is an error when the shape has a clone.
+    pub fn restore_material_state(&mut self, materials: &[Option<PhysicsMaterialRef>]) -> Result<()> {
+        todo!()
+    }
+
+    /// Sets the children of a restored shape. It is an error when the shape has a clone.
+    pub fn restore_sub_shape_state(&mut self, sub_shapes: &[Option<Self>]) -> Result<()> {
+        todo!()
+    }
+
+    /// Saves the shape, its children and materials. With the same maps, more shapes can go into the same stream without
+    /// duplicates.
+    pub fn save_with_children(
+        &self,
+        stream: &mut dyn Write,
+        shapes: &mut ShapeToIDMap,
+        materials: &mut MaterialToIDMap,
+    ) -> Result<()> {
+        todo!()
+    }
+
+    /// Restores a shape of [`Self::save_with_children`]. `None` is a null reference. C++ calls it
+    /// `sRestoreWithChildren`.
+    pub fn restore_with_children(
+        stream: &mut StreamIn,
+        shapes: &mut IDToShapeMap,
+        materials: &mut IDToMaterialMap,
+    ) -> Result<Option<Self>> {
+        todo!()
+    }
+
+    /// The size with the children. `visited` has the addresses of the shapes that were counted: their memory counts once,
+    /// their triangles each time.
+    pub fn get_stats_recursive(&self, visited: &mut BTreeSet<*const ()>) -> Stats {
+        todo!()
+    }
+}
+
+/// Implements [`CustomShape::collide_point`] for shapes that consist of triangles: a point is inside when a ray from it has
+/// an odd number of hits. C++ calls it `Shape::sCollidePointUsingRayCast`.
+pub fn collide_point_using_ray_cast(
+    shape: &Shape,
+    point: Vec3,
+    id: SubShapeIDCreator,
+    collector: &mut CollidePointCollector,
+    filter: ShapeFilterArg,
+) {
+    todo!()
+}
+
+/// The description of a shape, which can be saved with the ObjectStream.
+pub trait ShapeSettings: SerializableObject {
+    /// Creates the shape. The next calls return the same shape or error.
+    fn create(&self) -> ShapeResult;
+
+    /// The values that all settings have.
+    fn base(&self) -> &ShapeSettingsBase;
+
+    /// The values that all settings have.
+    fn base_mut(&mut self) -> &mut ShapeSettingsBase;
+
+    /// Lets [`Self::create`] create a new shape. Call it after a change.
+    fn clear_cached_result(&mut self) {
+        self.base_mut().cached = OnceLock::new();
+    }
+}
+
+/// The values that all [`ShapeSettings`] have.
+#[derive(Clone, Debug, Default)]
+pub struct ShapeSettingsBase {
+    /// See [`ShapeBase::get_user_data`].
+    pub user_data: u64,
+    cached: OnceLock<ShapeResult>,
+}
+
+rtti!(ShapeSettingsBase, "ShapeSettings" { "mUserData": user_data });
+rtti!(dyn ShapeSettings, "ShapeSettings" { ..ShapeSettingsBase });
+
+impl ShapeSettingsBase {
+    /// Calls `create` the first time and returns the same result after that. For [`ShapeSettings::create`].
+    pub fn cached(&self, create: impl FnOnce() -> ShapeResult) -> ShapeResult {
+        self.cached.get_or_init(create).clone()
+    }
+}

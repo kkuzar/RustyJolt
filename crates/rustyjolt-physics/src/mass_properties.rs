@@ -5,7 +5,7 @@
 
 use rustyjolt_core::insertion_sort;
 use rustyjolt_math::*;
-use rustyjolt_stream::binary_state;
+use rustyjolt_stream::{binary_state, rtti};
 
 /// The mass and inertia of a body, used only to create one.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -17,6 +17,7 @@ pub struct MassProperties {
 }
 
 binary_state!(MassProperties { mass, inertia });
+rtti!(MassProperties, "MassProperties" { "mMass": mass, "mInertia": inertia });
 
 impl MassProperties {
     /// Splits the inertia tensor into `R * D * R^-1`: a right-handed rotation `R` and the diagonal of `D`, largest value
