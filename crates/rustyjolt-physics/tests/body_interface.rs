@@ -545,6 +545,35 @@ fn constraints() {
     }
 }
 
+/// The solver has a copy of the velocities of each body, so the same body twice would give a wrong result.
+#[test]
+fn a_constraint_with_the_same_body_twice_is_rejected() {
+    let system = PhysicsSystem::new(PhysicsSystemSettings {
+        max_bodies: 2,
+        num_body_mutexes: 0,
+        max_body_pairs: 1,
+        max_contact_constraints: 1,
+        broad_phase_layer_interface: Arc::new(Layers),
+        object_vs_broad_phase_layer_filter: Arc::new(()),
+        object_layer_pair_filter: Arc::new(()),
+    })
+    .unwrap();
+    let bi = system.get_body_interface();
+    let [id1, id2] = [(); 2].map(|()| bi.create_and_add_body(&settings(), ACTIVATE).unwrap());
+    bi.set_position(id2, RVec3::new(10.0, 0.0, 0.0), ACTIVATE);
+    let joint = |bodies| Box::new(Joint { base: ConstraintBase::new(&Default::default()), bodies });
+    assert!(message(|| system.add_constraint(joint([id1; 2]))).contains("twice"));
+    assert!(message(|| system.add_constraints(vec![joint([id1, id2]), joint([id2; 2])])).contains("twice"));
+    assert!(system.get_constraints().is_empty());
+
+    let world = system.add_constraint(joint([BodyID::INVALID; 2]));
+    let good = system.add_constraint(joint([id1, id2]));
+    assert_eq!(system.get_constraints(), [world, good]);
+    let pool = JobSystemThreadPool::new(Some(1)).unwrap();
+    assert_eq!(system.update(0.01, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
+    assert!(bi.get_position(id1)[1] < 0.0);
+}
+
 /// The constraint belongs to the system, which gives it only to a closure.
 #[test]
 fn activate_a_constraint_of_the_system() {
