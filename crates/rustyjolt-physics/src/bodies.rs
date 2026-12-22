@@ -33,6 +33,12 @@ impl ColdShards {
         let n = self.0.len();
         self.0[index as usize & (n - 1)].get(index as usize >> n.trailing_zeros())?.as_ref()
     }
+
+    /// See [`get`](Self::get).
+    pub fn get_mut(&mut self, index: u32) -> Option<&mut ColdBody> {
+        let n = self.0.len();
+        self.0[index as usize & (n - 1)].get_mut(index as usize >> n.trailing_zeros())?.as_mut()
+    }
 }
 
 /// All bodies, without a lock: the simulation has it during a step, and a [`BodiesLock`] outside of it. This is what
