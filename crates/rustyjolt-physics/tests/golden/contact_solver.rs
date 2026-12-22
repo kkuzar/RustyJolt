@@ -486,6 +486,8 @@ impl World {
         hash_calls(o);
 
         for body in each_body().filter(|body| body.is_active()) {
+            body.clamp_linear_velocity();
+            body.clamp_angular_velocity();
             body.add_rotation_step(body.get_angular_velocity() * delta_time);
             body.add_position_step(body.get_linear_velocity() * delta_time);
         }
