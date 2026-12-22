@@ -10,12 +10,12 @@ use crate::*;
 use rustyjolt_core::sync::{AtomicU64, Ordering};
 use rustyjolt_geometry::{AABox, Plane};
 use rustyjolt_math::{DMat44, Mat44, Quat, RMat44, Vec3};
-use rustyjolt_stream::{BinaryState, IDToObjectMap, ObjectToIDMap, SerializableObject, StreamIn, rtti};
+use rustyjolt_stream::{BinaryState, IDToObjectMap, ObjectToIDMap, SerializableObject, StreamIn, dynamic_cast, rtti};
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Debug, Display, Formatter};
-use std::io::{Result, Write};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
@@ -117,6 +117,12 @@ impl Display for ShapeError {
 }
 
 impl std::error::Error for ShapeError {}
+
+const TOO_DEEP: &str = "Too many shapes in shapes";
+
+fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
+    Error::new(ErrorKind::InvalidData, error)
+}
 
 /// A new shape.
 pub type ShapeResult = std::result::Result<Shape, ShapeError>;
@@ -501,9 +507,23 @@ impl Shape {
     /// `cGetTrianglesMinTrianglesRequested`.
     pub const GET_TRIANGLES_MIN_TRIANGLES_REQUESTED: usize = 32;
 
-    /// A shape of the application. Its type must be `User*`, or `UserConvex*` with [`EShapeType::Convex`].
+    /// A shape of the application. Its type must be `UserConvex*` with [`EShapeType::Convex`], or `User*` with
+    /// `EShapeType::User*`.
     pub fn custom(shape: Arc<dyn CustomShape>) -> ShapeResult {
-        todo!()
+        use EShapeSubType::{User1, User8, UserConvex1, UserConvex8};
+        let (sub_type, shape_type) = (shape.get_sub_type(), shape.get_type());
+        let valid = if shape_type == EShapeType::Convex {
+            (UserConvex1..=UserConvex8).contains(&sub_type)
+        } else {
+            (EShapeType::User1..=EShapeType::User4).contains(&shape_type) && (User1..=User8).contains(&sub_type)
+        };
+        if !valid {
+            return Err(ShapeError("Not a type for the application".into()));
+        }
+        if shape.get_depth() > StreamIn::MAX_DEPTH {
+            return Err(ShapeError(TOO_DEEP.into()));
+        }
+        Ok(Self::Custom(CustomShapeRef { sub_type, shape }))
     }
 
     forward! {
@@ -627,7 +647,30 @@ impl Shape {
     /// Restores a shape of [`Self::save_binary_state`]. The materials and children must follow. The factory of the stream
     /// creates the shapes of the application. C++ calls it `sRestoreFromBinaryState`.
     pub fn restore_from_binary_state(stream: &mut StreamIn) -> Result<Self> {
-        todo!()
+        fn restore<T: CustomShape + Default + Into<Shape>>(stream: &mut StreamIn) -> Result<Shape> {
+            let mut shape = T::default();
+            shape.restore_binary_state(stream)?;
+            Ok(shape.into())
+        }
+
+        let mut sub_type = 0;
+        sub_type.restore_binary_state(stream)?;
+        match EShapeSubType::ALL.get(usize::from(sub_type)) {
+            Some(EShapeSubType::Sphere) => restore::<SphereShape>(stream),
+            Some(EShapeSubType::Box) => restore::<BoxShape>(stream),
+            _ => {
+                let create = stream.factory().find_sub_type(sub_type).and_then(|rtti| rtti.create);
+                let mut shape = create
+                    .and_then(|create| dynamic_cast::<dyn CustomShape>(create()))
+                    .ok_or_else(|| invalid("Unknown type of shape"))?;
+                let new = Arc::get_mut(&mut shape).expect("a new object is not shared");
+                stream.nested(|stream| new.restore_binary_state(stream))?;
+                if shape.get_sub_type() as u8 != sub_type {
+                    return Err(invalid("The class has another type of shape"));
+                }
+                Self::custom(shape).map_err(invalid)
+            }
+        }
     }
 
     /// Sets the materials of a restored shape. It is an error when the shape has a clone.
