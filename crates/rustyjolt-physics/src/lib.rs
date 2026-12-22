@@ -82,7 +82,7 @@ pub use constraints::contact::*;
 pub use contact_constraint::*;
 pub use contact_constraint_manager::*;
 pub use contact_listener::*;
-pub use contact_setup::{ContactSetup, ContactSetupPoint};
+pub use contact_setup::ContactSetup;
 pub use contact_solver::ContactSolver;
 pub use internal_edge_removing_collector::InternalEdgeRemovingCollector;
 pub use island_builder::{IslandBuilder, Islands};
