@@ -53,6 +53,21 @@ public:
 	Vec3		V3(float inMin, float inMax)		{ float x = RawRange(inMin, inMax), y = RawRange(inMin, inMax), z = RawRange(inMin, inMax); return Rec(Vec3(x, y, z)); }
 	Vec4		V4(float inMin, float inMax)		{ float x = RawRange(inMin, inMax), y = RawRange(inMin, inMax), z = RawRange(inMin, inMax), w = RawRange(inMin, inMax); return Rec(Vec4(x, y, z, w)); }
 
+	/// As the functions above, but each component is drawn again until inAccept returns true. This is for the functions
+	/// whose result on NEON differs from SSE4.1, the code that Rust follows, see the constants below this class.
+	template <class P> float	F(P inAccept)		{ return Rec(RawF(inAccept)); }
+	template <class P> Vec3		V3(P inAccept)		{ float x = RawF(inAccept), y = RawF(inAccept), z = RawF(inAccept); return Rec(Vec3(x, y, z)); }
+	template <class P> Vec4		V4(P inAccept)		{ float x = RawF(inAccept), y = RawF(inAccept), z = RawF(inAccept), w = RawF(inAccept); return Rec(Vec4(x, y, z, w)); }
+	template <class P> DVec3	D3(P inAccept)
+	{
+		auto draw = [&]() { double v; do v = D0(); while (!inAccept(v)); return v; };
+		double x = draw(), y = draw(), z = draw();
+		return Rec(DVec3(x, y, z));
+	}
+
+	/// 4 words with a clear highest bit
+	UVec4		U4Positive()						{ uint32 x = RawU() >> 1, y = RawU() >> 1, z = RawU() >> 1, w = RawU() >> 1; return Rec(UVec4(x, y, z, w)); }
+
 	/// A unit vector; one in four is an axis
 	Vec3		Dir()								{ return Rec(RawDir()); }
 
@@ -94,6 +109,8 @@ private:
 		}
 	}
 
+	template <class P> float RawF(P inAccept)		{ float v; do v = RawF(); while (!inAccept(v)); return v; }
+
 	uint32		RawU()
 	{
 		static const uint32 cSpecial[] = { 0, 1, 0x7fffffffU, 0x80000000U, 0xffffffffU, 0xff };
@@ -117,6 +134,22 @@ private:
 	}
 
 	std::mt19937 mRandom;
+};
+
+/// min, max, clamp and abs: when 0 and -0 are compared, SSE returns the second operand but NEON orders -0 before 0.
+inline constexpr auto cNoNegativeZero = [](auto inV) { return inV != 0 || !std::signbit(inV); };
+
+/// Angles: the quadrant must fit in an int, because SSE converts it as signed and NEON as unsigned.
+inline constexpr auto cAngle = [](float inV) { return abs(inV) < 1.0e9f; };
+
+/// A source of random bits for the sRandom functions
+struct RandomBits
+{
+	uint32		operator () ()						{ return mIn.Bits(); }
+	static constexpr uint32 min()					{ return 0; }
+	static constexpr uint32 max()					{ return ~uint32(0); }
+
+	In &		mIn;
 };
 
 /// Collects the results of one record
