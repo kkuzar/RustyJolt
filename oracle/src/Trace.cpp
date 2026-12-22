@@ -240,7 +240,9 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 	for (int i = 0; i < inSteps; ++i)
 	{
 		scene->UpdateTest(system, temp_allocator, 1.0f / 60.0f);
-		EPhysicsUpdateError error = system.Update(1.0f / 60.0f, 1, &temp_allocator, &jobs);
+		float delta_time = scene_file != nullptr? scene_file->mDeltaTime : 1.0f / 60.0f;
+		int collision_steps = scene_file != nullptr? scene_file->mCollisionSteps : 1;
+		EPhysicsUpdateError error = system.Update(delta_time, collision_steps, &temp_allocator, &jobs);
 
 		Out o;
 		uint32 num_bodies = 0;
