@@ -4,12 +4,11 @@
 // SPDX-License-Identifier: MIT
 
 use crate::bits::invalid;
-use crate::body_lock::{find_mut, write};
+use crate::body_lock::write;
 use crate::physics_lock::{EPhysicsLockTypes, LockScope, PhysicsLockContext};
 use crate::*;
 use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockWriteGuard};
 use rustyjolt_stream::{BinaryState, StreamIn};
-use std::cell::{OnceCell, RefCell};
 use std::io::Result;
 use std::mem::take;
 use std::sync::{Arc, PoisonError};
@@ -276,11 +275,11 @@ impl BodyManager {
         self.ids()
     }
 
-    /// As [`ActiveBodies::activate`], but it also ignores old IDs. The caller has the bodies locked and has reset their
-    /// sleep timers.
-    pub fn activate_bodies(&self, ids: &[BodyID]) {
+    /// As [`ActiveBodies::activate`], for bodies that the caller has locked for writing: `[body.as_step()]` or
+    /// [`BodyLockMultiWrite::steps`].
+    pub fn activate_bodies<'a>(&self, bodies: impl IntoIterator<Item = BodyStep<'a>>) {
         self.lock_context().check("BodyManager::activate_bodies");
-        self.active.activate(&self.arrays, &self.existing(ids));
+        self.active.activate_each(&self.arrays, bodies.into_iter());
     }
 
     /// As [`ActiveBodies::deactivate`]. The caller has the bodies locked.
@@ -314,8 +313,9 @@ impl BodyManager {
     pub fn lock_all_bodies(&self) -> BodiesLock<'_> {
         self.lock_context().check("BodyManager::lock_all_bodies");
         let scope = self.lock_context().lock(EPhysicsLockTypes::PerBody);
-        let shards = RefCell::new(self.shards.iter().map(write).collect());
-        BodiesLock { manager: self, shards, cold: OnceCell::new(), _scope: scope }
+        let mut shards = self.shards.iter().map(write).collect::<Vec<_>>();
+        let cold = ColdShards::new(shards.iter_mut().map(|shard| take(&mut **shard)).collect());
+        BodiesLock { manager: self, shards, cold, _scope: scope }
     }
 
     /// The next step does not use the contacts of the last step for this body.
@@ -410,53 +410,40 @@ impl BodyManager {
     }
 }
 
-/// All bodies are locked for writing. The cold data is moved out of the shards when it is needed, and `drop` moves it back.
+/// All bodies are locked for writing. The cold data is moved out of the shards, and `drop` moves it back.
 pub struct BodiesLock<'a> {
     manager: &'a BodyManager,
-    /// Empty while `cold` has the data. A `RefCell`, because [`bodies`](Self::bodies) moves it.
-    shards: RefCell<Vec<RwLockWriteGuard<'a, Shard>>>,
-    cold: OnceCell<ColdShards>,
+    shards: Vec<RwLockWriteGuard<'a, Shard>>,
+    cold: ColdShards,
     _scope: LockScope,
 }
 
 impl BodiesLock<'_> {
     /// Reads bodies.
     pub fn bodies(&self) -> Bodies<'_> {
-        let cold = self.cold.get_or_init(|| {
-            ColdShards::new(self.shards.borrow_mut().iter_mut().map(|shard| take(&mut **shard)).collect())
-        });
-        Bodies::new(&self.manager.arrays, cold)
-    }
-
-    /// Moves the cold data back to the shards.
-    fn restore_shards(&mut self) {
-        if let Some(cold) = self.cold.take() {
-            self.shards.get_mut().iter_mut().zip(cold.into_shards()).for_each(|(shard, cold)| **shard = cold);
-        }
+        Bodies::new(&self.manager.arrays, &self.cold)
     }
 
     /// Changes a body.
     pub fn body_mut(&mut self, id: BodyID) -> Option<BodyMut<'_>> {
-        self.restore_shards();
-        let index = id.get_index();
-        let shard = &mut self.shards.get_mut()[self.manager.shard_index(index)];
-        Some(BodyMut::new(index, &self.manager.arrays, find_mut(shard, self.manager.slot(index), id)?))
+        let cold = self.cold.get_mut(id.get_index()).filter(|cold| cold.id == id)?;
+        Some(BodyMut::new(id.get_index(), &self.manager.arrays, cold))
     }
 
     /// Takes the data for the jobs of a step. Give it back with [`put_cold`](Self::put_cold), also after a panic.
     pub fn take_cold(&mut self) -> ColdShards {
-        self.bodies();
-        self.cold.take().unwrap_or_default()
+        take(&mut self.cold)
     }
 
     /// See [`take_cold`](Self::take_cold).
     pub fn put_cold(&mut self, cold: ColdShards) {
-        self.cold = cold.into();
+        self.cold = cold;
     }
 }
 
 impl Drop for BodiesLock<'_> {
     fn drop(&mut self) {
-        self.restore_shards();
+        let cold = take(&mut self.cold).into_shards();
+        self.shards.iter_mut().zip(cold).for_each(|(shard, cold)| **shard = cold);
     }
 }

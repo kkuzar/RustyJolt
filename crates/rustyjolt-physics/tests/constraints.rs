@@ -321,7 +321,7 @@ fn active_constraints_and_islands() {
     let [fixed, kinematic, a, b, c, d, sleeping] = ids[..] else { unreachable!() };
     let lock = manager.lock_all_bodies();
     let (bodies, active_bodies) = (lock.bodies(), manager.active_bodies());
-    active_bodies.activate(bodies.arrays(), &[c, a, kinematic]);
+    active_bodies.activate(bodies, &[c, a, kinematic]);
 
     let constraints = constraints();
     let pairs = [
@@ -630,7 +630,7 @@ fn solve(batch_size: u32, num_threads: u32) -> (Vec<[f32; 3]>, StateRecorder) {
     let lock = manager.lock_all_bodies();
     let bodies = lock.bodies();
     let mut random = Random::default();
-    manager.active_bodies().activate(bodies.arrays(), &ids);
+    manager.active_bodies().activate(bodies, &ids);
     for id in &ids[1..] {
         let velocity = Vec3::new(random.range(-1.0, 1.0), random.range(-1.0, 1.0), random.range(-1.0, 1.0));
         bodies.get_step(id.get_index()).set_linear_velocity(velocity);

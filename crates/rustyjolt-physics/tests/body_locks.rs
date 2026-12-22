@@ -49,6 +49,10 @@ fn add(bodies: &BodyManager, n: usize) -> Vec<BodyID> {
     (0..n).map(add).collect()
 }
 
+fn activate(bodies: &BodyManager, ids: &[BodyID]) {
+    bodies.activate_bodies(bodies.body_lock_interface().write_multi(ids).steps());
+}
+
 fn remove_from_world(bodies: &BodyManager, id: BodyID) {
     bodies.deactivate_bodies(&[id]);
     bodies.arrays().set_flag(id.get_index(), body_flags::IS_IN_BROAD_PHASE, false);
@@ -90,7 +94,7 @@ fn old_ids_have_no_body() {
     assert_eq!(write.body(5).unwrap().as_ref().get_id(), new);
     drop(write);
     bodies.destroy_bodies(&wrong);
-    bodies.activate_bodies(&wrong);
+    activate(&bodies, &wrong);
     bodies.deactivate_bodies(&wrong);
     assert_eq!((bodies.get_num_bodies(), bodies.active_bodies().len(RIGID)), (1, 0));
 }
@@ -151,7 +155,7 @@ fn locking_calls(bodies: &BodyManager) -> Calls<'_> {
         ),
         ("BodyManager::remove_bodies", Box::new(move || _ = bodies.remove_bodies(&[id]))),
         ("BodyManager::destroy_bodies", Box::new(move || bodies.destroy_bodies(&[id]))),
-        ("BodyManager::activate_bodies", Box::new(move || bodies.activate_bodies(&[id]))),
+        ("BodyManager::activate_bodies", Box::new(|| bodies.activate_bodies([]))),
         ("BodyManager::deactivate_bodies", Box::new(move || bodies.deactivate_bodies(&[id]))),
         ("BodyManager::lock_all_bodies", Box::new(|| _ = bodies.lock_all_bodies())),
         ("BodyLockInterface::read", Box::new(move || _ = locks.read(id))),
@@ -168,8 +172,10 @@ fn locking_calls(bodies: &BodyManager) -> Calls<'_> {
 /// Those that a job may call, but not a `BodyActivationListener`.
 fn activating_calls(bodies: &BodyManager) -> Calls<'_> {
     let (active, arrays, id) = (bodies.active_bodies(), &**bodies.arrays(), BodyID::new(0));
+    // The callbacks cannot lock, so without a body
+    let cold = ColdShards::new(vec![Shard::new()]);
     vec![
-        ("ActiveBodies::activate", Box::new(move || active.activate(arrays, &[id]))),
+        ("ActiveBodies::activate", Box::new(move || active.activate(Bodies::new(arrays, &cold), &[id]))),
         ("ActiveBodies::deactivate", Box::new(move || active.deactivate(arrays, &[id]))),
         ("ActiveBodies::get_active_bodies", Box::new(move || _ = active.get_active_bodies(RIGID))),
         ("ActiveBodies::set_listener", Box::new(move || active.set_listener(None))),
@@ -228,7 +234,7 @@ fn locking_calls_in_an_activation_listener_panic() {
     let ids = add(&bodies, 3);
     let caller = Arc::new(Caller { bodies: Arc::downgrade(&bodies), messages: Mutex::default() });
     bodies.active_bodies().set_listener(Some(caller.clone()));
-    bodies.activate_bodies(&ids);
+    activate(&bodies, &ids);
     let messages = caller.messages.lock().unwrap();
     assert_eq!(messages.len(), 3 * 19);
     for (name, message) in &*messages {
@@ -317,9 +323,11 @@ fn activation_from_several_threads() {
     let ids = add(&bodies, 64);
     let counter = Arc::new(Counter((0..64).map(|_| Mutex::new(false)).collect()));
     bodies.active_bodies().set_listener(Some(counter.clone()));
+    let mut lock = bodies.lock_all_bodies();
+    let cold = lock.take_cold();
     thread::scope(|threads| {
         for t in 0..4 {
-            let (bodies, ids) = (&bodies, &ids);
+            let (bodies, ids, cold) = (&bodies, &ids, &cold);
             threads.spawn(move || {
                 let _scope = bodies.lock_context().enter_step();
                 let active = bodies.active_bodies();
@@ -327,13 +335,15 @@ fn activation_from_several_threads() {
                     let ids = [ids[(i * 7 + t) % 64], ids[(i * 13 + 5 * t) % 64]];
                     match (i + t) % 3 {
                         0 => active.deactivate(bodies.arrays(), &ids),
-                        _ => active.activate(bodies.arrays(), &ids),
+                        _ => active.activate(Bodies::new(bodies.arrays(), cold), &ids),
                     }
                     (0..active.len(RIGID)).for_each(|i| assert!(active.get(RIGID, i).get_index() < 64));
                 }
             });
         }
     });
+    lock.put_cold(cold);
+    drop(lock);
     check_active(&bodies);
     for id in ids {
         let is_active = bodies.body_lock_interface().read(id).unwrap().body().is_active();
@@ -352,7 +362,7 @@ fn bodies_from_several_threads() {
                     let ids = add(&bodies, 10);
                     let mut lock = bodies.body_lock_interface().write_multi(&ids);
                     (0..10).for_each(|i| assert_eq!(lock.body(i).unwrap().as_ref().get_id(), ids[i]));
-                    bodies.activate_bodies(&ids);
+                    bodies.activate_bodies(lock.steps());
                     drop(lock);
                     bodies.get_body_ids();
                     bodies.get_body_stats();
@@ -404,7 +414,7 @@ fn damaged_states() {
     let ids = add(&bodies, 3);
     let id = bodies.add_body(body(EMotionType::Static)).ok().unwrap();
     bodies.arrays().set_flag(id.get_index(), body_flags::IS_IN_BROAD_PHASE, true);
-    bodies.activate_bodies(&ids[..2]);
+    activate(&bodies, &ids[..2]);
     let data = save(&bodies).get_data().to_vec();
     let size = data.len();
     for length in 0..size {
@@ -453,7 +463,7 @@ fn damaged_states() {
 fn validation() {
     let bodies = manager(4, 2);
     let ids = add(&bodies, 3);
-    bodies.activate_bodies(&ids[..2]);
+    activate(&bodies, &ids[..2]);
     let mut stream = save(&bodies);
     stream.is_validating = true;
     assert_eq!(restore(&bodies, &mut stream), Ok(()));
@@ -462,9 +472,33 @@ fn validation() {
     bodies.arrays().set_linear_velocity(1, Vec3::zero());
     bodies.deactivate_bodies(&ids[..1]);
     assert_eq!(restore(&bodies, &mut stream), Err(ErrorKind::InvalidData));
-    bodies.activate_bodies(&ids[..1]);
+    activate(&bodies, &ids[..1]);
     assert_eq!(restore(&bodies, &mut stream), Ok(()));
     // A body more
     add(&bodies, 1);
     assert_eq!(restore(&bodies, &mut stream), Err(ErrorKind::InvalidData));
+}
+
+/// Both ways to activate reset the timer and measure the movement from the new position, also when the body is active.
+#[test]
+fn activation_resets_the_sleep_timer() {
+    let bodies = manager(1, 1);
+    let ids = add(&bodies, 1);
+    let arrays = bodies.arrays();
+    for i in 1..5 {
+        arrays.set_sleep_timer(0, 0.4);
+        arrays.set_center_of_mass_position(0, RVec3::new(i as Real, 0.0, 0.0));
+        if i % 2 == 0 {
+            activate(&bodies, &ids);
+        } else {
+            bodies.active_bodies().activate(bodies.lock_all_bodies().bodies(), &ids);
+        }
+        let spheres = |arrays: &BodyArrays| [0, 1, 2].map(|s| arrays.get_sleep_sphere(0, s).get_center());
+        let activated = (arrays.get_sleep_timer(0), spheres(arrays));
+        #[cfg(feature = "double-precision")]
+        assert_eq!(arrays.get_sleep_offset(0), arrays.get_center_of_mass_position(0));
+        bodies.body_lock_interface().write(ids[0]).unwrap().body().as_step().reset_sleep_timer();
+        assert_eq!(activated, (0.0, spheres(arrays)));
+        assert_eq!(bodies.active_bodies().len(RIGID), 1);
+    }
 }

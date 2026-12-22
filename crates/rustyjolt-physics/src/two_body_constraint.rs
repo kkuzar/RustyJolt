@@ -71,7 +71,7 @@ impl dyn TwoBodyConstraint {
         let sleeping = pair.iter().filter(|b| b.is_dynamic() && !b.is_active()).map(|b| b.get_id());
         let sleeping: StaticArray<BodyID, 2> = sleeping.collect();
         if !sleeping.is_empty() {
-            active_bodies.activate(bodies.arrays(), &sleeping);
+            active_bodies.activate(bodies, &sleeping);
         }
 
         // Only two dynamic bodies must be in one island: a constraint cannot change the velocity of a kinematic body
