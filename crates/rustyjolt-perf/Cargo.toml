@@ -1,0 +1,22 @@
+[package]
+name = "rustyjolt-perf"
+description = "RustyJolt: measures the speed of the simulation and checks its result"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+double-precision = ["rustyjolt-physics/double-precision", "rustyjolt-testkit/double-precision"]
+
+[dependencies]
+rustyjolt-core.workspace = true
+rustyjolt-math.workspace = true
+rustyjolt-physics.workspace = true
+rustyjolt-stream.workspace = true
+rustyjolt-testkit.workspace = true
+
+[lints]
+workspace = true
