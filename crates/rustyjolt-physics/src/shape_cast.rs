@@ -3,8 +3,91 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::{BodyID, CollideSettingsBase, CollideShapeResult, CollisionResult, EBackFaceMode, SubShapeID};
-use rustyjolt_math::Vec3;
+use crate::{BodyID, CollideSettingsBase, CollideShapeResult, CollisionResult, EBackFaceMode, Shape, SubShapeID};
+use rustyjolt_geometry::AABox;
+use rustyjolt_math::{DMat44, DVec3, Mat44, RMat44, Vec3};
+
+/// A shape that moves along a line without rotation. C++ calls it `ShapeCast` for `Mat44` and `RShapeCast` for `RMat44`.
+#[derive(Clone, Copy, Debug)]
+pub struct ShapeCastT<'a, M> {
+    /// The shape that moves. It cannot be a mesh.
+    pub shape: &'a Shape,
+    /// Its scale in local space.
+    pub scale: Vec3,
+    /// The transform of its center of mass at the start.
+    pub center_of_mass_start: M,
+    /// The direction and length of the cast. There are no hits after its end.
+    pub direction: Vec3,
+    /// The bounding box at the start, in the space of the cast.
+    pub shape_world_bounds: AABox,
+}
+
+/// A cast in single precision.
+pub type ShapeCast<'a> = ShapeCastT<'a, Mat44>;
+/// A cast in world space.
+pub type RShapeCast<'a> = ShapeCastT<'a, RMat44>;
+
+macro_rules! shape_cast {
+    ($V:ident, $Mat:ident, $get_world_space_bounds:ident) => {
+        impl<'a> ShapeCastT<'a, $Mat> {
+            /// Creates a cast and calculates the bounding box.
+            pub fn new(shape: &'a Shape, scale: Vec3, center_of_mass_start: $Mat, direction: Vec3) -> Self {
+                let shape_world_bounds = shape.$get_world_space_bounds(center_of_mass_start, scale);
+                Self { shape, scale, center_of_mass_start, direction, shape_world_bounds }
+            }
+
+            /// Creates a cast from the transform of the space in which the shape was created.
+            pub fn from_world_transform(shape: &'a Shape, scale: Vec3, transform: $Mat, direction: Vec3) -> Self {
+                Self::new(shape, scale, transform.pre_translated(shape.get_center_of_mass()), direction)
+            }
+
+            /// The cast after a translation.
+            pub fn post_translated(&self, translation: $V) -> Self {
+                Self::new(
+                    self.shape,
+                    self.scale,
+                    self.center_of_mass_start.post_translated(translation),
+                    self.direction,
+                )
+            }
+
+            /// The position of the center of mass: 0 is the start and 1 the end.
+            pub fn get_point_on_ray(&self, fraction: f32) -> $V {
+                self.center_of_mass_start.get_translation() + fraction * self.direction
+            }
+        }
+    };
+}
+
+shape_cast!(Vec3, Mat44, get_world_space_bounds);
+shape_cast!(DVec3, DMat44, get_world_space_bounds_d);
+
+macro_rules! convert {
+    ($From:ident, $To:ident, $cast:ident => $center_of_mass_start:expr) => {
+        /// The bounding box stays the same.
+        impl<'a> From<ShapeCastT<'a, $From>> for ShapeCastT<'a, $To> {
+            fn from($cast: ShapeCastT<'a, $From>) -> Self {
+                Self {
+                    shape: $cast.shape,
+                    scale: $cast.scale,
+                    center_of_mass_start: $center_of_mass_start,
+                    direction: $cast.direction,
+                    shape_world_bounds: $cast.shape_world_bounds,
+                }
+            }
+        }
+    };
+}
+
+convert!(DMat44, Mat44, cast => cast.center_of_mass_start.to_mat44());
+convert!(Mat44, DMat44, cast => cast.center_of_mass_start.into());
+
+impl ShapeCast<'_> {
+    /// The cast after `transform`.
+    pub fn post_transformed(&self, transform: Mat44) -> Self {
+        Self::new(self.shape, self.scale, transform * self.center_of_mass_start, transform.multiply_3x3(self.direction))
+    }
+}
 
 /// The settings of `CastShape`.
 #[derive(Clone, Copy, Debug, Default)]

@@ -188,12 +188,15 @@ rtti!(Color, "Color" { "r": r, "g": g, "b": b, "a": a });
 
 /// The classes that can be created from a stream. In C++ there is one for the whole program.
 #[derive(Clone, Debug, Default)]
-pub struct Factory(BTreeMap<u32, &'static RTTI>);
+pub struct Factory {
+    classes: BTreeMap<u32, &'static RTTI>,
+    sub_types: BTreeMap<u8, &'static RTTI>,
+}
 
 impl Factory {
     /// A factory without classes.
     pub const fn new() -> Self {
-        Self(BTreeMap::new())
+        Self { classes: BTreeMap::new(), sub_types: BTreeMap::new() }
     }
 
     /// Adds a class and those of its attributes; nothing changes when its name is already known. Returns false when
@@ -206,7 +209,7 @@ impl Factory {
                 return known.name == rtti.name;
             }
         }
-        self.0.insert(rtti.get_hash(), rtti);
+        self.classes.insert(rtti.get_hash(), rtti);
         (rtti.attributes)().iter().filter_map(|(_, attribute)| attribute.class).all(|class| self.register(class))
     }
 
@@ -217,6 +220,18 @@ impl Factory {
 
     /// Finds a class by the hash of its name. C++ calls it `Find`.
     pub fn find_hash(&self, hash: u32) -> Option<&'static RTTI> {
-        self.0.get(&hash).copied()
+        self.classes.get(&hash).copied()
+    }
+
+    /// Adds the class of the shapes of the application with this `EShapeSubType`. Returns false, and changes nothing,
+    /// when the number has another class. C++: `ShapeFunctions::mConstruct`.
+    #[must_use]
+    pub fn register_sub_type(&mut self, sub_type: u8, rtti: &'static RTTI) -> bool {
+        self.sub_types.entry(sub_type).or_insert(rtti).name == rtti.name
+    }
+
+    /// Finds the class of a shape of the application. C++: `ShapeFunctions::sGet`.
+    pub fn find_sub_type(&self, sub_type: u8) -> Option<&'static RTTI> {
+        self.sub_types.get(&sub_type).copied()
     }
 }
