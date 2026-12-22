@@ -7,3 +7,4 @@
 
 mod closest_point_tests;
 mod common;
+mod convex_hull_builder_tests;
