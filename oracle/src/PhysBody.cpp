@@ -102,7 +102,8 @@ static BodyCreationSettings sValues(In &i)
 	s.mCollisionGroup.SetGroupID(i.Bits());
 	s.mCollisionGroup.SetSubGroupID(i.Bits());
 	s.mMotionType = EMotionType(i.Int(0, 2));
-	s.mAllowedDOFs = i.Int(0, 1) != 0? EAllowedDOFs::All : EAllowedDOFs(i.Int(1, 63));
+	int dofs = i.Int(0, 4); // All, some, or only translation
+	s.mAllowedDOFs = dofs > 1? EAllowedDOFs::All : EAllowedDOFs(i.Int(1, dofs == 1? 63 : 7));
 	uint32 flags = i.Bits();
 	s.mAllowDynamicOrKinematic = flags & 1;
 	s.mIsSensor = flags & 2;
@@ -124,6 +125,9 @@ static BodyCreationSettings sValues(In &i)
 	s.mOverrideMassProperties = EOverrideMassProperties(i.Int(0, 2));
 	s.mInertiaMultiplier = i.Range(0.5f, 2.0f);
 	s.mMassPropertiesOverride = sMass(i);
+	// Without inertia the body gets that of a sphere, if it has a mass
+	if (i.Int(0, 3) == 0 && (s.mAllowedDOFs & EAllowedDOFs(7)) != EAllowedDOFs::None)
+		s.mMassPropertiesOverride.mInertia = Mat44::sZero();
 	return s;
 }
 
@@ -319,6 +323,8 @@ static void sSetters(In &i, Out &o)
 	b.SetShapeInternal(shape, i.Int(0, 1) != 0);
 	sPutState(o, b);
 	sPutMass(o, b);
+	b.AddForce(Vec3::sOne());
+	b.AddTorque(Vec3::sOne());
 	b.SetMotionType(EMotionType(i.Int(0, 2)));
 	sPutState(o, b);
 }
