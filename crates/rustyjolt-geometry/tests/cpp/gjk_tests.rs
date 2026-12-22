@@ -104,3 +104,55 @@ fn gjk_sphere_vs_box_intersect() {
             || Sphere::new(a.get_center(), a.get_radius() + tolerance).overlaps_box(b) == is_intersecting
     });
 }
+
+fn check_ray<A: Support>(a: &A, compare: fn(&A, Vec3, Vec3) -> f32) {
+    let mut random = Random::new(12345);
+
+    for _ in 0..1000 {
+        let from = random_vec3(&mut random);
+        let to = random_vec3(&mut random);
+        let direction = to - from;
+
+        // Use GJK to cast a ray
+        let hit = GJKClosestPoint::default().cast_ray(from, direction, 1.0e-4, a, 1.0 + f32::EPSILON);
+        let fraction1 = hit.unwrap_or(f32::MAX);
+
+        // Use the comparison function
+        let mut fraction2 = compare(a, from, direction);
+
+        // The comparison functions work with infinite rays, so a fraction > 1 means a miss
+        if fraction2 > 1.0 {
+            fraction2 = f32::MAX;
+        }
+
+        assert_approx!(fraction1, fraction2, 0.01);
+    }
+}
+
+// CPP: GJKTests::TestGJKRaySphere
+#[test]
+fn gjk_ray_sphere() {
+    let sphere = Sphere::new(Vec3::new(0.1, 0.2, 0.3), 1.1);
+    check_ray(&sphere, |sphere, origin, direction| {
+        ray_sphere(origin, direction, sphere.get_center(), sphere.get_radius())
+    });
+}
+
+// CPP: GJKTests::TestGJKRayBox
+#[test]
+fn gjk_ray_box() {
+    let bounds = AABox::new(Vec3::new(-0.9, -1.0, -1.1), Vec3::new(0.8, 0.9, 1.0));
+    check_ray(&bounds, |bounds, origin, direction| {
+        std_max(ray_aabox(origin, &RayInvDirection::new(direction), bounds), 0.0)
+    });
+}
+
+// CPP: GJKTests::TestGJKRayTriangle
+#[test]
+fn gjk_ray_triangle() {
+    let triangle =
+        TriangleConvexSupport([Vec3::new(0.1, 0.9, 0.3), Vec3::new(-0.9, -0.5, 0.2), Vec3::new(0.7, -0.3, -0.1)]);
+    check_ray(&triangle, |&TriangleConvexSupport([v1, v2, v3]), origin, direction| {
+        ray_triangle(origin, direction, v1, v2, v3)
+    });
+}
