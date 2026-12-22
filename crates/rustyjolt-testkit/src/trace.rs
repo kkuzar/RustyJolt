@@ -27,6 +27,13 @@ pub fn scene(name: &str) -> Vec<Vec<String>> {
     text.lines().map(words).filter(|words: &Vec<String>| !words.is_empty()).collect()
 }
 
+impl Default for Trace {
+    /// A trace without steps, in the precision of this build.
+    fn default() -> Self {
+        Self { real_size: if cfg!(feature = "double-precision") { 8 } else { 4 }, steps: Vec::new() }
+    }
+}
+
 impl Trace {
     /// Loads the golden trace of a scene.
     pub fn load(scene: &str) -> Self {
@@ -40,6 +47,10 @@ impl Trace {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         let (magic, rest) = bytes.split_first_chunk().ok_or("truncated file")?;
         let (real_size, mut rest) = rest.split_first_chunk().ok_or("truncated file")?;
+        let real_size = u32::from_le_bytes(*real_size) as usize;
+        if real_size != 4 && real_size != 8 {
+            return Err(format!("{real_size} is not the size of a float or a double"));
+        }
         let mut steps = Vec::new();
         while !rest.is_empty() {
             let (step, tail) = match magic {
@@ -61,7 +72,24 @@ impl Trace {
         if steps.is_empty() {
             return Err("no steps were recorded".into());
         }
-        Ok(Self { real_size: u32::from_le_bytes(*real_size) as usize, steps })
+        Ok(Self { real_size, steps })
+    }
+
+    /// Adds a step. With [`Trace::default`] and [`Trace::to_bytes`] this writes a file for `cargo xtask diff`.
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.steps.push(Step::Bytes(bytes.to_vec()));
+    }
+
+    /// The content of a `.jgt` file. Panics when this trace has only hashes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut file = b"JGT2".to_vec();
+        file.extend((self.real_size as u32).to_le_bytes());
+        for step in &self.steps {
+            let Step::Bytes(bytes) = step else { panic!("the trace has only hashes") };
+            file.extend((bytes.len() as u32).to_le_bytes());
+            file.extend(bytes);
+        }
+        file
     }
 
     /// The number of steps.
@@ -180,11 +208,33 @@ fn describe(step: &[u8], at: usize, real_size: usize) -> (String, usize, usize) 
                 field("allow sleeping", 1, 1)?;
             }
         }
-        value("number of body pairs", 1, 4)
+        let num_pairs = word(value("number of body pairs", 1, 4)?);
+        for i in 0..num_pairs {
+            value(&format!("body pair {i} IDs"), 2, 4)?;
+            value(&format!("body pair {i} relative position"), 3, 4)?;
+            value(&format!("body pair {i} relative rotation"), 3, 4)?;
+            let num_manifolds = word(value(&format!("body pair {i} number of manifolds"), 1, 4)?);
+            for j in 0..num_manifolds {
+                let mut field =
+                    |name: &str, count, size| value(&format!("body pair {i}, manifold {j} {name}"), count, size);
+                field("key", 4, 4)?;
+                let start = field("number of points", 1, 2)?;
+                field("normal", 3, 4)?;
+                field("friction impulses", 3, 4)?;
+                for k in 0..step[start] {
+                    field(&format!("point {k} (on 1, on 2, impulse)"), 7, 4)?;
+                }
+            }
+        }
+        let num_ccd = word(value("number of CCD contacts", 1, 4)?);
+        for i in 0..num_ccd {
+            value(&format!("CCD contact {i} key"), 4, 4)?;
+        }
+        value("number of constraints", 1, 4)
     };
     match walk() {
         Err(found) => found,
-        Ok(start) => ("contacts or constraints, 4 bytes from here".into(), start + (at - start) / 4 * 4, 4),
+        Ok(start) => ("constraints, 4 bytes from here".into(), start + (at - start) / 4 * 4, 4),
     }
 }
 
@@ -216,6 +266,7 @@ mod tests {
         assert!(compare(TRACE, b"JGT2\x04\0\0\0\x02\0\0\0ab").unwrap_err().contains("2 steps versus 1"));
         assert!(compare(TRACE, b"JGT2\x08\0\0\0\x02\0\0\0ab").unwrap_err().contains("precision"));
         assert!(compare(TRACE, b"JGV1\x04\0\0\0a").unwrap_err().contains("not a JGT2"));
+        assert!(compare(TRACE, b"JGT2\0\0\0\0\x02\0\0\0ab").unwrap_err().contains("not the size"));
         assert!(compare(b"JGT2\x04\0\0\0", TRACE).unwrap_err().contains("no steps"));
     }
 
@@ -235,13 +286,36 @@ mod tests {
             (98 + real, "body 0x800000 position [1]"),
             (velocity + 9, "body 0x800000 linear velocity [2]"),
             (bytes.len() - 13, "body 0x800000 allow sleeping"),
-            (bytes.len() - 1, "contacts or constraints"),
+            (bytes.len() - 9, "number of body pairs"),
+            (bytes.len() - 1, "number of constraints"),
         ] {
             let mut other = bytes.clone();
             other[at] ^= 1;
             let error = trace.check(0, &other).unwrap_err();
             assert!(error.contains(field), "byte {at}: {error}");
         }
+    }
+
+    /// In step 20 the sphere of `HelloWorld` has one contact with one point. After it there are only two counts.
+    #[test]
+    fn names_the_contact() {
+        let trace = Trace::load("HelloWorld");
+        let super::Step::Bytes(bytes) = &trace.steps[20] else { panic!("only hashes") };
+        let mut other = bytes.clone();
+        other[bytes.len() - 9] ^= 1;
+        let error = trace.check(20, &other).unwrap_err();
+        assert!(error.contains("body pair 0, manifold 0 point 0 (on 1, on 2, impulse) [6]"), "{error}");
+    }
+
+    #[test]
+    fn writes_what_it_reads() {
+        let trace = Trace::load("FreeFall");
+        let mut copy = Trace::default();
+        for step in &trace.steps {
+            let super::Step::Bytes(bytes) = step else { panic!("only hashes") };
+            copy.push(bytes);
+        }
+        assert_eq!(Trace::parse(&copy.to_bytes()).unwrap().compare(&trace), Ok(60));
     }
 
     #[test]

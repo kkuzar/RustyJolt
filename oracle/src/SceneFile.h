@@ -54,6 +54,8 @@ public:
 			}
 			else if (word == "position_steps")
 				mPositionSteps = Get<uint>(line);
+			else if (word == "in_flight_body_pairs")
+				mMaxInFlightBodyPairs = Get<int>(line);
 			else if (word == "step")
 				step = Get<int>(line);
 			else
@@ -70,6 +72,7 @@ public:
 	{
 		PhysicsSettings settings = inSystem.GetPhysicsSettings();
 		settings.mNumPositionSteps = mPositionSteps;
+		settings.mMaxInFlightBodyPairs = mMaxInFlightBodyPairs;
 		inSystem.SetPhysicsSettings(settings);
 		Execute(inSystem, -1);
 	}
@@ -234,6 +237,7 @@ private:
 	uint				mMaxBodyPairs = 1024;
 	uint				mMaxContactConstraints = 1024;
 	uint				mPositionSteps = PhysicsSettings().mNumPositionSteps;
+	int					mMaxInFlightBodyPairs = PhysicsSettings().mMaxInFlightBodyPairs;
 	int					mStep = 0;
 	std::vector<std::pair<int, std::string>> mCommands;								///< Step before which the command runs (-1 = at the start), text
 	std::vector<BodyID>	mBodies;													///< In order of creation; invalid when the system was full

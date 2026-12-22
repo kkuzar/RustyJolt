@@ -19,6 +19,7 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `expect f d` | hash of all positions and rotations at the end, single and double precision |
 | `limits b p c` | maximum number of bodies, body pairs and contact constraints (default 1024 each) |
 | `position_steps n` | `PhysicsSettings::mNumPositionSteps` |
+| `in_flight_body_pairs n` | `PhysicsSettings::mMaxInFlightBodyPairs`: places in the queues of all jobs together |
 | `step n` | the lines below run before step n (from 0); lines above the first `step` run at the start |
 | `add motion shape x y z options` | creates and adds a body. `motion`: `static`, `kinematic`, `dynamic`. `shape`: `sphere radius` or `box hx hy hz convex_radius` |
 | `remove i`, `insert i`, `destroy i` | `RemoveBody`, `AddBody` (activates), `DestroyBody` |

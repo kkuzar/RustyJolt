@@ -7,4 +7,4 @@ add dynamic sphere 0.1  -8.4 -2 0  velocity 200 0 0
 add dynamic box 0.5 0.5 0.5 0.05  -5 0 3  gravity_factor 0
 add dynamic sphere 0.1  -10 0.2 3  velocity 200 0 0 linear_cast
 add dynamic sphere 0.1  -20 0 8  velocity 150 0 0 linear_cast gravity_factor 0
-add dynamic sphere 0.1  -10 0.05 8  velocity -150 0 0 linear_cast gravity_factor 0
+add dynamic sphere 0.1  -13 0.05 8  velocity -150 0 0 linear_cast gravity_factor 0
