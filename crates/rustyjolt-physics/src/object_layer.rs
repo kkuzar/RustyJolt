@@ -7,16 +7,42 @@
 #![cfg_attr(feature = "object-layer-32", allow(clippy::unnecessary_cast))]
 
 use crate::bits::{get_bit, set_bit};
+use rustyjolt_stream::{BinaryState, StreamIn};
+use std::io::{Result, Write};
 
-/// The layer of an object, which decides with which other objects it collides.
 #[cfg(not(feature = "object-layer-32"))]
-pub type ObjectLayer = u16;
-/// The layer of an object, which decides with which other objects it collides.
+type Bits = u16;
 #[cfg(feature = "object-layer-32")]
-pub type ObjectLayer = u32;
+type Bits = u32;
+
+/// The layer of an object, which decides with which other objects it collides. A `u16`, or a `u32` with the feature
+/// `object-layer-32`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ObjectLayer(pub Bits);
+
+impl ObjectLayer {
+    /// The number of bits of a layer.
+    pub const BITS: u32 = Bits::BITS;
+
+    /// The first `num_object_layers` layers. Panics when there are not so many; the last number is no layer.
+    pub(crate) fn first(num_object_layers: u32) -> impl Iterator<Item = Self> {
+        assert!(num_object_layers <= OBJECT_LAYER_INVALID.0 as u32, "too many object layers");
+        (0..num_object_layers as Bits).map(Self)
+    }
+}
+
+impl BinaryState for ObjectLayer {
+    fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
+        self.0.save_binary_state(stream)
+    }
+
+    fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
+        self.0.restore_binary_state(stream)
+    }
+}
 
 /// The number of no layer. C++ calls it `cObjectLayerInvalid`.
-pub const OBJECT_LAYER_INVALID: ObjectLayer = ObjectLayer::MAX;
+pub const OBJECT_LAYER_INVALID: ObjectLayer = ObjectLayer(Bits::MAX);
 
 /// Selects the layers of a query. `()` selects all.
 pub trait ObjectLayerFilter {
@@ -79,17 +105,17 @@ impl ObjectLayerPairFilterMask {
     pub const fn get_object_layer(group: u32, mask: u32) -> ObjectLayer {
         debug_assert!(group & !Self::MASK == 0);
         debug_assert!(mask & !Self::MASK == 0);
-        (group & Self::MASK | mask << Self::NUM_BITS) as ObjectLayer
+        ObjectLayer((group & Self::MASK | mask << Self::NUM_BITS) as Bits)
     }
 
     /// The group bits of a layer.
     pub const fn get_group(layer: ObjectLayer) -> u32 {
-        layer as u32 & Self::MASK
+        layer.0 as u32 & Self::MASK
     }
 
     /// The mask bits of a layer.
     pub const fn get_mask(layer: ObjectLayer) -> u32 {
-        layer as u32 >> Self::NUM_BITS
+        layer.0 as u32 >> Self::NUM_BITS
     }
 }
 
@@ -114,11 +140,11 @@ impl ObjectLayerPairFilterTable {
         Self { num_object_layers, table: vec![0; (n * (n + 1) / 2).div_ceil(8)] }
     }
 
-    fn get_bit(&self, layer1: ObjectLayer, layer2: ObjectLayer) -> usize {
+    /// `None` when a layer does not exist.
+    fn get_bit(&self, layer1: ObjectLayer, layer2: ObjectLayer) -> Option<usize> {
         let (low, high) = if layer1 > layer2 { (layer2, layer1) } else { (layer1, layer2) };
-        debug_assert!((high as u32) < self.num_object_layers);
-        let (low, high) = (low as usize, high as usize);
-        high * (high + 1) / 2 + low
+        let (low, high) = (low.0 as usize, high.0 as usize);
+        (high < self.num_object_layers as usize).then(|| high * (high + 1) / 2 + low)
     }
 
     /// The number of layers.
@@ -128,20 +154,22 @@ impl ObjectLayerPairFilterTable {
 
     /// Two layers do not collide. Panics when one does not exist.
     pub fn disable_collision(&mut self, layer1: ObjectLayer, layer2: ObjectLayer) {
-        let bit = self.get_bit(layer1, layer2);
+        let bit = self.get_bit(layer1, layer2).expect("an object layer does not exist");
         set_bit(&mut self.table, bit, false);
     }
 
     /// Two layers collide. Panics when one does not exist.
     pub fn enable_collision(&mut self, layer1: ObjectLayer, layer2: ObjectLayer) {
-        let bit = self.get_bit(layer1, layer2);
+        let bit = self.get_bit(layer1, layer2).expect("an object layer does not exist");
         set_bit(&mut self.table, bit, true);
     }
 }
 
-/// Panics when a layer does not exist.
+/// A layer that does not exist collides with all.
 impl ObjectLayerPairFilter for ObjectLayerPairFilterTable {
     fn should_collide(&self, layer1: ObjectLayer, layer2: ObjectLayer) -> bool {
-        get_bit(&self.table, self.get_bit(layer1, layer2))
+        let bit = self.get_bit(layer1, layer2);
+        debug_assert!(bit.is_some());
+        bit.is_none_or(|bit| get_bit(&self.table, bit))
     }
 }

@@ -44,6 +44,8 @@ jobs:
         run: cargo test --workspace
       - name: Double precision
         run: cargo test --workspace --features double-precision
+      - name: Object layers of 32 bits
+        run: cargo test -p rustyjolt-physics --features object-layer-32
 
   # Tries the orders of the threads for the lock-free code, with a limit on the preemptions: see the test files.
   loom:

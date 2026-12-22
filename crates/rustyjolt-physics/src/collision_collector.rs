@@ -72,7 +72,7 @@ pub trait CollisionCollector<R, T: CollisionCollectorTraits> {
         self.reset_early_out_fraction(T::INITIAL_EARLY_OUT_FRACTION);
     }
 
-    /// Called by `NarrowPhaseQuery` before the hits of a body.
+    /// Called by `NarrowPhaseQuery` before the hits of a body. The PR of `Body` adds the body as argument, as in C++.
     fn on_body(&mut self) {}
 
     /// Called by `NarrowPhaseQuery` after all hits of a body.

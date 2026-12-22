@@ -107,14 +107,17 @@ fn object_layer_pair_filter_table_test() {
 // CPP: ObjectLayerPairFilterTableTests::ObjectLayerPairFilterTableTest2
 #[test]
 fn object_layer_pair_filter_table_test2() {
-    const N: ObjectLayer = 10;
-    for (first, second) in [(0, 0), (9, 9), (1, 3), (3, 1), (5, 7), (7, 5)] {
+    const N: u8 = 10;
+    for (first, second) in [(0_u8, 0_u8), (9, 9), (1, 3), (3, 1), (5, 7), (7, 5)] {
         let mut obj_vs_obj_filter = ObjectLayerPairFilterTable::new(10);
-        obj_vs_obj_filter.enable_collision(first, second);
+        obj_vs_obj_filter.enable_collision(ObjectLayer(first.into()), ObjectLayer(second.into()));
         for i in 0..N {
             for j in 0..N {
                 let should_collide = (i == first && j == second) || (i == second && j == first);
-                assert_eq!(obj_vs_obj_filter.should_collide(i, j), should_collide);
+                assert_eq!(
+                    obj_vs_obj_filter.should_collide(ObjectLayer(i.into()), ObjectLayer(j.into())),
+                    should_collide
+                );
             }
         }
     }

@@ -286,7 +286,7 @@ fn filters() {
         let layers = [(); 4].map(|()| {
             let l = ObjectLayerPairFilterMask::get_object_layer(i.u32() & i.u32() & 0xff, i.u32() & 0xff);
             let (group, mask) = (ObjectLayerPairFilterMask::get_group(l), ObjectLayerPairFilterMask::get_mask(l));
-            o.u32s(&[l.into(), group, mask, bp.get_broad_phase_layer(l).0.into()]);
+            o.u32s(&[l.0.into(), group, mask, bp.get_broad_phase_layer(l).0.into()]);
             l
         });
         for a in layers {
@@ -306,12 +306,12 @@ fn filters() {
         let (n, num_bp) = (i.u32(), i.u32());
         let mut filter = ObjectLayerPairFilterTable::new(n);
         for _ in 0..i.u32() {
-            let (a, b) = ((i.u32() % n) as ObjectLayer, (i.u32() % n) as ObjectLayer);
+            let (a, b) = (ObjectLayer((i.u32() % n) as u16), ObjectLayer((i.u32() % n) as u16));
             if i.u32() == 0 { filter.disable_collision(a, b) } else { filter.enable_collision(a, b) }
         }
         let mut bp = BroadPhaseLayerInterfaceTable::new(n, num_bp);
         for l in 0..n {
-            bp.map_object_to_broad_phase_layer(l as ObjectLayer, BroadPhaseLayer((i.u32() % num_bp) as u8));
+            bp.map_object_to_broad_phase_layer(ObjectLayer(l as u16), BroadPhaseLayer((i.u32() % num_bp) as u8));
         }
         let bp_filter = ObjectVsBroadPhaseLayerFilterTable::new(&bp, num_bp, &filter, n);
         o.u32s(&[
@@ -319,8 +319,8 @@ fn filters() {
             bp.get_num_broad_phase_layers(),
             bp_filter.get_num_broad_phase_layers(),
         ]);
-        for a in 0..n as ObjectLayer {
-            (0..n as ObjectLayer).for_each(|b| o.bool(filter.should_collide(a, b)));
+        for a in (0..n as u16).map(ObjectLayer) {
+            (0..n as u16).map(ObjectLayer).for_each(|b| o.bool(filter.should_collide(a, b)));
             (0..num_bp as u8).for_each(|b| o.bool(bp_filter.should_collide(a, BroadPhaseLayer(b))));
         }
     });

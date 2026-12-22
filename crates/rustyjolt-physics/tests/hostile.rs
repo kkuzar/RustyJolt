@@ -125,3 +125,56 @@ fn state_recorder_validates() {
     assert_eq!(read(0x107, BodyID::new(5)).unwrap_err(), "Mismatch reading 4 bytes at 0, offset 1: 01 -> 00");
     assert_eq!(read(7, BodyID::new(6)).unwrap_err(), "Mismatch reading 4 bytes at 4, offset 0: 06 -> 05");
 }
+
+/// The table of 5 sub groups has 10 bits, so 6 bits of its second byte belong to no pair.
+#[test]
+fn setting_up_a_wrong_pair_panics() {
+    let panics = |f: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err();
+    for (a, b) in [(3, 3), (5, 0), (0, 5), (100, 0), (u32::MAX, 0)] {
+        assert!(panics(&|| GroupFilterTable::new(5).disable_collision(a, b)));
+        assert!(panics(&|| GroupFilterTable::new(5).enable_collision(a, b)));
+        assert!(panics(&|| _ = GroupFilterTable::new(5).is_collision_enabled(a, b)));
+    }
+    for layer in [ObjectLayer(3), OBJECT_LAYER_INVALID] {
+        assert!(panics(&|| ObjectLayerPairFilterTable::new(3).enable_collision(layer, ObjectLayer(0))));
+        assert!(panics(&|| ObjectLayerPairFilterTable::new(3).disable_collision(ObjectLayer(0), layer)));
+    }
+    let bp = BroadPhaseLayerInterfaceTable::new(2, 1);
+    assert!(panics(&|| bp.clone().map_object_to_broad_phase_layer(ObjectLayer(0), BroadPhaseLayer(1))));
+    assert!(panics(&|| bp.clone().map_object_to_broad_phase_layer(ObjectLayer(2), BroadPhaseLayer(0))));
+    assert!(panics(&|| _ = ObjectVsBroadPhaseLayerFilterTable::new(&bp, 0, &(), 2)));
+    assert!([0, 256].iter().all(|&n| panics(&|| _ = BroadPhaseLayerInterfaceMask::new(n))));
+    #[cfg(not(feature = "object-layer-32"))]
+    assert!(panics(&|| _ = ObjectVsBroadPhaseLayerFilterTable::new(&bp, 1, &(), 65536)));
+}
+
+/// In the simulation such a pair collides. Debug builds have an assertion for it.
+#[test]
+fn a_pair_that_does_not_exist_collides() {
+    let collides = |f: &dyn Fn() -> bool| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(collides) => collides && !cfg!(debug_assertions),
+        Err(_) => cfg!(debug_assertions),
+    };
+    let mut table = GroupFilterTable::new(5);
+    (1..5).for_each(|i| table.disable_collision(0, i));
+    let group_filter: Option<Arc<dyn GroupFilter>> = Some(Arc::new(table));
+    let group = |sub_group_id| CollisionGroup { group_filter: group_filter.clone(), group_id: 0, sub_group_id };
+    assert!(!group(0).can_collide(&group(4)));
+    for sub_group_id in [5, 6, CollisionGroup::INVALID_SUB_GROUP] {
+        assert!(collides(&|| group(0).can_collide(&group(sub_group_id))));
+        assert!(collides(&|| group(sub_group_id).can_collide(&group(0))));
+    }
+
+    let (bp, filter) = (BroadPhaseLayerInterfaceTable::new(3, 2), ObjectLayerPairFilterTable::new(3));
+    let bp_filter = ObjectVsBroadPhaseLayerFilterTable::new(&bp, 2, &filter, 3);
+    assert!(!filter.should_collide(ObjectLayer(0), ObjectLayer(2)));
+    assert!(!bp_filter.should_collide(ObjectLayer(2), BroadPhaseLayer(1)));
+    for layer in [ObjectLayer(3), OBJECT_LAYER_INVALID] {
+        assert!(collides(&|| filter.should_collide(ObjectLayer(0), layer)));
+        assert!(collides(&|| filter.should_collide(layer, ObjectLayer(0))));
+        assert!(collides(&|| bp_filter.should_collide(layer, BroadPhaseLayer(0))));
+    }
+    assert!(collides(&|| bp_filter.should_collide(ObjectLayer(0), BroadPhaseLayer(2))));
+    let mask = BroadPhaseLayerInterfaceMask::new(2);
+    assert!(collides(&|| mask.should_collide(ObjectLayer(0), BroadPhaseLayer(2))));
+}

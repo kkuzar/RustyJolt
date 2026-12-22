@@ -85,9 +85,9 @@ struct Mapping {
 }
 
 impl BroadPhaseLayerInterfaceMask {
-    /// No layer includes a group.
+    /// No layer includes a group. Panics unless there are 1 to 255 layers.
     pub fn new(num_broad_phase_layers: u32) -> Self {
-        debug_assert!(num_broad_phase_layers > 0);
+        assert!((1..=255).contains(&num_broad_phase_layers), "wrong number of broad phase layers");
         let mapping = Mapping { groups_to_include: 0, groups_to_exclude: !0, name: "Undefined" };
         Self(vec![mapping; num_broad_phase_layers as usize])
     }
@@ -107,8 +107,9 @@ impl BroadPhaseLayerInterfaceMask {
     /// If an object layer collides with a broad phase layer. The last one can contain every group.
     pub fn should_collide(&self, layer1: ObjectLayer, layer2: BroadPhaseLayer) -> bool {
         let layer2 = usize::from(layer2.0);
-        let mapping = &self.0[layer2];
-        layer2 == self.0.len() - 1 || mapping.groups_to_include & ObjectLayerPairFilterMask::get_mask(layer1) != 0
+        debug_assert!(layer2 < self.0.len());
+        layer2 + 1 >= self.0.len()
+            || self.0[layer2].groups_to_include & ObjectLayerPairFilterMask::get_mask(layer1) != 0
     }
 }
 
@@ -144,10 +145,10 @@ impl BroadPhaseLayerInterfaceTable {
         }
     }
 
-    /// Sets the broad phase layer of an object layer.
+    /// Sets the broad phase layer of an object layer. Panics when one does not exist.
     pub fn map_object_to_broad_phase_layer(&mut self, object_layer: ObjectLayer, broad_phase_layer: BroadPhaseLayer) {
-        debug_assert!(usize::from(broad_phase_layer.0) < self.names.len());
-        self.object_to_broad_phase[object_layer as usize] = broad_phase_layer;
+        assert!(usize::from(broad_phase_layer.0) < self.names.len(), "a broad phase layer does not exist");
+        self.object_to_broad_phase[object_layer.0 as usize] = broad_phase_layer;
     }
 
     /// Sets the name of a layer.
@@ -156,13 +157,14 @@ impl BroadPhaseLayerInterfaceTable {
     }
 }
 
+/// Panics when a layer does not exist.
 impl BroadPhaseLayerInterface for BroadPhaseLayerInterfaceTable {
     fn get_num_broad_phase_layers(&self) -> u32 {
         self.names.len() as u32
     }
 
     fn get_broad_phase_layer(&self, layer: ObjectLayer) -> BroadPhaseLayer {
-        self.object_to_broad_phase[layer as usize]
+        self.object_to_broad_phase[layer.0 as usize]
     }
 
     fn get_broad_phase_layer_name(&self, layer: BroadPhaseLayer) -> &str {
@@ -184,11 +186,14 @@ impl ObjectVsBroadPhaseLayerFilter for ObjectVsBroadPhaseLayerFilterMask {
 #[derive(Clone, Debug)]
 pub struct ObjectVsBroadPhaseLayerFilterTable {
     num_broad_phase_layers: u32,
+    num_object_layers: u32,
     table: Vec<u8>,
 }
 
 impl ObjectVsBroadPhaseLayerFilterTable {
     /// An object layer collides with a broad phase layer when it collides with one of the object layers in it.
+    /// Panics when there are more object layers than `ObjectLayer` has numbers, or when a broad phase layer does not
+    /// exist.
     pub fn new(
         broad_phase_layer_interface: &dyn BroadPhaseLayerInterface,
         num_broad_phase_layers: u32,
@@ -196,13 +201,12 @@ impl ObjectVsBroadPhaseLayerFilterTable {
         num_object_layers: u32,
     ) -> Self {
         let bits = num_broad_phase_layers as usize * num_object_layers as usize;
-        let mut filter = Self { num_broad_phase_layers, table: vec![0; bits.div_ceil(8)] };
-        for layer1 in 0..num_object_layers as ObjectLayer {
-            for layer2 in 0..num_object_layers as ObjectLayer {
+        let mut filter = Self { num_broad_phase_layers, num_object_layers, table: vec![0; bits.div_ceil(8)] };
+        for layer1 in ObjectLayer::first(num_object_layers) {
+            for layer2 in ObjectLayer::first(num_object_layers) {
                 let broad_phase_layer = broad_phase_layer_interface.get_broad_phase_layer(layer2);
-                debug_assert!(u32::from(broad_phase_layer.0) < num_broad_phase_layers);
+                let bit = filter.get_bit(layer1, broad_phase_layer).expect("a broad phase layer does not exist");
                 if object_layer_pair_filter.should_collide(layer1, layer2) {
-                    let bit = filter.get_bit(layer1, broad_phase_layer);
                     set_bit(&mut filter.table, bit, true);
                 }
             }
@@ -210,8 +214,12 @@ impl ObjectVsBroadPhaseLayerFilterTable {
         filter
     }
 
-    fn get_bit(&self, layer1: ObjectLayer, layer2: BroadPhaseLayer) -> usize {
-        layer1 as usize * self.num_broad_phase_layers as usize + usize::from(layer2.0)
+    /// `None` when a layer does not exist.
+    fn get_bit(&self, layer1: ObjectLayer, layer2: BroadPhaseLayer) -> Option<usize> {
+        let (layer1, layer2) = (layer1.0 as usize, usize::from(layer2.0));
+        let num_broad_phase_layers = self.num_broad_phase_layers as usize;
+        (layer1 < self.num_object_layers as usize && layer2 < num_broad_phase_layers)
+            .then(|| layer1 * num_broad_phase_layers + layer2)
     }
 
     /// The number of broad phase layers.
@@ -220,8 +228,11 @@ impl ObjectVsBroadPhaseLayerFilterTable {
     }
 }
 
+/// A layer that does not exist collides with all.
 impl ObjectVsBroadPhaseLayerFilter for ObjectVsBroadPhaseLayerFilterTable {
     fn should_collide(&self, layer1: ObjectLayer, layer2: BroadPhaseLayer) -> bool {
-        get_bit(&self.table, self.get_bit(layer1, layer2))
+        let bit = self.get_bit(layer1, layer2);
+        debug_assert!(bit.is_some());
+        bit.is_none_or(|bit| get_bit(&self.table, bit))
     }
 }
