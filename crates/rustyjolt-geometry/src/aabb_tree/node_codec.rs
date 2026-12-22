@@ -6,9 +6,8 @@
 use super::TriangleBlock;
 use crate::AABox4;
 use rustyjolt_math::half_float_conversion::{RoundingMode, from_float, to_float};
-use rustyjolt_math::{HALF_FLT_MAX, UVec4, Vec4};
+use rustyjolt_math::{HALF_FLT_MAX, UVec4, Vec4, lanes};
 use std::array::from_fn;
-use std::hint::black_box;
 
 /// The size of a node: X of the lowest corners of 4 children as half floats, then Y and Z, the same for the highest
 /// corners, and 4 properties.
@@ -55,44 +54,22 @@ pub(super) fn encode_node(children: &[crate::AABox]) -> [u8; NODE_SIZE] {
     node
 }
 
-/// The properties of a child.
-#[inline(always)]
-pub(super) fn decode_property(node: &[u8; NODE_SIZE], child: u8) -> u32 {
-    u32::from_le_bytes(node.as_chunks().0[12 + child as usize % 4])
+/// A node in the form that a walk reads. It does not decode the bytes at each visit as C++ does, because without an
+/// instruction for half floats that takes too long.
+#[derive(Clone, Debug)]
+pub(super) struct DecodedNode {
+    /// The bounds of the children.
+    pub bounds: AABox4,
+    /// The properties of the children. For a node it is the index in the list of decoded nodes.
+    pub properties: [u32; 4],
 }
 
-/// The bounds of the children. `IS_SIMPLE` is the result of `is_simple_node`, for this node or for all nodes.
-#[inline(always)]
-pub(super) fn decode_bounds<const IS_SIMPLE: bool>(node: &[u8; NODE_SIZE]) -> AABox4 {
-    if !IS_SIMPLE {
-        return decode_any_bounds(node);
-    }
-    // The exponent has another bias in a float. C++ has an instruction for this conversion.
-    const REBIAS: f32 = f32::from_bits((127 + 127 - 15) << 23);
-    let halfs = node.as_chunks().0;
-    let float = |i: usize| {
-        let sign_exponent_mantissa = i32::from(i16::from_le_bytes(halfs[i])) << 13;
-        f32::from_bits(sign_exponent_mantissa as u32 & 0x8fff_e000) * REBIAS
-    };
-    let float4 = |i: usize| Vec4::new(float(4 * i), float(4 * i + 1), float(4 * i + 2), float(4 * i + 3));
-    // Without `from_fn`, which the compiler does not always inline
-    AABox4 { min: [float4(0), float4(1), float4(2)], max: [float4(3), float4(4), float4(5)] }
-}
-
-fn decode_any_bounds(node: &[u8; NODE_SIZE]) -> AABox4 {
+pub(super) fn decode_node(node: &[u8; NODE_SIZE]) -> DecodedNode {
     let words = node.as_chunks().0;
     let word = |i: usize| u32::from_le_bytes(words[i]);
     let float4 = |i: usize| to_float(UVec4::new(word(2 * i), word(2 * i + 1), 0, 0));
-    AABox4 { min: from_fn(float4), max: from_fn(|i| float4(i + 3)) }
-}
-
-/// Tests if a multiplication can convert all bounds: they are finite. On x86 a denormal number gives the right result too,
-/// but is very slow.
-pub(super) fn is_simple_node(node: &[u8; NODE_SIZE]) -> bool {
-    node[..48].as_chunks().0.iter().all(|&half| {
-        let (exponent, mantissa) = (u16::from_le_bytes(half) >> 10 & 31, u16::from_le_bytes(half) & 0x3ff);
-        exponent != 31 && !(cfg!(target_arch = "x86_64") && exponent == 0 && mantissa != 0)
-    })
+    let bounds = AABox4 { min: from_fn(float4), max: from_fn(|i| float4(i + 3)) };
+    DecodedNode { bounds, properties: from_fn(|i| word(12 + i)) }
 }
 
 /// The children of a node that a walk visits, from the last to the first one.
@@ -130,12 +107,7 @@ impl ChildrenToVisit {
     /// The children for which `hits` is true. C++: `CountAndSortTrues`.
     #[inline(always)]
     pub fn from_hits(hits: UVec4) -> Self {
-        // `black_box` puts the vector into memory. Without it the compiler calculates each component on its own.
-        let hits = black_box(hits).store_int4();
-        let pair = |i: usize| u64::from(hits[i]) | u64::from(hits[i + 1]) << 32;
-        let bits = (pair(0) & 0x2_0000_0001) | (pair(2) & 0x8_0000_0004);
-        let bits = (bits | bits >> 32) as usize % 16;
-        FROM_BITS[bits]
+        FROM_BITS[lanes::get_trues(hits) as usize % 16]
     }
 
     /// The children whose distance is less than `max_distance`, the closest is the last one. Stores the distances in the same
@@ -147,7 +119,7 @@ impl ChildrenToVisit {
         sorted_distances: &mut DistanceStack,
         stack_top: usize,
     ) -> Self {
-        let mut distances = black_box(distances);
+        let mut distances = lanes::keep_vectors(distances);
         let mut order = UVec4::new(0, 1, 2, 3);
         Vec4::sort4_reverse(&mut distances, &mut order);
         let num = Vec4::less(distances, Vec4::replicate(max_distance)).get_trues().count_ones() as usize;
@@ -217,5 +189,24 @@ impl TreeWalk {
     /// Tells if the walk is at its end. C++: `IsDoneWalking`.
     pub fn is_done(&self) -> bool {
         self.len == 0
+    }
+}
+
+/// Run by `cargo kani -p rustyjolt-geometry`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Properties give the offset and the number of triangles again, and only too large offsets fail.
+    #[kani::proof]
+    fn triangle_tree_properties() {
+        let (offset, num_triangles): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(offset % 4 == 0 && num_triangles <= NO_CHILD as usize);
+        match pack_properties(offset, num_triangles) {
+            Some(p) => assert!(unpack_properties(p) == (offset, num_triangles as u32)),
+            None => assert!(offset > OFFSET_MASK as usize * 4),
+        }
+        kani::cover!(offset == OFFSET_MASK as usize * 4 && num_triangles == 8);
+        kani::cover!(pack_properties(offset, num_triangles).is_none());
     }
 }

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{AABox, IndexedTriangle, IndexedTriangleNoMaterial, ray_triangle4};
-use rustyjolt_math::{Float3, UVec4, Vec3, Vec4};
+use rustyjolt_math::{Float3, UVec4, Vec3, Vec4, lanes};
 use std::array::from_fn;
 
 // A leaf has a header (4 bytes), a group for each 4 triangles and, optionally, 4 bytes of user data per triangle.
@@ -91,9 +91,14 @@ impl<'a> ValidationContext<'a> {
         Self { vertices, quantizer: Quantizer::new(used) }
     }
 
-    /// Tests if two vertices of the triangle become the same. Panics when an index has no vertex.
+    /// Tests if two vertices of the triangle become the same. Not when an index has no vertex: `TriangleTree::new` gives the
+    /// error for it.
     pub fn is_degenerate(&self, triangle: &IndexedTriangleNoMaterial) -> bool {
-        let [a, b, c] = triangle.idx.map(|i| self.quantizer.quantize(self.vertices[i as usize]));
+        let [Some(a), Some(b), Some(c)] =
+            triangle.idx.map(|i| self.vertices.get(i as usize).map(|&v| self.quantizer.quantize(v)))
+        else {
+            return false;
+        };
         a == b || b == c || a == c
     }
 }
@@ -142,19 +147,13 @@ impl<'a> TriangleBlock<'a> {
         let c1 = packed.map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
         let c2 = packed.map(|v| u32::from_le_bytes([v[4], v[5], v[6], v[7]]));
         let v = unpack_vertices(UVec4::load_int4(&c1), UVec4::load_int4(&c2));
-        from_fn(|i| Vec4::fused_multiply_add(v[i].to_float(), self.decoder.scale[i], self.decoder.offset[i]))
+        from_fn(|i| Vec4::fused_multiply_add(lanes::to_float(v[i]), self.decoder.scale[i], self.decoder.offset[i]))
     }
 
-    /// As `decode`. As a function of its own it stores the vectors in memory. Otherwise the compiler calculates each
-    /// component on its own.
-    #[inline(never)]
-    fn decode_to_memory(&self, group: &[u8; GROUP_SIZE], vertex: usize) -> [Vec4; 3] {
-        self.decode(group, vertex)
-    }
-
+    /// X, Y and Z of all vertices of 4 triangles.
     #[inline(always)]
     fn decode_group(&self, group: &[u8; GROUP_SIZE]) -> [[Vec4; 3]; 3] {
-        [self.decode_to_memory(group, 0), self.decode_to_memory(group, 1), self.decode_to_memory(group, 2)]
+        [self.decode(group, 0), self.decode(group, 1), self.decode(group, 2)]
     }
 
     /// Calls `f` with the index, the vertices and the flags of each of the `num_triangles` triangles, until it returns
@@ -203,5 +202,38 @@ impl<'a> TriangleBlock<'a> {
     /// The user data of one triangle, 0 when there is none.
     pub fn get_user_data(&self, index: usize) -> u32 {
         self.user_data.as_chunks().0.get(index).map_or(0, |&v| u32::from_le_bytes(v))
+    }
+}
+
+/// Run by `cargo kani -p rustyjolt-geometry`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// A header gives the offset and the number of groups again, and only too large offsets fail.
+    #[kani::proof]
+    fn triangle_tree_block_header() {
+        let (offset, groups): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(offset % 4 == 0 && groups <= 7);
+        match pack_block_header(offset, groups) {
+            Some(h) => assert!(unpack_block_header(h) == (offset, groups)),
+            None => assert!(offset > OFFSET_TO_VERTICES_MASK as usize * 4),
+        }
+        kani::cover!(offset == OFFSET_TO_VERTICES_MASK as usize * 4 && groups == 2);
+        kani::cover!(pack_block_header(offset, groups).is_none());
+    }
+
+    /// Unpacking gives the components of each packed vertex again.
+    #[kani::proof]
+    fn triangle_tree_vertex() {
+        let v: [u32; 3] = kani::any();
+        kani::assume(v[0] <= COMPONENT_MASK && v[1] <= COMPONENT_MASK && v[2] <= COMPONENT_MASK);
+        let [c1, c2] = pack_vertex(v);
+        let unpacked = unpack_vertices(UVec4::replicate(c1), UVec4::replicate(c2));
+        for (component, lanes) in v.into_iter().zip(unpacked) {
+            assert!(lanes == UVec4::replicate(component));
+        }
+        kani::cover!(v == [COMPONENT_MASK; 3]);
+        kani::cover!(v == [1, 1 << 11, 0], "the lowest bit of Y in the second word");
     }
 }

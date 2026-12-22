@@ -28,6 +28,8 @@ pub enum TreeError {
     NoTriangles,
     /// A leaf can have 1 to 8 triangles.
     InvalidMaxTrianglesPerLeaf,
+    /// An index has no vertex, or a vertex or the size of the mesh is not finite.
+    InvalidVertex,
     /// A walk would need more room than it has. C++ does not test this and writes behind the end of an array.
     TooDeep,
     /// A material index, with the flags of the edges, has more than 8 bits.
@@ -45,6 +47,7 @@ impl fmt::Display for TreeError {
         f.write_str(match self {
             Self::NoTriangles => "Need triangles to create a mesh shape!",
             Self::InvalidMaxTrianglesPerLeaf => "Invalid max triangles per leaf",
+            Self::InvalidVertex => "A triangle has no vertex, or it is not finite",
             Self::TooDeep => "Mesh is too deep",
             Self::MaterialIndex => "TriangleCodecIndexed8BitPackSOA4Flags: Material index doesn't fit in 8 bit",
             Self::TooManyTriangles => {
@@ -65,7 +68,9 @@ pub struct TriangleTree {
     /// The saved bytes and `WINDOW_SIZE` zeros, so that 256 vertices can be read everywhere.
     bytes: Vec<u8>,
     decoder: Decoder,
-    has_simple_nodes: bool,
+    nodes: Vec<DecodedNode>,
+    /// The properties of the root, see `DecodedNode::properties`.
+    root: u32,
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
@@ -91,7 +96,7 @@ fn read_float3s(bytes: &[u8], at: usize) -> Option<[f32; 6]> {
 
 impl TriangleTree {
     /// Creates a tree with at most `max_triangles_per_leaf` triangles (1 to 8) per leaf. The material index of a triangle
-    /// goes into its flags. Panics when an index has no vertex. All vertices must be finite.
+    /// goes into its flags.
     pub fn new(
         vertices: &[Float3],
         triangles: &[IndexedTriangle],
@@ -105,9 +110,18 @@ impl TriangleTree {
         if !(1..=MAX_TRIANGLES_PER_LEAF).contains(&max_triangles_per_leaf) {
             return Err(TreeError::InvalidMaxTrianglesPerLeaf);
         }
+        let vertex =
+            |i: u32| vertices.get(i as usize).filter(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+        if triangles.iter().flat_map(|t| t.idx).any(|i| vertex(i).is_none()) {
+            return Err(TreeError::InvalidVertex);
+        }
         let builder = AABBTreeBuilder::build(vertices, triangles, splitter, max_triangles_per_leaf)?;
 
         let root_bounds = builder.nodes[0].bounds;
+        let size = root_bounds.get_size();
+        if !(size[0].is_finite() && size[1].is_finite() && size[2].is_finite()) {
+            return Err(TreeError::InvalidVertex);
+        }
         let mut bytes = vec![0; HEADER_SIZE];
         write_float3s(&mut bytes, 0, [root_bounds.min.store_float3(), root_bounds.max.store_float3()]);
 
@@ -196,12 +210,12 @@ impl TriangleTree {
     /// Creates a tree from the bytes of [`TriangleTree::as_bytes`]. Bytes from a damaged file give an error, or a tree with
     /// other triangles.
     pub fn restore(bytes: Vec<u8>) -> Result<Self, TreeError> {
-        let has_simple_nodes = validate(&bytes).ok_or(TreeError::InvalidData)?;
+        let (root, nodes) = decode_nodes(&bytes).ok_or(TreeError::InvalidData)?;
         let floats = read_float3s(&bytes, DECODER).ok_or(TreeError::InvalidData)?.map(Vec4::replicate);
         let decoder = Decoder { offset: from_fn(|i| floats[i]), scale: from_fn(|i| floats[i + 3]) };
         let mut bytes = bytes;
         bytes.resize(bytes.len() + WINDOW_SIZE, 0);
-        Ok(Self { bytes, decoder, has_simple_nodes })
+        Ok(Self { bytes, decoder, nodes, root })
     }
 
     /// The bytes to save, the same as in C++.
@@ -231,7 +245,7 @@ impl TriangleTree {
     /// Starts a walk for [`TriangleTree::continue_walk`].
     #[inline(always)]
     pub fn start_walk(&self) -> TreeWalk {
-        TreeWalk::new(read_u32(&self.bytes, ROOT_PROPERTIES).unwrap_or(NO_CHILD << 28))
+        TreeWalk::new(self.root)
     }
 
     /// Visits all parts of the tree that the visitor wants to see. C++: `WalkTree`.
@@ -243,33 +257,18 @@ impl TriangleTree {
     /// As [`TriangleTree::walk`], for a visitor that stops and goes on later.
     #[inline(always)]
     pub fn continue_walk(&self, walk: &mut TreeWalk, visitor: &mut impl TreeVisitor) {
-        if self.has_simple_nodes {
-            self.walk_nodes::<true>(walk, visitor);
-        } else {
-            self.walk_any_nodes(walk, visitor);
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn walk_any_nodes(&self, walk: &mut TreeWalk, visitor: &mut impl TreeVisitor) {
-        self.walk_nodes::<false>(walk, visitor);
-    }
-
-    #[inline(always)]
-    fn walk_nodes<const IS_SIMPLE: bool>(&self, walk: &mut TreeWalk, visitor: &mut impl TreeVisitor) {
         while walk.len > 0 {
             let top = walk.len - 1;
             let below = walk.stack[top.wrapping_sub(1) % STACK_SIZE];
             let mut after = (top, below);
             let (offset, num_triangles) = unpack_properties(walk.next);
             if num_triangles == 0 {
-                // After `validate` both are always `Some`
-                let node = self.bytes.get(offset..).and_then(|b| b.first_chunk());
+                // Both are always `Some`
+                let node = self.nodes.get(walk.next as usize);
                 if let (Some(node), Some(stack)) = (node, walk.stack[top % STACK_SIZE..].first_chunk_mut()) {
-                    let children = visitor.visit_nodes(&decode_bounds::<IS_SIMPLE>(node), top);
-                    *stack = children.order.map(|child| decode_property(node, child));
-                    let last = decode_property(node, children.last);
+                    let children = visitor.visit_nodes(&node.bounds, top);
+                    *stack = children.order.map(|child| node.properties[child as usize % 4]);
+                    let last = node.properties[children.last as usize % 4];
                     after = (top + children.num as usize, if children.num == 0 { below } else { last });
                 }
             } else if num_triangles != NO_CHILD
@@ -292,39 +291,51 @@ impl TriangleTree {
     }
 }
 
-/// Tests that a walk ends and finds each node and leaf. `None` when it does not, otherwise if all nodes are simple.
-fn validate(bytes: &[u8]) -> Option<bool> {
+/// Decodes the nodes. Returns the properties of the root and the nodes, or `None` when a walk would not end or not find each
+/// node and leaf.
+fn decode_nodes(bytes: &[u8]) -> Option<(u32, Vec<DecodedNode>)> {
     let (bounds, decoder) = (read_float3s(bytes, 0)?, read_float3s(bytes, DECODER)?);
     let valid = |ok: bool| ok.then_some(());
     valid(bounds.iter().chain(&decoder).all(|v| v.is_finite()))?;
     valid((0..3).all(|i| bounds[i] <= bounds[i + 3] && decoder[i + 3] >= 0.0))?;
 
-    let (mut num_nodes, mut highest_block, mut has_simple_nodes) = (0, 0, true);
-    let mut todo = vec![(read_u32(bytes, ROOT_PROPERTIES)?, HEADER_SIZE, 1)];
-    while let Some((properties, min_offset, level)) = todo.pop() {
+    let mut root = read_u32(bytes, ROOT_PROPERTIES)?;
+    let (mut nodes, mut highest_block, mut end) = (Vec::<DecodedNode>::new(), 0, 0);
+    // An entry has the properties, the parent and the place in it, the lowest valid offset and the level
+    let mut todo = vec![(root, None, HEADER_SIZE, 1)];
+    while let Some((properties, parent, min_offset, level)) = todo.pop() {
         let (offset, num_triangles) = unpack_properties(properties);
         valid(offset >= min_offset)?;
         if num_triangles == 0 {
             // A node behind its parent excludes loops, the number of nodes excludes nodes with many parents
-            num_nodes += 1;
-            valid(level <= MAX_LEVELS && num_nodes <= bytes.len() / NODE_SIZE)?;
-            let node: &[u8; NODE_SIZE] = bytes.get(offset..)?.first_chunk()?;
-            has_simple_nodes &= is_simple_node(node);
-            let children =
-                (0..4).map(|child| decode_property(node, child)).filter(|&c| unpack_properties(c).1 != NO_CHILD);
-            todo.extend(children.map(|c| (c, offset + NODE_SIZE, level + 1)));
+            let index = nodes.len();
+            valid(level <= MAX_LEVELS && index < bytes.len() / NODE_SIZE)?;
+            let node = decode_node(bytes.get(offset..)?.first_chunk()?);
+            for (i, &child) in node.properties.iter().enumerate().rev() {
+                if unpack_properties(child).1 != NO_CHILD {
+                    todo.push((child, Some((index, i)), offset + NODE_SIZE, level + 1));
+                }
+            }
+            nodes.push(node);
+            match parent {
+                Some((parent, i)) => nodes[parent].properties[i] = index as u32,
+                None => root = 0,
+            }
         } else {
             let num_triangles = num_triangles as usize;
             valid(num_triangles <= MAX_TRIANGLES_PER_LEAF)?;
             highest_block = highest_block.max(offset / 4);
             let (to_vertices, to_user_data) = unpack_block_header(read_u32(bytes, offset)?);
-            let groups_end = offset + 4 + GROUP_SIZE * num_triangles.div_ceil(4);
-            let user_data_end =
-                if to_user_data == 0 { 0 } else { offset + 4 + GROUP_SIZE * to_user_data + 4 * num_triangles };
-            valid(groups_end <= bytes.len() && user_data_end <= bytes.len())?;
-            valid(offset + to_vertices + VERTEX_SIZE <= bytes.len())?;
+            let (groups, _) = bytes.get(offset + 4..)?.as_chunks::<GROUP_SIZE>();
+            let highest_vertex = groups.get(..num_triangles.div_ceil(4))?.iter().flat_map(|g| &g[..12]).max()?;
+            end = end.max(offset + to_vertices + (usize::from(*highest_vertex) + 1) * VERTEX_SIZE);
+            if to_user_data != 0 {
+                valid(offset + 4 + GROUP_SIZE * to_user_data + 4 * num_triangles <= bytes.len())?;
+            }
         }
     }
+    // The last vertex is at the end
+    valid(end == bytes.len())?;
     valid(u32::from(bytes[BLOCK_ID_BITS]) == usize::BITS - highest_block.leading_zeros())?;
-    Some(has_simple_nodes)
+    Some((root, nodes))
 }
