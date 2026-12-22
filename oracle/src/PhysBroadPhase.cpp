@@ -6,6 +6,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Physics/Body/BodyPair.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/AABoxCast.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseBruteForce.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.h>
@@ -37,6 +38,22 @@ public:
 	bool		ShouldCollide(ObjectLayer inLayer1, ObjectLayer inLayer2) const override { return uint32(inLayer1 + inLayer2) % 7 != mExcluded % 9; }
 
 	uint32		mExcluded;
+};
+
+/// Hashes which pairs it was asked, in their order
+class GroupCalls : public GroupFilter
+{
+public:
+	bool		CanCollide(const CollisionGroup &inGroup1, const CollisionGroup &inGroup2) const override
+	{
+		HashCombine(mHash, inGroup1.GetSubGroupID());
+		HashCombine(mHash, inGroup2.GetSubGroupID());
+		++mCount;
+		return (inGroup1.GetSubGroupID() + 2 * inGroup2.GetSubGroupID()) % 5 != 0;
+	}
+
+	mutable uint64 mHash = 0;
+	mutable uint32 mCount = 0;
 };
 
 /// Hashes the hits in their order. With a limit it stops after so many hits.
@@ -93,6 +110,15 @@ struct World
 			mBodies.AddBody(body);
 			mOutside.push_back(body->GetID());
 		}
+	}
+
+	/// Gives two thirds of the bodies a group filter
+	void		AddGroupFilter()
+	{
+		mGroupCalls = new GroupCalls;
+		for (uint32 b = 0; b < mBodies.GetMaxBodies(); ++b)
+			if (b % 3 != 0)
+				mBodies.GetBody(mOutside[b]).SetCollisionGroup(CollisionGroup(mGroupCalls, 0, b));
 	}
 
 	float		Range(float inMin, float inMax)									{ return inMin + (inMax - inMin) * (float(mRandom() >> 8) * 0x1p-24f); }
@@ -218,6 +244,11 @@ struct World
 			Filter filter(mRandom());
 			float distance = Range(0, 1);
 			{ Hits<BodyPairCollector> c(mHash, 0, false); mBroadPhase->FindCollidingPairs(ids.data(), int(ids.size()), distance, filter, filter, c); }
+			if (mGroupCalls != nullptr)
+			{
+				HashCombine(mHash, mGroupCalls->mHash);
+				HashCombine(mHash, mGroupCalls->mCount);
+			}
 			for (BodyID id : ids)
 				HashCombine(mHash, id.GetIndexAndSequenceNumber());
 		}
@@ -252,13 +283,16 @@ struct World
 	BodyManager	mBodies;
 	std::unique_ptr<BroadPhase> mBroadPhase;
 	Array<BodyID> mOutside, mInside;
+	Ref<GroupCalls> mGroupCalls;
 };
 
-void sOperations(In &i, Out &o, bool inBruteForce)
+void sOperations(In &i, Out &o, bool inBruteForce, bool inGroupFilter = false)
 {
 	static constexpr uint32 cSizes[] = { 1, 10, 100, 500 };
 	uint32 seed = i.Bits();
 	World world(seed, cSizes[i.Int(0, 3)], inBruteForce);
+	if (inGroupFilter)
+		world.AddGroupFilter();
 	world.HashAll();
 	for (int step = 0; step < 80; ++step)
 	{
@@ -273,6 +307,7 @@ void sOperations(In &i, Out &o, bool inBruteForce)
 Register sBroadPhase("physics.broad_phase", {
 	{ "brute_force", [](In &i, Out &o) { sOperations(i, o, true); } },
 	{ "quad_tree", [](In &i, Out &o) { sOperations(i, o, false); } },
+	{ "quad_tree_group_filter", [](In &i, Out &o) { sOperations(i, o, false, true); } },
 });
 
 }
