@@ -10,8 +10,9 @@ use rustyjolt_core::hash_combine;
 use rustyjolt_geometry::{AABox, OrientedBox};
 use rustyjolt_math::{Mat44, Quat, RVec3, Vec3};
 use rustyjolt_physics::*;
+use rustyjolt_stream::{binary_state, rtti};
 use rustyjolt_testkit::{Golden, In, Out, Random};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 struct Layers;
 
@@ -59,6 +60,23 @@ struct Hits<'a> {
     closest: bool,
     count: u32,
     early_out_fraction: f32,
+}
+
+/// Hashes which pairs it was asked, in their order.
+#[derive(Default)]
+struct GroupCalls(Mutex<(u64, u32)>);
+
+rtti!(GroupCalls, "GroupCalls": dyn GroupFilter);
+binary_state!(GroupCalls {});
+
+impl GroupFilter for GroupCalls {
+    fn can_collide(&self, group1: &CollisionGroup, group2: &CollisionGroup) -> bool {
+        let (hash, count) = &mut *self.0.lock().unwrap();
+        hash_combine(hash, &group1.sub_group_id);
+        hash_combine(hash, &group2.sub_group_id);
+        *count += 1;
+        !group1.sub_group_id.wrapping_add(group2.sub_group_id.wrapping_mul(2)).is_multiple_of(5)
+    }
 }
 
 macro_rules! hits {
@@ -114,6 +132,7 @@ struct World {
     broad_phase: Box<dyn BroadPhase>,
     outside: Vec<BodyID>,
     inside: Vec<BodyID>,
+    group_calls: Option<Arc<GroupCalls>>,
 }
 
 fn range(random: &mut Random, min: f32, max: f32) -> f32 {
@@ -156,7 +175,17 @@ impl World {
             bodies.add_body(Body::new(&settings, &Layers).unwrap()).ok().unwrap()
         };
         let outside = (0..max_bodies).map(add).collect();
-        Self { random, hash: 0, bodies, broad_phase, outside, inside: Vec::new() }
+        Self { random, hash: 0, bodies, broad_phase, outside, inside: Vec::new(), group_calls: None }
+    }
+
+    /// Gives two thirds of the bodies a group filter.
+    fn add_group_filter(&mut self) {
+        let calls = Arc::new(GroupCalls::default());
+        for (b, &id) in (0..).zip(&self.outside).filter(|(b, _)| b % 3 != 0) {
+            let group = CollisionGroup { group_filter: Some(calls.clone()), group_id: 0, sub_group_id: b };
+            self.bodies.body_lock_interface().write(id).unwrap().body().set_collision_group(group);
+        }
+        self.group_calls = Some(calls);
     }
 
     fn take(&mut self, is_inside: bool) -> Vec<BodyID> {
@@ -276,6 +305,11 @@ impl World {
                 self.broad_phase.find_colliding_pairs(lock.bodies(), &mut ids, distance, filter, filter, &mut hits);
                 let count = hits.count;
                 hash_combine(&mut self.hash, &count);
+                if let Some(calls) = &self.group_calls {
+                    let (hash, count) = *calls.0.lock().unwrap();
+                    hash_combine(&mut self.hash, &hash);
+                    hash_combine(&mut self.hash, &count);
+                }
                 ids.iter().for_each(|id| hash_combine(&mut self.hash, id));
             }
         }
@@ -305,9 +339,12 @@ impl World {
     }
 }
 
-fn operations(i: &mut In, o: &mut Out, is_brute_force: bool) {
+fn operations(i: &mut In, o: &mut Out, is_brute_force: bool, has_group_filter: bool) {
     let seed = i.u32();
     let mut world = World::new(seed, [1, 10, 100, 500][i.u32() as usize], is_brute_force);
+    if has_group_filter {
+        world.add_group_filter();
+    }
     world.hash_all();
     for step in 0..80 {
         world.operation();
@@ -322,6 +359,7 @@ fn operations(i: &mut In, o: &mut Out, is_brute_force: bool) {
 #[test]
 fn broad_phase() {
     let g = Golden::load("physics.broad_phase");
-    g.check("brute_force", |i, o| operations(i, o, true));
-    g.check("quad_tree", |i, o| operations(i, o, false));
+    g.check("brute_force", |i, o| operations(i, o, true, false));
+    g.check("quad_tree", |i, o| operations(i, o, false, false));
+    g.check("quad_tree_group_filter", |i, o| operations(i, o, false, true));
 }
