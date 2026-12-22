@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{AABox, OrientedBox};
-use rustyjolt_math::{UVec4, Vec3, Vec4, lanes, square};
+use rustyjolt_math::{UVec4, Vec3, Vec4, square};
 use std::array::from_fn;
 
 /// The bounds of 4 boxes. C++ passes them as 6 `Vec4`.
@@ -26,8 +26,8 @@ pub(crate) fn splat(v: Vec3) -> [Vec4; 3] {
 #[inline(always)]
 pub fn aabox4_vs_box(box1: &AABox, box2: &AABox4) -> UVec4 {
     let (min, max) = (splat(box1.min), splat(box1.max));
-    let [x, y, z] = from_fn(|i| lanes::or(lanes::greater(min[i], box2.max[i]), lanes::greater(box2.min[i], max[i])));
-    UVec4::not(lanes::or(lanes::or(x, y), z))
+    let [x, y, z] = from_fn(|i| UVec4::or(Vec4::greater(min[i], box2.max[i]), Vec4::greater(box2.min[i], max[i])));
+    UVec4::not(UVec4::or(UVec4::or(x, y), z))
 }
 
 /// Scales 4 boxes. A negative scale exchanges min and max.
@@ -35,7 +35,7 @@ pub fn aabox4_vs_box(box1: &AABox, box2: &AABox4) -> UVec4 {
 pub fn aabox4_scale(scale: Vec3, b: &AABox4) -> AABox4 {
     let scale = splat(scale);
     let (p, q): ([_; 3], [_; 3]) = (from_fn(|i| scale[i] * b.min[i]), from_fn(|i| scale[i] * b.max[i]));
-    AABox4 { min: from_fn(|i| lanes::min(p[i], q[i])), max: from_fn(|i| lanes::max(p[i], q[i])) }
+    AABox4 { min: from_fn(|i| Vec4::min(p[i], q[i])), max: from_fn(|i| Vec4::max(p[i], q[i])) }
 }
 
 /// Moves each side of 4 boxes outwards.

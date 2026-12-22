@@ -68,6 +68,25 @@ fn write(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
+const NO_CHILD: u32 = 15 << 28;
+
+/// Nodes above a leaf with one triangle. The children of each node come from the properties of the next node or the leaf.
+fn chain(num_nodes: usize, children: impl Fn(u32) -> [u32; 4]) -> Vec<u8> {
+    let (vertices, triangles) = mesh();
+    let one = TriangleTree::new(&vertices, &triangles[..1], TriangleSplitter::Mean, 1, false).unwrap();
+    let mut bytes = one.as_bytes().to_vec();
+    let leaf = read(&bytes, 24) + 16 * num_nodes as u32;
+    bytes.splice(56..56, vec![0; 64 * num_nodes]);
+    for node in 0..num_nodes {
+        let end = 56 + 64 * (node + 1);
+        let next = if node + 1 < num_nodes { end as u32 / 4 } else { leaf };
+        children(next).into_iter().enumerate().for_each(|(i, child)| write(&mut bytes, end - 16 + 4 * i, child));
+    }
+    write(&mut bytes, 24, 56 / 4);
+    bytes[28] = (u32::BITS - (leaf & 0x0fff_ffff).leading_zeros()) as u8;
+    bytes
+}
+
 const INVALID: Option<TreeError> = Some(TreeError::InvalidData);
 
 #[test]
@@ -114,37 +133,64 @@ fn loops_and_shared_nodes_give_an_error() {
     write(&mut bytes, root as usize * 4 + 48, root);
     assert_eq!(TriangleTree::restore(bytes).err(), INVALID);
 
-    // Each node has the next node 4 times as a child: 4^20 ways to the last one
-    let mut bytes = tree.as_bytes().to_vec();
-    bytes.splice(56..56, [0; 20 * 64]);
-    for node in 0..20 {
-        for child in 0..4 {
-            write(&mut bytes, 56 + 64 * node + 48 + 4 * child, (56 + 64 * (node as u32 + 1)) / 4);
-        }
-    }
+    // Each node has the next one 4 times as a child: 4^9 ways to the last node
+    let bytes = chain(10, |next| [next; 4]);
     assert_eq!(TriangleTree::restore(bytes).err(), INVALID);
 }
 
 #[test]
 fn a_saved_tree_deeper_than_the_stack_gives_an_error() {
-    // Nodes with one child above a real tree with one leaf
-    let (vertices, triangles) = mesh();
-    let one = TriangleTree::new(&vertices, &triangles[..1], TriangleSplitter::Mean, 1, false).unwrap();
-    let chain = |num_nodes: usize| {
-        let mut bytes = one.as_bytes().to_vec();
-        let leaf = read(&bytes, 24) + 16 * num_nodes as u32;
-        bytes.splice(56..56, vec![0; 64 * num_nodes]);
-        for node in 0..num_nodes {
-            let at = 56 + 64 * node + 48;
-            write(&mut bytes, at, if node + 1 < num_nodes { (at as u32 + 16) / 4 } else { leaf });
-            (1..4).for_each(|child| write(&mut bytes, at + 4 * child, 15 << 28));
-        }
-        write(&mut bytes, 24, 56 / 4);
-        bytes[28] = (u32::BITS - (leaf & 0x0fff_ffff).leading_zeros()) as u8;
-        TriangleTree::restore(bytes)
-    };
+    let chain = |num_nodes| TriangleTree::restore(chain(num_nodes, |next| [next, NO_CHILD, NO_CHILD, NO_CHILD]));
     assert!(chain(42).is_ok());
     assert_eq!(chain(43).err(), INVALID);
+}
+
+/// Each entry is wrong for one check only.
+#[test]
+fn each_wrong_value_gives_an_error() {
+    // The root is a leaf: 4 bytes, 2 groups of 16, the user data of 8 triangles and the vertices
+    let (vertices, triangles) = mesh();
+    let new = |n: usize, user_data| {
+        let mut triangles = triangles[..n].to_vec();
+        triangles.iter_mut().for_each(|t| t.user_data = 0);
+        TriangleTree::new(&vertices, &triangles, TriangleSplitter::Mean, 8, user_data).unwrap().as_bytes().to_vec()
+    };
+    let leaf = new(8, true);
+    let error = |mut bytes: Vec<u8>, at: usize, value: u32| {
+        assert!(TriangleTree::restore(bytes.clone()).is_ok());
+        write(&mut bytes, at, value);
+        assert_eq!(TriangleTree::restore(bytes).err(), INVALID, "{value:x} at {at}");
+    };
+    for axis in 0..3 {
+        let (min, max, offset, scale) = (4 * axis, 12 + 4 * axis, 32 + 4 * axis, 44 + 4 * axis);
+        error(leaf.clone(), min, f32::NEG_INFINITY.to_bits());
+        error(leaf.clone(), max, f32::INFINITY.to_bits());
+        error(leaf.clone(), max, (-1.0_f32).to_bits());
+        for value in [f32::NEG_INFINITY, f32::INFINITY, f32::NAN] {
+            error(leaf.clone(), offset, value.to_bits());
+        }
+        // Both are finite, but not the highest vertex
+        for value in [-1.0, f32::INFINITY, 3.0e38, 2.0e32] {
+            error(leaf.clone(), scale, value.to_bits());
+        }
+        let mut far = leaf.clone();
+        write(&mut far, scale, 1.0e32_f32.to_bits());
+        error(far, offset, 2.0e38_f32.to_bits());
+    }
+    // 9 triangles: the third group is the user data
+    error(leaf.clone(), 24, 56 / 4 | 9 << 28);
+    // More and fewer bits than the ID of the highest block has
+    for bits in [0, 3, 5] {
+        error(leaf.clone(), 28, bits);
+    }
+    // The user data is behind the end
+    let one = new(1, false);
+    let header = read(&one, 56);
+    error(one, 56, header | 7 << 29);
+    // More bytes than the last vertex needs
+    let mut long = leaf.clone();
+    long.extend([0; 8]);
+    assert_eq!(TriangleTree::restore(long).err(), INVALID);
 }
 
 /// Pairs of points, each so far away that the mean separates it from all points before it.
@@ -199,6 +245,10 @@ fn wrong_meshes_give_an_error() {
     // Finite vertices, but their distance is not
     let mut wrong = vertices.clone();
     (wrong[3].x, wrong[9].x) = (f32::MAX, f32::MIN);
+    assert_eq!(new(&wrong, &triangles, 8), Some(TreeError::InvalidVertex));
+
+    // The size is finite, but the decoded vertices are not
+    (wrong[3].x, wrong[9].x) = (f32::MAX, 0.0);
     assert_eq!(new(&wrong, &triangles, 8), Some(TreeError::InvalidVertex));
 
     let mut wrong = triangles.clone();

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{AABox, IndexedTriangle, IndexedTriangleNoMaterial, ray_triangle4};
-use rustyjolt_math::{Float3, UVec4, Vec3, Vec4, lanes};
+use rustyjolt_math::{Float3, UVec4, Vec3, Vec4};
 use std::array::from_fn;
 
 // A leaf has a header (4 bytes), a group for each 4 triangles and, optionally, 4 bytes of user data per triangle.
@@ -17,7 +17,7 @@ pub(super) const VERTEX_SIZE: usize = 8;
 pub(super) const WINDOW_SIZE: usize = 256 * VERTEX_SIZE;
 
 const COMPONENT_BITS: u32 = 21;
-const COMPONENT_MASK: u32 = (1 << COMPONENT_BITS) - 1;
+pub(super) const COMPONENT_MASK: u32 = (1 << COMPONENT_BITS) - 1;
 const OFFSET_TO_VERTICES_BITS: u32 = 29;
 const OFFSET_TO_VERTICES_MASK: u32 = (1 << OFFSET_TO_VERTICES_BITS) - 1;
 
@@ -147,7 +147,7 @@ impl<'a> TriangleBlock<'a> {
         let c1 = packed.map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
         let c2 = packed.map(|v| u32::from_le_bytes([v[4], v[5], v[6], v[7]]));
         let v = unpack_vertices(UVec4::load_int4(&c1), UVec4::load_int4(&c2));
-        from_fn(|i| Vec4::fused_multiply_add(lanes::to_float(v[i]), self.decoder.scale[i], self.decoder.offset[i]))
+        from_fn(|i| Vec4::fused_multiply_add(v[i].to_float(), self.decoder.scale[i], self.decoder.offset[i]))
     }
 
     /// X, Y and Z of all vertices of 4 triangles.
