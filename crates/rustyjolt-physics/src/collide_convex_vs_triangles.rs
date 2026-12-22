@@ -9,6 +9,8 @@ use rustyjolt_geometry::*;
 use rustyjolt_math::{Mat44, Vec3, std_min};
 
 /// Collides a convex shape with one or more triangles.
+///
+/// The public fields are protected in C++: the code that walks through a mesh or a height field needs them to skip triangles.
 pub struct CollideConvexVsTriangles<'a, 'c> {
     /// Receives the hits.
     pub collector: &'a mut CollideShapeCollector<'c>,

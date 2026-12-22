@@ -21,6 +21,8 @@ const CLOSEST_FEATURE_TO_ACTIVE_EDGES_MASK: [u8; 8] = [
 ];
 
 /// Collides a sphere with one or more triangles.
+///
+/// The public fields are protected in C++: the code that walks through a mesh or a height field needs them to skip triangles.
 pub struct CollideSphereVsTriangles<'a, 'c> {
     /// Receives the hits.
     pub collector: &'a mut CollideShapeCollector<'c>,

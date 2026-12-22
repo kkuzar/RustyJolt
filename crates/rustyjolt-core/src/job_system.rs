@@ -16,8 +16,14 @@ use crate::sync::{AtomicBool, Mutex, Ordering, RwLock, RwLockWriteGuard, thread,
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
-// Only counts references. The one of loom cannot hold a `dyn JobSystem`.
+#[cfg(not(loom))]
+use std::sync::TryLockError;
+// `Arc` only counts references. The one of loom cannot hold a `dyn JobSystem`.
 use std::sync::{Arc, PoisonError};
+
+/// How often [`lock`] tries before the thread sleeps.
+#[cfg(not(loom))]
+const SPINS: u32 = 300;
 
 /// Runs jobs. Implement this to run them on the threads of another job system.
 pub trait JobSystem: Send + Sync {
@@ -118,6 +124,15 @@ struct Shared {
 /// Locks for write. `RwLock` and not `Mutex`, because on macOS a contended `Mutex` is about 1.5 times slower.
 /// Every critical section leaves the data consistent when it panics, so poison has no meaning.
 pub(crate) fn lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    // These locks are held for less than a microsecond, and to sleep and wake up takes much longer
+    #[cfg(not(loom))]
+    for _ in 0..SPINS {
+        match lock.try_write() {
+            Ok(guard) => return guard,
+            Err(TryLockError::Poisoned(error)) => return error.into_inner(),
+            Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
+        }
+    }
     lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 

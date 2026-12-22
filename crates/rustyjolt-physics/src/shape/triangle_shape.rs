@@ -22,6 +22,8 @@ pub struct TriangleShape {
 }
 
 /// Creates one triangle.
+///
+/// It is an error if the convex radius is negative or if a value is NaN. C++ does not test for NaN.
 #[derive(Clone, Default)]
 pub struct TriangleShapeSettings {
     /// The base class of C++.
@@ -69,6 +71,8 @@ impl TriangleShape {
 
     /// A triangle with the default density. The vertices are counter clockwise and can be on a line. The convex radius is 0
     /// by default in C++. `None` is the default material.
+    ///
+    /// It is an error if the convex radius is negative or if a value is NaN. C++ does not test for NaN.
     pub fn new(
         v1: Vec3,
         v2: Vec3,
@@ -79,14 +83,13 @@ impl TriangleShape {
         Self { base: ConvexShape::new(material), vertices: [v1, v2, v3], convex_radius }.validated()
     }
 
-    /// A triangle with the user data, material and density of the settings.
+    /// A triangle with the user data, material and density of the settings. See [`Self::new`] for the errors.
     pub fn from_settings(settings: &TriangleShapeSettings) -> std::result::Result<Self, ShapeError> {
         let vertices = [settings.v1, settings.v2, settings.v3];
         Self { base: (&settings.base).into(), vertices, convex_radius: settings.convex_radius }.validated()
     }
 
     fn validate(&self) -> std::result::Result<(), ShapeError> {
-        // Also an error for NaN, unlike C++, which does not test the vertices
         if self.convex_radius < 0.0 || self.convex_radius.is_nan() {
             return Err(ShapeError("Invalid convex radius".into()));
         }
@@ -275,7 +278,6 @@ impl TriangleWithConvex {
     }
 }
 
-// A `SubShapeID` that is not empty is an old one. C++ asserts; here it gets the same answer.
 impl CustomShape for TriangleShape {
     fn get_type(&self) -> EShapeType {
         EShapeType::Convex
@@ -335,11 +337,13 @@ impl CustomShape for TriangleShape {
         Stats { size_bytes: size_of::<Self>(), num_triangles: 1 }
     }
 
-    fn get_material(&self, _id: SubShapeID) -> PhysicsMaterialRef {
+    fn get_material(&self, id: SubShapeID) -> PhysicsMaterialRef {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         self.base.get_material().clone()
     }
 
-    fn get_surface_normal(&self, _id: SubShapeID, _local_surface_position: Vec3) -> Vec3 {
+    fn get_surface_normal(&self, id: SubShapeID, _local_surface_position: Vec3) -> Vec3 {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         let normal = self.get_normal();
         let length = normal.length();
         if length != 0.0 { normal / length } else { Vec3::axis_y() }
@@ -347,12 +351,13 @@ impl CustomShape for TriangleShape {
 
     fn get_supporting_face(
         &self,
-        _id: SubShapeID,
+        id: SubShapeID,
         _direction: Vec3,
         scale: Vec3,
         center_of_mass_transform: Mat44,
         vertices: &mut Face,
     ) {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         let transform = center_of_mass_transform.pre_scaled(scale);
         let [v1, v2, v3] = self.vertices;
         // Flip triangle if scaled inside out
