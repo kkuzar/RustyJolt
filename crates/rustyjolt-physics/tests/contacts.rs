@@ -5,6 +5,8 @@
 
 //! Contacts of several jobs. The golden test `contact_solver` compares the results with C++.
 
+#![cfg_attr(feature = "double-precision", expect(clippy::useless_conversion))] // `Real` to `f64`
+
 #[path = "common/no_broad_phase.rs"]
 mod no_broad_phase;
 
