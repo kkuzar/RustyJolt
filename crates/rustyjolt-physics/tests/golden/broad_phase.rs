@@ -131,7 +131,7 @@ fn random_position(random: &mut Random) -> RVec3 {
     if !r.is_multiple_of(2) {
         return range3(random, 0.0, 40.0).into();
     }
-    (Vec3::new(((r >> 1) % 10) as f32, ((r >> 5) % 10) as f32, ((r >> 9) % 10) as f32) * 4.0).into()
+    (Vec3::new(((r >> 1) % 5) as f32, ((r >> 5) % 5) as f32, ((r >> 9) % 5) as f32) * 4.0).into()
 }
 
 impl World {
@@ -195,7 +195,7 @@ impl World {
         let r = random.bits();
         if r.is_multiple_of(2) {
             // Spheres that touch a box, and boxes at the same fraction
-            let step = |shift: u32| 2.0 * ((r >> shift) % 24) as f32 - 4.0;
+            let step = |shift: u32| 2.0 * ((r >> shift) % 12) as f32 - 4.0;
             center = Vec3::new(step(1), step(6), step(11));
             radius = (1 + (r >> 16) % 8) as f32;
             direction = Vec3::new(if (r >> 19).is_multiple_of(2) { 64.0 } else { -64.0 }, 0.0, 0.0);
@@ -264,7 +264,7 @@ impl World {
                 self.inside.extend(ids);
             }
             12 => self.broad_phase.optimize().unwrap(),
-            13..15 => self.queries(),
+            13..15 => (0..8).for_each(|_| self.queries()),
             _ => {
                 let mut ids = self.bodies.active_bodies().get_active_bodies(EBodyType::RigidBody);
                 ids.truncate(ids.len().div_ceil(2));

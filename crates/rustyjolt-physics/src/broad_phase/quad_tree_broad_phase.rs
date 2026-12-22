@@ -51,7 +51,7 @@ impl BroadPhaseQuadTree {
             layers: (0..num_layers).map(|_| QuadTree::new(allocator.clone())).collect(),
             next_layer_to_update: AtomicU32::new(0),
             update_lock: Mutex::new(()),
-            query_locks: QueryLocks::new(),
+            query_locks: QueryLocks::new(num_layers),
             context: manager.lock_context(),
         }
     }
@@ -241,7 +241,7 @@ impl BroadPhase for BroadPhaseQuadTree {
     fn frame_sync(&self) {
         self.context.check_query("BroadPhase::frame_sync");
         let _scope = self.context.lock(EPhysicsLockTypes::BroadPhaseQuery);
-        let _lock = self.query_locks.wait_for_old_queries();
+        self.query_locks.wait_for_old_queries();
         self.layers.iter().for_each(QuadTree::discard_old_tree);
     }
 

@@ -263,6 +263,37 @@ fn optimize_waits_for_a_query() {
     tree.optimize().unwrap();
 }
 
+/// An update with a new tree in each of its collision steps. The next one waits for a query that began before it.
+#[test]
+fn update_with_several_steps_waits_for_a_query() {
+    for num_steps in 1..=4 {
+        let (bodies, ids) = manager(8, &mut Random::new(5));
+        let tree = BroadPhaseQuadTree::new(&bodies);
+        add(&tree, &ids).unwrap();
+        let is_done = AtomicBool::new(false);
+        thread::scope(|threads| {
+            let mut is_first = true;
+            let mut call = Call(|| {
+                if std::mem::take(&mut is_first) {
+                    threads.spawn(|| {
+                        tree.frame_sync();
+                        for _ in 0..num_steps {
+                            let _lock = tree.lock_modifications();
+                            tree.update_finalize(tree.update_prepare().unwrap());
+                        }
+                        tree.frame_sync();
+                        is_done.store(true, Relaxed);
+                    });
+                    thread::sleep(Duration::from_millis(50));
+                    assert!(!is_done.load(Relaxed), "{num_steps} steps");
+                }
+            });
+            tree.collide_aabox(&ALL, &mut call, &(), &());
+        });
+        assert_eq!(all(&tree), ids);
+    }
+}
+
 /// Ends the other threads, also when this one panics.
 struct Stop<'a>(&'a AtomicBool);
 

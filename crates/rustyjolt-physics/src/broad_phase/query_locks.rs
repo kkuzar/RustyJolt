@@ -5,19 +5,24 @@
 
 // `tests/loom_query_locks.rs` includes this file
 
-use rustyjolt_core::sync::{AtomicU32, Ordering::*, RwLock, RwLockReadGuard, RwLockWriteGuard, thread};
+use rustyjolt_core::sync::{AtomicU32, Ordering::*, RwLock, RwLockReadGuard, thread};
 use std::sync::{PoisonError, TryLockError};
 
-/// `mQueryLocks` and `mQueryLockIdx` of C++. A query has the current lock for reading. Before the nodes of an old tree are
-/// free, the other lock waits for the queries that can use them.
+/// `mQueryLocks` and `mQueryLockIdx` of C++. A query has the current lock for reading. Before the nodes of the old trees are
+/// free, the update waits for the other locks.
+///
+/// C++ has 2 locks. But an update with several collision steps makes a new tree in each of them, and frees the old ones only
+/// at the start of the next update. After two trees the first lock is the current one again, and nothing waits for a query
+/// that has it since before the update. So here are more locks than new trees between two waits.
 pub struct QueryLocks {
-    locks: [RwLock<()>; 2],
+    locks: Box<[RwLock<()>]>,
     index: AtomicU32,
 }
 
 impl QueryLocks {
-    pub fn new() -> Self {
-        Self { locks: [RwLock::new(()), RwLock::new(())], index: AtomicU32::new(0) }
+    /// `num_trees` is the maximum of calls of [`switch`](Self::switch) between two waits.
+    pub fn new(num_trees: u32) -> Self {
+        Self { locks: (0..=num_trees.max(1)).map(|_| RwLock::new(())).collect(), index: AtomicU32::new(0) }
     }
 
     /// For a query.
@@ -41,14 +46,17 @@ impl QueryLocks {
         }
     }
 
-    /// Call it when there is a new tree. Queries from now on use the other lock.
+    /// Call it when there is a new tree. Queries from now on use the next lock.
     pub fn switch(&self) {
-        self.index.store(self.index.load(Relaxed) ^ 1, Release);
+        self.index.store((self.index.load(Relaxed) + 1) % self.locks.len() as u32, Release);
     }
 
-    /// Waits for the queries before the last [`switch`](Self::switch).
-    pub fn wait_for_old_queries(&self) -> RwLockWriteGuard<'_, ()> {
-        let old = self.index.load(Relaxed) ^ 1;
-        self.locks[old as usize].write().unwrap_or_else(PoisonError::into_inner)
+    /// Waits for the queries before the last [`switch`](Self::switch). It need not keep the locks: a query that gets one of
+    /// them later sees the new index.
+    pub fn wait_for_old_queries(&self) {
+        let current = self.index.load(Relaxed) as usize;
+        for (_, lock) in self.locks.iter().enumerate().filter(|&(i, _)| i != current) {
+            drop(lock.write().unwrap_or_else(PoisonError::into_inner));
+        }
     }
 }
