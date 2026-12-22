@@ -9,6 +9,9 @@ version = "0.0.0"
 [[package]]
 name = "rustyjolt-math"
 version = "0.0.0"
+dependencies = [
+ "rustyjolt-testkit",
+]
 
 [[package]]
 name = "rustyjolt-testkit"
