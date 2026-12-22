@@ -200,6 +200,22 @@ static void sQueries(In &i, Out &o)
 	o(remainder.GetValue());
 }
 
+static void sShapeCasts(In &i, Out &o)
+{
+	Ref<Probe> probe = new Probe(o, i.V3(-1, 1));
+	Vec3 scale = sScale(i, false);
+	RVec3 position = sPosition(i);
+	Quat rotation = i.Rot();
+	Vec3 direction = i.V3(-3, 3);
+	float fraction = i.Range(0, 1);
+	RShapeCast r_cast = RShapeCast::sFromWorldTransform(probe, scale, RMat44::sRotationTranslation(rotation, position), direction);
+	o(r_cast.mCenterOfMassStart, r_cast.GetPointOnRay(fraction), r_cast.mShapeWorldBounds.mMin, r_cast.mShapeWorldBounds.mMax);
+	Mat44 transform = i.Transform(10);
+	ShapeCast cast = ShapeCast::sFromWorldTransform(probe, scale, transform, direction);
+	for (const ShapeCast &c : { cast, cast.PostTransformed(transform) })
+		o(c.mCenterOfMassStart, c.mDirection, c.GetPointOnRay(fraction), c.mShapeWorldBounds.mMin, c.mShapeWorldBounds.mMax);
+}
+
 /// Two shapes, the second one near the first
 struct Pair
 {
@@ -290,6 +306,7 @@ static Register sShapeStream("phys.shape_stream", { { "shapes", sStream } });
 static Register sTransformedShape("phys.transformed_shape", {
 	{ "transforms", sTransforms },
 	{ "queries", sQueries },
+	{ "shape_casts", sShapeCasts },
 	{ "collide_shape", sCollide },
 	{ "cast_shape", sCast },
 });
