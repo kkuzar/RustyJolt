@@ -8,7 +8,7 @@ use rustyjolt_core::StaticArray;
 use rustyjolt_math::{RVec3, Vec3, Vec4};
 
 /// The contact points of two bodies, or of two parts of them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ContactManifold {
     /// The points are relative to this.
     pub base_offset: RVec3,

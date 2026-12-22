@@ -139,6 +139,7 @@ void sUpdate(In &i, Out &o, bool inHits)
 	if ((r >> 6) % 2 != 0)
 		system.SetSimShapeFilter(&log);
 	PhysicsSettings settings;
+	settings.mInternalEdgeRemovalVertexToleranceSq = 1.0e-6f; // Not the default
 	settings.mUseManifoldReduction = r % 4 != 0;
 	settings.mUseBodyPairContactCache = (r >> 2) % 4 != 0;
 	settings.mCheckActiveEdges = (r >> 4) % 4 != 0;
