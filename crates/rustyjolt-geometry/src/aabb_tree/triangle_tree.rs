@@ -30,7 +30,8 @@ pub enum TreeError {
     InvalidMaxTrianglesPerLeaf,
     /// An index has no vertex, or a vertex or the size of the mesh is not finite.
     InvalidVertex,
-    /// A walk would need more room than it has. C++ does not test this and writes behind the end of an array.
+    /// A node is so deep that a walk could need more room than it has. C++ has no test: some walks, depending on the order
+    /// of the visits, write behind the end of an array. Others work, so C++ accepts such an extreme mesh.
     TooDeep,
     /// A material index, with the flags of the edges, has more than 8 bits.
     MaterialIndex,
@@ -204,7 +205,8 @@ impl TriangleTree {
         let (offset, scale, vertex_bytes) = encode_vertices(used_vertices.iter().map(|&v| vertices[v as usize]));
         write_float3s(&mut bytes, DECODER, [offset.store_float3(), scale.store_float3()]);
         bytes.extend(vertex_bytes);
-        Self::restore(bytes)
+        // The only possible error: the size is so near to the highest float that a decoded vertex is not finite
+        Self::restore(bytes).map_err(|_| TreeError::InvalidVertex)
     }
 
     /// Creates a tree from the bytes of [`TriangleTree::as_bytes`]. Bytes from a damaged file give an error, or a tree with
@@ -296,24 +298,24 @@ impl TriangleTree {
 fn decode_nodes(bytes: &[u8]) -> Option<(u32, Vec<DecodedNode>)> {
     let (bounds, decoder) = (read_float3s(bytes, 0)?, read_float3s(bytes, DECODER)?);
     let valid = |ok: bool| ok.then_some(());
-    valid(bounds.iter().chain(&decoder).all(|v| v.is_finite()))?;
-    valid((0..3).all(|i| bounds[i] <= bounds[i + 3] && decoder[i + 3] >= 0.0))?;
+    valid(bounds.iter().all(|v| v.is_finite()) && (0..3).all(|i| bounds[i] <= bounds[i + 3]))?;
+    // The highest vertex is finite only when the offset, the scale and all other vertices are
+    valid((0..3).all(|i| decoder[i + 3] >= 0.0 && (COMPONENT_MASK as f32 * decoder[i + 3] + decoder[i]).is_finite()))?;
 
     let mut root = read_u32(bytes, ROOT_PROPERTIES)?;
     let (mut nodes, mut highest_block, mut end) = (Vec::<DecodedNode>::new(), 0, 0);
-    // An entry has the properties, the parent and the place in it, the lowest valid offset and the level
-    let mut todo = vec![(root, None, HEADER_SIZE, 1)];
-    while let Some((properties, parent, min_offset, level)) = todo.pop() {
+    // An entry has the properties, the parent and the place in it, and the level
+    let mut todo = vec![(root, None, 1)];
+    while let Some((properties, parent, level)) = todo.pop() {
         let (offset, num_triangles) = unpack_properties(properties);
-        valid(offset >= min_offset)?;
         if num_triangles == 0 {
-            // A node behind its parent excludes loops, the number of nodes excludes nodes with many parents
+            // The level excludes loops, the number of nodes excludes nodes with many parents
             let index = nodes.len();
             valid(level <= MAX_LEVELS && index < bytes.len() / NODE_SIZE)?;
             let node = decode_node(bytes.get(offset..)?.first_chunk()?);
             for (i, &child) in node.properties.iter().enumerate().rev() {
                 if unpack_properties(child).1 != NO_CHILD {
-                    todo.push((child, Some((index, i)), offset + NODE_SIZE, level + 1));
+                    todo.push((child, Some((index, i)), level + 1));
                 }
             }
             nodes.push(node);
