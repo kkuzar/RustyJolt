@@ -10,12 +10,13 @@ publish.workspace = true
 
 [features]
 # The test kit has to read the golden files of the same precision.
-double-precision = ["rustyjolt-math/double-precision", "rustyjolt-testkit/double-precision"]
+double-precision = ["rustyjolt-geometry/double-precision", "rustyjolt-testkit/double-precision"]
 # `ObjectLayer` has 32 bits, as with JPH_OBJECT_LAYER_BITS=32 of C++.
 object-layer-32 = []
 
 [dependencies]
 rustyjolt-core.workspace = true
+rustyjolt-geometry.workspace = true
 rustyjolt-math.workspace = true
 rustyjolt-stream.workspace = true
 
