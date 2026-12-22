@@ -48,11 +48,6 @@ impl Random {
     pub fn range(&mut self, min: f32, max: f32) -> f32 {
         (max - min) * (self.bits() as f32 / 4_294_967_296.0) + min
     }
-
-    /// An integer from `min` to `max`, both included.
-    pub fn int(&mut self, min: u32, max: u32) -> u32 {
-        min + self.bits() % (max - min + 1)
-    }
 }
 
 #[cfg(test)]
