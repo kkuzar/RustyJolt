@@ -9,6 +9,7 @@ use crate::{
 };
 use rustyjolt_core::StaticArray;
 use rustyjolt_math::Vec3;
+use std::ops::{Deref, DerefMut};
 
 /// How to treat inactive edges. An edge is active when it has no neighbour, or when the angle between the two faces is
 /// large.
@@ -41,8 +42,76 @@ pub enum ECollectFacesMode {
     NoFaces,
 }
 
-/// The vertices of a colliding face. C++ calls it `CollideShapeResult::Face`.
-pub type Face = StaticArray<Vec3, 32>;
+/// The vertices of a colliding face, at most 32. C++ calls it `CollideShapeResult::Face`.
+///
+/// C++ does not initialize its 32 vertices. Here most faces need only the place for 4, because to fill and copy the
+/// large array takes longer than a collision of two spheres.
+#[derive(Clone, Debug)]
+#[expect(clippy::large_enum_variant, reason = "the small variant is there to not touch the memory of the large one")]
+pub enum Face {
+    /// Nothing, an edge, a triangle or a rectangle.
+    Few(StaticArray<Vec3, 4>),
+    /// Any other polygon.
+    Many(StaticArray<Vec3, 32>),
+}
+
+impl Face {
+    /// Adds a vertex at the end; panics when there are 32.
+    #[inline]
+    pub fn push(&mut self, v: Vec3) {
+        match self {
+            Self::Few(few) if few.len() < 4 => few.push(v),
+            Self::Few(few) => *self = Self::Many(few.iter().copied().chain([v]).collect()),
+            Self::Many(many) => many.push(v),
+        }
+    }
+
+    /// Removes all vertices.
+    #[inline]
+    pub fn clear(&mut self) {
+        match self {
+            Self::Few(few) => few.clear(),
+            Self::Many(many) => many.clear(),
+        }
+    }
+}
+
+impl Default for Face {
+    #[inline]
+    fn default() -> Self {
+        Self::Few(StaticArray::default())
+    }
+}
+
+impl Deref for Face {
+    type Target = [Vec3];
+
+    #[inline]
+    fn deref(&self) -> &[Vec3] {
+        match self {
+            Self::Few(few) => few,
+            Self::Many(many) => many,
+        }
+    }
+}
+
+impl DerefMut for Face {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [Vec3] {
+        match self {
+            Self::Few(few) => few,
+            Self::Many(many) => many,
+        }
+    }
+}
+
+impl FromIterator<Vec3> for Face {
+    fn from_iter<I: IntoIterator<Item = Vec3>>(vertices: I) -> Self {
+        let mut face = Self::default();
+        vertices.into_iter().for_each(|v| face.push(v));
+        face
+    }
+}
 
 /// A collision of two shapes. Positions are in world space or relative to the base offset of the query.
 #[derive(Clone, Debug, Default)]
@@ -165,5 +234,34 @@ impl Default for CollideShapeSettings {
             back_face_mode: EBackFaceMode::default(),
             internal_edge_removal_vertex_tolerance_sq: DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_face_keeps_its_vertices_when_it_grows() {
+        let vertices: Vec<Vec3> = (0..32).map(|i| Vec3::replicate(i as f32)).collect();
+        let mut face = Face::default();
+        for (i, &v) in vertices.iter().enumerate() {
+            assert_eq!(*face, vertices[..i]);
+            assert_eq!(*face.clone(), *face);
+            face.push(v);
+        }
+        assert_eq!(*face, *vertices);
+        face[31] = Vec3::zero();
+        assert_eq!(face[31], Vec3::zero());
+        face.clear();
+        assert!(face.is_empty());
+        face.push(vertices[7]);
+        assert_eq!(*face, [vertices[7]]);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn a_face_has_at_most_32_vertices() {
+        let _ = (0..33).map(|_| Vec3::zero()).collect::<Face>();
     }
 }
