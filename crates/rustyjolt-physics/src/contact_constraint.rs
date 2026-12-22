@@ -37,7 +37,6 @@ pub struct AngularPart {
     pub i2: Quad,
     pub effective_mass: f32,
     pub bias: f32,
-    pub padding: [u32; 2],
 }
 
 /// The impulses: friction 1, the 4 points, friction 2, angular friction, not used. The solver has them in its own
@@ -72,7 +71,7 @@ pub(crate) use dispatch;
 
 /// A contact. After it was made it does not change and is never copied. The position phase needs only the first 160
 /// bytes.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 #[repr(C, align(16))]
 pub struct Contact {
     /// Body 1.
