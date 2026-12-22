@@ -1,0 +1,8 @@
+# The contact caches are full: update error 3 (body pairs and manifolds). Which contacts fit depends on the order, so this
+# needs one thread.
+steps 20
+threads 1
+hashes
+limits 1024 4 4
+add static box 20 1 20 0.05  0 -1 0
+add dynamic box 0.5 0.5 0.5 0.05  0 0.5 0  grid 5 5 5 1 1 1

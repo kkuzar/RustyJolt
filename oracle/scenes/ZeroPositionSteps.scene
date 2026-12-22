@@ -1,0 +1,12 @@
+# As LargeIsland. C++ then does not update the bounds, the sleep timer, force and torque of the large island. The box at
+# the side is a small island, where it does.
+steps 60
+hashes
+position_steps 0
+add static box 20 1 20 0.05  0 -1 0
+add dynamic box 0.5 0.5 0.5 0.05  -2 0.5 -2  grid 5 4 5 1 1 1
+add dynamic sphere 0.5  0.2 5 0.1  velocity 0 -10 0
+add dynamic box 0.5 0.5 0.5 0.05  10 0.6 0
+step 2
+force 60  100 50 0
+force 102  100 50 0
