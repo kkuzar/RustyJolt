@@ -28,11 +28,13 @@ impl BroadPhaseLayerInterface for Layers {
 fn collision_response() {
     Golden::load("phys.collision_response").check("estimate", |i, o| {
         let manager = BodyManager::new(2, 0, Arc::new(Layers));
+        let is_one_point = i.u32() == 0;
         let base_offset = if i.u32() != 0 { RVec3::new(1000.0, 0.0, -1000.0) } else { RVec3::zero() };
         let ids = [(); 2].map(|()| {
             let shape = BoxShape::new(vec3(i), DEFAULT_CONVEX_RADIUS, None).unwrap();
             let (position, rotation) = (base_offset + vec3(i), quat(i));
-            let motion_type = [EMotionType::Static, EMotionType::Kinematic, EMotionType::Dynamic][i.u32() as usize];
+            let motion_type =
+                [EMotionType::Static, EMotionType::Kinematic, EMotionType::Dynamic][i.u32().min(2) as usize];
             let mut settings = BodyCreationSettings::new(shape, position, rotation, motion_type, ObjectLayer(0));
             if i.u32() == 0 {
                 settings.allowed_dofs = EAllowedDOFs(i.u32() as u8);
@@ -45,15 +47,18 @@ fn collision_response() {
         });
 
         let mut manifold = ContactManifold { base_offset, world_space_normal: vec3(i), ..Default::default() };
-        i.u32();
-        for _ in 0..i.u32() {
+        let num_points = if is_one_point {
+            1
+        } else {
+            i.u32();
+            i.u32()
+        };
+        for _ in 0..num_points {
             manifold.relative_contact_points_on1.push(vec3(i));
             manifold.relative_contact_points_on2.push(vec3(i));
         }
         let mut settings = ContactSettings::default();
-        if i.u32() != 0 {
-            settings.combined_friction = i.f32();
-        }
+        settings.combined_friction = if is_one_point || i.u32() == 0 { 0.0 } else { i.f32() };
         if i.u32() != 0 {
             settings.combined_restitution = i.f32();
         }
@@ -68,7 +73,8 @@ fn collision_response() {
             settings.relative_linear_surface_velocity = vec3(i);
             settings.relative_angular_surface_velocity = vec3(i);
         }
-        let (min_velocity, num_iterations) = (i.f32(), i.u32());
+        let min_velocity = i.f32();
+        let num_iterations = if is_one_point && i.u32() == 0 { 0 } else { i.u32() };
 
         let lock = manager.lock_all_bodies();
         let [body1, body2] = ids.map(|id| lock.bodies().try_get(id).unwrap());

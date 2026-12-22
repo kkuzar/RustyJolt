@@ -22,8 +22,9 @@ use rustyjolt_math::{RMat44, RVec3, Vec3};
 ///   bodies panics there, and so does another query.
 /// - In the other functions of collectors and filters nothing is locked. They can read, change and remove all bodies,
 ///   also the one that is tested now, and start another query. The query continues with the shape that the body had.
-/// - Nowhere can they call [`PhysicsSystem::update`] or [`PhysicsSystem::optimize_broad_phase`], which wait for the end of
-///   all queries: these panic.
+/// - Nowhere can they call [`PhysicsSystem::update`], [`PhysicsSystem::optimize_broad_phase`],
+///   [`PhysicsSystem::save_state`] or [`PhysicsSystem::restore_state`]. These wait for an update, which waits for the end of
+///   all queries: they panic.
 ///
 /// A thread that has a body locked cannot start a query, and a callback of a step needs the query of its context.
 /// Otherwise the query panics, also when it would find no body.

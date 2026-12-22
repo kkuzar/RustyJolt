@@ -173,8 +173,8 @@ impl<'a> StepContext<'a> {
         self.broad_phase
     }
 
-    /// Finds collisions with the shapes of the bodies. A body that another job of the step moves at this time is tested where
-    /// it was or where it will be.
+    /// Finds collisions with the shapes of the bodies. Do not use it in [`ContactListener::on_contact_removed`] when the
+    /// result matters: see there.
     pub fn narrow_phase_query(self) -> NarrowPhaseQuery<'a> {
         NarrowPhaseQuery::for_step(self.bodies, self.broad_phase)
     }
@@ -243,8 +243,14 @@ pub trait ContactListener: Send + Sync {
         {}
     }
 
-    /// The contact is not there any more, or one of the bodies sleeps. A body can be destroyed, and other threads can
-    /// change positions and velocities at this time. The sub shape IDs are those of the last step.
+    /// The contact is not there any more, or one of the bodies sleeps. The sub shape IDs are those of the
+    /// last step. A body can be destroyed: then the context does not have it.
+    ///
+    /// It runs while other threads solve the positions, which is a data race in C++. You can rely on what a step does not
+    /// change, such as the ID, the user data, the shape, the layer and the motion type. The position, the rotation and the
+    /// bounding box of a moving body can be a mix of old and new components, so the rotation is perhaps not normalized. A
+    /// query of the shapes can then miss a body or find a wrong hit, and in a debug build it can panic. Remember the IDs and
+    /// make the query after the update.
     fn on_contact_removed(&self, _context: StepContext, _pair: &SubShapeIDPair) {
         {}
     }
