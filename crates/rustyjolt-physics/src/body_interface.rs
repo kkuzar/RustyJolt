@@ -3,16 +3,17 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables, dead_code)] // Step 0: remove it with the last `todo!()` of this file
-
 use crate::*;
 use rustyjolt_geometry::AABox;
-use rustyjolt_math::{Mat44, Quat, RMat44, RVec3, Vec3};
+use rustyjolt_math::{Mat44, Quat, RMat44, RVec3, Real, Vec3};
+
+/// The default of `IsNearZero` and `IsClose` in C++.
+const NEAR_ZERO: f32 = 1.0e-12;
 
 /// Creates, changes and reads bodies by their ID. All functions lock, so another thread can use it at the same time.
 ///
 /// A function ignores an ID without a body, and a getter then returns the default value of C++. In a callback of a step
-/// the functions panic: use the context of the callback.
+/// the functions panic: use the context of the callback. They also panic in a [`BodyActivationListener`].
 #[derive(Clone, Copy)]
 pub struct BodyInterface<'a> {
     bodies: &'a BodyManager,
@@ -25,67 +26,170 @@ impl<'a> BodyInterface<'a> {
         Self { bodies, broad_phase }
     }
 
+    /// `function` is the name for the message when this would be a deadlock.
+    #[track_caller]
+    fn lock(&self, function: &str) -> BodyLockInterface<'a> {
+        self.bodies.lock_context().check(function);
+        self.bodies.body_lock_interface()
+    }
+
+    #[track_caller]
+    fn read<R>(&self, function: &str, id: BodyID, default: R, f: impl FnOnce(BodyRef) -> R) -> R {
+        self.lock(function).read(id).map_or(default, |lock| f(lock.body()))
+    }
+
+    #[track_caller]
+    fn write<R: Default>(&self, function: &str, id: BodyID, f: impl FnOnce(&mut BodyMut) -> R) -> R {
+        self.lock(function).write(id).map_or_else(R::default, |mut lock| f(&mut lock.body()))
+    }
+
+    /// Without a lock of the list when the body is active. C++ calls it `ActivateBodyInternal`.
+    fn activate(&self, body: &BodyMut) {
+        let body = body.as_step();
+        if body.is_active() { body.reset_sleep_timer() } else { self.bodies.activate_bodies([body]) }
+    }
+
+    /// Activates a body in the world that got one of these velocities. The sleep timer of an active body does not change.
+    fn activate_moving(&self, body: &BodyMut, velocities: &[Vec3]) {
+        let body = body.as_step();
+        if !body.is_active() && velocities.iter().any(|v| !v.is_near_zero(NEAR_ZERO)) && body.is_in_broad_phase() {
+            self.bodies.activate_bodies([body]);
+        }
+    }
+
+    /// Call it when the bounding box changed.
+    fn notify_aabb_changed(&self, body: &BodyMut, activation: EActivation) {
+        let step = body.as_step();
+        if step.is_in_broad_phase() {
+            self.broad_phase.notify_bodies_aabb_changed(&mut [step.get_id()], true);
+            if activation == EActivation::Activate && !step.is_static() {
+                self.activate(body);
+            }
+        }
+    }
+
+    /// For the functions that add a force.
+    fn force(&self, function: &str, id: BodyID, activation: EActivation, f: impl FnOnce(BodyStep)) {
+        self.write(function, id, |body| {
+            let step = body.as_step();
+            let activate = activation == EActivation::Activate;
+            if step.is_dynamic() && (activate || step.is_active()) {
+                f(step);
+                if activate {
+                    self.activate(body);
+                }
+            }
+        });
+    }
+
+    /// For the functions that add an impulse.
+    fn impulse(&self, function: &str, id: BodyID, f: impl FnOnce(BodyStep)) {
+        self.write(function, id, |body| {
+            let body = body.as_step();
+            if body.is_dynamic() {
+                f(body);
+                if !body.is_active() {
+                    self.bodies.activate_bodies([body]);
+                }
+            }
+        });
+    }
+
+    /// For the functions that change a velocity. `f` returns the velocities that can activate the body.
+    fn velocity<const N: usize>(&self, function: &str, id: BodyID, f: impl FnOnce(BodyStep) -> [Vec3; N]) {
+        self.write(function, id, |body| {
+            if !body.as_ref().is_static() {
+                let velocities = f(body.as_step());
+                self.activate_moving(body, &velocities);
+            }
+        });
+    }
+
     /// Creates a body, which is not in the world before [`add_body`](Self::add_body).
     pub fn create_body(&self, settings: &BodyCreationSettings) -> Result<BodyID, CreateBodyError> {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::create_body");
+        self.bodies.add_body(self.create_body_without_id(settings)?).map_err(|_| CreateBodyError::Full)
     }
 
     /// As [`create_body`](Self::create_body) with an ID of the caller, for example to repeat a simulation. Do not mix
     /// the two.
     pub fn create_body_with_id(&self, id: BodyID, settings: &BodyCreationSettings) -> Result<(), CreateBodyError> {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::create_body_with_id");
+        let body = self.create_body_without_id(settings)?;
+        self.bodies.add_body_with_custom_id(body, id).map_err(|_| CreateBodyError::InvalidID)
     }
 
     /// Creates a body without a lock. Drop it to destroy it.
     pub fn create_body_without_id(&self, settings: &BodyCreationSettings) -> Result<Body, CreateBodyError> {
-        todo!()
+        Body::new(settings, &**self.bodies.get_broad_phase_layer_interface())
     }
 
     /// Gives a body an ID. `Err` returns the body when the maximum is reached.
     pub fn assign_body_id(&self, body: Body) -> Result<BodyID, Body> {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::assign_body_id");
+        self.bodies.add_body(body)
     }
 
     /// As [`assign_body_id`](Self::assign_body_id) with an ID of the caller. Also `Err` when a body has its index. C++
     /// calls it `AssignBodyID`.
     pub fn assign_custom_body_id(&self, body: Body, id: BodyID) -> Result<(), Body> {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::assign_custom_body_id");
+        self.bodies.add_body_with_custom_id(body, id)
     }
 
     /// Takes a body out, which must not be in the world.
     pub fn unassign_body_id(&self, id: BodyID) -> Option<Body> {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::unassign_body_id");
+        self.bodies.remove_bodies(&[id]).pop()?
     }
 
     /// Takes bodies out, which must not be in the world.
     pub fn unassign_body_ids(&self, ids: &[BodyID]) -> Vec<Option<Body>> {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::unassign_body_ids");
+        self.bodies.remove_bodies(ids)
     }
 
     /// Destroys a body, which must not be in the world.
     pub fn destroy_body(&self, id: BodyID) {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::destroy_body");
+        self.bodies.destroy_bodies(&[id]);
     }
 
     /// Destroys bodies, which must not be in the world.
     pub fn destroy_bodies(&self, ids: &[BodyID]) {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::destroy_bodies");
+        self.bodies.destroy_bodies(ids);
     }
 
     /// Adds a body to the world. To add many use [`add_bodies_prepare`](Self::add_bodies_prepare), or the queries
     /// become slow.
     pub fn add_body(&self, id: BodyID, activation: EActivation) -> Result<(), OutOfNodes> {
-        todo!()
+        let Some(mut lock) = self.lock("BodyInterface::add_body").write(id) else { return Ok(()) };
+        let state = self.broad_phase.add_bodies_prepare(&mut [id])?;
+        self.broad_phase.add_bodies_finalize(&mut [id], state)?;
+        let body = lock.body();
+        if activation == EActivation::Activate && !body.as_ref().is_static() {
+            self.bodies.activate_bodies([body.as_step()]);
+        }
+        Ok(())
     }
 
     /// Takes a body out of the world.
     pub fn remove_body(&self, id: BodyID) {
-        todo!()
+        self.write("BodyInterface::remove_body", id, |body| {
+            let body = body.as_ref();
+            if body.is_in_broad_phase() {
+                if body.is_active() {
+                    self.bodies.deactivate_bodies(&[id]);
+                }
+                self.broad_phase.remove_bodies(&mut [id]);
+            }
+        });
     }
 
     /// If a body is in the world.
     pub fn is_added(&self, id: BodyID) -> bool {
-        todo!()
+        self.read("BodyInterface::is_added", id, false, |body| body.is_in_broad_phase())
     }
 
     /// [`create_body`](Self::create_body) and [`add_body`](Self::add_body).
@@ -94,14 +198,20 @@ impl<'a> BodyInterface<'a> {
         settings: &BodyCreationSettings,
         activation: EActivation,
     ) -> Result<BodyID, CreateBodyError> {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::create_and_add_body");
+        let id = self.create_body(settings)?;
+        if self.add_body(id, activation).is_err() {
+            self.destroy_body(id);
+            return Err(CreateBodyError::OutOfNodes);
+        }
+        Ok(id)
     }
 
     /// Prepares to add bodies, for example in a background thread. It sorts `ids`. Then call
     /// [`add_bodies_finalize`](Self::add_bodies_finalize) or [`add_bodies_abort`](Self::add_bodies_abort) with the same
-    /// IDs, and do not change these bodies before.
+    /// IDs, and do not change these bodies before. All bodies must exist and not be in the world.
     pub fn add_bodies_prepare(&self, ids: &mut [BodyID]) -> Result<AddState, OutOfNodes> {
-        todo!()
+        self.broad_phase.add_bodies_prepare(ids)
     }
 
     /// Adds the bodies to the world. After an error none is added.
@@ -111,27 +221,36 @@ impl<'a> BodyInterface<'a> {
         state: AddState,
         activation: EActivation,
     ) -> Result<(), OutOfNodes> {
-        todo!()
+        let lock = self.lock("BodyInterface::add_bodies_finalize").write_multi(ids);
+        debug_assert_eq!(lock.steps().count(), ids.len(), "a body does not exist");
+        self.broad_phase.add_bodies_finalize(ids, state)?;
+        if activation == EActivation::Activate {
+            self.bodies.activate_bodies(lock.steps());
+        }
+        Ok(())
     }
 
     /// Does not add the bodies.
     pub fn add_bodies_abort(&self, ids: &mut [BodyID], state: AddState) {
-        todo!()
+        self.broad_phase.add_bodies_abort(ids, state);
     }
 
-    /// Takes bodies out of the world. It sorts `ids`.
+    /// Takes bodies out of the world. Each ID must be there only once.
     pub fn remove_bodies(&self, ids: &mut [BodyID]) {
-        todo!()
+        let lock = self.lock("BodyInterface::remove_bodies").write_multi(ids);
+        let mut ids: Vec<_> = lock.steps().filter(|body| body.is_in_broad_phase()).map(|body| body.get_id()).collect();
+        self.bodies.deactivate_bodies(&ids);
+        self.broad_phase.remove_bodies(&mut ids);
     }
 
     /// Lets a body move.
     pub fn activate_body(&self, id: BodyID) {
-        todo!()
+        self.write("BodyInterface::activate_body", id, |body| self.activate(body));
     }
 
     /// Lets bodies move.
     pub fn activate_bodies(&self, ids: &[BodyID]) {
-        todo!()
+        self.bodies.activate_bodies(self.lock("BodyInterface::activate_bodies").write_multi(ids).steps());
     }
 
     /// Lets the bodies in a box move.
@@ -141,47 +260,62 @@ impl<'a> BodyInterface<'a> {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::activate_bodies_in_aabox");
+        let mut hits = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
+        self.broad_phase.collide_aabox(box_, &mut hits, broad_phase_layer_filter, object_layer_filter);
+        self.activate_bodies(&hits.hits);
     }
 
     /// Lets a body sleep.
     pub fn deactivate_body(&self, id: BodyID) {
-        todo!()
+        self.write("BodyInterface::deactivate_body", id, |body| {
+            if body.as_ref().is_active() {
+                self.bodies.deactivate_bodies(&[id]);
+            }
+        });
     }
 
     /// Lets bodies sleep.
     pub fn deactivate_bodies(&self, ids: &[BodyID]) {
-        todo!()
+        let _lock = self.lock("BodyInterface::deactivate_bodies").write_multi(ids);
+        self.bodies.deactivate_bodies(ids);
     }
 
     /// If a body moves.
     pub fn is_active(&self, id: BodyID) -> bool {
-        todo!()
+        self.read("BodyInterface::is_active", id, false, |body| body.is_active())
     }
 
     /// See [`BodyStep::reset_sleep_timer`].
     pub fn reset_sleep_timer(&self, id: BodyID) {
-        todo!()
+        self.write("BodyInterface::reset_sleep_timer", id, |body| body.as_step().reset_sleep_timer());
     }
 
-    /// Creates a constraint. An invalid ID is [`Body::fixed_to_world`]. `None` when a body does not exist.
+    /// Creates a constraint. An invalid ID is [`Body::fixed_to_world`]. `None` when a body does not exist or both are the
+    /// same.
     pub fn create_constraint(
         &self,
         settings: &dyn TwoBodyConstraintSettings,
         id1: BodyID,
         id2: BodyID,
     ) -> Option<Box<dyn TwoBodyConstraint>> {
-        todo!()
+        let lock = self.lock("BodyInterface::create_constraint").read_multi(&[id1, id2]);
+        if id1 == id2 {
+            return None;
+        }
+        let body = |i, id: BodyID| if id.is_invalid() { Some(Body::fixed_to_world()) } else { lock.body(i) };
+        Some(settings.create(body(0, id1)?, body(1, id2)?))
     }
 
     /// Lets the bodies of a constraint move.
     pub fn activate_constraint(&self, constraint: &dyn TwoBodyConstraint) {
-        todo!()
+        self.bodies.lock_context().check("BodyInterface::activate_constraint");
+        self.activate_bodies(&[constraint.get_body1(), constraint.get_body2()]);
     }
 
     /// The shape.
     pub fn get_shape(&self, id: BodyID) -> Option<Shape> {
-        todo!()
+        self.read("BodyInterface::get_shape", id, None, |body| Some(body.get_shape().clone()))
     }
 
     /// Changes the shape. `update_mass_properties` calculates mass and inertia from it. When the shape has no mass, the
@@ -193,7 +327,16 @@ impl<'a> BodyInterface<'a> {
         update_mass_properties: bool,
         activation: EActivation,
     ) -> Result<(), CreateBodyError> {
-        todo!()
+        self.lock("BodyInterface::set_shape").write(id).map_or(Ok(()), |mut lock| {
+            let mut body = lock.body();
+            if body.as_ref().get_shape().ptr_eq(&shape) {
+                return Ok(());
+            }
+            body.set_shape_internal(shape, update_mass_properties)?;
+            self.bodies.invalidate_contact_cache_for_body(body.as_step());
+            self.notify_aabb_changed(&body, activation);
+            Ok(())
+        })
     }
 
     /// Call it after a change in a mutable compound shape. When the shape has no mass, the body keeps the old mass and the
@@ -205,22 +348,48 @@ impl<'a> BodyInterface<'a> {
         update_mass_properties: bool,
         activation: EActivation,
     ) -> Result<(), CreateBodyError> {
-        todo!()
+        self.lock("BodyInterface::notify_shape_changed").write(id).map_or(Ok(()), |mut lock| {
+            let mut body = lock.body();
+            // Also after an error the center of mass has moved
+            let result = body.update_center_of_mass_internal(previous_center_of_mass, update_mass_properties);
+            body.as_step().calculate_world_space_bounds_internal();
+            self.bodies.invalidate_contact_cache_for_body(body.as_step());
+            self.notify_aabb_changed(&body, activation);
+            result
+        })
     }
 
-    /// Changes the object layer.
+    /// Changes the object layer. After an error the body is not in the world.
     pub fn set_object_layer(&self, id: BodyID, layer: ObjectLayer) -> Result<(), OutOfNodes> {
-        todo!()
+        self.lock("BodyInterface::set_object_layer").write(id).map_or(Ok(()), |mut lock| {
+            let mut body = lock.body();
+            // To update the broad phase is slow
+            if body.as_ref().get_object_layer() == layer {
+                return Ok(());
+            }
+            body.set_object_layer_internal(layer, &**self.bodies.get_broad_phase_layer_interface());
+            if !body.as_ref().is_in_broad_phase() {
+                return Ok(());
+            }
+            let result = self.broad_phase.notify_bodies_layer_changed(&mut [id]);
+            if result.is_err() && body.as_ref().is_active() {
+                self.bodies.deactivate_bodies(&[id]);
+            }
+            result
+        })
     }
 
     /// The object layer.
     pub fn get_object_layer(&self, id: BodyID) -> ObjectLayer {
-        todo!()
+        self.read("BodyInterface::get_object_layer", id, OBJECT_LAYER_INVALID, |body| body.get_object_layer())
     }
 
     /// Moves the body at once.
     pub fn set_position_and_rotation(&self, id: BodyID, position: RVec3, rotation: Quat, activation: EActivation) {
-        todo!()
+        self.write("BodyInterface::set_position_and_rotation", id, |body| {
+            body.set_position_and_rotation_internal(position, rotation, true);
+            self.notify_aabb_changed(body, activation);
+        });
     }
 
     /// As [`set_position_and_rotation`](Self::set_position_and_rotation), but nothing happens for a very small
@@ -232,97 +401,143 @@ impl<'a> BodyInterface<'a> {
         rotation: Quat,
         activation: EActivation,
     ) {
-        todo!()
+        // The defaults of C++ for `Vec3` and `DVec3`
+        let max_dist_sq: Real = if cfg!(feature = "double-precision") { 1.0e-24 } else { 1.0e-12 };
+        self.write("BodyInterface::set_position_and_rotation_when_changed", id, |body| {
+            let (old_position, old_rotation) = (body.as_ref().get_position(), body.as_ref().get_rotation());
+            if !old_position.is_close(position, max_dist_sq) || !old_rotation.is_close(rotation, NEAR_ZERO) {
+                body.set_position_and_rotation_internal(position, rotation, true);
+                self.notify_aabb_changed(body, activation);
+            }
+        });
     }
 
     /// Position and rotation.
     pub fn get_position_and_rotation(&self, id: BodyID) -> (RVec3, Quat) {
-        todo!()
+        let default = (RVec3::zero(), Quat::identity());
+        self.read("BodyInterface::get_position_and_rotation", id, default, |body| {
+            (body.get_position(), body.get_rotation())
+        })
     }
 
     /// Moves the body at once.
     pub fn set_position(&self, id: BodyID, position: RVec3, activation: EActivation) {
-        todo!()
+        self.write("BodyInterface::set_position", id, |body| {
+            let rotation = body.as_ref().get_rotation();
+            body.set_position_and_rotation_internal(position, rotation, true);
+            self.notify_aabb_changed(body, activation);
+        });
     }
 
     /// The position of the origin of the shape.
     pub fn get_position(&self, id: BodyID) -> RVec3 {
-        todo!()
+        self.read("BodyInterface::get_position", id, RVec3::zero(), |body| body.get_position())
     }
 
     /// The position of the center of mass.
     pub fn get_center_of_mass_position(&self, id: BodyID) -> RVec3 {
-        todo!()
+        self.read("BodyInterface::get_center_of_mass_position", id, RVec3::zero(), |body| {
+            body.get_center_of_mass_position()
+        })
     }
 
     /// Rotates the body at once.
     pub fn set_rotation(&self, id: BodyID, rotation: Quat, activation: EActivation) {
-        todo!()
+        self.write("BodyInterface::set_rotation", id, |body| {
+            let position = body.as_ref().get_position();
+            body.set_position_and_rotation_internal(position, rotation, true);
+            self.notify_aabb_changed(body, activation);
+        });
     }
 
     /// The rotation.
     pub fn get_rotation(&self, id: BodyID) -> Quat {
-        todo!()
+        self.read("BodyInterface::get_rotation", id, Quat::identity(), |body| body.get_rotation())
     }
 
     /// The transform of the origin of the shape.
     pub fn get_world_transform(&self, id: BodyID) -> RMat44 {
-        todo!()
+        self.read("BodyInterface::get_world_transform", id, RMat44::identity(), |body| body.get_world_transform())
     }
 
     /// The transform of the center of mass.
     pub fn get_center_of_mass_transform(&self, id: BodyID) -> RMat44 {
-        todo!()
+        self.read("BodyInterface::get_center_of_mass_transform", id, RMat44::identity(), |body| {
+            body.get_center_of_mass_transform()
+        })
     }
 
     /// See [`BodyStep::move_kinematic`]. It activates the body.
     pub fn move_kinematic(&self, id: BodyID, target_position: RVec3, target_rotation: Quat, delta_time: f32) {
-        todo!()
+        self.write("BodyInterface::move_kinematic", id, |body| {
+            let step = body.as_step();
+            step.move_kinematic(target_position, target_rotation, delta_time);
+            self.activate_moving(body, &[step.get_linear_velocity(), step.get_angular_velocity()]);
+        });
     }
 
     /// Changes both velocities. A velocity that is not 0 activates the body, also in the functions below.
     pub fn set_linear_and_angular_velocity(&self, id: BodyID, linear_velocity: Vec3, angular_velocity: Vec3) {
-        todo!()
+        self.velocity("BodyInterface::set_linear_and_angular_velocity", id, |body| {
+            body.set_linear_velocity_clamped(linear_velocity);
+            body.set_angular_velocity_clamped(angular_velocity);
+            [linear_velocity, angular_velocity]
+        });
     }
 
     /// Both velocities.
     pub fn get_linear_and_angular_velocity(&self, id: BodyID) -> (Vec3, Vec3) {
-        todo!()
+        self.read("BodyInterface::get_linear_and_angular_velocity", id, (Vec3::zero(), Vec3::zero()), |body| {
+            (body.get_linear_velocity(), body.get_angular_velocity())
+        })
     }
 
     /// Changes the linear velocity.
     pub fn set_linear_velocity(&self, id: BodyID, linear_velocity: Vec3) {
-        todo!()
+        self.velocity("BodyInterface::set_linear_velocity", id, |body| {
+            body.set_linear_velocity_clamped(linear_velocity);
+            [linear_velocity]
+        });
     }
 
     /// The linear velocity.
     pub fn get_linear_velocity(&self, id: BodyID) -> Vec3 {
-        todo!()
+        self.read("BodyInterface::get_linear_velocity", id, Vec3::zero(), |body| body.get_linear_velocity())
     }
 
     /// Adds to the linear velocity.
     pub fn add_linear_velocity(&self, id: BodyID, linear_velocity: Vec3) {
-        todo!()
+        self.velocity("BodyInterface::add_linear_velocity", id, |body| {
+            body.set_linear_velocity_clamped(body.get_linear_velocity() + linear_velocity);
+            [body.get_linear_velocity()]
+        });
     }
 
     /// Adds to both velocities.
     pub fn add_linear_and_angular_velocity(&self, id: BodyID, linear_velocity: Vec3, angular_velocity: Vec3) {
-        todo!()
+        self.velocity("BodyInterface::add_linear_and_angular_velocity", id, |body| {
+            body.set_linear_velocity_clamped(body.get_linear_velocity() + linear_velocity);
+            body.set_angular_velocity_clamped(body.get_angular_velocity() + angular_velocity);
+            [body.get_linear_velocity(), body.get_angular_velocity()]
+        });
     }
 
     /// Changes the angular velocity.
     pub fn set_angular_velocity(&self, id: BodyID, angular_velocity: Vec3) {
-        todo!()
+        self.velocity("BodyInterface::set_angular_velocity", id, |body| {
+            body.set_angular_velocity_clamped(angular_velocity);
+            [angular_velocity]
+        });
     }
 
     /// The angular velocity.
     pub fn get_angular_velocity(&self, id: BodyID) -> Vec3 {
-        todo!()
+        self.read("BodyInterface::get_angular_velocity", id, Vec3::zero(), |body| body.get_angular_velocity())
     }
 
     /// The velocity of a point in world space.
     pub fn get_point_velocity(&self, id: BodyID, point: RVec3) -> Vec3 {
-        todo!()
+        self.read("BodyInterface::get_point_velocity", id, Vec3::zero(), |body| body.get_point_velocity(point))
     }
 
     /// Moves the body at once and changes its velocities.
@@ -334,42 +549,53 @@ impl<'a> BodyInterface<'a> {
         linear_velocity: Vec3,
         angular_velocity: Vec3,
     ) {
-        todo!()
+        self.write("BodyInterface::set_position_rotation_and_velocity", id, |body| {
+            body.set_position_and_rotation_internal(position, rotation, true);
+            self.notify_aabb_changed(body, EActivation::DontActivate);
+            if !body.as_ref().is_static() {
+                body.as_step().set_linear_velocity_clamped(linear_velocity);
+                body.as_step().set_angular_velocity_clamped(angular_velocity);
+                self.activate_moving(body, &[linear_velocity, angular_velocity]);
+            }
+        });
     }
 
     /// See [`BodyStep::add_force`].
     pub fn add_force(&self, id: BodyID, force: Vec3, activation: EActivation) {
-        todo!()
+        self.force("BodyInterface::add_force", id, activation, |body| body.add_force(force));
     }
 
     /// See [`BodyStep::add_force_at`].
     pub fn add_force_at(&self, id: BodyID, force: Vec3, point: RVec3, activation: EActivation) {
-        todo!()
+        self.force("BodyInterface::add_force_at", id, activation, |body| body.add_force_at(force, point));
     }
 
     /// See [`BodyStep::add_torque`].
     pub fn add_torque(&self, id: BodyID, torque: Vec3, activation: EActivation) {
-        todo!()
+        self.force("BodyInterface::add_torque", id, activation, |body| body.add_torque(torque));
     }
 
     /// Adds both.
     pub fn add_force_and_torque(&self, id: BodyID, force: Vec3, torque: Vec3, activation: EActivation) {
-        todo!()
+        self.force("BodyInterface::add_force_and_torque", id, activation, |body| {
+            body.add_force(force);
+            body.add_torque(torque);
+        });
     }
 
     /// See [`BodyStep::add_impulse`].
     pub fn add_impulse(&self, id: BodyID, impulse: Vec3) {
-        todo!()
+        self.impulse("BodyInterface::add_impulse", id, |body| body.add_impulse(impulse));
     }
 
     /// See [`BodyStep::add_impulse_at`].
     pub fn add_impulse_at(&self, id: BodyID, impulse: Vec3, point: RVec3) {
-        todo!()
+        self.impulse("BodyInterface::add_impulse_at", id, |body| body.add_impulse_at(impulse, point));
     }
 
     /// See [`BodyStep::add_angular_impulse`].
     pub fn add_angular_impulse(&self, id: BodyID, angular_impulse: Vec3) {
-        todo!()
+        self.impulse("BodyInterface::add_angular_impulse", id, |body| body.add_angular_impulse(angular_impulse));
     }
 
     /// See [`BodyStep::apply_buoyancy_impulse`].
@@ -385,142 +611,207 @@ impl<'a> BodyInterface<'a> {
         gravity: Vec3,
         delta_time: f32,
     ) -> bool {
-        todo!()
+        self.write("BodyInterface::apply_buoyancy_impulse", id, |body| {
+            let step = body.as_step();
+            let is_applied = step.is_dynamic()
+                && step.apply_buoyancy_impulse(
+                    surface_position,
+                    surface_normal,
+                    buoyancy,
+                    linear_drag,
+                    angular_drag,
+                    fluid_velocity,
+                    gravity,
+                    delta_time,
+                );
+            if is_applied {
+                self.activate(body);
+            }
+            is_applied
+        })
     }
 
     /// If the body is rigid or soft.
     pub fn get_body_type(&self, id: BodyID) -> EBodyType {
-        todo!()
+        self.read("BodyInterface::get_body_type", id, EBodyType::RigidBody, |body| body.get_body_type())
     }
 
     /// See [`BodyMut::set_motion_type`].
     pub fn set_motion_type(&self, id: BodyID, motion_type: EMotionType, activation: EActivation) {
-        todo!()
+        self.write("BodyInterface::set_motion_type", id, |body| {
+            if body.as_ref().is_active() && motion_type == EMotionType::Static {
+                self.bodies.deactivate_bodies(&[id]);
+            }
+            body.set_motion_type(motion_type);
+            let activate = motion_type != EMotionType::Static && activation == EActivation::Activate;
+            if activate && body.as_ref().is_in_broad_phase() {
+                self.activate(body);
+            }
+        });
     }
 
     /// How the body moves.
     pub fn get_motion_type(&self, id: BodyID) -> EMotionType {
-        todo!()
+        self.read("BodyInterface::get_motion_type", id, EMotionType::Static, |body| body.get_motion_type())
     }
 
     /// See [`BodyRef::get_motion_quality`].
     pub fn set_motion_quality(&self, id: BodyID, motion_quality: EMotionQuality) {
-        todo!()
+        self.write("BodyInterface::set_motion_quality", id, |_| {
+            self.bodies.active_bodies().set_motion_quality(self.bodies.arrays(), id, motion_quality);
+        });
     }
 
     /// See [`BodyRef::get_motion_quality`].
     pub fn get_motion_quality(&self, id: BodyID) -> EMotionQuality {
-        todo!()
+        self.read("BodyInterface::get_motion_quality", id, EMotionQuality::Discrete, |body| {
+            if body.is_static() { EMotionQuality::Discrete } else { body.get_motion_quality() }
+        })
     }
 
     /// The inverse inertia in world space.
     pub fn get_inverse_inertia(&self, id: BodyID) -> Mat44 {
-        todo!()
+        self.read("BodyInterface::get_inverse_inertia", id, Mat44::identity(), |body| body.get_inverse_inertia())
     }
 
     /// See [`BodyRef::get_restitution`].
     pub fn set_restitution(&self, id: BodyID, restitution: f32) {
-        todo!()
+        self.write("BodyInterface::set_restitution", id, |body| body.as_step().set_restitution(restitution));
     }
 
     /// See [`BodyRef::get_restitution`].
     pub fn get_restitution(&self, id: BodyID) -> f32 {
-        todo!()
+        self.read("BodyInterface::get_restitution", id, 0.0, |body| body.get_restitution())
     }
 
     /// See [`BodyRef::get_friction`].
     pub fn set_friction(&self, id: BodyID, friction: f32) {
-        todo!()
+        self.write("BodyInterface::set_friction", id, |body| body.as_step().set_friction(friction));
     }
 
     /// See [`BodyRef::get_friction`].
     pub fn get_friction(&self, id: BodyID) -> f32 {
-        todo!()
+        self.read("BodyInterface::get_friction", id, 0.0, |body| body.get_friction())
     }
 
     /// See [`BodyRef::get_gravity_factor`].
     pub fn set_gravity_factor(&self, id: BodyID, gravity_factor: f32) {
-        todo!()
+        self.write("BodyInterface::set_gravity_factor", id, |body| {
+            if body.as_ref().can_be_kinematic_or_dynamic() {
+                body.as_step().set_gravity_factor(gravity_factor);
+            }
+        });
     }
 
     /// See [`BodyRef::get_gravity_factor`].
     pub fn get_gravity_factor(&self, id: BodyID) -> f32 {
-        todo!()
+        let default = 1.0;
+        self.read("BodyInterface::get_gravity_factor", id, default, |body| {
+            if body.can_be_kinematic_or_dynamic() { body.get_gravity_factor() } else { default }
+        })
     }
 
     /// See [`BodyRef::get_max_linear_velocity`].
     pub fn set_max_linear_velocity(&self, id: BodyID, max_linear_velocity: f32) {
-        todo!()
+        self.write("BodyInterface::set_max_linear_velocity", id, |body| {
+            if body.as_ref().can_be_kinematic_or_dynamic() {
+                body.as_step().set_max_linear_velocity(max_linear_velocity);
+            }
+        });
     }
 
     /// See [`BodyRef::get_max_linear_velocity`].
     pub fn get_max_linear_velocity(&self, id: BodyID) -> f32 {
-        todo!()
+        let default = 500.0;
+        self.read("BodyInterface::get_max_linear_velocity", id, default, |body| {
+            if body.can_be_kinematic_or_dynamic() { body.get_max_linear_velocity() } else { default }
+        })
     }
 
     /// See [`BodyRef::get_max_angular_velocity`].
     pub fn set_max_angular_velocity(&self, id: BodyID, max_angular_velocity: f32) {
-        todo!()
+        self.write("BodyInterface::set_max_angular_velocity", id, |body| {
+            if body.as_ref().can_be_kinematic_or_dynamic() {
+                body.as_step().set_max_angular_velocity(max_angular_velocity);
+            }
+        });
     }
 
     /// See [`BodyRef::get_max_angular_velocity`].
     pub fn get_max_angular_velocity(&self, id: BodyID) -> f32 {
-        todo!()
+        let default = 0.25 * std::f32::consts::PI * 60.0;
+        self.read("BodyInterface::get_max_angular_velocity", id, default, |body| {
+            if body.can_be_kinematic_or_dynamic() { body.get_max_angular_velocity() } else { default }
+        })
     }
 
     /// See [`BodyRef::get_use_manifold_reduction`].
     pub fn set_use_manifold_reduction(&self, id: BodyID, use_manifold_reduction: bool) {
-        todo!()
+        self.write("BodyInterface::set_use_manifold_reduction", id, |body| {
+            let body = body.as_step();
+            if body.get_use_manifold_reduction() != use_manifold_reduction {
+                body.set_use_manifold_reduction(use_manifold_reduction);
+                self.bodies.invalidate_contact_cache_for_body(body);
+            }
+        });
     }
 
     /// See [`BodyRef::get_use_manifold_reduction`].
     pub fn get_use_manifold_reduction(&self, id: BodyID) -> bool {
-        todo!()
+        self.read("BodyInterface::get_use_manifold_reduction", id, true, |body| body.get_use_manifold_reduction())
     }
 
     /// See [`BodyRef::is_sensor`].
     pub fn set_is_sensor(&self, id: BodyID, is_sensor: bool) {
-        todo!()
+        self.write("BodyInterface::set_is_sensor", id, |body| body.as_step().set_is_sensor(is_sensor));
     }
 
     /// See [`BodyRef::is_sensor`].
     pub fn is_sensor(&self, id: BodyID) -> bool {
-        todo!()
+        self.read("BodyInterface::is_sensor", id, false, |body| body.is_sensor())
     }
 
     /// See [`BodyRef::get_collision_group`].
     pub fn set_collision_group(&self, id: BodyID, group: CollisionGroup) {
-        todo!()
+        self.write("BodyInterface::set_collision_group", id, |body| body.set_collision_group(group));
     }
 
     /// See [`BodyRef::get_collision_group`].
     pub fn get_collision_group(&self, id: BodyID) -> CollisionGroup {
-        todo!()
+        self.read("BodyInterface::get_collision_group", id, CollisionGroup::INVALID, |body| {
+            body.get_collision_group().clone()
+        })
     }
 
     /// See [`BodyRef::get_transformed_shape`].
     pub fn get_transformed_shape(&self, id: BodyID) -> TransformedShape {
-        todo!()
+        self.read("BodyInterface::get_transformed_shape", id, TransformedShape::default(), |body| {
+            body.get_transformed_shape()
+        })
     }
 
     /// See [`BodyRef::get_user_data`].
     pub fn get_user_data(&self, id: BodyID) -> u64 {
-        todo!()
+        self.read("BodyInterface::get_user_data", id, 0, |body| body.get_user_data())
     }
 
     /// See [`BodyRef::get_user_data`].
     pub fn set_user_data(&self, id: BodyID, user_data: u64) {
-        todo!()
+        self.write("BodyInterface::set_user_data", id, |body| body.as_step().set_user_data(user_data));
     }
 
     /// The material of a part of the shape.
     pub fn get_material(&self, id: BodyID, sub_shape_id: SubShapeID) -> PhysicsMaterialRef {
-        todo!()
+        let material = self
+            .read("BodyInterface::get_material", id, None, |body| Some(body.get_shape().get_material(sub_shape_id)));
+        material.unwrap_or_else(|| default_physics_material().clone())
     }
 
     /// Lets the next step find all contacts of the body again. Call it when a contact listener would now give another
     /// answer.
     pub fn invalidate_contact_cache(&self, id: BodyID) {
-        todo!()
+        self.write("BodyInterface::invalidate_contact_cache", id, |body| {
+            self.bodies.invalidate_contact_cache_for_body(body.as_step())
+        });
     }
 }
