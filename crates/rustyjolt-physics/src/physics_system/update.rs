@@ -31,10 +31,12 @@ impl PhysicsSystem {
         let shared = &self.shared;
         // What the user replaces during the step is dropped here, after all locks: its `drop` can use this system
         let (callbacks, options);
-        let step_listeners = self.lock_update("PhysicsSystem::update");
+        let _update = self.lock_update("PhysicsSystem::update");
         callbacks = shared.contacts.get_callbacks();
         // Cleans up while nothing else is locked
         shared.broad_phase.frame_sync();
+        // Only now, because a collector of a query can wait for this lock
+        let step_listeners = lock(&shared.step_listeners);
 
         let active_bodies = shared.bodies.active_bodies();
         let is_active = !active_bodies.is_empty(EBodyType::RigidBody) || !active_bodies.is_empty(EBodyType::SoftBody);

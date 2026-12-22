@@ -361,3 +361,63 @@ fn a_replaced_listener_is_dropped_after_the_locks() {
     assert_eq!(system.update(0.1, 1, &scene::jobs(2)), EPhysicsUpdateError::NONE);
     assert_eq!(num_dropped.load(Relaxed), 1);
 }
+
+/// Calls a function for each hit of a query.
+struct Call<F>(F);
+
+impl<F: FnMut()> CollisionCollector<BodyID, CollisionCollectorTraitsCollideShape> for Call<F> {
+    fn get_early_out_fraction(&self) -> f32 {
+        f32::MAX
+    }
+
+    fn reset_early_out_fraction(&mut self, _: f32) {}
+
+    fn set_context(&mut self, _: Option<&TransformedShape>) {}
+
+    fn get_context(&self) -> Option<&TransformedShape> {
+        None
+    }
+
+    fn add_hit(&mut self, _: &BodyID) {
+        self.0();
+    }
+}
+
+/// An update waits for the end of the query, so the query must not wait for the update.
+#[test]
+fn a_collector_does_not_wait_for_an_update() {
+    let (system, ids) = world(&Arc::default());
+    let jobs = scene::jobs(2);
+    let bounds = system.get_body_interface().get_transformed_shape(ids[0]).get_world_space_bounds();
+    let query = |f: &mut dyn FnMut()| {
+        let query = system.get_broad_phase_query();
+        query.collide_aabox(&bounds, &mut Call(f), &(), &());
+    };
+    let update = || assert_eq!(system.update(0.001, 1, &jobs), EPhysicsUpdateError::NONE);
+    let listener: Arc<dyn PhysicsStepListener> = Arc::new(Listener(Arc::default()));
+    let mut num_hits = 0;
+    std::thread::scope(|scope| {
+        query(&mut || {
+            num_hits += 1;
+            // The second one waits for this query
+            scope.spawn(|| (0..3).for_each(|_| update()));
+            std::thread::sleep(Duration::from_millis(50));
+            system.add_step_listener(listener.clone());
+            system.remove_step_listener(&listener);
+        })
+    });
+    assert_eq!(num_hits, 1);
+
+    let mut state = StateRecorder::default();
+    let mut calls: [Box<dyn FnMut()>; 4] = [
+        Box::new(update),
+        Box::new(|| system.optimize_broad_phase().unwrap()),
+        Box::new(|| system.save_state(&mut StateRecorder::default(), EStateRecorderState::GLOBAL, None).unwrap()),
+        Box::new(|| system.restore_state(&mut state, None).unwrap()),
+    ];
+    for call in &mut calls {
+        let panic = catch_unwind(AssertUnwindSafe(|| query(call))).unwrap_err();
+        assert!(panic.downcast_ref::<String>().unwrap().contains("waits for the end of all queries"));
+    }
+    update();
+}
