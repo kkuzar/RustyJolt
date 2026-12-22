@@ -140,7 +140,7 @@ impl CollisionCollector<CollideShapeResult, CollisionCollectorTraitsCollideShape
         self.out.borrow_mut().u32(1000);
     }
 
-    fn on_body(&mut self) {
+    fn on_body(&mut self, _: BodyRef) {
         self.out.borrow_mut().u32(1001);
     }
 
@@ -168,7 +168,7 @@ fn internal_edges() {
         o.borrow_mut().f32(collector.get_early_out_fraction());
         let mut count = 0;
         for _ in 0..i.u32() {
-            collector.on_body();
+            collector.on_body(Body::fixed_to_world());
             i.u32();
             for _ in 0..i.u32() {
                 let body_id = BodyID::new(i.u32());

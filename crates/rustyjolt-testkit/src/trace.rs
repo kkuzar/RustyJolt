@@ -97,6 +97,11 @@ impl Trace {
         self.steps.len()
     }
 
+    /// Keeps only the first steps.
+    pub fn truncate(&mut self, num_steps: usize) {
+        self.steps.truncate(num_steps);
+    }
+
     /// Compares step `index` with `bytes`, the same data from Rust. The error names the first field that differs.
     pub fn check(&self, index: usize, bytes: &[u8]) -> Result<(), String> {
         self.compare_step(index, &Step::Bytes(bytes.to_vec()))
@@ -179,7 +184,7 @@ fn describe(step: &[u8], at: usize, real_size: usize) -> (String, usize, usize) 
         let num_callbacks = word(value("number of callbacks", 1, 4)?);
         for i in 0..num_callbacks {
             let size = value(&format!("size of callback {i}"), 1, 4)?;
-            let kind = ["validate", "added", "persisted", "removed", "activated", "deactivated"]
+            let kind = ["validate", "added", "persisted", "removed", "activated", "deactivated", "solved"]
                 .get(word(size + 4) as usize)
                 .unwrap_or(&"?");
             value(&format!("callback {i} ({kind}), word"), word(size) as usize, 4)?;
