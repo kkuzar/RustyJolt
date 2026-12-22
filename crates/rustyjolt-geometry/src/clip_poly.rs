@@ -8,8 +8,10 @@ use rustyjolt_core::StaticArray;
 use rustyjolt_math::{Vec3, square};
 use std::mem::swap;
 
-/// Keeps the part of the polygon in front of a plane. The normal can have any length. The output must be empty; it
-/// panics when it becomes full.
+/// Keeps the part of the polygon in front of a plane. The normal can have any length. The output must be empty.
+///
+/// Each time the polygon goes through the plane adds a point. For a convex polygon that is at most 1 point more, but
+/// rounding errors can add more. All functions here panic when the output or a polygon in between becomes full.
 pub fn clip_poly_vs_plane<const N: usize>(
     polygon_to_clip: &[Vec3],
     plane_origin: Vec3,
@@ -76,6 +78,9 @@ fn clip_poly_vs_planes<const N: usize>(
 ///
 /// The edges of the clipping polygon, moved along `projection_direction`, are the clipping planes. The clipping polygon
 /// must be counterclockwise when `projection_direction` points to the viewer. The direction can have any length.
+///
+/// Make `N` larger than the sum of the numbers of vertices: rounding errors can give more points than that. Two polygons
+/// with 16 vertices gave up to 35.
 pub fn clip_poly_vs_poly<const N: usize>(
     polygon_to_clip: &[Vec3],
     clipping_polygon: &[Vec3],

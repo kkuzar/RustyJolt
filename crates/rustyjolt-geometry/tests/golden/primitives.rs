@@ -198,6 +198,12 @@ fn aabox() {
         put!(o, a.transformed(m), a.transformed(n), a.transformed_d(DMat44::from_rotation(m, i.d3())));
     });
     g.check("scaled", |i, o| put!(o, i.aabox().scaled(i.v3())));
+    g.check("real", |i, o| {
+        let (a, q, d, n) = (i.aabox(), Quat::from(i.v4()), i.d3(), i.v3());
+        let t = RVec3::new(d.get_x() as Real, d.get_y() as Real, d.get_z() as Real);
+        put!(o, with(a, |a| a.translate_r(t)), a.transformed_r(RMat44::rotation_translation(q, t)));
+        put!(o, Plane::from_point_and_normal_r(t, n));
+    });
     g.check("support", |i, o| {
         let (a, d) = (i.aabox(), i.v3());
         put!(o, a.get_support(d), a.get_supporting_face(d));
@@ -326,7 +332,7 @@ fn ray() {
         put!(o, ray_triangle(p, d, x, y, z), ray_triangle(p, a - p, a, b, c));
     });
     g.check("triangle4", |i, o| {
-        let (p, d) = (i.v4().into(), i.v4().into());
+        let (p, d) = (i.v3(), i.v3());
         let v: [[Vec4; 3]; 3] = from_fn(|_| from_fn(|_| i.v4()));
         let w: [[Vec4; 3]; 3] = from_fn(|_| from_fn(|_| i.v4()));
         let sum = [0, 1, 2].map(|c| (v[0][c] + v[1][c] + v[2][c]).get_x());

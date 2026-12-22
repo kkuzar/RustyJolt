@@ -32,6 +32,16 @@ impl Plane {
         Self::new(normal, -(DVec3::from(normal).dot(point) as f32))
     }
 
+    /// [`Plane::from_point_and_normal`] or [`Plane::from_point_and_normal_d`], depending on the precision.
+    #[inline]
+    pub fn from_point_and_normal_r(point: RVec3, normal: Vec3) -> Self {
+        #[cfg(not(feature = "double-precision"))]
+        let plane = Self::from_point_and_normal(point, normal);
+        #[cfg(feature = "double-precision")]
+        let plane = Self::from_point_and_normal_d(point, normal);
+        plane
+    }
+
     /// Creates a plane from 3 points in counterclockwise order. C++ calls it `sFromPointsCCW`.
     #[inline]
     pub fn from_points_ccw(v1: Vec3, v2: Vec3, v3: Vec3) -> Self {
