@@ -62,7 +62,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: The committed golden files are up to date
         if: matrix.os == 'ubuntu-24.04-arm'
-        run: oracle/golden.sh && git add -A golden && git diff --cached --exit-code --stat
+        run: rm -r golden && oracle/golden.sh && git add -A golden && git diff --cached --exit-code --stat
       - name: Rust equals C++ on new inputs
         run: |
           oracle/golden.sh "$RUNNER_TEMP/golden" 5000 2

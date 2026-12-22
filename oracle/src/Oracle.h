@@ -35,6 +35,8 @@ inline void sPush(Words &w, DMat44Arg v) { for (int i = 0; i < 3; ++i) sPush(w, 
 // Rust follows the SSE4.1 code. There every input is allowed; elsewhere the inputs for which NEON differs are left out.
 #ifdef JPH_USE_SSE4_1
 inline constexpr bool cIsReference = true;
+#elif defined(JPH_CPU_X86)
+	#error The reference needs SSE4.1
 #else
 inline constexpr bool cIsReference = false;
 #endif
