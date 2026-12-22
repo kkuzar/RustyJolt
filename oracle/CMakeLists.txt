@@ -20,9 +20,5 @@ file(GLOB ORACLE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
 add_executable(jolt-oracle ${ORACLE_SOURCES})
 target_link_libraries(jolt-oracle PRIVATE Jolt)
 # Jolt sets its flags per directory. Its math is inlined here too, so a fused multiply-add would give wrong references.
-if(MSVC)
-	target_compile_options(jolt-oracle PRIVATE /fp:precise)
-else()
-	target_compile_options(jolt-oracle PRIVATE -ffp-contract=off)
-endif()
+target_compile_options(jolt-oracle PRIVATE -ffp-contract=off)
 target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)

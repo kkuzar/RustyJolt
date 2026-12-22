@@ -47,6 +47,8 @@ void InstallFillAllocator(int inFill)
 }
 
 /// File: "JGT1"; per step: size in bytes as little endian u32, then the bytes of PhysicsSystem::SaveState after the step
+/// and the 8 byte hash of the state that the scene itself keeps (characters are not in SaveState).
+/// The motion quality of each scene is the one that determinism_check.yml uses.
 int TraceScene(const string &inScene, int inSteps, int inThreads, const char *inPath)
 {
 	unique_ptr<PerformanceTestScene> scene;
@@ -88,6 +90,9 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 		system.Update(1.0f / 60.0f, 1, &temp_allocator, &jobs);
 		StateRecorderImpl recorder;
 		system.SaveState(recorder);
+		uint64 scene_hash = HashBytes(nullptr, 0);
+		scene->UpdateHash(scene_hash);
+		recorder.Write(scene_hash);
 		string data = recorder.GetData();
 		uint32 size = uint32(data.size());
 		file.write(reinterpret_cast<const char *>(&size), 4);
@@ -107,5 +112,8 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 	scene->UpdateHash(hash);
 	printf("%s 0x%llx\n", inScene.c_str(), static_cast<unsigned long long>(hash));
 	scene->StopTest(system);
+	file.close();
+	if (!file.good())
+		cerr << "Cannot write " << inPath << endl;
 	return file.good()? 0 : 1;
 }
