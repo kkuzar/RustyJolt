@@ -56,6 +56,9 @@ mod model {
                 pub fn fetch_add(&self, v: $int, o: Ordering) -> $int {
                     self.order().fetch_add(v, o)
                 }
+                pub fn fetch_or(&self, v: $int, o: Ordering) -> $int {
+                    self.order().fetch_or(v, o)
+                }
                 pub fn fetch_sub(&self, v: $int, o: Ordering) -> $int {
                     self.order().fetch_sub(v, o)
                 }

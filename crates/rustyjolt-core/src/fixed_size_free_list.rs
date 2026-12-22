@@ -21,6 +21,8 @@ struct Slot<T> {
 /// in the job queue and during a walk through the quad tree. So `T` consists of atomics or locks. Allocating
 /// only hands out an index that no one else gets; its owner sets the object to its first state. C++ allocates pages when
 /// it needs them. Here the memory is there at once: no lock, and no check in [`get`](Self::get).
+///
+/// The C++ destructor asserts that all objects were freed. Here nothing leaks if they were not, so there is no check.
 pub struct FixedSizeFreeList<T> {
     slots: Box<[Slot<T>]>,
     /// The index of the first free object in the low half. The high half counts the changes, against the ABA problem.
