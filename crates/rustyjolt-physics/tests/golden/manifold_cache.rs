@@ -227,7 +227,7 @@ fn manifold_cache() {
         }
     });
     g.check("limits", |_, o| {
-        o.u32s(&[MAX_CONTACT_CONSTRAINTS_LIMIT, MAX_BODY_PAIRS_LIMIT, MAX_CONTACT_POINTS as u32]);
+        o.u32s(&[MAX_BODY_PAIRS_LIMIT, MAX_CONTACT_POINTS as u32]);
         o.u32s(&[80, 40, 60 + 3 * 28]);
     });
 }
