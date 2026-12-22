@@ -3,8 +3,6 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![allow(dead_code)] // Step 0: PR-051 and PR-052 use the rest
-
 //! What the jobs of an update share. C++ calls it `PhysicsUpdateContext`.
 
 use super::{Options, SystemShared};
