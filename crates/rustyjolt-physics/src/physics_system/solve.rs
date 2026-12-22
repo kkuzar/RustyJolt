@@ -31,7 +31,8 @@ pub fn solve_velocity_constraints(world: &StepWorld, step: &Step, scope: &JobSco
         true => 1.0,
         false => 0.0,
     };
-    let velocity = Velocity { world, step, islands, contacts, warm_start_impulse_ratio };
+    let cache = &world.shared.contacts.impulse_cache();
+    let velocity = Velocity { world, step, islands, contacts, cache, warm_start_impulse_ratio };
     let mut solver = ContactSolver::default();
     let mut check_islands = true;
     let mut splitter = step.splitter.get();
@@ -85,6 +86,7 @@ struct Velocity<'a> {
     step: &'a Step,
     islands: &'a Islands,
     contacts: &'a Contacts,
+    cache: &'a ImpulseCache<'a>,
     warm_start_impulse_ratio: f32,
 }
 
@@ -128,7 +130,7 @@ impl Velocity<'_> {
 
     /// One iteration of a batch. Iteration 0 is the warm start.
     fn solve_batch(&self, splitter: &LargeIslandSplitter, batch: SplitBatch) {
-        let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
+        let (contacts, bodies) = (self.contacts, self.world.bodies());
         {
             let mut solver = lock(&self.step.batches(splitter)[batch.batch as usize]);
             let ratio = self.warm_start_impulse_ratio;
@@ -142,7 +144,7 @@ impl Velocity<'_> {
             }
             // C++ does it after the batch is marked. Here a callback never reads a batch that still works.
             if batch.is_last_iteration {
-                world.shared.contacts.store_applied_impulses(contacts, &solver);
+                self.cache.store_applied_impulses(contacts, &solver);
             }
         }
         let island = batch.island;
@@ -153,7 +155,7 @@ impl Velocity<'_> {
 
     /// Solves a large island without batches. That is faster, because the velocities stay in the memory of the solver.
     fn solve_large_island(&self, splitter: &LargeIslandSplitter, island: u32, solver: &mut ContactSolver) {
-        let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
+        let (contacts, bodies) = (self.contacts, self.world.bodies());
         let (handles, num_iterations) = splitter.take_all_contacts(island);
         solver.load(contacts, handles, bodies);
         solver.warm_start(contacts, bodies, self.warm_start_impulse_ratio, None);
@@ -161,13 +163,13 @@ impl Velocity<'_> {
             solver.solve_velocity(contacts);
         }
         solver.store_velocities(bodies);
-        world.shared.contacts.store_applied_impulses(contacts, solver);
+        self.cache.store_applied_impulses(contacts, solver);
         self.report_contacts_solved(island, splitter.num_on_contact_solved_callbacks(island));
     }
 
     /// Solves an island that is not split.
     fn solve_island(&self, island: u32, solver: &mut ContactSolver) {
-        let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
+        let (contacts, bodies) = (self.contacts, self.world.bodies());
         let constraints = self.islands.constraints(island);
         let ratio = self.warm_start_impulse_ratio;
         let mut steps = CalculateSolverSteps::new(&world.options.settings);
@@ -192,15 +194,14 @@ impl Velocity<'_> {
             }
         }
         solver.store_velocities(bodies);
-        world.shared.contacts.store_applied_impulses(contacts, solver);
+        self.cache.store_applied_impulses(contacts, solver);
         self.report_contacts_solved(island, steps.get_num_on_contact_solved_callbacks());
     }
 
     fn report_contacts_solved(&self, island: u32, num_to_report: u32) {
         if num_to_report > 0 {
             let (world, handles) = (self.world, self.islands.contacts(island));
-            let manager = &world.shared.contacts;
-            manager.report_contacts_solved(world.context(), &world.callbacks, self.contacts, handles, num_to_report);
+            self.cache.report_contacts_solved(world.context(), &world.callbacks, self.contacts, handles, num_to_report);
         }
     }
 }
