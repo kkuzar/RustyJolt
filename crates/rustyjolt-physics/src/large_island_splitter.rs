@@ -16,7 +16,6 @@ const NON_PARALLEL_SPLIT: usize = NUM_SPLITS - 1;
 const LARGE_ISLAND_THRESHOLD: usize = 128;
 /// A split with fewer items goes to the non-parallel split.
 const SPLIT_COMBINE_THRESHOLD: u32 = 32;
-const BATCH_SIZE: u32 = 16;
 /// The iteration has 16 bits in the status.
 const MAX_ITERATIONS: u32 = 0xffff;
 
@@ -35,6 +34,7 @@ pub struct LargeIslandSplitter {
     indices: Box<[AtomicU32]>,
     /// The first islands of [`Islands`], with the same index: the largest islands go first.
     islands: Vec<SplitIsland>,
+    batch_size: u32,
     max_batches: u32,
 }
 
@@ -154,7 +154,7 @@ impl SplitIsland {
         self.status.store((split as u64) << SPLIT_SHIFT, Release);
     }
 
-    fn fetch_next_batch<'a>(&'a self, island: u32, indices: &'a [AtomicU32]) -> Fetch<'a> {
+    fn fetch_next_batch<'a>(&'a self, island: u32, indices: &'a [AtomicU32], batch_size: u32) -> Fetch<'a> {
         let no_batch = |status| {
             let (iteration, split, item) = unpack(status);
             if iteration >= self.num_iterations.load(Relaxed) {
@@ -173,7 +173,7 @@ impl SplitIsland {
         if let Some(result) = no_batch(status) {
             return result;
         }
-        let status = self.status.fetch_add(BATCH_SIZE.into(), Acquire);
+        let status = self.status.fetch_add(batch_size.into(), Acquire);
         if let Some(result) = no_batch(status) {
             return result;
         }
@@ -182,12 +182,12 @@ impl SplitIsland {
         let (iteration, split_index, begin) = unpack(status);
         let split = &self.splits[split_index];
         let (num_items, num_constraints) = (split.num_items(), split.num_constraints());
-        let end = if split_index == NON_PARALLEL_SPLIT { num_items } else { num_items.min(begin + BATCH_SIZE) };
+        let end = if split_index == NON_PARALLEL_SPLIT { num_items } else { num_items.min(begin + batch_size) };
         let constraint = |item: u32| (split.constraints.load(Relaxed) + item.min(num_constraints)) as usize;
         let contact = |item: u32| (split.contacts.load(Relaxed) + item.saturating_sub(num_constraints)) as usize;
         Fetch::Batch(SplitBatch {
             island,
-            batch: split.first_batch.load(Relaxed) + begin / BATCH_SIZE,
+            batch: split.first_batch.load(Relaxed) + begin / batch_size,
             iteration,
             is_last_iteration: iteration == self.num_iterations.load(Relaxed) - 1,
             constraints: &indices[constraint(begin)..constraint(end)],
@@ -230,8 +230,10 @@ impl SplitIsland {
 }
 
 impl LargeIslandSplitter {
-    /// Reserves space for the large islands (C++ `Prepare`).
-    pub fn new(islands: &Islands, num_active_bodies: u32) -> Self {
+    /// Reserves space for the large islands (C++ `Prepare`). A parallel batch has up to `batch_size` items, in C++ 16.
+    /// The size does not change the results, because the items of a parallel split have no common dynamic body.
+    pub fn new(islands: &Islands, num_active_bodies: u32, batch_size: u32) -> Self {
+        assert!(batch_size > 0);
         let (mut num_items, mut max_batches) = (0, 0);
         let mut large = Vec::new();
         for size in (0..islands.len()).map(|i| islands.contacts(i).len() + islands.constraints(i).len()) {
@@ -240,12 +242,12 @@ impl LargeIslandSplitter {
             }
             large.push(SplitIsland::new(num_items, max_batches));
             num_items += size as u32;
-            // A parallel split has 32 or more items, so its batches have 11 or more on average (33 items: 3 batches)
-            max_batches += size as u32 / 11 + 1;
+            // Each split can have one batch that is not full, and each parallel split has 32 or more items
+            max_batches += size as u32 / batch_size + size as u32 / SPLIT_COMBINE_THRESHOLD + 2;
         }
         let num_masks = if large.is_empty() { 0 } else { num_active_bodies };
         let zeros = |n| (0..n).map(|_| AtomicU32::new(0)).collect();
-        Self { masks: SplitMasks(zeros(num_masks)), indices: zeros(num_items), islands: large, max_batches }
+        Self { masks: SplitMasks(zeros(num_masks)), indices: zeros(num_items), islands: large, batch_size, max_batches }
     }
 
     /// Whether the island must be solved in batches, after [`Self::split_island`].
@@ -305,7 +307,7 @@ impl LargeIslandSplitter {
             split.constraints.store(begin + num_contacts, Relaxed);
             split.end.store(end, Relaxed);
             split.first_batch.store(batch, Relaxed);
-            batch += (end - begin).div_ceil(BATCH_SIZE);
+            batch += (end - begin).div_ceil(self.batch_size);
             begin = end;
         }
         for (kind, items) in kinds.into_iter().enumerate() {
@@ -328,7 +330,7 @@ impl LargeIslandSplitter {
     pub fn fetch_next_batch(&self) -> Fetch<'_> {
         let mut result = Fetch::Done;
         for (i, island) in (0..).zip(&self.islands) {
-            match island.fetch_next_batch(i, &self.indices) {
+            match island.fetch_next_batch(i, &self.indices, self.batch_size) {
                 Fetch::Done => {}
                 Fetch::Waiting => result = Fetch::Waiting,
                 batch => return batch,

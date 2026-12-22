@@ -69,7 +69,7 @@ impl World {
     fn new() -> Arc<Self> {
         let builder = IslandBuilder::new(1, 128);
         (0..128).for_each(|c| builder.link_contact(c, 0));
-        let splitter = LargeIslandSplitter::new(&builder.finalize(0..1, &[], 128), 1);
+        let splitter = LargeIslandSplitter::new(&builder.finalize(0..1, &[], 128), 1, 16);
         Arc::new(Self { splitter, words: [(); 3].map(|()| AtomicU32::new(0)) })
     }
 
