@@ -12,6 +12,9 @@ publish.workspace = true
 # Only the tests look at the test kit; it has to read the golden files of the same precision.
 double-precision = ["rustyjolt-testkit/double-precision"]
 
+[dependencies]
+rustyjolt-core.workspace = true
+
 [dev-dependencies]
 rustyjolt-testkit.workspace = true
 
