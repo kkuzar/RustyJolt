@@ -15,7 +15,7 @@ use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
-use rustyjolt_testkit::{Golden, Out};
+use rustyjolt_testkit::Golden;
 use std::sync::{Arc, Mutex};
 
 struct Script(u32);
@@ -71,10 +71,14 @@ impl Log {
         self.0.extend([v as u32, (v >> 32) as u32]);
     }
 
-    fn hash(&mut self, o: &mut Out) {
+    fn get_hash(&self) -> u64 {
         let bytes: Vec<u8> = self.0.iter().flat_map(|w| w.to_le_bytes()).collect();
-        o.u32(self.0.len() as u32);
-        o.u64(hash_bytes(&bytes, HASH_SEED));
+        hash_bytes(&bytes, HASH_SEED)
+    }
+
+    fn hash(&mut self, o: &mut Log) {
+        o.u(self.0.len() as u32);
+        o.u64(self.get_hash());
         self.0.clear();
     }
 }
@@ -239,7 +243,8 @@ impl World {
             };
             b.is_sensor = s.next(10) == 0;
             if s.next(4) == 0 {
-                b.allowed_dofs = EAllowedDOFs(1 + s.next(63) as u8);
+                b.allowed_dofs =
+                    EAllowedDOFs(if s.next(2) == 0 { 1 + s.next(63) as u8 } else { 8 * (1 + s.next(7) as u8) });
             }
             b.friction = if s.next(4) == 0 { 0.0 } else { s.f(0.0, 1.0) };
             b.restitution = if s.next(2) == 0 { 0.0 } else { s.f(0.0, 1.0) };
@@ -250,6 +255,10 @@ impl World {
             }
             b.linear_velocity = s.v(speed);
             b.angular_velocity = s.v(speed);
+            if b.motion_type == EMotionType::Kinematic && s.next(2) == 0 {
+                b.linear_velocity = Vec3::zero();
+                b.angular_velocity = s.v(3.0);
+            }
             let force = s.v(100.0);
             let Ok(id) = bodies.add_body(Body::new(&b, &Layers).unwrap()) else { panic!("no space") };
             bodies.arrays().set_flag(id.get_index(), body_flags::IS_IN_BROAD_PHASE, true);
@@ -274,7 +283,8 @@ impl World {
         p.next(2);
         let rotation = Mat44::rotation(body.get_rotation());
         let world_space_normal = rotation.multiply_3x3(p.dir()).normalized();
-        let penetration_depth = p.f(-0.02, self.depth);
+        let min_depth = if p.next(4) == 0 { -0.1 } else { -0.02 };
+        let penetration_depth = p.f(min_depth, self.depth);
         let base_offset = body.get_center_of_mass_position() + p.v(1.0);
         let mut manifold = ContactManifold {
             base_offset,
@@ -415,12 +425,12 @@ impl World {
         position_steps
     }
 
-    fn step(&mut self, o: &mut Out) {
+    fn step(&mut self, o: &mut Log) {
         let delta_time = if self.s.next(2) == 0 { 1.0 / 60.0 } else { 1.0 / 30.0 };
         let ratio = if self.s.next(2) == 0 { 1.0 } else { 0.5 };
         let batch = [usize::MAX, 1, 3][self.s.next(3) as usize];
         let (listener, system, ids) = (self.listener.clone(), self.system.clone(), self.ids.clone());
-        let hash_calls = |o: &mut Out| listener.0.lock().unwrap().1.hash(o);
+        let hash_calls = |o: &mut Log| listener.0.lock().unwrap().1.hash(o);
         let callbacks = system.contacts.get_callbacks();
         let lock = system.bodies.lock_all_bodies();
         let bodies = lock.bodies();
@@ -491,7 +501,7 @@ impl World {
         }
         self.log.hash(o);
 
-        counts.iter().for_each(|c| o.u32s(&[c.num_body_pairs, c.num_manifolds, c.errors]));
+        counts.iter().for_each(|c| o.0.extend([c.num_body_pairs, c.num_manifolds, c.errors]));
         let (num_body_pairs, num_manifolds) =
             (counts.iter().map(|c| c.num_body_pairs).sum(), counts.iter().map(|c| c.num_manifolds).sum());
         system.contacts.finalize_cache_and_call_contact_removed(
@@ -525,7 +535,12 @@ impl World {
 #[test]
 fn contact_solver() {
     Golden::load("physics.contact_solver").check("steps", |i, o| {
-        let mut world = World::new(i.u32());
-        (0..i.u32()).for_each(|_| world.step(o));
+        let (seed, num_steps) = (i.u32(), i.u32());
+        for w in 0..32 {
+            let mut log = Log::default();
+            let mut world = World::new(seed.wrapping_add(0x9e3779b9_u32.wrapping_mul(w)));
+            (0..num_steps).for_each(|_| world.step(&mut log));
+            if w == 0 { o.u32s(&log.0) } else { o.u64(log.get_hash()) }
+        }
     });
 }
