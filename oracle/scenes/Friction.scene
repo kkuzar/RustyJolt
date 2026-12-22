@@ -1,0 +1,6 @@
+# Boxes and a sphere that slide with other frictions. The sphere starts to roll.
+steps 45
+add static box 20 1 20 0.05  0 -1 0  friction 0.5
+add dynamic box 0.5 0.5 0.5 0.05  0 0.5 0  velocity 4 0 0 friction 0
+add dynamic box 0.5 0.5 0.5 0.05  0 0.5 3  velocity 4 0 0 friction 0.8
+add dynamic sphere 0.5  0 0.5 6  velocity 4 0 0 friction 0.8
