@@ -13,6 +13,8 @@ mod convex;
 mod convex_hull;
 #[path = "golden/primitives.rs"]
 mod primitives;
+#[path = "golden/triangle_tree.rs"]
+mod triangle_tree;
 
 use rustyjolt_math::Vec3;
 use rustyjolt_testkit::{In, Out};

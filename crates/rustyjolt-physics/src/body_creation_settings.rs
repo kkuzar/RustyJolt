@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn equality() {
         type Change = fn(&mut BodyCreationSettings);
-        let shape = Shape::from(SphereShape::default());
+        let shape = Shape::from(SphereShape::new(1.0, None).unwrap());
         let settings = BodyCreationSettings::new(
             shape.clone(),
             RVec3::zero(),
@@ -411,7 +411,7 @@ mod tests {
             |s| s.override_mass_properties = EOverrideMassProperties::CalculateInertia,
             |s| s.inertia_multiplier = 2.0,
             |s| s.mass_properties_override.mass = 2.0,
-            |s| s.set_shape(SphereShape::default()),
+            |s| s.set_shape(SphereShape::new(1.0, None).unwrap()),
             |s| s.set_shape_settings(Arc::new(SphereShapeSettings::default())),
         ];
         for (i, change) in changes.into_iter().enumerate() {
