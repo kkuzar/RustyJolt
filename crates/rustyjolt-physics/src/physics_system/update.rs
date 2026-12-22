@@ -547,7 +547,7 @@ mod tests {
     use rustyjolt_core::{JobSystemSingleThreaded, JobSystemThreadPool};
     use rustyjolt_math::{Quat, RVec3, Vec3};
 
-    const JOBS: [&str; 18] = [
+    const JOBS: [&str; 19] = [
         "UpdateBroadPhasePrepare",
         "UpdateBroadPhaseFinalize",
         "FindCollisions",
@@ -563,6 +563,7 @@ mod tests {
         "PreIntegrateVelocity",
         "IntegrateVelocity",
         "PostIntegrateVelocity",
+        "FindCCDContacts",
         "ResolveCCDContacts",
         "SolvePositionConstraints",
         "SoftBodyPrepare",
@@ -586,6 +587,8 @@ mod tests {
             let motion = EMotionType::Dynamic;
             let mut body = BodyCreationSettings::new(shape.clone(), position, Quat::identity(), motion, ObjectLayer(0));
             body.allow_sleeping = false;
+            body.motion_quality = EMotionQuality::LinearCast;
+            body.linear_velocity = Vec3::new(0.0, -20.0, 0.0); // Fast enough for a cast
             system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap();
         }
         let bodies = system.get_bodies();
@@ -609,7 +612,7 @@ mod tests {
             }
             assert!(system.get_body_interface().get_linear_velocity(bodies[0]).get_y() < velocity.get_y(), "{job}");
             for &id in &bodies {
-                system.get_body_interface().set_linear_velocity(id, Vec3::zero());
+                system.get_body_interface().set_linear_velocity(id, Vec3::new(0.0, -20.0, 0.0));
             }
         }
     }
