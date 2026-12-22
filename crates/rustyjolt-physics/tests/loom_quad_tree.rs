@@ -154,6 +154,7 @@ fn query_during_reuse() {
 }
 
 /// One thread frees a place and another takes it: the new box must not become empty.
+/// loom cannot test the memory orderings for this: it never changes the order of two exchanges.
 #[test]
 fn remove_and_add() {
     check(3, || {
