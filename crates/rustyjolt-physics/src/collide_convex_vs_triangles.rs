@@ -319,4 +319,62 @@ mod tests {
         }
         assert!(num_outside > 1000 && num_overlaps > 1000);
     }
+
+    /// The hits of a triangle with a box, without rotation or translation.
+    fn collide(half_extent: Vec3, settings: &CollideShapeSettings, [v0, v1, v2]: [Vec3; 3]) -> usize {
+        let shape = Shape::from(BoxShape::new(half_extent, 0.05, None).unwrap());
+        let mut collector = AllHitCollisionCollector::default();
+        let mut buffers = Default::default();
+        let (one, identity, id) = (Vec3::one(), Mat44::identity(), SubShapeID::default());
+        CollideConvexVsTriangles::new(&shape, one, one, identity, identity, id, settings, &mut collector, &mut buffers)
+            .collide(v0, v1, v2, 0b111, id);
+        collector.hits.len()
+    }
+
+    #[test]
+    fn a_triangle_that_touches_a_side_is_not_outside() {
+        let shape = Shape::from(BoxShape::new(Vec3::new(0.5, 0.4, 0.6), 0.05, None).unwrap());
+        let settings = CollideShapeSettings::default();
+        let mut collector = AllHitCollisionCollector::default();
+        let mut buffers = Default::default();
+        let (one, identity, id) = (Vec3::one(), Mat44::identity(), SubShapeID::default());
+        let collider = CollideConvexVsTriangles::new(
+            &shape,
+            one,
+            one,
+            identity,
+            identity,
+            id,
+            &settings,
+            &mut collector,
+            &mut buffers,
+        );
+        for axis in 0..3 {
+            let (min, max) = (collider.bounds_of1.min[axis], collider.bounds_of1.max[axis]);
+            for (touching, beyond) in [(min, min.next_down()), (max, max.next_up())] {
+                let triangle = |distance: f32| {
+                    [(-0.1, -0.1), (0.1, -0.1), (0.0, 0.1)].map(|(a, b)| {
+                        let mut v = [a; 3];
+                        (v[axis], v[(axis + 1) % 3]) = (distance, b);
+                        Vec3::new(v[0], v[1], v[2])
+                    })
+                };
+                assert!(!collider.is_outside_bounds(&triangle(touching)), "axis {axis} at {touching}");
+                assert!(collider.is_outside_bounds(&triangle(beyond)), "axis {axis} at {beyond}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_box_decides_when_the_first_vertex_is_nan() {
+        // The minimum and maximum of C++ ignore this vertex, so the others alone are the box of the triangle. They are so
+        // close to the shape that GJK finds a hit for some of them, because it rounds differently
+        for i in 1..200 {
+            let half_extent = Vec3::new(1.0, 0.1 + 0.01 * i as f32, 1.0);
+            let settings = CollideShapeSettings { max_separation_distance: 0.1, ..Default::default() };
+            let y = (half_extent.get_y() + settings.max_separation_distance).next_up();
+            let (v1, v2) = (Vec3::new(0.1, y, 0.0), Vec3::new(0.0, y, 0.1));
+            assert_eq!(collide(half_extent, &settings, [Vec3::nan(), v1, v2]), 0, "{half_extent:?}");
+        }
+    }
 }
