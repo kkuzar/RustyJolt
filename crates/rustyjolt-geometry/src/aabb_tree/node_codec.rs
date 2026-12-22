@@ -104,7 +104,8 @@ const FROM_BITS: [ChildrenToVisit; 16] = {
 };
 
 impl ChildrenToVisit {
-    /// The children for which `hits` is true. C++: `CountAndSortTrues`.
+    /// The children for which `hits` is true: only for the result of a comparison, where all bits of a component are equal.
+    /// C++: `CountAndSortTrues`.
     #[inline(always)]
     pub fn from_hits(hits: UVec4) -> Self {
         FROM_BITS[lanes::get_trues(hits) as usize % 16]
