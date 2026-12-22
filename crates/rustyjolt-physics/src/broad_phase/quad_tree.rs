@@ -192,38 +192,35 @@ impl QuadTreeNode {
     }
 }
 
-/// What a query still has to visit. The first entries are local, more go to the heap.
+/// What a query still has to visit. When `local` is full, all of it moves to the heap.
 struct Stack<T> {
     local: [T; 64],
     len: usize,
-    more: Vec<T>,
+    older: Vec<T>,
 }
 
 impl<T: Copy> Stack<T> {
     #[inline(always)]
     fn new(first: T) -> Self {
-        Self { local: [first; 64], len: 1, more: Vec::new() }
+        Self { local: [first; 64], len: 1, older: Vec::new() }
     }
 
     /// Adds the first `n` of `values`.
     #[inline(always)]
     fn push(&mut self, values: [T; 4], n: usize) {
-        match self.local.get_mut(self.len..self.len + 4) {
-            Some(to) if self.more.is_empty() => {
-                to.copy_from_slice(&values);
-                self.len += n;
-            }
-            _ => self.more.extend_from_slice(&values[..n]),
+        if self.len + 4 > self.local.len() {
+            self.older.extend_from_slice(&self.local[..self.len]);
+            self.len = 0;
         }
+        self.local[self.len..self.len + 4].copy_from_slice(&values);
+        self.len += n;
     }
 
     #[inline(always)]
     fn pop(&mut self) -> Option<T> {
-        if !self.more.is_empty() {
-            return self.more.pop();
-        }
-        self.len = self.len.checked_sub(1)?;
-        Some(self.local[self.len])
+        let Some(last) = self.len.checked_sub(1) else { return self.older.pop() };
+        self.len = last;
+        Some(self.local[last])
     }
 }
 
@@ -254,6 +251,7 @@ pub struct QuadTreeUpdateState {
     new_nodes: Vec<u32>,
     /// The nodes of the current tree that are not in the new one.
     old_nodes: Vec<u32>,
+    full_rebuild: bool,
 }
 
 /// The tree of [`QuadTree::add_bodies_prepare`]: one body or a node.
@@ -281,10 +279,18 @@ fn partition<T>(ids: &mut [T], centers: &mut [Vec4]) -> usize {
         (min, max) = (from_fn(|i| min[i].min(center[i])), from_fn(|i| max[i].max(center[i])));
     }
     // All 4 components are used, because the compiler makes slow code for 3
-    let [min, max] = black_box([min, max]).map(|v| {
+    let [mut min, mut max] = black_box([min, max]).map(|v| {
         let [x, y, z, w] = v.map(|v| f32::from_bits(order(v as u32) as u32));
         Vec4::new(x, y, z, w)
     });
+    if Vec3::from(max - min).is_nan() {
+        // Only the minimum of floats treats NaN as C++ does
+        (min, max) = centers
+            .iter()
+            .fold((Vec4::replicate(LARGE_FLOAT), Vec4::replicate(-LARGE_FLOAT)), |(min, max), &center| {
+                (Vec4::min(min, center), Vec4::max(max, center))
+            });
+    }
     let dimension = Vec3::from(max - min).get_highest_component_index();
     let split = 0.5 * (min + max)[dimension];
 
@@ -375,7 +381,7 @@ impl<F> Build<'_, F> {
 /// `tracking` is by body index, and `ids` are of bodies in the layer of the tree.
 ///
 /// Add, remove, notify and query can run at the same time, but two of them not on the same body. Between `update_prepare`
-/// and `update_finalize` only queries can run. The nodes belong to the allocator: a tree that is dropped does not
+/// and `update_finalize` only queries, `add_bodies_prepare` and `add_bodies_abort` can run. The nodes belong to the allocator: a tree that is dropped does not
 /// free them, because all trees of a broad phase are dropped together with it.
 impl QuadTree {
     /// Enough nodes for all trees. C++ calculates the number in `BroadPhaseQuadTree::Init`.
@@ -501,7 +507,7 @@ impl QuadTree {
         debug_assert!(self.can_be_updated(), "call discard_old_tree first");
         self.changes.is_dirty.store(false, Relaxed);
         let root = self.get_root_node();
-        self.validate_tree(arrays, tracking, root);
+        self.validate_tree(arrays, tracking, root, !full_rebuild);
 
         // Collect all bodies and the nodes that did not change
         let mut ids = Vec::with_capacity(self.changes.num_bodies.load(Relaxed) as usize);
@@ -539,7 +545,8 @@ impl QuadTree {
             self.link_children(tracking, root);
             Ok(root)
         });
-        let state = QuadTreeUpdateState { root: root.unwrap_or(INVALID), new_nodes: build.new_nodes, old_nodes };
+        let state =
+            QuadTreeUpdateState { root: root.unwrap_or(INVALID), new_nodes: build.new_nodes, old_nodes, full_rebuild };
         if root.is_err() {
             self.discard_update(tracking, state);
             return Err(OutOfNodes);
@@ -559,7 +566,7 @@ impl QuadTree {
         self.roots[new_root_index as usize].store(state.root, Relaxed);
         // Release: a query that sees the new index sees the root and all its nodes
         self.root_index.store(new_root_index, Release);
-        self.validate_tree(arrays, tracking, state.root);
+        self.validate_tree(arrays, tracking, state.root, !state.full_rebuild);
     }
 
     /// Frees the new tree, after a panic in the step. Then the tree is as before the update. Not in C++.
@@ -567,7 +574,6 @@ impl QuadTree {
         self.free(state.new_nodes);
         // The bodies and the nodes that did not change were moved to the new tree
         let root = self.get_root_node();
-        self.allocator.get(root).parent.store(INVALID, Relaxed);
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             self.link_children(tracking, node);
@@ -610,9 +616,12 @@ impl QuadTree {
     ) -> Result<(), OutOfNodes> {
         self.changes.is_dirty.store(true, Relaxed);
         let root = self.get_current_root();
-        while !self.try_insert_leaf(tracking, root.load(Acquire), &state)
-            && !self.try_create_new_root(tracking, root, &state)?
-        {}
+        loop {
+            let old = root.load(Acquire);
+            if self.try_insert_leaf(tracking, old, &state) || self.try_create_new_root(tracking, root, old, &state)? {
+                break;
+            }
+        }
         self.changes.num_bodies.fetch_add(num_bodies, Relaxed);
         Ok(())
     }
@@ -628,6 +637,7 @@ impl QuadTree {
         let node = self.allocator.get(index);
         let claim = |c: &usize| node.children[*c].compare_exchange(INVALID, *leaf, AcqRel, Relaxed).is_ok();
         let Some(child) = (0..4).find(claim) else { return false };
+        debug_assert_eq!(values(&node.get_child_bounds()[child]), values(&EMPTY), "a free place has an empty box");
         if leaf & IS_NODE == 0 {
             self.set_parent(tracking, *leaf, index, child);
         }
@@ -642,12 +652,12 @@ impl QuadTree {
         &self,
         tracking: &[Tracking],
         root: &AtomicU32,
+        old: u32,
         state: &QuadTreeAddState,
     ) -> Result<bool, OutOfNodes> {
         // The largest box for the old root, because other threads can change it now
         const EVERYTHING: AABox = AABox::new(Vec3::replicate(-LARGE_FLOAT), Vec3::replicate(LARGE_FLOAT));
         let QuadTreeAddState { leaf, leaf_bounds } = *state;
-        let old = root.load(Acquire);
         let new = self.allocator.construct_object().ok_or(OutOfNodes)?;
         let children = [old | IS_NODE, leaf, INVALID, INVALID];
         self.allocator.get(new).set(true, children, &[EVERYTHING, leaf_bounds, EMPTY, EMPTY]);
@@ -783,7 +793,8 @@ impl QuadTree {
         // Only a hit changes it
         let mut early_out_fraction = get_early_out_fraction(collector);
         while let Some((id, fraction)) = stack.pop() {
-            if fraction >= early_out_fraction {
+            let is_closer = fraction < early_out_fraction; // Not for NaN
+            if !is_closer {
                 continue;
             }
             if id & IS_NODE == 0 {
@@ -942,7 +953,8 @@ impl QuadTree {
     }
 
     /// In debug builds: the links, boxes and layers of a tree that no thread changes are correct.
-    fn validate_tree(&self, arrays: &BodyArrays, tracking: &[Tracking], root: u32) {
+    /// `check_bodies` is false in a full rebuild: then other threads can change bodies, and tell the tree later.
+    fn validate_tree(&self, arrays: &BodyArrays, tracking: &[Tracking], root: u32, check_bodies: bool) {
         if !cfg!(all(debug_assertions, not(loom))) {
             return;
         }
@@ -963,9 +975,11 @@ impl QuadTree {
                     let id = BodyID::new(id);
                     num_bodies += 1;
                     assert_eq!(self.get_body_location(tracking, id), (index, c));
-                    let layer = tracking[id.get_index() as usize].object_layer();
-                    assert_eq!(layer, arrays.get_object_layer(id.get_index()));
-                    assert!(bounds.contains_box(&child_bounds), "{id:?} moved without notify_bodies_aabb_changed");
+                    if check_bodies {
+                        let layer = tracking[id.get_index() as usize].object_layer();
+                        assert_eq!(layer, arrays.get_object_layer(id.get_index()));
+                        assert!(bounds.contains_box(&child_bounds), "{id:?} moved without notify_bodies_aabb_changed");
+                    }
                 }
             }
         }
@@ -1040,7 +1054,7 @@ mod tests {
 
         /// Each body is found at its place, and only if it is in the tree.
         fn check(&self, bodies: std::ops::Range<u32>) {
-            self.tree.validate_tree(&self.arrays, &self.tracking, self.tree.get_root_node());
+            self.tree.validate_tree(&self.arrays, &self.tracking, self.tree.get_root_node(), true);
             assert_eq!(self.tree.has_bodies(), !bodies.is_empty());
             for b in 0..self.arrays.len() {
                 let mut hits = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
@@ -1202,6 +1216,27 @@ mod tests {
             assert_eq!(stack.pop(), Some(v));
         }
         assert_eq!(stack.pop(), None);
+    }
+
+    /// `_mm_min_ps` forgets all values before a NaN. The golden files have no NaN, because C++ differs on arm64.
+    #[test]
+    fn partition_with_nan() {
+        let mut centers = [0.0, 1.0, f32::NAN, 10.0, 13.0, 11.0, 12.0].map(|x| Vec4::new(x, 0.0, 0.0, 0.0));
+        let mut ids = [0, 1, 2, 3, 4, 5, 6];
+        // At 11.5, and NaN is on neither side
+        assert_eq!((partition(&mut ids, &mut centers), ids), (4, [0, 1, 5, 3, 4, 2, 6]));
+    }
+
+    /// Bodies can move during a full rebuild.
+    #[test]
+    fn move_during_full_rebuild() {
+        let world = World::new(10, 1);
+        world.add(0..10).unwrap();
+        let state = world.update(true).unwrap();
+        world.arrays.set_bounds(3, &AABox::from_center_and_radius(500.0 * Vec3::one(), 1.0));
+        world.finalize(state);
+        world.tree.notify_bodies_aabb_changed(&world.arrays, &world.tracking, &[id(3)]);
+        world.check(0..10);
     }
 
     /// In C++ the program stops.
