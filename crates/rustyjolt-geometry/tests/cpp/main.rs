@@ -7,4 +7,6 @@
 
 mod closest_point_tests;
 mod common;
+mod epa_tests;
+mod gjk_tests;
 mod plane_tests;
