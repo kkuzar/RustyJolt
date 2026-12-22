@@ -54,7 +54,8 @@ fn run() -> Result<(), String> {
             "-i" => num_steps = number()?,
             "-q" => qualities.retain(|quality| *quality == value),
             "-t" if value == "max" => threads = vec![max_threads],
-            "-t" => threads = vec![number()?.max(1)],
+            "-t" if value == "0" => {} // All numbers, as in C++
+            "-t" => threads = vec![number()?],
             "-no_sleep" => no_sleep = true,
             "-f" => per_frame = true,
             "-rs" => record = true,
