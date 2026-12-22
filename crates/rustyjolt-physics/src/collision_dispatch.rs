@@ -3,8 +3,6 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-
 use crate::*;
 use rustyjolt_math::{Mat44, Vec3};
 use std::sync::OnceLock;
@@ -191,7 +189,20 @@ impl CollisionDispatch {
         collector: &mut CollideShapeCollector,
         filter: ShapeFilterArg,
     ) {
-        todo!()
+        let mut collector = MapCollector { collector, map: CollideShapeResult::reversed };
+        Self::collide_shape_vs_shape(
+            shape2,
+            shape1,
+            scale2,
+            scale1,
+            center_of_mass_transform2,
+            center_of_mass_transform1,
+            id2,
+            id1,
+            settings,
+            &mut collector,
+            filter.reversed(),
+        );
     }
 
     /// A [`CastShape`] for a pair that only has a function for the other order. It exchanges the shapes and the results.
@@ -206,6 +217,51 @@ impl CollisionDispatch {
         id2: SubShapeIDCreator,
         collector: &mut CastShapeCollector,
     ) {
-        todo!()
+        // The cast is relative to shape 2: now shape 2 moves in the other direction, relative to the start of shape 1
+        let start_inv = shape_cast.center_of_mass_start.inversed_rotation_translation();
+        let local_cast = ShapeCast::new(shape, scale, start_inv, -start_inv.multiply_3x3(shape_cast.direction));
+
+        let world_direction = -center_of_mass_transform2.multiply_3x3(shape_cast.direction);
+        let mut collector = MapCollector { collector, map: |hit: &ShapeCastResult| hit.reversed(world_direction) };
+        Self::cast_shape_vs_shape_local_space(
+            &local_cast,
+            settings,
+            shape_cast.shape,
+            shape_cast.scale,
+            filter.reversed(),
+            &(*center_of_mass_transform2 * shape_cast.center_of_mass_start),
+            id2,
+            id1,
+            &mut collector,
+        );
+    }
+}
+
+/// Changes the hits and passes them to another collector, whose early out fraction and context it uses. C++ has
+/// `ReversedCollector` and `MyCollector` in the functions.
+pub(crate) struct MapCollector<'a, 'b, R, T, F> {
+    pub(crate) collector: &'a mut (dyn CollisionCollector<R, T> + 'b),
+    pub(crate) map: F,
+}
+
+impl<R, T: CollisionCollectorTraits, F: Fn(&R) -> R> CollisionCollector<R, T> for MapCollector<'_, '_, R, T, F> {
+    fn get_early_out_fraction(&self) -> f32 {
+        self.collector.get_early_out_fraction()
+    }
+
+    fn reset_early_out_fraction(&mut self, fraction: f32) {
+        self.collector.reset_early_out_fraction(fraction);
+    }
+
+    fn set_context(&mut self, context: Option<&TransformedShape>) {
+        self.collector.set_context(context);
+    }
+
+    fn get_context(&self) -> Option<&TransformedShape> {
+        self.collector.get_context()
+    }
+
+    fn add_hit(&mut self, result: &R) {
+        self.collector.add_hit(&(self.map)(result));
     }
 }
