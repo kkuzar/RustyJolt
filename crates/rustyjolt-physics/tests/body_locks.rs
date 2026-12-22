@@ -53,8 +53,12 @@ fn activate(bodies: &BodyManager, ids: &[BodyID]) {
     bodies.activate_bodies(bodies.body_lock_interface().write_multi(ids).steps());
 }
 
+fn deactivate(bodies: &BodyManager, ids: &[BodyID]) {
+    bodies.deactivate_bodies(bodies.body_lock_interface().write_multi(ids).steps());
+}
+
 fn remove_from_world(bodies: &BodyManager, id: BodyID) {
-    bodies.deactivate_bodies(&[id]);
+    deactivate(bodies, &[id]);
     bodies.arrays().set_flag(id.get_index(), body_flags::IS_IN_BROAD_PHASE, false);
 }
 
@@ -95,7 +99,7 @@ fn old_ids_have_no_body() {
     drop(write);
     bodies.destroy_bodies(&wrong);
     activate(&bodies, &wrong);
-    bodies.deactivate_bodies(&wrong);
+    deactivate(&bodies, &wrong);
     assert_eq!((bodies.get_num_bodies(), bodies.active_bodies().len(RIGID)), (1, 0));
 }
 
@@ -156,7 +160,7 @@ fn locking_calls(bodies: &BodyManager) -> Calls<'_> {
         ("BodyManager::remove_bodies", Box::new(move || _ = bodies.remove_bodies(&[id]))),
         ("BodyManager::destroy_bodies", Box::new(move || bodies.destroy_bodies(&[id]))),
         ("BodyManager::activate_bodies", Box::new(|| bodies.activate_bodies([]))),
-        ("BodyManager::deactivate_bodies", Box::new(move || bodies.deactivate_bodies(&[id]))),
+        ("BodyManager::deactivate_bodies", Box::new(|| bodies.deactivate_bodies([]))),
         ("BodyManager::lock_all_bodies", Box::new(|| _ = bodies.lock_all_bodies())),
         ("BodyLockInterface::read", Box::new(move || _ = locks.read(id))),
         ("BodyLockInterface::write", Box::new(move || _ = locks.write(id))),
@@ -243,7 +247,7 @@ fn locking_calls_in_an_activation_listener_panic() {
 
     // A panic of the listener, also while the thread has bodies locked
     let lock = bodies.body_lock_interface().write_multi(&ids);
-    assert_eq!(message(|| bodies.deactivate_bodies(&ids)), "listener");
+    assert_eq!(message(|| bodies.deactivate_bodies(lock.steps())), "listener");
     drop(lock);
     assert_eq!(bodies.active_bodies().get_active_bodies(RIGID), [ids[2], ids[1]]);
     let poison = || {
@@ -252,7 +256,7 @@ fn locking_calls_in_an_activation_listener_panic() {
     };
     assert_eq!(message(poison), "with all locks");
     bodies.active_bodies().set_listener(None);
-    bodies.deactivate_bodies(&ids);
+    deactivate(&bodies, &ids);
     assert!(bodies.active_bodies().is_empty(RIGID));
     assert!(ids.iter().all(|&id| bodies.body_lock_interface().read(id).is_some()));
     add(&bodies, 7);
@@ -260,7 +264,6 @@ fn locking_calls_in_an_activation_listener_panic() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
 fn wrong_order_of_locks() {
     use EPhysicsLockTypes::*;
     const ORDER: [EPhysicsLockTypes; 6] =
@@ -287,6 +290,8 @@ fn wrong_order_of_locks() {
     let lock = bodies.body_lock_interface().read(ids[0]);
     assert!(message(|| bodies.body_lock_interface().read(ids[1])).contains("`PerBody` while it has `PerBody`"));
     assert!(message(|| bodies.add_body(body(DYNAMIC))).contains("`PerBody`"));
+    assert!(message(|| bodies.add_body_with_custom_id(body(DYNAMIC), BodyID::new(5))).contains("`PerBody`"));
+    assert!(message(|| bodies.destroy_bodies(&ids[1..])).contains("`PerBody`"));
     assert_eq!(bodies.get_num_bodies(), 2);
     drop(lock);
     assert!(bodies.body_lock_interface().read(ids[1]).is_some());
@@ -450,7 +455,7 @@ fn damaged_states() {
         (twice[8], twice[8 + one]) = (i & 1, i >> 1 & 1);
         assert_eq!(restore(&bodies, &mut recorder(&data)), Ok(()));
         if i & 4 != 0 {
-            bodies.deactivate_bodies(&ids);
+            deactivate(&bodies, &ids);
         }
         assert_eq!(restore(&bodies, &mut recorder(&twice)), Ok(()));
         check_active(&bodies);
@@ -470,7 +475,7 @@ fn validation() {
     bodies.arrays().set_linear_velocity(1, Vec3::new(0.0, 1.0, 0.0));
     assert_eq!(restore(&bodies, &mut stream), Err(ErrorKind::InvalidData));
     bodies.arrays().set_linear_velocity(1, Vec3::zero());
-    bodies.deactivate_bodies(&ids[..1]);
+    deactivate(&bodies, &ids[..1]);
     assert_eq!(restore(&bodies, &mut stream), Err(ErrorKind::InvalidData));
     activate(&bodies, &ids[..1]);
     assert_eq!(restore(&bodies, &mut stream), Ok(()));
@@ -501,4 +506,45 @@ fn activation_resets_the_sleep_timer() {
         assert_eq!(activated, (0.0, spheres(arrays)));
         assert_eq!(bodies.active_bodies().len(RIGID), 1);
     }
+}
+
+/// The active list and the broad phase never have an old ID.
+#[test]
+fn a_body_in_the_world_is_not_removed() {
+    let bodies = manager(2, 1);
+    let ids = add(&bodies, 2);
+    let set_in_world = |v| bodies.arrays().set_flag(0, body_flags::IS_IN_BROAD_PHASE, v);
+    let refuse = || {
+        // A debug build panics as C++
+        let removed = catch_unwind(AssertUnwindSafe(|| bodies.remove_bodies(&ids[..1])));
+        assert!(if cfg!(debug_assertions) { removed.is_err() } else { removed.unwrap()[0].is_none() });
+        assert_eq!(bodies.get_body_ids(), ids);
+        assert!(bodies.body_lock_interface().read(ids[0]).is_some());
+    };
+    refuse();
+    activate(&bodies, &ids);
+    set_in_world(false);
+    refuse();
+    assert_eq!(bodies.active_bodies().get_active_bodies(RIGID), ids);
+    deactivate(&bodies, &ids);
+    bodies.destroy_bodies(&ids[..1]);
+    assert_eq!(bodies.get_body_ids(), ids[1..]);
+}
+
+#[test]
+fn activation_needs_the_broad_phase_and_deactivation_stops_the_body() {
+    let bodies = manager(1, 1);
+    let ids = add(&bodies, 1);
+    let arrays = bodies.arrays();
+    arrays.set_flag(0, body_flags::IS_IN_BROAD_PHASE, false);
+    activate(&bodies, &ids);
+    assert!(bodies.active_bodies().is_empty(RIGID));
+    arrays.set_flag(0, body_flags::IS_IN_BROAD_PHASE, true);
+    activate(&bodies, &ids);
+    arrays.set_island_index(0, 3);
+    arrays.set_linear_velocity(0, Vec3::one());
+    arrays.set_angular_velocity(0, Vec3::one());
+    deactivate(&bodies, &ids);
+    assert_eq!(arrays.get_island_index(0), BodyArrays::INACTIVE_INDEX);
+    assert_eq!([arrays.get_linear_velocity(0), arrays.get_angular_velocity(0)], [Vec3::zero(); 2]);
 }
