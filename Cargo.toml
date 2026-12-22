@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93"
+license = "MIT"
+repository = "https://github.com/kkuzar/RustyJolt"
+publish = false
+
+[workspace.dependencies]
+rustyjolt-core = { path = "crates/rustyjolt-core" }
+rustyjolt-math = { path = "crates/rustyjolt-math" }
+rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# The C++ operation order and constants are the specification.
+excessive_precision = "allow"
+approx_constant = "allow"
+suboptimal_flops = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+should_implement_trait = "allow"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+# Debug tests run the simulation; unoptimised code is too slow. Optimisation does not change IEEE results.
+[profile.dev]
+opt-level = 1
