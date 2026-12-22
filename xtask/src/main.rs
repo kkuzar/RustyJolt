@@ -6,8 +6,8 @@
 //! Repository tasks: `cargo xtask <command>`.
 
 mod manifest;
-mod trace;
 
+use rustyjolt_testkit::Trace;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -16,7 +16,7 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["manifest", "--check"] => manifest::check(),
         ["manifest", "--todo"] => manifest::print_todo(),
-        ["diff", first, second] => trace::diff(first, second),
+        ["diff", first, second] => diff(first, second),
         _ => Err("usage: cargo xtask manifest --check | manifest --todo | diff <first.jgt> <second.jgt>".into()),
     };
     match result {
@@ -26,4 +26,11 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Finds the first difference between two files of `jolt-oracle trace`.
+fn diff(first: &str, second: &str) -> Result<(), String> {
+    let read = |path: &str| Trace::parse(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?);
+    println!("{} steps are equal", read(first)?.compare(&read(second)?)?);
+    Ok(())
 }
