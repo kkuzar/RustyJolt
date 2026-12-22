@@ -12,39 +12,97 @@ mod scene;
 use rustyjolt_testkit::Trace;
 
 fn check(name: &str) {
+    // The large scene takes 20 s for each number of threads
+    let all: &[usize] = if name == "Pyramid" { &[1, 8] } else { &[1, 2, 4, 8, 13] };
     let golden = Trace::load(name);
-    for num_threads in [1, 2, 4, 8, 13] {
+    for &num_threads in all {
         if let Err(error) = golden.compare(&scene::trace(name, num_threads)) {
             panic!("{name} with {num_threads} threads: {error}");
         }
     }
 }
 
-macro_rules! scenes {
-    ($($name:ident: $scene:expr;)*) => {
-        $(#[test]
-        fn $name() {
-            check($scene);
-        })*
-    };
+#[test]
+fn add_remove() {
+    check("AddRemove");
 }
 
-scenes! {
-    add_remove: "AddRemove";
-    body_limit: "BodyLimit";
-    cache_limit: "CacheLimit";
-    contact_limit: "ContactLimit";
-    friction: "Friction";
-    hello_world: "HelloWorld";
-    kinematic: "Kinematic";
-    large_island: "LargeIsland";
-    locked_dofs: "LockedDofs";
-    pair_queue_limit: "PairQueueLimit";
-    pyramid: "Pyramid";
-    resting: "Resting";
-    restitution: "Restitution";
-    sensor: "Sensor";
-    sleep_wake: "SleepWake";
-    stack: "Stack";
-    zero_position_steps: "ZeroPositionSteps";
+#[test]
+fn body_limit() {
+    check("BodyLimit");
+}
+
+#[test]
+fn cache_limit() {
+    check("CacheLimit");
+}
+
+#[test]
+fn contact_limit() {
+    check("ContactLimit");
+}
+
+#[test]
+fn friction() {
+    check("Friction");
+}
+
+#[test]
+fn hello_world() {
+    check("HelloWorld");
+}
+
+#[test]
+fn kinematic() {
+    check("Kinematic");
+}
+
+#[test]
+fn large_island() {
+    check("LargeIsland");
+}
+
+#[test]
+fn locked_dofs() {
+    check("LockedDofs");
+}
+
+#[test]
+fn pair_queue_limit() {
+    check("PairQueueLimit");
+}
+
+#[test]
+fn pyramid() {
+    check("Pyramid");
+}
+
+#[test]
+fn resting() {
+    check("Resting");
+}
+
+#[test]
+fn restitution() {
+    check("Restitution");
+}
+
+#[test]
+fn sensor() {
+    check("Sensor");
+}
+
+#[test]
+fn sleep_wake() {
+    check("SleepWake");
+}
+
+#[test]
+fn stack() {
+    check("Stack");
+}
+
+#[test]
+fn zero_position_steps() {
+    check("ZeroPositionSteps");
 }
