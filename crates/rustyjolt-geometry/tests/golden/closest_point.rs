@@ -3,23 +3,15 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::{put, v3};
 use rustyjolt_geometry::*;
 use rustyjolt_math::Vec3;
 use rustyjolt_testkit::{Golden, In, Out};
-
-fn v3(i: &mut In) -> Vec3 {
-    let [x, y, z] = i.f32s();
-    Vec3::new(x, y, z)
-}
 
 /// The points that `sPoints` of the oracle drew.
 fn points<const N: usize>(i: &mut In) -> [Vec3; N] {
     i.u32(); // Seed
     std::array::from_fn(|_| v3(i))
-}
-
-fn put(o: &mut Out, v: Vec3) {
-    o.f32s(&[v[0], v[1], v[2]]);
 }
 
 #[test]
