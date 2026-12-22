@@ -205,17 +205,22 @@ static void sRays(In &i, Out &o, const Shape &inShape)
 {
 	for (int n = 0; n < 6; ++n)
 	{
-		// The ray does not start or end on a side of a box: there NEON can give another sign of 0
+		// No ray that meets the sides of a box at both 0 and -0: there NEON can select the other zero
 		In raw(i.Bits());
 		Vec3 origin, end;
-		float min_fraction, max_fraction;
+		bool zeros[2];
 		do
 		{
 			origin = sPoint(raw);
 			end = sPoint(raw);
 			AABox bounds = inShape.GetLocalBounds();
-			RayAABox(origin, RayInvDirection(end - origin), bounds.mMin, bounds.mMax, min_fraction, max_fraction);
-		} while (!cIsReference && inShape.GetSubType() == EShapeSubType::Box && (min_fraction == 0.0f || max_fraction == 0.0f));
+			RayInvDirection inv(end - origin);
+			zeros[0] = zeros[1] = false;
+			for (Vec3 t : { (bounds.mMin - origin) * inv.mInvDirection, (bounds.mMax - origin) * inv.mInvDirection })
+				for (int a = 0; a < 3; ++a)
+					if (t[a] == 0.0f && inv.mIsParallel[a] == 0)
+						zeros[std::signbit(t[a])] = true;
+		} while (!cIsReference && inShape.GetSubType() == EShapeSubType::Box && zeros[0] && zeros[1]);
 		sPush(i.mWords, origin);
 		sPush(i.mWords, end);
 		RayCast ray { origin, end - origin };
@@ -416,7 +421,7 @@ static void sSettings(In &i, CollideSettingsBase &o)
 	o.mActiveEdgeMovementDirection = i.V3(-1, 1);
 	if (i.Int(0, 3) == 0)
 	{
-		o.mCollisionTolerance = 1.0e-3f;
+		o.mCollisionTolerance = 0.05f;
 		o.mPenetrationTolerance = 1.0e-2f;
 	}
 }
