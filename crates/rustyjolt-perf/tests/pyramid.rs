@@ -15,14 +15,9 @@ fn run(steps: &str, hash: &str) -> (bool, String) {
 
 #[test]
 fn hash_is_that_of_cpp() {
-    // The hashes after 500 steps are those of legacy/.github/workflows/determinism_check.yml
-    let (steps, single, double) = if cfg!(debug_assertions) {
-        ("-i=100", "0x438944063de06977", "0x927929cbe4377279")
-    } else {
-        ("-i=500", "0x393698641b478d29", "0x8bc7889888e7ad1b")
-    };
-    let hash = if cfg!(feature = "double-precision") { double } else { single };
-    let (success, output) = run(steps, hash);
+    // From legacy/.github/workflows/determinism_check.yml
+    let hash = if cfg!(feature = "double-precision") { "0x8bc7889888e7ad1b" } else { "0x393698641b478d29" };
+    let (success, output) = run("-i=500", hash);
     assert!(success && output.contains(hash), "{output}");
 }
 
