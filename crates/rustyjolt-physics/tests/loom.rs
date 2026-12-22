@@ -95,7 +95,7 @@ impl World {
                         assert_eq!(words[2].load(Relaxed), iteration, "old iteration");
                     }
                     words[number].store(iteration + 1, Relaxed);
-                    num_final += u32::from(self.splitter.mark_batch_processed(&batch));
+                    num_final += u32::from(self.splitter.mark_batch_processed(batch));
                 }
                 Fetch::Waiting => return num_final,
                 Fetch::Done => {
@@ -109,6 +109,8 @@ impl World {
 
 /// Two threads execute two iterations. One takes batches while the other still makes them, or both start together.
 fn check_solve(split_before: bool) {
+    let num_done = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let done = num_done.clone();
     check(2, move || {
         let world = World::new();
         if split_before {
@@ -127,8 +129,10 @@ fn check_solve(split_before: bool) {
         // `island_threads.rs` checks that the real program always ends.
         if matches!(world.splitter.fetch_next_batch(), Fetch::Done) {
             assert_eq!(num_final, 1);
+            done.fetch_add(1, Relaxed);
         }
     });
+    assert!(num_done.load(Relaxed) > 0, "no execution came to the end");
 }
 
 #[test]

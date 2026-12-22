@@ -9,7 +9,7 @@
 mod island_graph;
 
 use island_graph::Graph;
-use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
+use rustyjolt_core::sync::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use rustyjolt_physics::*;
 use rustyjolt_testkit::Random;
 use std::thread;
@@ -30,6 +30,17 @@ fn words(n: usize, v: u32) -> Vec<AtomicU32> {
     (0..n).map(|_| AtomicU32::new(v)).collect()
 }
 
+/// Tells the other threads that this one panics, because they would wait for its batch forever.
+struct Guard<'a>(&'a AtomicBool);
+
+impl Drop for Guard<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.store(true, Relaxed);
+        }
+    }
+}
+
 /// Everything about the islands, to compare.
 fn all(islands: &Islands) -> Vec<[Vec<u32>; 3]> {
     let load = |v: &[AtomicU32]| v.iter().map(|v| v.load(Relaxed)).collect();
@@ -45,10 +56,13 @@ fn solve(graph: &Graph, splitter: &LargeIslandSplitter, num_iterations: u32, oth
     let counts = [&graph.contacts, &graph.constraints].map(|items| words(items.len(), 0));
     let batches = words(splitter.max_batches() as usize, FREE);
     let num_final = AtomicU32::new(0);
+    let failed = AtomicBool::new(false);
     parallel(|t| {
+        let _guard = Guard(&failed);
         loop {
             let batch = match splitter.fetch_next_batch() {
                 Fetch::Batch(batch) => batch,
+                Fetch::Waiting if failed.load(Relaxed) => break,
                 Fetch::Waiting => {
                     if !other_work() {
                         thread::yield_now();
@@ -78,7 +92,7 @@ fn solve(graph: &Graph, splitter: &LargeIslandSplitter, num_iterations: u32, oth
                 }
             }
             taken.iter().for_each(|&body| owners[body as usize].store(FREE, Relaxed));
-            num_final.fetch_add(splitter.mark_batch_processed(&batch).into(), Relaxed);
+            num_final.fetch_add(splitter.mark_batch_processed(batch).into(), Relaxed);
         }
     });
     let num_large = (0..).take_while(|&i| splitter.is_large_island(i)).count() as u32;
@@ -136,6 +150,25 @@ fn each_item_is_solved_once_per_iteration() {
         });
         splitter.prepare_for_solve_positions();
         solve(&graph, &splitter, position_steps, || false);
+    }
+}
+
+/// The iteration has 16 bits in the status and must not start again at 0.
+#[test]
+fn too_many_steps_end() {
+    let builder = IslandBuilder::new(1, 128);
+    (0..128).for_each(|c| builder.link_contact(c, 0));
+    let splitter = LargeIslandSplitter::new(&builder.finalize(0..1, &[], 128), 1);
+    let contacts: Vec<_> = (0..128).map(|c| (c, 31)).collect();
+    splitter.split_island(0, &contacts, &[], u32::MAX, u32::MAX, 0);
+    for _ in 0..2 {
+        let mut num_batches = 0;
+        while let Fetch::Batch(batch) = splitter.fetch_next_batch() {
+            num_batches += 1;
+            assert_eq!(splitter.mark_batch_processed(batch), num_batches == 65535);
+        }
+        assert_eq!(num_batches, 65535);
+        splitter.prepare_for_solve_positions();
     }
 }
 

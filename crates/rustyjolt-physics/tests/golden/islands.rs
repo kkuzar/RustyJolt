@@ -128,8 +128,8 @@ fn island_splitter() {
                     }
                 } else if !taken.is_empty() {
                     let batch = taken.remove(random.bits() as usize % taken.len());
-                    let is_final = splitter.mark_batch_processed(&batch);
                     hash_combine(&mut hash, &u32::from(batch.is_last_iteration));
+                    let is_final = splitter.mark_batch_processed(batch);
                     hash_combine(&mut hash, &u32::from(is_final));
                 }
                 (0..num_large).for_each(|island| hash_combine(&mut hash, &splitter.status(island)));
