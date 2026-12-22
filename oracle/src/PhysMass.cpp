@@ -3,6 +3,7 @@
 
 #include "Oracle.h"
 #include <Jolt/Core/StreamWrapper.h>
+#include <Jolt/Math/Matrix.h>
 #include <Jolt/Physics/Body/MassProperties.h>
 #include <Jolt/Physics/Collision/Shape/PolyhedronSubmergedVolumeCalculator.h>
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
@@ -50,48 +51,73 @@ static MassProperties sMass(In &i)
 		return m; });
 }
 
-/// The assertion at the end of DecomposePrincipalMomentsOfInertia, which this build does not have
-static bool sIsPrecise(const MassProperties &inMass, Mat44Arg inRotation, Vec3Arg inDiagonal)
+/// The assertions of EigenValueSymmetric and DecomposePrincipalMomentsOfInertia, which this build does not have
+static bool sIsPrecise(Mat44Arg inInertia, Mat44Arg inRotation, Vec3Arg inDiagonal)
 {
+	Matrix<3, 3> inertia, rotation;
+	inertia.CopyPart(inInertia, 0, 0, 3, 3, 0, 0);
+	rotation.CopyPart(inRotation, 0, 0, 3, 3, 0, 0);
 	Mat44 m = inRotation * Mat44::sScale(inDiagonal) * inRotation.Inversed();
 	for (int c = 0; c < 3; ++c)
-		if (!m.GetColumn3(c).IsClose(inMass.mInertia.GetColumn3(c), inMass.mInertia.GetColumn3(c).LengthSq() * 1.0e-10f))
+	{
+		Vector<3> v = rotation.GetColumn(c), a = inertia * v, b = inDiagonal[c] * v;
+		if (!v.IsNormalized(1.0e-6f)
+			|| !a.IsClose(b, max(a.LengthSq(), b.LengthSq()) * 1.0e-6f)
+			|| !m.GetColumn3(c).IsClose(inInertia.GetColumn3(c), inInertia.GetColumn3(c).LengthSq() * 1.0e-10f))
 			return false;
+	}
 	return true;
+}
+
+/// A thin rod in any direction: one moment is zero. Few of these tensors keep the assertions, so this draws until one does.
+static void sDecomposeSingular(In &i, Out &o)
+{
+	for (;;)
+	{
+		i.mWords.clear();
+		MassProperties m = sRecord(i, [&i]() {
+			MassProperties v;
+			Mat44 r = Mat44::sRotation(i.Rot());
+			float x = i.Range(0.1f, 10), y = i.Int(0, 1) == 0? x : i.Range(0.1f, 10);
+			v.mInertia = r.Multiply3x3(Mat44::sScale(Vec3(x, y, 0))).Multiply3x3RightTransposed(r);
+			return v; });
+		Mat44 rotation;
+		Vec3 diagonal;
+		bool is_diagonal = m.mInertia(0, 1) == 0.0f && m.mInertia(0, 2) == 0.0f && m.mInertia(1, 2) == 0.0f;
+		if (!is_diagonal && m.DecomposePrincipalMomentsOfInertia(rotation, diagonal) && sIsPrecise(m.mInertia, rotation, diagonal))
+		{
+			o(true, rotation, diagonal);
+			return;
+		}
+	}
 }
 
 static void sDecompose(In &i, Out &o)
 {
-	for (size_t n = i.mWords.size();; i.mWords.resize(n))
-	{
-		MassProperties m = sRecord(i, [&i]() {
-			MassProperties v;
-			v.mMass = 1.0f;
-			int kind = i.Int(0, 5);
-			if (kind == 0) // Diagonal with ties and zeros
-			{
-				float x = float(i.Int(0, 2)), y = float(i.Int(0, 2)), z = float(i.Int(0, 2));
-				v.mInertia = Mat44::sScale(Vec3(x, y, z));
-			}
-			else
-				v.mInertia = sInertia(i);
-			if (kind == 1) // NaN never converges
-				v.mInertia(0, 1) = v.mInertia(1, 0) = NAN;
-			return v; });
-		Mat44 rotation;
-		Vec3 diagonal;
-		if (!m.DecomposePrincipalMomentsOfInertia(rotation, diagonal))
-			o(false);
-		else if (sIsPrecise(m, rotation, diagonal))
-			o(true, rotation, diagonal);
+	MassProperties m = sRecord(i, [&i]() {
+		MassProperties v;
+		int kind = i.Int(0, 5);
+		if (kind == 0) // Diagonal with ties and zeros
+		{
+			float x = float(i.Int(0, 2)), y = float(i.Int(0, 2)), z = float(i.Int(0, 2));
+			v.mInertia = Mat44::sScale(Vec3(x, y, z));
+		}
 		else
-			continue;
-		return;
-	}
+			v.mInertia = sInertia(i);
+		if (kind == 1) // NaN never converges
+			v.mInertia(0, 1) = v.mInertia(1, 0) = NAN;
+		return v; });
+	Mat44 rotation;
+	Vec3 diagonal;
+	bool success = m.DecomposePrincipalMomentsOfInertia(rotation, diagonal);
+	o(success);
+	if (success)
+		o(rotation, diagonal);
 }
 
 static Register sMassProperties("phys.mass_properties", {
 	{ "decompose", sDecompose },
+	{ "decompose_singular", sDecomposeSingular },
 	{ "solid_box", [](In &i, Out &o) {
 		MassProperties m; o(m); Vec3 s = sRecord(i, [&i]() { return i.Int(0, 2) == 0? i.V3() : i.V3(0, 10); }); float d = i.Range(0, 2000);
 		m.SetMassAndInertiaOfSolidBox(s, d); o(m, MassProperties::sGetEquivalentSolidBoxSize(m.mMass, m.mInertia.GetDiagonal3()));
@@ -148,10 +174,10 @@ static Register sScaleHelpers("phys.scale_helpers", {
 		o(ScaleHelpers::CanScaleBeRotated(q, s), ScaleHelpers::RotateScale(q, s)); } },
 });
 
-/// Three in four times an ordinary transform; else only a scale, so that points can be exactly on or very near the surface
+/// Half of the time an ordinary transform, else only a scale. Kind 0: points very near the surface, kind 1: points exactly on it.
 static void sSubmerged(In &i, Out &o, const Array<Vec3> &inPoints, const Array<std::array<int, 3>> &inFaces, bool inRandomPoints)
 {
-	int kind = i.Int(0, 7);
+	int kind = i.Int(0, 3);
 	i.mWords.clear();
 	Mat44 transform = sRecord(i, [&]() {
 		if (kind == 0)
@@ -165,9 +191,15 @@ static void sSubmerged(In &i, Out &o, const Array<Vec3> &inPoints, const Array<s
 		return t * Mat44::sScale(i.V3(0.1f, 3)); });
 	Array<Vec3> points = inPoints;
 	for (Vec3 &p : points)
-		p = sRecord(i, [&]() { return inRandomPoints? i.V3(-2, 2) : p; });
+		p = sRecord(i, [&]() { return !inRandomPoints? p : kind == 1? Vec3(i.V3(-2, 2).ToInt().ToFloat()) : i.V3(-2, 2); });
 	Vec4 plane = sRecord(i, [&]() {
 		Vec3 n = i.Dir();
+		if (kind == 1)
+		{
+			n = Vec3::sZero();
+			uint axis = uint(i.Int(0, 2));
+			n.SetComponent(axis, i.Int(0, 1) == 0? 1.0f : -1.0f);
+		}
 		float c = kind == 0? 0.0f : kind == 1? float(i.Int(-1, 1)) : i.Range(-2, 2);
 		return Vec4(n, c); });
 

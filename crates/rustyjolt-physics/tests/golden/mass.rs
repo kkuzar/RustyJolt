@@ -47,14 +47,16 @@ fn put_mass(o: &mut Out, m: &MassProperties) {
 #[test]
 fn mass_properties() {
     let g = Golden::load("phys.mass_properties");
-    g.check("decompose", |i, o| {
-        let result = mass(i).decompose_principal_moments_of_inertia();
-        o.bool(result.is_some());
-        if let Some((rotation, diagonal)) = result {
-            put_mat(o, rotation);
-            put3(o, diagonal);
-        }
-    });
+    for function in ["decompose", "decompose_singular"] {
+        g.check(function, |i, o| {
+            let result = mass(i).decompose_principal_moments_of_inertia();
+            o.bool(result.is_some());
+            if let Some((rotation, diagonal)) = result {
+                put_mat(o, rotation);
+                put3(o, diagonal);
+            }
+        });
+    }
     g.check("solid_box", |i, o| {
         let mut m = MassProperties::default();
         put_mass(o, &m);
