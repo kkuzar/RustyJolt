@@ -67,6 +67,8 @@ impl ObjectLayerPairFilter for Layers {
 pub struct PhysicsTestContext {
     pub system: PhysicsSystem,
     pub jobs: Arc<dyn JobSystem>,
+    /// Its threads stop when it is dropped.
+    _pool: JobSystemThreadPool,
     pub delta_time: f32,
     pub collision_steps: u32,
 }
@@ -88,9 +90,11 @@ impl PhysicsTestContext {
             object_vs_broad_phase_layer_filter: layers.clone(),
             object_layer_pair_filter: layers,
         };
+        let pool = JobSystemThreadPool::new(Some(worker_threads)).unwrap();
         Self {
             system: PhysicsSystem::new(settings).unwrap(),
-            jobs: JobSystemThreadPool::new(Some(worker_threads)).unwrap().job_system(),
+            jobs: pool.job_system(),
+            _pool: pool,
             delta_time,
             collision_steps,
         }
