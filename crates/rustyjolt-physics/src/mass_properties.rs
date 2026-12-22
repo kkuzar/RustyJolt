@@ -20,7 +20,8 @@ binary_state!(MassProperties { mass, inertia });
 
 impl MassProperties {
     /// Splits the inertia tensor into `R * D * R^-1`: a right-handed rotation `R` and the diagonal of `D`, largest value
-    /// first. `None` when the eigenvalues cannot be found, for example with a NaN.
+    /// first. `None` when the eigenvalues cannot be found, for example with a NaN outside the
+    /// diagonal.
     pub fn decompose_principal_moments_of_inertia(&self) -> Option<(Mat44, Vec3)> {
         // See: https://en.wikipedia.org/wiki/Eigendecomposition_of_a_matrix
         let mut inertia = Matrix::<3, 3>::zero();
