@@ -3,10 +3,15 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables, dead_code)] // Step 0: remove it with the last `todo!()` of this file
-
 //! Finds deadlocks: a callback that calls a locking function of its own system panics, and in debug builds also locks
 //! in the wrong order.
+
+use std::cell::RefCell;
+use std::marker::PhantomData;
+use std::sync::{
+    MutexGuard,
+    atomic::{AtomicU64, Ordering::Relaxed},
+};
 
 /// The locks of a physics system. A thread that has one may only take a higher one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -21,6 +26,18 @@ pub enum EPhysicsLockTypes {
     ActiveBodiesList = 1 << 5,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Lock(EPhysicsLockTypes),
+    Step,
+    ActivationCallback,
+}
+
+thread_local! {
+    /// What this thread does now, in all systems.
+    static MARKS: RefCell<Vec<(PhysicsLockContext, Mark)>> = const { RefCell::new(Vec::new()) };
+}
+
 /// The number of a physics system. Each [`BodyManager`](crate::BodyManager) makes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhysicsLockContext(u64);
@@ -28,52 +45,92 @@ pub struct PhysicsLockContext(u64);
 impl PhysicsLockContext {
     /// A number that no other system has.
     pub fn unique() -> Self {
-        todo!()
+        // Not from `rustyjolt_core::sync`: the atomics of loom cannot be static
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Relaxed))
+    }
+
+    fn enter(self, mark: Mark) -> Scope {
+        // Loom runs all its threads on one real thread, and finds deadlocks itself
+        if !cfg!(loom) {
+            MARKS.with_borrow_mut(|marks| marks.push((self, mark)));
+        }
+        Scope(self, mark, PhantomData)
+    }
+
+    fn has(self, mark: Mark) -> bool {
+        MARKS.with_borrow(|marks| marks.contains(&(self, mark)))
     }
 
     /// Marks this thread as one that runs a job of `PhysicsSystem::update` or calls it.
     pub fn enter_step(self) -> StepScope {
-        todo!()
+        StepScope(self.enter(Mark::Step))
     }
 
     /// Marks this thread as one that calls a [`BodyActivationListener`](crate::BodyActivationListener).
     pub fn enter_activation_callback(self) -> StepScope {
-        todo!()
+        StepScope(self.enter(Mark::ActivationCallback))
     }
 
     /// Panics when this thread runs a callback of this system. `function` is the name for the message, such as
     /// `BodyInterface::add_body`.
+    #[track_caller]
     pub fn check(self, function: &str) {
-        todo!()
+        self.check_activation(function);
+        assert!(
+            !self.has(Mark::Step),
+            "`{function}` locks a part of the physics system, but this thread runs a callback of \
+             `PhysicsSystem::update` of the same system; use the context of the callback"
+        );
     }
 
     /// Panics when this thread runs a [`BodyActivationListener`](crate::BodyActivationListener) of this system.
+    #[track_caller]
     pub fn check_activation(self, function: &str) {
-        todo!()
+        assert!(
+            !self.has(Mark::ActivationCallback),
+            "`{function}` locks a part of the physics system, but this thread runs a `BodyActivationListener` of the \
+             same system; do it after the callback"
+        );
     }
 
     /// Checks the order of the locks in debug builds. Call it before the lock and drop the result with it.
+    #[track_caller]
     pub fn lock(self, lock: EPhysicsLockTypes) -> LockScope {
-        todo!()
+        if !cfg!(debug_assertions) {
+            return LockScope(None);
+        }
+        let held = MARKS.with_borrow(|marks| {
+            let locks = marks.iter().filter_map(|&(context, mark)| match mark {
+                Mark::Lock(held) if context == self && held >= lock => Some(held),
+                _ => None,
+            });
+            locks.max()
+        });
+        if let Some(held) = held {
+            panic!("this thread takes the lock `{lock:?}` while it has `{held:?}`, which can cause a deadlock");
+        }
+        LockScope(Some(self.enter(Mark::Lock(lock))))
+    }
+}
+
+/// Removes its mark. It must stay in its thread, like a guard of a lock.
+struct Scope(PhysicsLockContext, Mark, PhantomData<MutexGuard<'static, ()>>);
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        MARKS.with_borrow_mut(|marks| {
+            if let Some(i) = marks.iter().rposition(|&mark| mark == (self.0, self.1)) {
+                marks.swap_remove(i);
+            }
+        });
     }
 }
 
 /// The mark of [`PhysicsLockContext::enter_step`], which `drop` removes.
 #[must_use]
-pub struct StepScope(PhysicsLockContext);
-
-impl Drop for StepScope {
-    fn drop(&mut self) {
-        todo!()
-    }
-}
+pub struct StepScope(#[expect(dead_code)] Scope);
 
 /// The mark of [`PhysicsLockContext::lock`], which `drop` removes.
 #[must_use]
-pub struct LockScope(PhysicsLockContext, EPhysicsLockTypes);
-
-impl Drop for LockScope {
-    fn drop(&mut self) {
-        todo!()
-    }
-}
+pub struct LockScope(#[expect(dead_code)] Option<Scope>);
