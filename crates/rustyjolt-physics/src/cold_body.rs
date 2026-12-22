@@ -3,11 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
 #![allow(dead_code)] // Step 0: remove it when the callers exist
 
 use crate::{BodyID, CollisionGroup, EAllowedDOFs, Shape};
-use rustyjolt_math::{Quat, Vec3, Vec4};
+use rustyjolt_math::{Mat44, Quat, Vec3, Vec4};
 
 /// The inverse inertia. The axes are calculated once, so they always belong to the rotation.
 #[derive(Clone, Copy, Debug)]
@@ -20,7 +19,8 @@ pub struct Inertia {
 impl Inertia {
     /// The only way to change an inertia.
     pub fn new(inv_diagonal: Vec3, rotation: Quat) -> Self {
-        todo!()
+        let matrix = Mat44::rotation(rotation);
+        Self { inv_diagonal, rotation, axes: [0, 1, 2].map(|i| matrix.get_column4(i)) }
     }
 
     /// The diagonal of the inverse inertia, in the space of [`get_rotation`](Self::get_rotation).
@@ -36,6 +36,12 @@ impl Inertia {
     /// The columns of the rotation as matrix. W is 0.
     pub fn get_axes(&self) -> &[Vec4; 3] {
         &self.axes
+    }
+
+    /// The rotation as matrix.
+    pub(crate) fn get_rotation_matrix(&self) -> Mat44 {
+        let [x, y, z] = self.axes;
+        Mat44::new(x, y, z, Vec4::new(0.0, 0.0, 0.0, 1.0))
     }
 }
 
@@ -60,7 +66,7 @@ impl ColdBody {
             collision_group: CollisionGroup::INVALID,
             allowed_dofs: EAllowedDOFs::ALL,
             inv_mass: 0.0,
-            inertia: Inertia { inv_diagonal: Vec3::zero(), rotation: Quat::identity(), axes: [Vec4::zero(); 3] },
+            inertia: Inertia::new(Vec3::zero(), Quat::identity()),
             num_velocity_steps_override: 0,
             num_position_steps_override: 0,
         }
