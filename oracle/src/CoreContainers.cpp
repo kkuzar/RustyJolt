@@ -167,7 +167,42 @@ static void sHashTableOperations(In &i, Out &o)
 	}
 }
 
+// Consecutive keys start at consecutive buckets
+struct LinearHash
+{
+	uint64		operator () (int inValue) const						{ return uint64(inValue) << 7 | uint64(inValue & 0x7f); }
+};
+
+// A full table with just less, exactly and just more than the number of deleted buckets for which it is rehashed instead of grown
+static void sLoadLimit(In &i, Out &o)
+{
+	int num_buckets = 32 << i.Int(0, 4);
+	int first = i.Int(0, 1000);
+	for (int num_deleted = num_buckets / 8 - 1; num_deleted <= num_buckets / 8 + 1; ++num_deleted)
+	{
+		// Each bucket is the first choice of 2 keys, so the elements fill one range and half of them are not in their best bucket
+		UnorderedMap<int, int, LinearHash> map;
+		int half = num_buckets * 7 / 16;
+		for (int key = first; key < first + half; ++key)
+			map.try_emplace(key, ~key);
+		for (int key = first + 1024; key < first + 1024 + half; ++key)
+			map.try_emplace(key, ~key);
+
+		// These are in the middle of the range, so their buckets become deleted and not empty
+		for (int key = first + 1024; key < first + 1024 + num_deleted; ++key)
+			map.erase(key);
+
+		uint64 hash = 0;
+		sHashTable(hash, map);
+		o(map.bucket_count());
+		map.try_emplace(first + 2048, 1);
+		sHashTable(hash, map);
+		o(map.bucket_count(), hash);
+	}
+}
+
 static Register sTables("core.hash_table", {
 	{ "unordered_map", sHashTableOperations<Map> },
 	{ "unordered_set", sHashTableOperations<Set> },
+	{ "load_limit", sLoadLimit },
 });

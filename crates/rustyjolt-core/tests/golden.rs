@@ -143,6 +143,44 @@ impl Hash for BadKey {
     }
 }
 
+/// Consecutive keys start at consecutive buckets.
+#[derive(PartialEq)]
+struct LinearKey(u32);
+
+impl Hash for LinearKey {
+    fn get_hash(&self) -> u64 {
+        u64::from(self.0) << 7 | u64::from(self.0 & 0x7f)
+    }
+}
+
+/// The same operations as `sLoadLimit`.
+fn load_limit(i: &mut In, o: &mut Out) {
+    let num_buckets = 32 << i.u32();
+    let first = i.u32();
+    for num_deleted in num_buckets / 8 - 1..=num_buckets / 8 + 1 {
+        let mut map = UnorderedMap::default();
+        let half = num_buckets * 7 / 16;
+        for key in (first..first + half).chain(first + 1024..first + 1024 + half) {
+            map.try_emplace(LinearKey(key), !key);
+        }
+        for key in first + 1024..first + 1024 + num_deleted {
+            map.erase(&LinearKey(key));
+        }
+
+        let hash = Cell::new(0);
+        let add_map = |map: &UnorderedMap<LinearKey, u32>| {
+            add(&hash, [map.bucket_count() as u32]);
+            add(&hash, map.iter().flat_map(|(key, value)| [key.0, *value]));
+        };
+        add_map(&map);
+        o.u32(map.bucket_count() as u32);
+        map.try_emplace(LinearKey(first + 2048), 1);
+        add_map(&map);
+        o.u32(map.bucket_count() as u32);
+        o.u64(hash.get());
+    }
+}
+
 /// The same operations as `sHashTableOperations`. `element` gives the numbers that C++ adds to the hash.
 fn table_operations<K: Hash + PartialEq + Clone, V: Clone, const N: usize>(
     i: &mut In,
@@ -188,5 +226,6 @@ fn hash_tables() {
     g.check("unordered_map", |i, o| {
         table_operations(i, o, |key, value| (key as i32, value), |&(key, value)| [key as u32, value]);
     });
+    g.check("load_limit", load_limit);
     g.check("unordered_set", |i, o| table_operations(i, o, |key, _| (BadKey(key), ()), |(key, ())| [key.0]));
 }
