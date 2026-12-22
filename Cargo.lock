@@ -147,6 +147,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustyjolt-geometry"
+version = "0.0.0"
+dependencies = [
+ "rustyjolt-core",
+ "rustyjolt-math",
+ "rustyjolt-testkit",
+]
+
+[[package]]
 name = "rustyjolt-math"
 version = "0.0.0"
 dependencies = [
