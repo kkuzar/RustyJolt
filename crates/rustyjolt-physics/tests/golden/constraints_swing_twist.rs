@@ -94,7 +94,11 @@ fn part_case(i: &mut In, o: &mut Out, swing: u32) {
     let mut b2 = Body::new(&body_settings(i, type2), &Layers).unwrap();
     let (b1, b2) = (b1.as_mut(), b2.as_mut());
     let b = &[b1.as_step(), b2.as_step()];
-    let (constraint_to_body1, constraint_to_body2) = (quat(i), quat(i));
+    let (constraint_to_body1, mut constraint_to_body2) = (quat(i), quat(i));
+    if i.i32() == 0 {
+        let turn = Quat::new(0.0, i.f32(), 0.5, 0.0).normalized();
+        constraint_to_body2 = b[1].get_rotation().conjugated() * b[0].get_rotation() * constraint_to_body1 * turn;
+    }
     let mut part = limits(i, swing);
     let bytes: Vec<u8> = i.u32s::<3>().iter().flat_map(|w| w.to_le_bytes()).collect();
     part.restore_state(&mut StreamIn::without_factory(&mut &bytes[..])).unwrap();
@@ -147,6 +151,9 @@ fn swing_twist_part() {
             i.f32s::<4>();
             i.i32();
             let (mut swing, mut twist) = quat(i).get_swing_twist();
+            if i.i32() != 0 {
+                swing = Quat::new(0.0, -swing.get_y(), -swing.get_z(), -swing.get_w());
+            }
             let clamped = part.clamp_swing_twist(&mut swing, &mut twist);
             o.f32s(&quat_words(swing));
             o.f32s(&quat_words(twist));

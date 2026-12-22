@@ -54,8 +54,8 @@ impl SwingTwistConstraint {
         let mut constraint_to_body2 = constraint_to_body(settings.twist_axis2, settings.plane_axis2);
         let (mut position1, mut position2) = (settings.position1, settings.position2);
         if settings.space == EConstraintSpace::WorldSpace {
-            position1 = (body1.get_inverse_center_of_mass_transform() * position1).into();
-            position2 = (body2.get_inverse_center_of_mass_transform() * position2).into();
+            position1 = body1.get_inverse_center_of_mass_transform() * position1;
+            position2 = body2.get_inverse_center_of_mass_transform() * position2;
             constraint_to_body1 = body1.get_rotation().conjugated() * constraint_to_body1;
             constraint_to_body2 = body2.get_rotation().conjugated() * constraint_to_body2;
         }

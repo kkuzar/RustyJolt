@@ -97,6 +97,11 @@ bool sPartCase(In &i, Out &o, System &ioSystem, int inSwing)
 	Body &b1 = ioSystem.Create(i, types[0]);
 	Body &b2 = ioSystem.Create(i, types[1]);
 	Quat constraint_to_body1 = i.Rot(), constraint_to_body2 = i.Rot();
+	if (i.Int(0, 3) == 0) // Half a turn
+	{
+		Quat turn = Quat(0, i.Range(0.1f, 1), 0.5f, 0).Normalized();
+		constraint_to_body2 = b2.GetRotation().Conjugated() * b1.GetRotation() * constraint_to_body1 * turn;
+	}
 	SwingTwistConstraintPart part;
 	sSetLimits(i, part, inSwing);
 	StateRecorderImpl recorder;
@@ -156,6 +161,9 @@ Register sPart("phys.swing_twist_part", {
 			sPush(i.mWords, q);
 			Quat swing, twist;
 			q.GetSwingTwist(swing, twist);
+			// The swing of GetSwingTwist has no negative W, but that of a user can
+			if (i.Int(0, 1) != 0)
+				swing = Quat(0, -swing.GetY(), -swing.GetZ(), -swing.GetW());
 			uint clamped;
 			part.ClampSwingTwist(swing, twist, clamped);
 			o(swing, twist, clamped);
