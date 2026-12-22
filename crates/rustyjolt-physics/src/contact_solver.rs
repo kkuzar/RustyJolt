@@ -19,6 +19,7 @@ use rustyjolt_core::{
     sync::{AtomicU32, Ordering::Relaxed},
 };
 use rustyjolt_math::{Mat44, Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square, std_max};
+use std::hint::black_box;
 
 /// The compiler does not know that W is 0, so it keeps instructions with four lanes.
 #[inline(always)]
@@ -53,7 +54,8 @@ impl Velocities {
             let [linear, angular] = &velocities[place as usize];
             (v4(linear), v4(angular))
         };
-        let zero = (Vec4::zero(), Vec4::zero());
+        // When the compiler knows that a body does not move, it splits the vectors of the other body
+        let zero = (black_box(Vec4::zero()), Vec4::zero());
         let (linear1, angular1) = if A != STATIC { get(place1) } else { zero };
         let (linear2, angular2) = if B != STATIC { get(place2) } else { zero };
         Self { linear1, angular1, linear2, angular2 }
@@ -128,9 +130,9 @@ impl ContactPart {
     /// C++ `SolveVelocityConstraintGetTotalLambda`.
     #[inline(always)]
     fn get_total_lambda<const A: u8, const B: u8>(&self, v: &Velocities, axis: Vec4, lambda: f32) -> f32 {
-        // For a static body 1 C++ has `axis * -v2`. That gives W = -0; 0 - v2 differs only in the sign of zeros, which
-        // `sum` removes.
-        let mut acc = if B == STATIC { axis * v.linear1 } else { axis * (v.linear1 - v.linear2) };
+        // For a static body C++ has `axis * v1` or `axis * -v2`. The difference to 0 has other signs of zeros, which `sum`
+        // removes.
+        let mut acc = axis * (v.linear1 - v.linear2);
         if A != STATIC {
             acc += v4(&self.r1) * v.angular1;
         }
@@ -272,8 +274,15 @@ fn solve_velocity<const A: u8, const B: u8>(
     }
     for (point, l) in c.points.iter().zip(&mut l[POINTS..]).take(num_points) {
         // A contact can only push
-        let total = std_max(point.get_total_lambda::<A, B>(&v, normal, *l), 0.0);
-        any |= point.apply_total_lambda::<A, B>(&mut v, c, normal, l, total);
+        let total = point.get_total_lambda::<A, B>(&v, normal, *l);
+        // `std_max(total, 0.0)` with a branch: the CPU guesses it well, and then the next point does not wait for the sum.
+        // The owner allowed this exception to the rule for min and max. The test `push_keeps_zero_and_nan` fails when a
+        // compiler makes one instruction of it that gives other bits.
+        if total < 0.0 {
+            any |= point.apply_total_lambda::<A, B>(&mut v, c, normal, l, 0.0);
+        } else {
+            any |= point.apply_total_lambda::<A, B>(&mut v, c, normal, l, total);
+        }
     }
     if any {
         v.store::<A, B>(velocities, places, c);
@@ -281,12 +290,12 @@ fn solve_velocity<const A: u8, const B: u8>(
     any
 }
 
-/// Solves the velocities of an island, or of a batch of a large island, on its own copy of velocities and impulses.
-/// Keep it for the next island, to use its memory again.
+/// Solves the velocities of an island on its own copy of velocities and impulses. Keep it for the next island, to use its
+/// memory again. For a batch of a large island it only has the impulses: see the functions with `batch`.
 ///
 /// Order: [`load`](Self::load), [`warm_start`](Self::warm_start), several times
 /// [`solve_velocity`](Self::solve_velocity), then [`store_velocities`](Self::store_velocities). When other constraints
-/// or batches change the same bodies, store after each function and call [`load_velocities`](Self::load_velocities)
+/// change the same bodies, store after each function and call [`load_velocities`](Self::load_velocities)
 /// before the next one.
 #[derive(Default)]
 pub struct ContactSolver {
@@ -300,6 +309,21 @@ pub struct ContactSolver {
     lambdas: Vec<Lambdas>,
     /// A hash table from the index of a body to its place.
     table: Vec<u32>,
+}
+
+/// Calls `f` with a copy of the velocities of both bodies, and writes those of dynamic bodies back. For a batch this is
+/// faster than a copy for all its contacts: the CPU solves a contact while it waits for the velocities of the next one.
+#[inline(always)]
+fn with_velocities(c: &Contact, bodies: Bodies, f: impl FnOnce(&mut [[Quad; 2]])) {
+    let (arrays, index1, index2) = (bodies.arrays(), c.body1.get_index(), c.body2.get_index());
+    let mut v = [arrays.get_velocities(index1).map(Quad), arrays.get_velocities(index2).map(Quad)];
+    f(&mut v);
+    if c.kind / 3 == DYNAMIC {
+        arrays.set_velocities(index1, v[0].map(|v| v.0));
+    }
+    if c.kind % 3 == DYNAMIC {
+        arrays.set_velocities(index2, v[1].map(|v| v.0));
+    }
 }
 
 /// The bit of a body that does not change.
@@ -389,6 +413,32 @@ impl ContactSolver {
         }
     }
 
+    /// [`load`](Self::load) for a batch of a large island: the velocities stay with the bodies.
+    pub fn load_batch(&mut self, contacts: &Contacts, handles: &[AtomicU32]) {
+        self.contacts.clear();
+        self.contacts.extend(handles.iter().map(|handle| handle.load(Relaxed)));
+        self.lambdas.clear();
+        self.lambdas.extend(self.contacts.iter().map(|&handle| contacts.get(handle).lambdas));
+    }
+
+    /// [`warm_start`](Self::warm_start) for a batch.
+    pub fn warm_start_batch(&mut self, contacts: &Contacts, bodies: Bodies, ratio: f32) {
+        for (&handle, l) in self.contacts.iter().zip(&mut self.lambdas) {
+            let c = contacts.get(handle);
+            with_velocities(c, bodies, |v| dispatch!(c.kind, warm_start(c, [0, 1], l, v, ratio)));
+        }
+    }
+
+    /// [`solve_velocity`](Self::solve_velocity) for a batch.
+    pub fn solve_velocity_batch(&mut self, contacts: &Contacts, bodies: Bodies) {
+        for (&handle, l) in self.contacts.iter().zip(&mut self.lambdas) {
+            let c = contacts.get(handle);
+            with_velocities(c, bodies, |v| {
+                dispatch!(c.kind, solve_velocity(c, [0, 1], l, v));
+            });
+        }
+    }
+
     /// One iteration. Returns true when an impulse was applied. C++ calls it `SolveVelocityConstraints`.
     pub fn solve_velocity(&mut self, contacts: &Contacts) -> bool {
         let mut any = false;
@@ -411,16 +461,22 @@ impl ContactSolver {
 }
 
 /// X, Y and Z of the 4 points of a contact.
-type Points = [Quad; 3];
+pub(crate) type Points = [Quad; 3];
+
+/// Point `i`.
+#[inline(always)]
+pub(crate) fn point(p: &Points, i: usize) -> Vec3 {
+    Vec3::new(p[0].0[i], p[1].0[i], p[2].0[i])
+}
 
 #[inline(always)]
-fn lanes(f: impl Fn(usize) -> f32) -> Quad {
+pub(crate) fn lanes(f: impl Fn(usize) -> f32) -> Quad {
     Quad([f(0), f(1), f(2), f(3)])
 }
 
 /// `Mat44::multiply_3x3` with each point.
 #[inline(always)]
-fn multiply(columns: &[Vec4; 3], p: &Points) -> Points {
+pub(crate) fn multiply(columns: &[Vec4; 3], p: &Points) -> Points {
     let row = |a: f32, b: f32, c: f32| lanes(|i| p[0].0[i] * a + p[1].0[i] * b + p[2].0[i] * c);
     let [a, b, c] = columns;
     [row(a.get_x(), b.get_x(), c.get_x()), row(a.get_y(), b.get_y(), c.get_y()), row(a.get_z(), b.get_z(), c.get_z())]
@@ -428,7 +484,7 @@ fn multiply(columns: &[Vec4; 3], p: &Points) -> Points {
 
 /// `Vec3::cross` of each point with `v`.
 #[inline(always)]
-fn cross(p: &Points, v: &Quad) -> Points {
+pub(crate) fn cross(p: &Points, v: &Quad) -> Points {
     let [x, y, z, _] = v.0;
     [
         lanes(|i| z * p[1].0[i] - p[2].0[i] * y),
@@ -439,7 +495,7 @@ fn cross(p: &Points, v: &Quad) -> Points {
 
 /// `Vec3::dot` for each point.
 #[inline(always)]
-fn dot(a: &Points, b: &Points) -> Quad {
+pub(crate) fn dot(a: &Points, b: &Points) -> Quad {
     lanes(|i| (a[0].0[i] * b[0].0[i] + a[1].0[i] * b[1].0[i]) + (a[2].0[i] * b[2].0[i] + 0.0))
 }
 
@@ -599,5 +655,31 @@ impl Contacts {
             any |= dispatch!(c.kind, solve_position(c, bodies, settings));
         }
         any
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `std_max(-0, 0)` is -0 and `std_max(NaN, 0)` is NaN. `fmaxnm` of arm64 gives 0 for both.
+    #[test]
+    fn push_keeps_zero_and_nan() {
+        // Without mass and with a bias, the total impulse is the old one minus 0. NaN is the last, because it spreads.
+        let old = [-0.0, -1.0, 2.0, f32::NAN];
+        for kind in [2, 5, 6, 7, 8] {
+            let mut contact = Contact { kind, num_points: 4, ..Contact::default() };
+            contact.points.iter_mut().for_each(|point| point.r2.0[3] = 1.0);
+            let mut lambdas = Lambdas::default();
+            lambdas[POINTS..POINTS + 4].copy_from_slice(&old);
+            let (c, l) = (black_box(&contact), black_box(&mut lambdas));
+            let mut velocities = black_box([[Quad::default(); 2]; 2]);
+            dispatch!(c.kind, solve_velocity(c, [0, 1], l, &mut velocities));
+
+            let [zero, negative, positive, nan] = [0, 1, 2, 3].map(|i| l[POINTS + i]);
+            assert_eq!(zero.to_bits(), (-0.0_f32).to_bits(), "kind {kind}: {zero}");
+            assert_eq!((negative.to_bits(), positive), (0, 2.0), "kind {kind}");
+            assert!(nan.is_nan(), "kind {kind}: {nan}");
+        }
     }
 }

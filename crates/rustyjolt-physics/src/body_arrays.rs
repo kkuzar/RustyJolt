@@ -181,6 +181,8 @@ pub mod body_flags {
     pub const INVALIDATE_CONTACT_CACHE: u32 = 1 << 11;
     /// The body can become kinematic or dynamic. In C++ `mMotionProperties` is not null.
     pub const HAS_MOTION_PROPERTIES: u32 = 1 << 12;
+    /// The collision group has a filter, which is code of the user.
+    pub const HAS_GROUP_FILTER: u32 = 1 << 13;
     pub(super) const BROAD_PHASE_LAYER_SHIFT: u32 = 24;
     pub(super) const BROAD_PHASE_LAYER: u32 = 0xff << BROAD_PHASE_LAYER_SHIFT;
 }
@@ -660,6 +662,7 @@ mod tests {
             ALLOW_SLEEPING,
             INVALIDATE_CONTACT_CACHE,
             HAS_MOTION_PROPERTIES,
+            HAS_GROUP_FILTER,
         ];
         let state = |a: &BodyArrays| {
             let kinds = (a.get_motion_type(0), a.get_body_type(0), a.get_motion_quality(0), a.get_broad_phase_layer(0));
@@ -687,7 +690,7 @@ mod tests {
         a.set_motion_quality(0, EMotionQuality::Discrete);
         a.set_layers(0, ObjectLayer(0), BroadPhaseLayer(0));
         let kinds = (EMotionType::Kinematic, EBodyType::RigidBody, EMotionQuality::Discrete, BroadPhaseLayer(0));
-        assert_eq!(state(&a), ([false; 9], kinds));
+        assert_eq!(state(&a), ([false; 10], kinds));
     }
 
     /// Threads that change different flags of one body do not undo each other.
