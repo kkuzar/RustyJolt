@@ -51,7 +51,15 @@ fn all(islands: &Islands) -> Vec<[Vec<u32>; 3]> {
 
 /// Runs all batches of one phase with all threads. No two threads may have one dynamic body at the same time, and each
 /// item is executed once per iteration.
-fn solve(graph: &Graph, splitter: &LargeIslandSplitter, num_iterations: u32, other_work: impl Fn() -> bool + Sync) {
+///
+/// Returns a value for each body that depends on the order of its items.
+fn solve(
+    graph: &Graph,
+    splitter: &LargeIslandSplitter,
+    num_iterations: u32,
+    other_work: impl Fn() -> bool + Sync,
+) -> Vec<u32> {
+    let values = words(graph.active.len() + 2, 1);
     let owners = words(graph.active.len() + 2, FREE);
     let counts = [&graph.contacts, &graph.constraints].map(|items| words(items.len(), 0));
     let batches = words(splitter.max_batches() as usize, FREE);
@@ -89,6 +97,12 @@ fn solve(graph: &Graph, splitter: &LargeIslandSplitter, num_iterations: u32, oth
                         assert!(old == FREE || old == t, "two threads have one body");
                         taken.push(body);
                     }
+                    let dynamic = items[i].bodies.map(|b| (b > 1).then(|| &values[b as usize]));
+                    let sum = dynamic.iter().flatten().fold(i as u32, |sum, v| sum.wrapping_add(v.load(Relaxed)));
+                    dynamic
+                        .iter()
+                        .flatten()
+                        .for_each(|v| v.store(sum.wrapping_mul(0x9e37_79b1).rotate_left(9), Relaxed));
                 }
             }
             taken.iter().for_each(|&body| owners[body as usize].store(FREE, Relaxed));
@@ -102,6 +116,7 @@ fn solve(graph: &Graph, splitter: &LargeIslandSplitter, num_iterations: u32, oth
         assert_eq!(c, num_iterations);
     });
     assert_eq!(executed.count(), if num_iterations == 0 { 0 } else { num_items });
+    values.into_iter().map(AtomicU32::into_inner).collect()
 }
 
 #[test]
@@ -135,21 +150,25 @@ fn each_item_is_solved_once_per_iteration() {
         let num_items = graph.contacts.len() + graph.constraints.len();
         let links: Vec<u32> = (0..num_items).map(|i| graph.link(&builder, i)).collect();
         let islands = graph.finalize(&builder, &links[graph.contacts.len()..]);
-        let splitter = LargeIslandSplitter::new(&islands, graph.active.len() as u32);
+        // The size of the batches does not change the results: 16 in C++, 32 in the step
+        let results = [16, 32].map(|batch_size| {
+            let splitter = LargeIslandSplitter::new(&islands, graph.active.len() as u32, batch_size);
 
-        // As in the velocity phase: the threads split the islands and take batches at the same time
-        let next = AtomicU32::new(0);
-        let (velocity_steps, position_steps) = (4, round % 4);
-        solve(&graph, &splitter, velocity_steps + 1, || {
-            let island = next.fetch_add(1, Relaxed);
-            let is_large = splitter.is_large_island(island);
-            if is_large {
-                graph.split(&islands, &splitter, island, [velocity_steps, position_steps]);
-            }
-            is_large
+            // As in the velocity phase: the threads split the islands and take batches at the same time
+            let next = AtomicU32::new(0);
+            let (velocity_steps, position_steps) = (4, round % 4);
+            let velocity = solve(&graph, &splitter, velocity_steps + 1, || {
+                let island = next.fetch_add(1, Relaxed);
+                let is_large = splitter.is_large_island(island);
+                if is_large {
+                    graph.split(&islands, &splitter, island, [velocity_steps, position_steps]);
+                }
+                is_large
+            });
+            splitter.prepare_for_solve_positions();
+            [velocity, solve(&graph, &splitter, position_steps, || false)]
         });
-        splitter.prepare_for_solve_positions();
-        solve(&graph, &splitter, position_steps, || false);
+        assert!(results[0] == results[1]);
     }
 }
 
@@ -158,7 +177,7 @@ fn each_item_is_solved_once_per_iteration() {
 fn too_many_steps_end() {
     let builder = IslandBuilder::new(1, 128);
     (0..128).for_each(|c| builder.link_contact(c, 0));
-    let splitter = LargeIslandSplitter::new(&builder.finalize(0..1, &[], 128), 1);
+    let splitter = LargeIslandSplitter::new(&builder.finalize(0..1, &[], 128), 1, 32);
     let contacts: Vec<_> = (0..128).map(|c| (c, 31)).collect();
     splitter.split_island(0, &contacts, &[], u32::MAX, u32::MAX, 0);
     for _ in 0..2 {
