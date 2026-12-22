@@ -95,7 +95,8 @@ impl PhysicsLockContext {
         );
     }
 
-    /// Panics when this thread has this lock or a higher one. C++ checks it only in debug builds. Call it before the lock and drop the result with it.
+    /// Panics when this thread has this lock or a higher one. C++ checks it only in debug builds. Call it before the lock
+    /// and drop the result with it.
     #[track_caller]
     pub fn lock(self, lock: EPhysicsLockTypes) -> LockScope {
         let held = MARKS.with_borrow(|marks| {
