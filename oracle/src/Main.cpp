@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+#include "Oracle.h"
+#include <Jolt/Core/Factory.h>
+#include <Jolt/RegisterTypes.h>
+#include <filesystem>
+#include <fstream>
+
+std::map<std::string, std::vector<std::pair<std::string, Function>>> &GetModules()
+{
+	static std::map<std::string, std::vector<std::pair<std::string, Function>>> modules;
+	return modules;
+}
+
+static void sWrite(std::ofstream &ioFile, const Words &inWords)
+{
+	// All supported hosts are little endian
+	ioFile.write(reinterpret_cast<const char *>(inWords.data()), std::streamsize(inWords.size() * sizeof(uint32)));
+}
+
+/// File: "JGV1", number of functions; per function: name length, name padded to 4 bytes, number of records;
+/// per record: number of input words, number of output words, the words. All numbers are little endian u32.
+static void sWriteModule(const std::string &inPath, const std::vector<std::pair<std::string, Function>> &inFunctions, uint32 inSeed, uint32 inCount)
+{
+	std::ofstream file(inPath, std::ios::binary);
+	file.write("JGV1", 4);
+	sWrite(file, { uint32(inFunctions.size()) });
+	for (const auto &[name, function] : inFunctions)
+	{
+		std::string padded = name;
+		padded.resize((name.size() + 3) & ~size_t(3));
+		sWrite(file, { uint32(name.size()) });
+		file.write(padded.data(), std::streamsize(padded.size()));
+		sWrite(file, { inCount });
+		for (uint32 i = 0; i < inCount; ++i)
+		{
+			In in(uint32(HashBytes(name.data(), uint(name.size()), inSeed)) + i);
+			Out out;
+			function(in, out);
+			sWrite(file, { uint32(in.mWords.size()), uint32(out.mWords.size()) });
+			sWrite(file, in.mWords);
+			sWrite(file, out.mWords);
+		}
+	}
+}
+
+void InstallFillAllocator(int inFill);
+int TraceScene(const std::string &inScene, int inSteps, int inThreads, const char *inPath);
+
+int main(int inArgc, char **inArgv)
+{
+	bool trace = inArgc >= 6 && std::string(inArgv[1]) == "trace";
+	if (!trace && (inArgc < 2 || inArgc > 4))
+	{
+		fprintf(stderr, "usage: jolt-oracle <output directory> [records per function = 32] [seed = 1]\n"
+			"       jolt-oracle trace <scene> <steps> <threads> <output file> [byte that fills new memory]\n");
+		return 1;
+	}
+
+	if (trace && inArgc > 6)
+		InstallFillAllocator(atoi(inArgv[6]));
+	else
+		RegisterDefaultAllocator();
+	Factory::sInstance = new Factory();
+	RegisterTypes();
+
+	if (trace)
+		return TraceScene(inArgv[2], atoi(inArgv[3]), atoi(inArgv[4]), inArgv[5]);
+
+	uint32 count = inArgc > 2? uint32(atoi(inArgv[2])) : 32;
+	uint32 seed = inArgc > 3? uint32(atoi(inArgv[3])) : 1;
+	std::filesystem::create_directories(inArgv[1]);
+	for (const auto &[module, functions] : GetModules())
+		sWriteModule(std::string(inArgv[1]) + "/" + module + ".jgv", functions, seed, count);
+
+	UnregisterTypes();
+	delete Factory::sInstance;
+	return 0;
+}
