@@ -274,8 +274,13 @@ fn solve_velocity<const A: u8, const B: u8>(
     }
     for (point, l) in c.points.iter().zip(&mut l[POINTS..]).take(num_points) {
         // A contact can only push
-        let total = std_max(point.get_total_lambda::<A, B>(&v, normal, *l), 0.0);
-        any |= point.apply_total_lambda::<A, B>(&mut v, c, normal, l, total);
+        let total = point.get_total_lambda::<A, B>(&v, normal, *l);
+        // `std_max(total, 0.0)` with a branch: the CPU guesses it well, and then the next point does not wait for the sum
+        if total < 0.0 {
+            any |= point.apply_total_lambda::<A, B>(&mut v, c, normal, l, 0.0);
+        } else {
+            any |= point.apply_total_lambda::<A, B>(&mut v, c, normal, l, total);
+        }
     }
     if any {
         v.store::<A, B>(velocities, places, c);
