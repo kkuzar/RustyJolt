@@ -3,9 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-
 use crate::*;
+use rustyjolt_core::StaticArray;
 use rustyjolt_math::Mat44;
 use rustyjolt_stream::rtti;
 
@@ -44,9 +43,19 @@ pub trait TwoBodyConstraint: Constraint {
 /// The functions of [`Constraint`] that are the same for all constraints between two bodies. In C++ these are the
 /// functions of the class `TwoBodyConstraint`.
 impl dyn TwoBodyConstraint {
+    fn bodies<'a>(&self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
+        [self.get_body1(), self.get_body2()].map(|id| bodies.get_or_fixed_to_world(id))
+    }
+
+    /// The places in the list of active bodies.
+    fn dynamic_bodies(&self, bodies: Bodies) -> [Option<u32>; 2] {
+        self.bodies(bodies).map(|b| (b.is_dynamic() && b.is_active()).then(|| b.get_index_in_active_bodies_internal()))
+    }
+
     /// For [`Constraint::is_active`].
     pub fn two_bodies_active(&self, bodies: Bodies) -> bool {
-        todo!()
+        let bodies = self.bodies(bodies);
+        self.base().enabled && bodies.iter().any(|b| b.is_active()) && bodies.iter().any(|b| b.is_dynamic())
     }
 
     /// For [`Constraint::build_islands`].
@@ -56,11 +65,26 @@ impl dyn TwoBodyConstraint {
         bodies: Bodies,
         active_bodies: &ActiveBodies,
     ) -> u32 {
-        todo!()
+        let pair = self.bodies(bodies);
+        pair.iter().for_each(|b| b.validate_motion());
+
+        let sleeping = pair.iter().filter(|b| b.is_dynamic() && !b.is_active()).map(|b| b.get_id());
+        let sleeping: StaticArray<BodyID, 2> = sleeping.collect();
+        if !sleeping.is_empty() {
+            active_bodies.activate(bodies.arrays(), &sleeping);
+        }
+
+        // Only two dynamic bodies must be in one island: a constraint cannot change the velocity of a kinematic body
+        let [body1, body2] = self.dynamic_bodies(bodies);
+        if let (Some(body1), Some(body2)) = (body1, body2) {
+            builder.link_bodies(body1, body2);
+        }
+        body1.or(body2).expect("the dynamic body of a constraint must be added to the physics system")
     }
 
     /// For [`Constraint::build_island_splits`].
     pub fn build_island_splits_two_bodies(&self, bodies: Bodies, masks: &SplitMasks) -> u32 {
-        todo!()
+        let [body1, body2] = self.dynamic_bodies(bodies);
+        masks.assign_split(body1, body2)
     }
 }

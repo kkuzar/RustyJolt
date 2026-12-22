@@ -93,7 +93,7 @@ fn island_splitter() {
         let graph = Graph::new(&mut random, &sizes, i.u32());
         let steps = i.u32s::<2>();
         let islands = build(&graph);
-        let splitter = LargeIslandSplitter::new(&islands, graph.active.len() as u32);
+        let splitter = LargeIslandSplitter::new(&islands, graph.active.len() as u32, 16);
         let num_large = (0..islands.len()).filter(|&i| splitter.is_large_island(i)).count() as u32;
         o.u32(num_large);
 
