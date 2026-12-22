@@ -132,12 +132,41 @@ impl Contact {
     pub const REPORT_SOLVED: u32 = 1 << 31;
 }
 
+/// The contacts that a job found. The memory of the last step is used again without a reset, because a contact is large.
+#[derive(Debug, Default)]
+pub struct ContactList {
+    contacts: Vec<Contact>,
+    len: usize,
+}
+
+impl ContactList {
+    /// The number of contacts.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Removes the contacts but keeps their memory.
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Adds a contact and returns it. It has old values: the caller sets all that the solver reads.
+    pub(crate) fn add(&mut self) -> &mut Contact {
+        if self.len == self.contacts.len() {
+            self.contacts.push(Contact::default());
+        }
+        self.len += 1;
+        &mut self.contacts[self.len - 1]
+    }
+}
+
 /// The contacts of a step after they were all found. A contact is known by its handle, or before
 /// [`Contacts::indices_to_handles`] by its index.
 #[derive(Default)]
 pub struct Contacts {
     /// By job.
-    lists: Vec<Vec<Contact>>,
+    lists: Vec<ContactList>,
     handles: Vec<u32>,
 }
 
@@ -146,12 +175,12 @@ impl Contacts {
     pub const SLOT_BITS: u32 = 27;
 
     /// `handles` gives the handle for each index.
-    pub fn new(lists: Vec<Vec<Contact>>, handles: Vec<u32>) -> Self {
+    pub fn new(lists: Vec<ContactList>, handles: Vec<u32>) -> Self {
         Self { lists, handles }
     }
 
     /// Gives the memory back.
-    pub fn into_parts(self) -> (Vec<Vec<Contact>>, Vec<u32>) {
+    pub fn into_parts(self) -> (Vec<ContactList>, Vec<u32>) {
         (self.lists, self.handles)
     }
 
@@ -167,7 +196,7 @@ impl Contacts {
 
     /// A contact.
     pub fn get(&self, handle: u32) -> &Contact {
-        &self.lists[(handle >> Self::SLOT_BITS) as usize][(handle & ((1 << Self::SLOT_BITS) - 1)) as usize]
+        &self.lists[(handle >> Self::SLOT_BITS) as usize].contacts[(handle & ((1 << Self::SLOT_BITS) - 1)) as usize]
     }
 
     /// Changes the indices of an island into handles. C++ calls it `ConstraintIdxToConstraintOffset`.

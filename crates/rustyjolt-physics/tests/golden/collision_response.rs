@@ -74,7 +74,7 @@ fn collision_response() {
             settings.relative_angular_surface_velocity = vec3(i);
         }
         let min_velocity = i.f32();
-        let num_iterations = if is_one_point && i.u32() == 0 { 0 } else { i.u32() };
+        let num_iterations = if is_one_point { 0 } else { i.u32() };
 
         let lock = manager.lock_all_bodies();
         let [body1, body2] = ids.map(|id| lock.bodies().try_get(id).unwrap());

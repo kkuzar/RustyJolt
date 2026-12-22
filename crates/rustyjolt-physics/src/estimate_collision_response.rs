@@ -6,7 +6,7 @@
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use crate::contact_constraint::{AngularPart, Contact, ContactPart, DYNAMIC};
-use crate::contact_setup::{Masses, quad};
+use crate::contact_setup::{effective_mass, quad};
 use crate::contact_solver::{Velocities, columns, inverse_inertia, v4};
 use crate::*;
 use rustyjolt_core::StaticArray;
@@ -39,6 +39,36 @@ struct Point {
     part: ContactPart,
     lambda: f32,
     distance_to_friction_center: f32,
+}
+
+/// The mass and the inertia of both bodies with the scale of the settings, 0 for a body that is not dynamic.
+struct Masses {
+    inv_mass: [f32; 2],
+    inv_inertia: [[Vec4; 3]; 2],
+}
+
+impl Masses {
+    /// `Mat44::multiply_3x3` with the inverse inertia of a body.
+    fn multiply(&self, body: usize, v: Vec3) -> Vec3 {
+        let m = &self.inv_inertia[body];
+        Vec3::from(v.get_x() * m[0] + v.get_y() * m[1] + v.get_z() * m[2])
+    }
+
+    /// C++ `ContactConstraintPart::CalculateConstraintProperties`. The step calculates 4 axes at once instead.
+    fn part(&self, r: [Vec3; 2], axis: Vec3, bias: f32) -> ContactPart {
+        debug_assert!(axis.is_normalized(1.0e-5));
+        let [r1, r2] = r.map(|r| r.cross(axis));
+        let (i1, i2) = (self.multiply(0, r1), self.multiply(1, r2));
+        let inverse = (self.inv_mass[0] + i1.dot(r1)) + (self.inv_mass[1] + i2.dot(r2));
+        ContactPart { r1: quad(r1, effective_mass(inverse)), r2: quad(r2, bias), i1: quad(i1, 0.0), i2: quad(i2, 0.0) }
+    }
+
+    /// C++ `AngularFrictionConstraintPart::CalculateConstraintProperties`.
+    fn angular_part(&self, axis: Vec3, bias: f32) -> AngularPart {
+        debug_assert!(axis.is_normalized(1.0e-4));
+        let (i1, i2) = (self.multiply(0, axis), self.multiply(1, axis));
+        AngularPart { i1: quad(i1, 0.0), i2: quad(i2, 0.0), effective_mass: effective_mass(axis.dot(i1 + i2)), bias }
+    }
 }
 
 /// Estimates the impulses and the velocities after a collision. Use it in [`ContactListener::on_contact_added`], for
@@ -85,7 +115,7 @@ pub fn estimate_collision_response(
     };
     let (inv_mass1, inv_inertia1) = mass(body1, settings.inv_mass_scale1, settings.inv_inertia_scale1);
     let (inv_mass2, inv_inertia2) = mass(body2, settings.inv_mass_scale2, settings.inv_inertia_scale2);
-    let masses = Masses { inv_mass1, inv_mass2, inv_inertia1, inv_inertia2 };
+    let masses = Masses { inv_mass: [inv_mass1, inv_mass2], inv_inertia: [inv_inertia1, inv_inertia2] };
     let contact = Contact { inv_mass1, inv_mass2, ..Default::default() }; // The solver needs only these
 
     // The normal impulses
@@ -108,7 +138,7 @@ pub fn estimate_collision_response(
                 bias = settings.combined_restitution * normal_velocity;
             }
         }
-        let part = masses.part::<DYNAMIC, DYNAMIC>(r1, r2, normal, bias);
+        let part = masses.part([r1, r2], normal, bias);
         points.push(Point { part, lambda: 0.0, distance_to_friction_center: 0.0 });
     }
     friction_point1 /= num_points as f32;
@@ -128,10 +158,10 @@ pub fn estimate_collision_response(
         let (r1, r2) = (friction_point1 - com1, friction_point2 - com2);
         let angular_velocity = settings.relative_angular_surface_velocity;
         let surface_velocity = settings.relative_linear_surface_velocity + angular_velocity.cross(r1);
-        let part = |tangent: Vec3| masses.part::<DYNAMIC, DYNAMIC>(r1, r2, tangent, tangent.dot(surface_velocity));
+        let part = |tangent: Vec3| masses.part([r1, r2], tangent, tangent.dot(surface_velocity));
         (friction1, friction2) = (part(tangent1), part(tangent2));
         if num_points > 1 {
-            angular_friction = masses.angular_part::<DYNAMIC, DYNAMIC>(normal, angular_velocity.dot(normal));
+            angular_friction = masses.angular_part(normal, angular_velocity.dot(normal));
         }
     }
 
