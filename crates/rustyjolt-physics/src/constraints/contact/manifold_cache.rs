@@ -48,16 +48,43 @@ pub struct ContactAllocator<'a> {
 
 impl<'a> ContactAllocator<'a> {
     /// Adds a manifold with a new key, or returns `None` when the cache is full. C++ `ManifoldCache::Create`.
+    #[inline]
     pub fn create_manifold(
         &mut self,
         key: &SubShapeIDPair,
         key_hash: u64,
         manifold: &CachedManifold,
     ) -> Option<MKeyValue<'a>> {
+        self.create(key, key_hash, manifold.words(), |words| manifold.store(words))
+    }
+
+    /// Adds a manifold of the last step again, or returns `None` when the cache is full. In C++ this is `Create` and
+    /// `memcpy`, and here it is faster than [`MKeyValue::get`] and [`create_manifold`](Self::create_manifold).
+    #[inline]
+    pub fn copy_manifold(
+        &mut self,
+        old: MKeyValue,
+        key_hash: u64,
+        next_with_same_body_pair: u32,
+    ) -> Option<MKeyValue<'a>> {
+        let old_words = old.value();
+        self.create(&old.key(), key_hash, old_words.len() as u32, |words| {
+            words.iter().zip(old_words).for_each(|(word, old)| word.store(old.load(Relaxed), Relaxed));
+            words[0].store(next_with_same_body_pair, Relaxed);
+        })
+    }
+
+    #[inline]
+    fn create(
+        &mut self,
+        key: &SubShapeIDPair,
+        key_hash: u64,
+        num_words: u32,
+        init: impl FnOnce(&[AtomicU32]),
+    ) -> Option<MKeyValue<'a>> {
         debug_assert!(!self.cache.is_finalized.load(Relaxed));
-        let init = |words: &[AtomicU32]| manifold.store(words);
         let map = &self.cache.cached_manifolds;
-        let kv = map.create(&mut self.context, MKeyValue::words(key), key_hash, manifold.words(), init);
+        let kv = map.create(&mut self.context, MKeyValue::words(key), key_hash, num_words, init);
         match kv {
             Some(_) => self.num_manifolds += 1,
             None => self.errors |= EPhysicsUpdateError::MANIFOLD_CACHE_FULL,
@@ -80,6 +107,7 @@ impl<'a> ContactAllocator<'a> {
     }
 
     /// Adds a body pair with a new key, or returns `None` when the cache is full. C++ `ManifoldCache::Create`.
+    #[inline]
     pub fn create_body_pair(&mut self, key: &BodyPair, key_hash: u64, pair: &CachedBodyPair) -> Option<BPKeyValue<'a>> {
         debug_assert!(!self.cache.is_finalized.load(Relaxed));
         let init = |words: &[AtomicU32]| pair.store(words);
@@ -136,17 +164,20 @@ impl ManifoldCache {
     }
 
     /// Finds the manifold of two sub shapes. C++ `Find`.
+    #[inline]
     pub fn find_manifold(&self, key: &SubShapeIDPair, key_hash: u64) -> Option<MKeyValue<'_>> {
         debug_assert!(self.is_finalized.load(Relaxed));
         self.cached_manifolds.find(&self.allocator, MKeyValue::words(key), key_hash).map(MKeyValue)
     }
 
     /// The manifold with this [handle](MKeyValue::handle).
+    #[inline]
     pub fn from_handle(&self, handle: u32) -> MKeyValue<'_> {
         MKeyValue(self.cached_manifolds.from_handle(&self.allocator, handle))
     }
 
     /// Finds two bodies. The first one has the lower ID. C++ `Find`.
+    #[inline]
     pub fn find_body_pair(&self, key: &BodyPair, key_hash: u64) -> Option<BPKeyValue<'_>> {
         debug_assert!(self.is_finalized.load(Relaxed));
         self.cached_body_pairs.find(&self.allocator, BPKeyValue::words(key), key_hash).map(BPKeyValue)

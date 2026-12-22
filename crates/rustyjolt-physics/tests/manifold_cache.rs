@@ -7,6 +7,7 @@
 
 use rustyjolt_core::Hash;
 use rustyjolt_core::sync::{AtomicBool, AtomicU32, Ordering::*, thread};
+use rustyjolt_math::Float3;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::Random;
 use std::io::{ErrorKind, Write};
@@ -320,4 +321,43 @@ fn clear_never_shows_an_incomplete_cache() {
         let _done = Done(&done);
         (0..200_000).for_each(|_| caches.clear());
     });
+}
+
+#[test]
+fn copy_changes_only_the_link() {
+    let caches = ManifoldCaches::new(10, 10);
+    let key = |num_points: usize| key(1, 2, num_points as u32);
+    let example = |num_points: usize, next_with_same_body_pair| {
+        let mut manifold = CachedManifold {
+            next_with_same_body_pair,
+            contact_normal: Float3::new(1.0, 2.0, 3.0),
+            friction_lambda: [4.0, 5.0],
+            angular_friction_lambda: 6.0,
+            ..manifold(num_points)
+        };
+        for (i, point) in (0_u8..).zip(manifold.contact_points.iter_mut()) {
+            let v = f32::from(i) * 10.0;
+            point.position1 = Float3::new(v, v + 1.0, v + 2.0);
+            point.position2 = Float3::new(v + 3.0, v + 4.0, v + 5.0);
+            point.non_penetration_lambda = v + 6.0;
+        }
+        manifold
+    };
+    let write = caches.write(0);
+    let mut allocator = write.get_contact_allocator();
+    for n in 0..=4 {
+        allocator.create_manifold(&key(n), key(n).get_hash(), &example(n, 7)).unwrap();
+    }
+    drop(write);
+    caches.finalize(0, 5, None);
+
+    let (write, read) = (caches.write(1), caches.read(1));
+    let mut allocator = write.get_contact_allocator();
+    for n in 0..=4 {
+        let old = read.find_manifold(&key(n), key(n).get_hash()).unwrap();
+        let new = allocator.copy_manifold(old, key(n).get_hash(), 8).unwrap();
+        assert_eq!((new.key(), new.get()), (key(n), example(n, 8)));
+        assert_eq!(old.get(), example(n, 7));
+    }
+    assert_eq!(allocator.num_manifolds, 5);
 }
