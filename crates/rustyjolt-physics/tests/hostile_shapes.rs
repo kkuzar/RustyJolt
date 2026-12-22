@@ -174,8 +174,9 @@ fn a_type_that_cannot_be_created_is_an_error() {
     };
     assert_eq!(restore(EShapeSubType::User1 as u8).unwrap_err().to_string(), "The class has another type of shape");
     for sub_type in (0..=255).filter(|&sub_type| sub_type != USER) {
-        // A sphere without a radius is not valid, but a box can be a point
-        assert_eq!(restore(sub_type).is_ok(), sub_type == EShapeSubType::Box as u8, "{sub_type}");
+        // A sphere without a radius is not valid, but a box and a triangle can be a point
+        let valid = [EShapeSubType::Box as u8, EShapeSubType::Triangle as u8].contains(&sub_type);
+        assert_eq!(restore(sub_type).is_ok(), valid, "{sub_type}");
     }
     assert!(restore(USER).is_ok());
 }
