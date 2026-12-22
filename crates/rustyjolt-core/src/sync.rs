@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The only place that names atomics and locks. `--cfg loom` replaces them with the model checker loom.
+//! For exclusive access assign a new atomic: loom has no `get_mut`.
 
 #[cfg(loom)]
 pub use loom::{
@@ -26,6 +27,7 @@ pub use std::{
 /// because the reader always comes first. Here every access first does a relaxed RMW on a second atomic. Those all
 /// depend on each other, so the last one is enough, and they do not synchronize anything.
 #[cfg(loom)]
+#[allow(missing_docs)]
 mod model {
     use loom::sync::atomic::{self, Ordering};
 
@@ -63,11 +65,11 @@ mod model {
                 pub fn fetch_add(&self, v: $int, o: Ordering) -> $int {
                     self.order().fetch_add(v, o)
                 }
+                pub fn fetch_or(&self, v: $int, o: Ordering) -> $int {
+                    self.order().fetch_or(v, o)
+                }
                 pub fn fetch_sub(&self, v: $int, o: Ordering) -> $int {
                     self.order().fetch_sub(v, o)
-                }
-                pub fn with_mut<R>(&mut self, f: impl FnOnce(&mut $int) -> R) -> R {
-                    self.0.with_mut(f)
                 }
             }
         };
