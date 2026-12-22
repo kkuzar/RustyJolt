@@ -102,8 +102,13 @@ static BodyCreationSettings sValues(In &i)
 	s.mCollisionGroup.SetGroupID(i.Bits());
 	s.mCollisionGroup.SetSubGroupID(i.Bits());
 	s.mMotionType = EMotionType(i.Int(0, 2));
-	int dofs = i.Int(0, 4); // All, some, or only translation
-	s.mAllowedDOFs = dofs > 1? EAllowedDOFs::All : EAllowedDOFs(i.Int(1, dofs == 1? 63 : 7));
+	int dofs = i.Int(0, 5); // Only translation, some, only rotation, or all
+	if (dofs > 2)
+		s.mAllowedDOFs = EAllowedDOFs::All;
+	else if (dofs == 2)
+		s.mAllowedDOFs = EAllowedDOFs(i.Int(1, 7) << 3);
+	else
+		s.mAllowedDOFs = EAllowedDOFs(i.Int(1, dofs == 1? 63 : 7));
 	uint32 flags = i.Bits();
 	s.mAllowDynamicOrKinematic = flags & 1;
 	s.mIsSensor = flags & 2;
@@ -179,6 +184,15 @@ static void sPutMass(Out &o, const Body &inBody)
 	o(mp->GetInverseMassUnchecked(), mp->GetInertiaRotation(), mp->GetLocalSpaceInverseInertiaUnchecked());
 }
 
+static void sPutSettings(Out &o, const BodyCreationSettings &inSettings)
+{
+	std::ostringstream data;
+	StreamOutWrapper stream(data);
+	inSettings.SaveBinaryState(stream);
+	sPutBytes(o, data.str());
+	o(inSettings.mUserData);
+}
+
 static void sCreate(In &i, Out &o)
 {
 	Owned owned(sSettings(i));
@@ -194,11 +208,14 @@ static void sCreate(In &i, Out &o)
 		o(b.GetInverseInertia(), b.GetMotionProperties()->GetInverseInertiaDiagonal());
 
 	BodyCreationSettings settings = b.GetBodyCreationSettings();
-	std::ostringstream data;
-	StreamOutWrapper stream(data);
-	settings.SaveBinaryState(stream);
-	sPutBytes(o, data.str());
-	o(settings.mUserData, settings.GetShape() == b.GetShape());
+	sPutSettings(o, settings);
+	o(settings.GetShape() == b.GetShape());
+
+	// A body that can only rotate cannot move at all after this
+	Owned again(settings);
+	sPutState(o, *again.mBody);
+	if (b.CanBeKinematicOrDynamic())
+		sPutMass(o, *again.mBody);
 }
 
 static void sInertia(In &i, Out &o)
@@ -329,6 +346,58 @@ static void sSetters(In &i, Out &o)
 	sPutState(o, b);
 }
 
+static void sMembers(In &i, Out &o)
+{
+	Owned owned(sDynamic(i));
+	Body &b = *owned.mBody;
+	MotionProperties &mp = *b.GetMotionProperties();
+	uint64 high = i.Bits();
+	b.SetUserData(high << 32 | i.Bits());
+	b.SetFriction(i.Range(0, 1));
+	b.SetRestitution(i.Range(0, 1));
+	mp.SetLinearDamping(i.Range(0, 1));
+	mp.SetAngularDamping(i.Range(0, 1));
+	mp.SetGravityFactor(i.Range(-1, 2));
+	mp.SetNumVelocityStepsOverride(i.Int(0, 255));
+	mp.SetNumPositionStepsOverride(i.Int(0, 255));
+	uint32 flags = i.Bits();
+	b.SetIsSensor(flags & 1);
+	b.SetCollideKinematicVsNonDynamic(flags & 2);
+	b.SetUseManifoldReduction(flags & 4);
+	b.SetApplyGyroscopicForce(flags & 8);
+	b.SetEnhancedInternalEdgeRemoval(flags & 16);
+	b.SetLinearVelocity(i.V3(-10, 10));
+	b.SetAngularVelocity(i.V3(-5, 5));
+	sPutSettings(o, b.GetBodyCreationSettings());
+	bool first = b.InvalidateContactCacheInternal();
+	bool second = b.InvalidateContactCacheInternal();
+	b.ValidateContactCacheInternal();
+	o(first, second, b.InvalidateContactCacheInternal());
+
+	b.AddForce(i.V3(-1, 1));
+	b.AddTorque(i.V3(-1, 1));
+	b.ResetMotion();
+	sPutState(o, b);
+
+	// The mass of a kinematic body is used when it becomes dynamic
+	b.SetMotionType(EMotionType::Kinematic);
+	b.SetShapeInternal(sShape(i), true);
+	sPutMass(o, b);
+}
+
+/// Values near the limits of 1.0e-15 for a rotation and of 1.0e-12 for the squared velocity in a fluid
+static void sLimits(In &i, Out &o)
+{
+	BodyCreationSettings settings(new SphereShape(1.0f), RVec3::sZero(), Quat::sIdentity(), EMotionType::Dynamic, 0);
+	Owned owned(settings);
+	Body &b = *owned.mBody;
+	b.AddRotationStep(Vec3(1.0e-15f * i.Range(0.999999f, 1.000001f), 0, 0));
+	o(b.GetRotation());
+	b.SetLinearVelocity(Vec3(1.0e-6f * i.Range(0.999999f, 1.000001f), 0, 0));
+	o(b.ApplyBuoyancyImpulse(1.0f, 1.0f, Vec3::sZero(), 1.0f, 1.0e5f, 0.0f, Vec3::sZero(), Vec3::sZero(), 1.0f));
+	o(b.GetLinearVelocity());
+}
+
 static void sSleep(In &i, Out &o)
 {
 	Owned owned(sDynamic(i));
@@ -392,6 +461,8 @@ static Register sMotion("physics.motion", {
 	{ "steps", sSteps },
 	{ "forces", sForces },
 	{ "setters", sSetters },
+	{ "members", sMembers },
+	{ "limits", sLimits },
 	{ "sleep", sSleep },
 	{ "buoyancy", sBuoyancy },
 	{ "restore", sRestore },
