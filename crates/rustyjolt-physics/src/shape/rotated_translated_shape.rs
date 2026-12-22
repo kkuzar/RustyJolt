@@ -11,7 +11,7 @@ use rustyjolt_stream::rtti;
 unported_shape!(RotatedTranslatedShape, Decorated, RotatedTranslated, RotatedTranslatedShapeSettings(base.base));
 
 /// Creates a shape that is rotated and moved.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct RotatedTranslatedShapeSettings {
     /// The base class of C++.
     pub base: DecoratedShapeSettings,
@@ -24,6 +24,12 @@ pub struct RotatedTranslatedShapeSettings {
 rtti!(RotatedTranslatedShapeSettings, "RotatedTranslatedShapeSettings": dyn ShapeSettings {
     ..base, "mPosition": position, "mRotation": rotation
 });
+
+impl Default for RotatedTranslatedShapeSettings {
+    fn default() -> Self {
+        Self { base: DecoratedShapeSettings::default(), position: Vec3::zero(), rotation: Quat::identity() }
+    }
+}
 
 impl RotatedTranslatedShapeSettings {
     /// The settings.

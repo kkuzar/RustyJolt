@@ -646,13 +646,13 @@ mod tests {
             floats.iter().for_each(|f| bytes.extend(f.to_le_bytes()));
             shape.restore_binary_state(&mut StreamIn::without_factory(&mut &bytes[..])).map_err(|e| e.to_string())
         };
-        let mut sphere = SphereShape::default();
+        let mut sphere = SphereShape::empty();
         assert_eq!(restore(&mut sphere, &[500.0, 2.0]), Ok(()));
         assert_eq!((sphere.base.density, sphere.get_radius()), (500.0, 2.0));
         assert_eq!(restore(&mut sphere, &[500.0, 0.0]), Err("Invalid radius".into()));
         assert!(restore(&mut sphere, &[500.0]).is_err());
 
-        let mut cube = BoxShape::default();
+        let mut cube = BoxShape::empty();
         assert_eq!(restore(&mut cube, &[500.0, 1.0, 2.0, 3.0, 0.1]), Ok(()));
         assert_eq!((cube.get_half_extent(), cube.get_convex_radius()), (Vec3::new(1.0, 2.0, 3.0), 0.1));
         assert_eq!(restore(&mut cube, &[500.0, 1.0, -2.0, 3.0, 0.1]), Err("Invalid half extent".into()));

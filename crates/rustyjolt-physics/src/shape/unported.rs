@@ -9,13 +9,19 @@ use crate::ShapeError;
 
 pub(super) const NOT_PORTED: ShapeError = ShapeError(std::borrow::Cow::Borrowed("not ported yet"));
 
-/// Defines a shape that cannot be created or restored, and `create` of its settings. The default collides with nothing.
+/// Defines a shape that cannot be created or restored, and `create` of its settings.
 macro_rules! unported_shape {
     ($shape:ident, $type:ident, $sub_type:ident, $settings:ident($($base:ident).+)) => {
-        /// Not ported yet: nothing creates it except `default`, which collides with nothing.
-        #[derive(Default)]
+        /// Not ported yet: nothing creates it.
         pub struct $shape {
             base: ShapeBase,
+        }
+
+        impl $shape {
+            /// The value before it is restored. Not public and not `Default`, because such a shape collides with nothing.
+            pub(super) fn empty() -> Self {
+                Self { base: ShapeBase::default() }
+            }
         }
 
         impl ShapeSettings for $settings {

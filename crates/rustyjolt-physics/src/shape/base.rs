@@ -511,14 +511,13 @@ macro_rules! shapes {
 
             /// Restores a shape that is not of the application. `None` for other types.
             fn restore_built_in(sub_type: u8, stream: &mut StreamIn) -> Option<Result<Self>> {
-                fn restore<T: CustomShape + Default + Into<Shape>>(stream: &mut StreamIn) -> Result<Shape> {
-                    let mut shape = T::default();
+                fn restore<T: CustomShape + Into<Shape>>(mut shape: T, stream: &mut StreamIn) -> Result<Shape> {
                     shape.restore_binary_state(stream)?;
                     Ok(shape.into())
                 }
 
                 match EShapeSubType::ALL.get(usize::from(sub_type))? {
-                    $(EShapeSubType::$name => Some(restore::<$type>(stream)),)*
+                    $(EShapeSubType::$name => Some(restore(<$type>::empty(), stream)),)*
                     _ => None,
                 }
             }

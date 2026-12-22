@@ -80,11 +80,7 @@ impl MeshShapeSettings {
         indexed_triangles: IndexedTriangleList,
         materials: Vec<Option<PhysicsMaterialRef>>,
     ) -> Self {
-        let mut settings = Self { triangle_vertices, indexed_triangles, materials, ..Self::default() };
-        settings.sanitize();
-        settings
+        // PR-065 adds `sanitize`, which needs the format of the triangle tree
+        Self { triangle_vertices, indexed_triangles, materials, ..Self::default() }
     }
-
-    /// Removes degenerate and double triangles. Not ported yet: it needs the format of the triangle tree.
-    pub fn sanitize(&mut self) {}
 }
