@@ -61,11 +61,23 @@ fn build(i: &mut In, o: &mut Out) {
 #[test]
 fn convex_hull() {
     let g = Golden::load("geom.convex_hull");
-    for function in
-        ["cloud", "sphere", "large", "limit", "box", "cylinder", "coplanar", "grid", "degenerate", "close", "scale"]
-    {
+    for function in [
+        "cloud",
+        "sphere",
+        "large",
+        "limit",
+        "box",
+        "cylinder",
+        "coplanar",
+        "grid",
+        "degenerate",
+        "close",
+        "scale",
+        "touching",
+    ] {
         g.check(function, build);
     }
+    g.check("slab", |i, o| (0..4).for_each(|_| build(i, o)));
     g.check("hull_2d", |i, o| {
         let (points, max_vertices, tolerance) = read(i);
         let (result, indices) = ConvexHullBuilder2D::new(&points).initialize(0, 1, 2, max_vertices, tolerance);

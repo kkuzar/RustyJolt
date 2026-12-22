@@ -80,7 +80,7 @@ fn no_usable_point_is_degenerate() {
 }
 
 /// C++ crashes or never stops for both inputs: rounding errors make a face its own neighbour, or two faces touch each
-/// other at an edge and also at a vertex.
+/// other at an edge and also at a vertex, after which C++ uses a deleted edge.
 #[test]
 fn inconsistent_faces_are_an_error() {
     let own_neighbour = [
