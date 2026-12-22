@@ -510,6 +510,24 @@ pub enum ConvexSupport<'a> {
         /// The convex radius.
         convex_radius: f32,
     },
+    /// A capsule as a line with a convex radius.
+    CapsuleNoConvex(CapsuleNoConvex),
+    /// A capsule without convex radius.
+    CapsuleWithConvex(CapsuleWithConvex),
+    /// A tapered capsule.
+    TaperedCapsule(TaperedCapsuleSupport),
+    /// A cylinder.
+    Cylinder(CylinderSupport),
+    /// A tapered cylinder.
+    TaperedCylinder(TaperedCylinderSupport),
+    /// A triangle with a convex radius.
+    TriangleNoConvex(TriangleNoConvex),
+    /// A triangle that includes the convex radius.
+    TriangleWithConvex(TriangleWithConvex),
+    /// A convex hull that includes the convex radius. Without it the hull uses [`Self::Points`].
+    HullWithConvex(HullWithConvex<'a>),
+    /// The same with a scale.
+    HullWithConvexScaled(HullWithConvexScaled<'a>),
     /// The hull of points. The result is the zero vector when no point is further than `-f32::MAX`.
     Points {
         /// The points, for example from [`SupportBuffer::fill`].
@@ -543,6 +561,15 @@ impl ConvexSupport<'_> {
         match *self {
             Self::SphereNoConvex { radius } => radius,
             Self::SphereWithConvex { .. } => 0.0,
+            Self::CapsuleNoConvex(s) => s.get_convex_radius(),
+            Self::CapsuleWithConvex(s) => s.get_convex_radius(),
+            Self::TaperedCapsule(s) => s.get_convex_radius(),
+            Self::Cylinder(s) => s.get_convex_radius(),
+            Self::TaperedCylinder(s) => s.get_convex_radius(),
+            Self::TriangleNoConvex(s) => s.get_convex_radius(),
+            Self::TriangleWithConvex(s) => s.get_convex_radius(),
+            Self::HullWithConvex(s) => s.get_convex_radius(),
+            Self::HullWithConvexScaled(s) => s.get_convex_radius(),
             Self::Box { convex_radius, .. } | Self::Points { convex_radius, .. } => convex_radius,
             Self::Custom { shape, mode, scale } => shape.get_convex_radius(mode, scale),
         }
@@ -560,6 +587,15 @@ impl Support for ConvexSupport<'_> {
                 if length > 0.0 { (radius / length) * direction } else { Vec3::zero() }
             }
             Self::Box { ref bounds, .. } => bounds.get_support(direction),
+            Self::CapsuleNoConvex(ref s) => s.get_support(direction),
+            Self::CapsuleWithConvex(ref s) => s.get_support(direction),
+            Self::TaperedCapsule(ref s) => s.get_support(direction),
+            Self::Cylinder(ref s) => s.get_support(direction),
+            Self::TaperedCylinder(ref s) => s.get_support(direction),
+            Self::TriangleNoConvex(ref s) => s.get_support(direction),
+            Self::TriangleWithConvex(ref s) => s.get_support(direction),
+            Self::HullWithConvex(ref s) => s.get_support(direction),
+            Self::HullWithConvexScaled(ref s) => s.get_support(direction),
             Self::Points { points, .. } => get_support_of_points(points, direction),
             Self::Custom { shape, mode, scale } => shape.get_support(mode, scale, direction),
         }
