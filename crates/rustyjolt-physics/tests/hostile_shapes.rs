@@ -12,6 +12,7 @@ use rustyjolt_math::Vec3;
 use rustyjolt_physics::*;
 use rustyjolt_stream::*;
 use rustyjolt_testkit::Random;
+use std::collections::BTreeMap;
 use std::io::Result;
 use std::sync::Arc;
 use test_shape::TestShape;
@@ -151,6 +152,17 @@ fn the_depth_has_a_limit() {
     assert!(TestShape::default().shape().restore_sub_shape_state(&children).is_err());
     assert!(Shape::custom(Arc::new(TestShape { children: children.into(), ..Default::default() })).is_err());
     assert_eq!(restore(&save(&shape)).unwrap().unwrap().get_depth(), 100);
+}
+
+/// Each shape has the next one twice, so there are 2^100 paths in a small file.
+#[test]
+fn shared_children_take_no_extra_time() {
+    let inner = |inner: Vec<u8>, id| node(id, &[inner, reference(id + 1)]);
+    let shape = restore(&(0..99).rev().fold(node(99, &[]), inner)).unwrap().unwrap();
+    assert_eq!(shape.get_depth(), 100);
+    // The number of triangles is 2^100 - 1 in 32 bits
+    let stats = shape.get_stats_recursive(&mut BTreeMap::new());
+    assert_eq!(stats, Stats { size_bytes: 1000, num_triangles: u32::MAX });
 }
 
 #[test]

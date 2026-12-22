@@ -89,7 +89,10 @@ pub trait CollisionCollector<R, T: CollisionCollectorTraits> {
     /// Replaces the early out fraction, also by a higher one.
     fn reset_early_out_fraction(&mut self, fraction: f32);
 
-    /// Sets the shape that is tested now. The collector keeps a clone, because it lives longer than the shape.
+    /// Sets the shape that is tested now. The collector keeps a copy, because it lives longer than the shape.
+    ///
+    /// The collectors of this crate keep it without [`TransformedShape::shape`]: a clone of an `Arc` that all threads use
+    /// is slow. A collector that needs the shape must keep its own clone.
     fn set_context(&mut self, context: Option<&TransformedShape>);
 
     /// The shape that is tested now, `None` when the query is not for a [`TransformedShape`].
@@ -171,7 +174,7 @@ macro_rules! state {
         }
 
         fn set_context(&mut self, context: Option<&TransformedShape>) {
-            self.context = context.cloned();
+            self.context = context.map(|context| TransformedShape { shape: None, ..*context });
         }
 
         fn get_context(&self) -> Option<&TransformedShape> {
