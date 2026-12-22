@@ -5,54 +5,13 @@
 
 //! Bodies and their settings. See `oracle/src/PhysBody.cpp`.
 
-#[path = "../common/test_shape.rs"]
-mod test_shape;
-
-use super::{put, rvec3, vec3};
+use super::transformed_shape::{position, probe, put_r, put_transform, put4, quat, shape};
+use super::{put, vec3};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::*;
 use rustyjolt_testkit::{Golden, In, Out};
 use std::sync::Arc;
-use test_shape::TestShape;
-
-fn quat(i: &mut In) -> Quat {
-    let [x, y, z, w] = i.f32s();
-    Quat::new(x, y, z, w)
-}
-
-fn position(i: &mut In) -> RVec3 {
-    i.u32();
-    rvec3(i)
-}
-
-/// A sphere or a box.
-fn shape(i: &mut In) -> Shape {
-    if i.u32() != 0 {
-        return SphereShape::new(i.f32(), None).unwrap().into();
-    }
-    let half_extent = vec3(i);
-    BoxShape::new(half_extent, i.f32(), None).unwrap().into()
-}
-
-fn put4(o: &mut Out, v: Vec4) {
-    o.f32s(&[v[0], v[1], v[2], v[3]]);
-}
-
-fn put_r(o: &mut Out, v: RVec3) {
-    #[cfg(not(feature = "double-precision"))]
-    put(o, v);
-    #[cfg(feature = "double-precision")]
-    o.f64s(&[v[0], v[1], v[2]]);
-}
-
-fn put_transform(o: &mut Out, m: RMat44) {
-    (0..3).for_each(|column| put4(o, m.get_column4(column)));
-    #[cfg(not(feature = "double-precision"))]
-    put4(o, m.get_column4(3));
-    #[cfg(feature = "double-precision")]
-    put_r(o, m.get_translation());
-}
 
 struct Layers;
 
@@ -86,7 +45,7 @@ fn values(i: &mut In) -> BodyCreationSettings {
     s.collision_group.group_id = i.u32();
     s.collision_group.sub_group_id = i.u32();
     s.motion_type = motion_type(i);
-    s.allowed_dofs = if i.u32() != 0 { EAllowedDOFs::ALL } else { EAllowedDOFs(i.u32() as u8) };
+    s.allowed_dofs = if i.u32() > 1 { EAllowedDOFs::ALL } else { EAllowedDOFs(i.u32() as u8) };
     let flags = i.u32();
     s.allow_dynamic_or_kinematic = flags & 1 != 0;
     s.is_sensor = flags & 2 != 0;
@@ -112,6 +71,9 @@ fn values(i: &mut In) -> BodyCreationSettings {
     ][i.u32() as usize];
     s.inertia_multiplier = i.f32();
     s.mass_properties_override = mass(i);
+    if i.u32() == 0 && s.allowed_dofs.0 & 7 != 0 {
+        s.mass_properties_override.inertia = Mat44::zero();
+    }
     s
 }
 
@@ -122,10 +84,10 @@ fn motion_type(i: &mut In) -> EMotionType {
 fn settings(i: &mut In) -> BodyCreationSettings {
     let mut s = values(i);
     if i.u32() == 0 {
-        s.set_shape(TestShape { center_of_mass: vec3(i), ..Default::default() }.shape());
+        s.set_shape(probe(vec3(i)).1);
         s.override_mass_properties = EOverrideMassProperties::MassAndInertiaProvided;
     } else {
-        s.set_shape(shape(i));
+        s.set_shape(shape(i).0);
     }
     s
 }
@@ -309,9 +271,11 @@ fn motion() {
         body.as_mut().as_step().set_allow_sleeping(i.u32() != 0);
         body.as_mut().update_center_of_mass_internal(vec3(i), false);
         put_state(o, &body);
-        body.as_mut().set_shape_internal(shape(i), i.u32() != 0);
+        body.as_mut().set_shape_internal(shape(i).0, i.u32() != 0);
         put_state(o, &body);
         put_mass(o, &body);
+        body.as_mut().as_step().add_force(Vec3::one());
+        body.as_mut().as_step().add_torque(Vec3::one());
         body.as_mut().set_motion_type(motion_type(i));
         put_state(o, &body);
     });
@@ -329,7 +293,7 @@ fn motion() {
     });
     g.check("buoyancy", |i, o| {
         let mut settings = values(i);
-        settings.set_shape(shape(i));
+        settings.set_shape(shape(i).0);
         settings.motion_type = EMotionType::Dynamic;
         settings.allowed_dofs |= EAllowedDOFs::TRANSLATION_X;
         let mut body = create(&settings);
@@ -375,7 +339,7 @@ fn body_settings() {
     let g = Golden::load("physics.body_settings");
     g.check("mass_properties", |i, o| {
         let mut s = values(i);
-        s.set_shape(shape(i));
+        s.set_shape(shape(i).0);
         o.bool(s.has_mass_properties());
         let mass = s.get_mass_properties().unwrap();
         o.f32(mass.mass);
@@ -383,7 +347,7 @@ fn body_settings() {
     });
     g.check("binary", |i, o| {
         let filter: Arc<dyn GroupFilter> = Arc::new(GroupFilterTable::new(i.u32()));
-        let shape = shape(i);
+        let shape = shape(i).0;
         let (with_shapes, with_filters) = (i.u32() != 0, i.u32() != 0);
         let save = |settings: &[BodyCreationSettings]| {
             let (mut shapes, mut materials, mut filters) =
