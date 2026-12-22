@@ -29,16 +29,17 @@ impl PhysicsSystem {
     pub fn update(&self, delta_time: f32, collision_steps: u32, jobs: &Arc<dyn JobSystem>) -> EPhysicsUpdateError {
         debug_assert!(collision_steps > 0 && delta_time >= 0.0);
         let shared = &self.shared;
-        shared.bodies.lock_context().check("PhysicsSystem::update");
-        // The first lock, so that two updates wait for each other
-        let step_listeners = lock(&shared.step_listeners);
+        // What the user replaces during the step is dropped here, after all locks: its `drop` can use this system
+        let (callbacks, options);
+        let step_listeners = self.lock_update("PhysicsSystem::update");
+        callbacks = shared.contacts.get_callbacks();
         // Cleans up while nothing else is locked
         shared.broad_phase.frame_sync();
 
         let active_bodies = shared.bodies.active_bodies();
         let is_active = !active_bodies.is_empty(EBodyType::RigidBody) || !active_bodies.is_empty(EBodyType::SoftBody);
         if !is_active && step_listeners.is_empty() || delta_time <= 0.0 {
-            shared.update_without_step(delta_time > 0.0);
+            shared.update_without_step(delta_time > 0.0, &callbacks);
             return EPhysicsUpdateError::NONE;
         }
 
@@ -46,7 +47,8 @@ impl PhysicsSystem {
         // large, so the ratio has a limit: the solver could not correct more.
         let num_steps = collision_steps.max(1);
         let step_delta_time = delta_time / num_steps as f32;
-        let (previous, options) = self.change_options(|options| {
+        let previous;
+        (previous, options) = self.change_options(|options| {
             (std::mem::replace(&mut options.previous_step_delta_time, step_delta_time), options.clone())
         });
         let warm_start_impulse_ratio = if previous > 0.0 { std_min(step_delta_time / previous, 4.0) } else { 0.0 };
@@ -55,17 +57,15 @@ impl PhysicsSystem {
         let max_pairs = options.settings.max_in_flight_body_pairs.max(0) as u32;
         let steps =
             (0..num_steps).map(|i| Step::new(i, num_steps, BodyPairQueues::new(max_concurrency, max_pairs))).collect();
-        let callbacks = shared.contacts.get_callbacks();
-        let step_listeners_copy = step_listeners.clone();
 
         let mut locks = StepLocks::new(shared);
         let world = Arc::new(StepWorld {
             shared: shared.clone(),
-            options,
-            callbacks,
+            options: options.clone(),
+            callbacks: callbacks.clone(),
             cold: locks.bodies.take_cold(),
             constraints: std::mem::take(&mut *locks.constraints),
-            step_listeners: step_listeners_copy,
+            step_listeners: step_listeners.clone(),
             step_delta_time,
             warm_start_impulse_ratio,
             max_concurrency,
@@ -91,7 +91,7 @@ impl PhysicsSystem {
 
 impl SystemShared {
     /// For an update in which nothing moves.
-    fn update_without_step(&self, time_passes: bool) {
+    fn update_without_step(&self, time_passes: bool, callbacks: &ContactCallbacks) {
         let bodies = self.bodies.lock_all_bodies();
         let _modifications = self.broad_phase.lock_modifications();
         self.broad_phase.update_finalize(self.update_prepare());
@@ -99,8 +99,7 @@ impl SystemShared {
             // The contacts of the last step are gone
             let _step_scope = self.bodies.lock_context().enter_step();
             let context = StepContext::new(bodies.bodies(), &*self.broad_phase, &self.contacts);
-            let callbacks = self.contacts.get_callbacks();
-            let finalize = || self.contacts.finalize_cache_and_call_contact_removed(context, &callbacks, 0, 0);
+            let finalize = || self.contacts.finalize_cache_and_call_contact_removed(context, callbacks, 0, 0);
             if let Err(panic) = catch_unwind(AssertUnwindSafe(finalize)) {
                 self.contacts.clear();
                 resume_unwind(panic);
@@ -144,8 +143,10 @@ impl<'a> StepLocks<'a> {
         let mut ids = shared.bodies_in_broad_phase(bodies);
         ids.iter().for_each(|id| bodies.get_step(id.get_index()).calculate_world_space_bounds_internal());
         shared.broad_phase.notify_bodies_aabb_changed(&mut ids, false);
-        // A constraint of the user can panic again
-        let _ = catch_unwind(AssertUnwindSafe(|| self.constraints.reset_warm_start()));
+        // A constraint of the user can panic again. The others are still reset.
+        for i in 0..self.constraints.len() {
+            let _ = catch_unwind(AssertUnwindSafe(|| self.constraints.lock(i).reset_warm_start()));
+        }
     }
 }
 
@@ -544,10 +545,14 @@ fn start_next_step(world: &StepWorld, step: &Step) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustyjolt_core::sync::Mutex;
     use rustyjolt_core::{JobSystemSingleThreaded, JobSystemThreadPool};
-    use rustyjolt_math::{Quat, RVec3, Vec3};
+    use rustyjolt_math::{Quat, RVec3, Real, Vec3};
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
 
-    const JOBS: [&str; 19] = [
+    const JOBS: [&str; 20] = [
+        "StepListeners",
         "UpdateBroadPhasePrepare",
         "UpdateBroadPhaseFinalize",
         "FindCollisions",
@@ -569,34 +574,62 @@ mod tests {
         "SoftBodyPrepare",
     ];
 
-    fn check_panics(jobs: &Arc<dyn JobSystem>) {
-        let table = Arc::new(BroadPhaseLayerInterfaceTable::new(1, 1));
+    struct NoListener;
+
+    impl PhysicsStepListener for NoListener {
+        fn on_step(&self, _: &StepListenerContext) {}
+    }
+
+    fn position(i: u32) -> RVec3 {
+        RVec3::new(4.0 * i as Real, 0.0, 0.0)
+    }
+
+    /// 200 bodies that fall fast enough for a cast. None touches another.
+    fn falling_bodies() -> (PhysicsSystem, Vec<BodyID>) {
         let system = PhysicsSystem::new(PhysicsSystemSettings {
             max_bodies: 200,
             num_body_mutexes: 0,
             max_body_pairs: 100,
             max_contact_constraints: 100,
-            broad_phase_layer_interface: table,
+            broad_phase_layer_interface: Arc::new(BroadPhaseLayerInterfaceTable::new(1, 1)),
             object_vs_broad_phase_layer_filter: Arc::new(()),
             object_layer_pair_filter: Arc::new(()),
         })
         .unwrap();
+        system.add_step_listener(Arc::new(NoListener));
         let shape: Shape = SphereShape::new(0.5, None).unwrap().into();
         for i in 0..200 {
-            let position = RVec3::new(4.0 * i as rustyjolt_math::Real, 0.0, 0.0);
-            let motion = EMotionType::Dynamic;
-            let mut body = BodyCreationSettings::new(shape.clone(), position, Quat::identity(), motion, ObjectLayer(0));
+            let (rotation, motion) = (Quat::identity(), EMotionType::Dynamic);
+            let mut body = BodyCreationSettings::new(shape.clone(), position(i), rotation, motion, ObjectLayer(0));
             body.allow_sleeping = false;
             body.motion_quality = EMotionQuality::LinearCast;
-            body.linear_velocity = Vec3::new(0.0, -20.0, 0.0); // Fast enough for a cast
+            body.linear_velocity = Vec3::new(0.0, -20.0, 0.0);
             system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap();
         }
         let bodies = system.get_bodies();
+        (system, bodies)
+    }
+
+    fn check_panics(jobs: &Arc<dyn JobSystem>) {
+        let (system, bodies) = falling_bodies();
+        let interface = system.get_body_interface();
+        let update = |delta_time| assert_eq!(system.update(delta_time, 1, jobs), EPhysicsUpdateError::NONE);
         for job in JOBS {
-            system.change_options(|options| options.panic_in_job = Some(job));
+            // Bodies 0 and 1 touch
+            for (i, &id) in (0..).zip(&bodies) {
+                let position = if i == 1 { RVec3::new(0.95, 0.0, 0.0) } else { position(i) };
+                interface.set_position(id, position, EActivation::Activate);
+                interface.set_linear_velocity(id, Vec3::new(0.0, -20.0, 0.0));
+            }
+            update(0.001);
+            assert!(system.were_bodies_in_contact(bodies[0], bodies[1]));
+
+            system.change_options(|options| {
+                options.before_job = Some(Arc::new(move |_, name| assert!(name != job, "a panic of the test")))
+            });
             let panic = catch_unwind(AssertUnwindSafe(|| system.update(0.1, 3, jobs))).unwrap_err();
             assert_eq!(panic.downcast_ref(), Some(&"a panic of the test"), "{job}");
-            system.change_options(|options| options.panic_in_job = None);
+            system.change_options(|options| options.before_job = None);
 
             // The world is complete, and also the broad phase knows where the bodies are
             assert_eq!(system.get_num_active_bodies(EBodyType::RigidBody), 200);
@@ -606,14 +639,16 @@ mod tests {
                 lock.body().validate_cached_bounds();
                 assert!(system.get_bounds().contains_box(&bounds), "{job}");
             }
-            let velocity = system.get_body_interface().get_linear_velocity(bodies[0]);
-            for _ in 0..100 {
-                assert_eq!(system.update(0.001, 1, jobs), EPhysicsUpdateError::NONE);
-            }
-            assert!(system.get_body_interface().get_linear_velocity(bodies[0]).get_y() < velocity.get_y(), "{job}");
-            for &id in &bodies {
-                system.get_body_interface().set_linear_velocity(id, Vec3::new(0.0, -20.0, 0.0));
-            }
+            // The contact is forgotten, and also its island
+            assert!(!system.were_bodies_in_contact(bodies[0], bodies[1]), "{job}");
+            interface.set_position(bodies[1], RVec3::new(0.0, 100.0, 0.0), EActivation::Activate);
+            let velocity = interface.get_linear_velocity(bodies[0]);
+            update(0.001);
+            let [island0, island1] = [0, 1]
+                .map(|i| system.get_body_lock_interface().read(bodies[i]).unwrap().body().get_island_index_internal());
+            assert_ne!(island0, island1, "{job}");
+            (0..100).for_each(|_| update(0.001));
+            assert!(interface.get_linear_velocity(bodies[0]).get_y() < velocity.get_y(), "{job}");
         }
     }
 
@@ -621,7 +656,67 @@ mod tests {
     fn a_panic_in_a_job_ends_the_update() {
         check_panics(&(Arc::new(JobSystemSingleThreaded) as Arc<dyn JobSystem>));
         for threads in [0, 1, 7] {
-            check_panics(&JobSystemThreadPool::new(Some(threads)).unwrap().job_system());
+            let pool = JobSystemThreadPool::new(Some(threads)).unwrap();
+            check_panics(&pool.job_system());
         }
+    }
+
+    /// Delays one job after the other. No job that needs it may start before it.
+    #[test]
+    fn jobs_wait_for_what_they_need() {
+        const NEEDS: [(&str, &[&str]); 18] = [
+            ("ApplyGravity", &["StepListeners"]),
+            ("DetermineActiveConstraints", &["StepListeners"]),
+            ("FindCollisions", &["ApplyGravity", "DetermineActiveConstraints"]),
+            ("SetupVelocityConstraints", &["DetermineActiveConstraints"]),
+            ("BuildIslandsFromConstraints", &["DetermineActiveConstraints"]),
+            ("UpdateBroadPhaseFinalize", &["UpdateBroadPhasePrepare", "FindCollisions"]),
+            ("FinalizeIslands", &["FindCollisions", "BuildIslandsFromConstraints"]),
+            ("SolveVelocityConstraints", &["FinalizeIslands", "SetupVelocityConstraints"]),
+            ("BodySetIslandIndex", &["FinalizeIslands"]),
+            ("PreIntegrateVelocity", &["UpdateBroadPhaseFinalize", "SolveVelocityConstraints"]),
+            ("IntegrateVelocity", &["PreIntegrateVelocity"]),
+            ("PostIntegrateVelocity", &["IntegrateVelocity"]),
+            ("FindCCDContacts", &["PostIntegrateVelocity"]),
+            ("ResolveCCDContacts", &["PostIntegrateVelocity", "FindCCDContacts"]),
+            ("ContactRemovedCallbacks", &["FindCCDContacts"]),
+            ("SolvePositionConstraints", &["ResolveCCDContacts", "BodySetIslandIndex"]),
+            ("SoftBodyPrepare", &["SolvePositionConstraints"]),
+            ("StartNextStep", &["SoftBodyPrepare", "ContactRemovedCallbacks"]),
+        ];
+        let (system, _) = falling_bodies();
+        let pool = JobSystemThreadPool::new(Some(7)).unwrap();
+        let jobs = pool.job_system();
+        let used_threads = Arc::new(AtomicBool::new(false));
+        let caller = std::thread::current().id();
+        for delayed in JOBS {
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let (log2, was_delayed, used_threads) = (log.clone(), AtomicBool::new(false), used_threads.clone());
+            let before_job = move |step, name| {
+                if name == delayed && !was_delayed.swap(true, Relaxed) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                used_threads.fetch_or(std::thread::current().id() != caller, Relaxed);
+                lock(&log2).push((step, name));
+            };
+            system.change_options(|options| options.before_job = Some(Arc::new(before_job)));
+            assert_eq!(system.update(0.05, 2, &jobs), EPhysicsUpdateError::NONE);
+
+            let log = lock(&log);
+            let first = |job| log.iter().position(|&l| l == job).unwrap();
+            let last = |job| log.iter().rposition(|&l| l == job).unwrap();
+            for step in 0..2 {
+                for (job, needs) in NEEDS.iter().filter(|(job, _)| step == 0 || *job != "StartNextStep") {
+                    for need in *needs {
+                        assert!(last((step, need)) < first((step, job)), "{job} did not wait for {need}: {log:?}");
+                    }
+                }
+                // Only the first of these jobs waits for it
+                let build_islands = last((step, "BuildIslandsFromConstraints"));
+                assert!(build_islands < last((step, "FindCollisions")), "{log:?}");
+            }
+            assert!(log[..first((0, "StartNextStep"))].iter().all(|&(step, _)| step == 0), "{log:?}");
+        }
+        assert!(used_threads.load(Relaxed), "the threads of the pool did nothing");
     }
 }

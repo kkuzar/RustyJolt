@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Scenes without contacts against the traces of C++, for each number of threads.
+//! Scenes for the parts of a step without the contacts against the traces of C++, for each number of threads.
 
 #[path = "common/scene.rs"]
 mod scene;
@@ -24,6 +24,11 @@ fn check(name: &str) {
 #[test]
 fn free_fall() {
     check("FreeFall");
+}
+
+#[test]
+fn step_listeners() {
+    check("StepListeners");
 }
 
 #[test]
@@ -127,6 +132,24 @@ fn an_update_without_time_or_bodies_changes_nothing() {
     let start = state(&system);
     assert_eq!(system.update(0.1, 2, &jobs), EPhysicsUpdateError::NONE);
     assert!(state(&system).is_equal(&start));
+}
+
+/// A job collects at most 512 bodies before it puts them to sleep.
+#[test]
+fn many_islands_sleep_in_one_step() {
+    let (system, jobs) = (scene::system([1000, 100, 100]), scene::jobs(1));
+    system.set_gravity(Vec3::zero());
+    let shape: Shape = SphereShape::new(0.5, None).unwrap().into();
+    for i in 0..1000 {
+        let (position, layer) = (RVec3::new(3.0 * i as Real, 0.0, 0.0), ObjectLayer(1));
+        let settings =
+            BodyCreationSettings::new(shape.clone(), position, Quat::identity(), EMotionType::Dynamic, layer);
+        system.get_body_interface().create_and_add_body(&settings, EActivation::Activate).unwrap();
+    }
+    assert_eq!(system.update(0.25, 1, &jobs), EPhysicsUpdateError::NONE);
+    assert_eq!(system.get_num_active_bodies(EBodyType::RigidBody), 1000);
+    assert_eq!(system.update(0.25, 1, &jobs), EPhysicsUpdateError::NONE);
+    assert_eq!(system.get_num_active_bodies(EBodyType::RigidBody), 0);
 }
 
 #[test]

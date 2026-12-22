@@ -18,7 +18,8 @@ mod step_world;
 mod update;
 
 use crate::*;
-use rustyjolt_core::sync::{Mutex, RwLock, RwLockReadGuard};
+use physics_lock::EPhysicsLockTypes;
+use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Mat44, Vec3};
 use std::sync::{Arc, PoisonError};
@@ -95,7 +96,7 @@ pub(crate) struct Options {
     pub sim_shape_filter: Option<Arc<dyn SimShapeFilter>>,
     pub sim_collide_body_vs_body: SimCollideBodyVsBody,
     #[cfg(test)]
-    pub panic_in_job: Option<&'static str>,
+    pub before_job: Option<Arc<dyn Fn(u32, &'static str) + Send + Sync>>,
 }
 
 impl PhysicsSystem {
@@ -130,10 +131,20 @@ impl PhysicsSystem {
                     sim_shape_filter: None,
                     sim_collide_body_vs_body: Arc::new(Self::default_sim_collide_body_vs_body),
                     #[cfg(test)]
-                    panic_in_job: None,
+                    before_job: None,
                 }),
             }),
         })
+    }
+
+    /// Waits for the end of an update, and blocks the next one. An update takes this lock first and then all others, so a
+    /// thread that has another lock would wait forever: it panics.
+    #[track_caller]
+    fn lock_update(&self, function: &str) -> MutexGuard<'_, Vec<Arc<dyn PhysicsStepListener>>> {
+        let context = self.shared.bodies.lock_context();
+        context.check(function);
+        drop(context.lock(EPhysicsLockTypes::BroadPhaseQuery)); // The lowest one, only for its check
+        lock(&self.shared.step_listeners)
     }
 
     fn options(&self) -> RwLockReadGuard<'_, Options> {
@@ -287,21 +298,20 @@ impl PhysicsSystem {
 
     /// Makes queries faster after many bodies were added. Do not call it in each update.
     pub fn optimize_broad_phase(&self) -> Result<(), OutOfNodes> {
+        let _update = self.lock_update("PhysicsSystem::optimize_broad_phase");
         self.shared.broad_phase.optimize()
     }
 
     /// Adds a listener for the start of a step.
     pub fn add_step_listener(&self, listener: Arc<dyn PhysicsStepListener>) {
-        self.shared.bodies.lock_context().check("PhysicsSystem::add_step_listener");
-        let mut listeners = lock(&self.shared.step_listeners);
+        let mut listeners = self.lock_update("PhysicsSystem::add_step_listener");
         debug_assert!(!listeners.iter().any(|l| std::ptr::addr_eq(Arc::as_ptr(l), Arc::as_ptr(&listener))));
         listeners.push(listener);
     }
 
     /// Removes a listener. The last one takes its place.
     pub fn remove_step_listener(&self, listener: &Arc<dyn PhysicsStepListener>) {
-        self.shared.bodies.lock_context().check("PhysicsSystem::remove_step_listener");
-        let mut listeners = lock(&self.shared.step_listeners);
+        let mut listeners = self.lock_update("PhysicsSystem::remove_step_listener");
         // Not `Arc::ptr_eq`, which also compares the function tables: a type can have several
         let i = listeners.iter().position(|l| std::ptr::addr_eq(Arc::as_ptr(l), Arc::as_ptr(listener)));
         debug_assert!(i.is_some(), "the listener was not added");
