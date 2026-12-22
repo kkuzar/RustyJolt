@@ -3,14 +3,15 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)] // Step 0: remove it with the last `todo!()` of this file
-
 use crate::shape::scale_helpers::{is_zero_scale, make_non_zero_scale};
 use crate::*;
 use rustyjolt_core::sync::{AtomicU64, Ordering};
 use rustyjolt_geometry::{AABox, Plane};
 use rustyjolt_math::{DMat44, Mat44, Quat, RMat44, Vec3};
-use rustyjolt_stream::{BinaryState, IDToObjectMap, ObjectToIDMap, SerializableObject, StreamIn, dynamic_cast, rtti};
+use rustyjolt_stream::{
+    BinaryState, IDToObjectMap, ObjectToIDMap, SerializableObject, StreamIn, dynamic_cast, restore_object_array, rtti,
+    save_object_array,
+};
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -118,6 +119,8 @@ impl Display for ShapeError {
 
 impl std::error::Error for ShapeError {}
 
+/// The number of a null reference.
+const NULL: u32 = !0;
 const TOO_DEEP: &str = "Too many shapes in shapes";
 
 fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
@@ -292,12 +295,12 @@ pub trait CustomShape: Any + Send + Sync {
     fn get_sub_shape_transformed_shape(
         &self,
         this: &Shape,
-        id: SubShapeID,
+        _id: SubShapeID,
         position_com: Vec3,
         rotation: Quat,
         scale: Vec3,
     ) -> (TransformedShape, SubShapeID) {
-        todo!()
+        (this.transformed(position_com, rotation, scale), SubShapeID::default())
     }
 
     /// The part of the shape that is below a surface.
@@ -350,7 +353,7 @@ pub trait CustomShape: Any + Send + Sync {
     fn collect_transformed_shapes(
         &self,
         this: &Shape,
-        bounds: &AABox,
+        _bounds: &AABox,
         position_com: Vec3,
         rotation: Quat,
         scale: Vec3,
@@ -358,7 +361,11 @@ pub trait CustomShape: Any + Send + Sync {
         collector: &mut TransformedShapeCollector,
         filter: ShapeFilterArg,
     ) {
-        todo!()
+        if filter.should_collide(this, id.get_id()) {
+            let body_id = TransformedShape::get_body_id(collector.get_context());
+            let shape = this.transformed(position_com, rotation, scale);
+            collector.add_hit(&TransformedShape { body_id, sub_shape_id_creator: id, ..shape });
+        }
     }
 
     /// Gives the shapes without children after a transform, which can have a scale. Not all shapes can have each scale;
@@ -369,7 +376,9 @@ pub trait CustomShape: Any + Send + Sync {
         center_of_mass_transform: Mat44,
         collector: &mut TransformedShapeCollector,
     ) {
-        todo!()
+        let (transform, scale) = center_of_mass_transform.decompose();
+        let (position, rotation) = (transform.get_translation(), transform.get_quaternion());
+        collector.add_hit(&this.transformed(position, rotation, self.make_scale_valid(scale)));
     }
 
     /// The triangles that are about in a box in world space. Shapes with children give none.
@@ -409,7 +418,7 @@ pub trait CustomShape: Any + Send + Sync {
 
     /// Sets the materials of [`Self::save_material_state`]. A wrong number is an error.
     fn restore_material_state(&mut self, materials: &[Option<PhysicsMaterialRef>]) -> Result<()> {
-        todo!()
+        if materials.is_empty() { Ok(()) } else { Err(invalid("The shape has no materials")) }
     }
 
     /// The children, for the application to save.
@@ -419,7 +428,7 @@ pub trait CustomShape: Any + Send + Sync {
 
     /// Sets the children of [`Self::save_sub_shape_state`]. A wrong number is an error.
     fn restore_sub_shape_state(&mut self, sub_shapes: &[Option<Shape>]) -> Result<()> {
-        todo!()
+        if sub_shapes.is_empty() { Ok(()) } else { Err(invalid("The shape has no children")) }
     }
 }
 
@@ -451,7 +460,7 @@ pub enum Shape {
     Custom(CustomShapeRef),
 }
 
-/// The only list of all variants, apart from [`Shape::get_sub_type`] and the restore function.
+/// The list of all variants, for `Arc`s that are shared.
 macro_rules! with_shape {
     ($shape:expr, $s:ident => $call:expr) => {
         match $shape {
@@ -619,6 +628,28 @@ impl Shape {
         with_shape!(self, s => s.base().set_user_data(user_data));
     }
 
+    /// This shape, without a body and a path.
+    #[cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))]
+    fn transformed(&self, position_com: Vec3, rotation: Quat, scale: Vec3) -> TransformedShape {
+        TransformedShape {
+            shape_position_com: position_com.into(),
+            shape_rotation: rotation,
+            shape: Some(self.clone()),
+            shape_scale: scale.store_float3(),
+            ..Default::default()
+        }
+    }
+
+    /// The shape, if there is no clone of it.
+    fn get_mut(&mut self) -> Result<&mut dyn CustomShape> {
+        let shape = match self {
+            Self::Sphere(shape) => Arc::get_mut(shape).map(|shape| shape as &mut dyn CustomShape),
+            Self::Box(shape) => Arc::get_mut(shape).map(|shape| shape as &mut dyn CustomShape),
+            Self::Custom(shape) => Arc::get_mut(&mut shape.shape),
+        };
+        shape.ok_or_else(|| invalid("The shape is in use"))
+    }
+
     /// The address, which is the identity of the shape.
     pub fn as_ptr(&self) -> *const () {
         with_shape!(self, s => (&raw const **s).cast())
@@ -675,12 +706,15 @@ impl Shape {
 
     /// Sets the materials of a restored shape. It is an error when the shape has a clone.
     pub fn restore_material_state(&mut self, materials: &[Option<PhysicsMaterialRef>]) -> Result<()> {
-        todo!()
+        self.get_mut()?.restore_material_state(materials)
     }
 
     /// Sets the children of a restored shape. It is an error when the shape has a clone.
     pub fn restore_sub_shape_state(&mut self, sub_shapes: &[Option<Self>]) -> Result<()> {
-        todo!()
+        if sub_shapes.iter().flatten().any(|shape| shape.get_depth() >= StreamIn::MAX_DEPTH) {
+            return Err(invalid(TOO_DEEP));
+        }
+        self.get_mut()?.restore_sub_shape_state(sub_shapes)
     }
 
     /// Saves the shape, its children and materials. With the same maps, more shapes can go into the same stream without
@@ -691,7 +725,22 @@ impl Shape {
         shapes: &mut ShapeToIDMap,
         materials: &mut MaterialToIDMap,
     ) -> Result<()> {
-        todo!()
+        let new_id = shapes.len() as u32;
+        let id = shapes.entry(self.as_ptr()).or_insert_with(|| (new_id, self.clone())).0;
+        id.save_binary_state(stream)?;
+        if id != new_id {
+            return Ok(());
+        }
+        self.save_binary_state(stream)?;
+        let sub_shapes = self.save_sub_shape_state();
+        (sub_shapes.len() as u32).save_binary_state(stream)?;
+        for shape in sub_shapes {
+            match shape {
+                Some(shape) => shape.save_with_children(stream, shapes, materials)?,
+                None => NULL.save_binary_state(stream)?,
+            }
+        }
+        save_object_array(&self.save_material_state(), Some(materials), stream)
     }
 
     /// Restores a shape of [`Self::save_with_children`]. `None` is a null reference. C++ calls it
@@ -701,13 +750,47 @@ impl Shape {
         shapes: &mut IDToShapeMap,
         materials: &mut IDToMaterialMap,
     ) -> Result<Option<Self>> {
-        todo!()
+        let mut id = NULL;
+        id.restore_binary_state(stream)?;
+        if id == NULL {
+            return Ok(None);
+        }
+        let id = id as usize;
+        if id < shapes.len() {
+            return shapes[id].clone().map(Some).ok_or_else(|| invalid("A shape contains itself"));
+        }
+        if id > shapes.len() {
+            return Err(invalid("Shape number out of order"));
+        }
+        let mut shape = Self::restore_from_binary_state(stream)?;
+        shapes.push(None);
+
+        let mut length = 0_u32;
+        length.restore_binary_state(stream)?;
+        // `collect` reserves no memory for the length, which can be wrong
+        let sub_shapes: Vec<_> = stream.nested(|stream| {
+            (0..length).map(|_| Self::restore_with_children(stream, shapes, materials)).collect::<Result<_>>()
+        })?;
+        shape.restore_sub_shape_state(&sub_shapes)?;
+        shape.restore_material_state(&restore_object_array(materials, stream)?)?;
+
+        shapes[id] = Some(shape.clone());
+        Ok(Some(shape))
     }
 
     /// The size with the children. `visited` has the addresses of the shapes that were counted: their memory counts once,
     /// their triangles each time.
     pub fn get_stats_recursive(&self, visited: &mut BTreeSet<*const ()>) -> Stats {
-        todo!()
+        let mut stats = self.get_stats();
+        if !visited.insert(self.as_ptr()) {
+            stats.size_bytes = 0;
+        }
+        for shape in self.save_sub_shape_state().into_iter().flatten() {
+            let child = shape.get_stats_recursive(visited);
+            stats.size_bytes += child.size_bytes;
+            stats.num_triangles = stats.num_triangles.wrapping_add(child.num_triangles);
+        }
+        stats
     }
 }
 
@@ -720,7 +803,21 @@ pub fn collide_point_using_ray_cast(
     collector: &mut CollidePointCollector,
     filter: ShapeFilterArg,
 ) {
-    todo!()
+    let bounds = shape.get_local_bounds();
+    if bounds.contains(point) {
+        // A ray that is 10% longer than the height of the bounding box
+        let ray = RayCast { origin: point, direction: 1.1 * bounds.get_size().get_y() * Vec3::axis_y() };
+        let mut settings = RayCastSettings::default();
+        settings.set_back_face_mode(EBackFaceMode::CollideWithBackFaces);
+        let mut hits = AllHitCollisionCollector::default();
+        shape.cast_ray_all(&ray, &settings, id, &mut hits, filter);
+
+        if hits.hits.len() % 2 == 1 {
+            let body_id = TransformedShape::get_body_id(collector.get_context());
+            collector
+                .add_hit(&CollidePointResult { body_id, sub_shape_id2: hits.hits[hits.hits.len() - 1].sub_shape_id2 });
+        }
+    }
 }
 
 /// The description of a shape, which can be saved with the ObjectStream.
