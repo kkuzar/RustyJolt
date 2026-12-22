@@ -4,3 +4,9 @@
 // SPDX-License-Identifier: MIT
 
 //! Shapes, collision detection, rigid bodies and constraints.
+
+mod mass_properties;
+mod shape;
+
+pub use mass_properties::MassProperties;
+pub use shape::*;
