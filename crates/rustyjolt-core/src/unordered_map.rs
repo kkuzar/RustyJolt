@@ -130,19 +130,18 @@ impl<K, V> UnorderedMap<K, V> {
         u128::from_le_bytes(*self.control[index..].first_chunk().expect("15 bytes follow the last bucket"))
     }
 
-    /// The first bucket and the control byte for a key.
-    fn position(&self, key: &(impl Hash + ?Sized)) -> (usize, u8) {
-        let hash = key.get_hash();
+    /// The first bucket and the control byte for the hash of a key.
+    fn position(&self, hash: u64) -> (usize, u8) {
         ((hash >> 7) as usize & (self.data.len() - 1), USED | hash as u8)
     }
 
     /// The bucket of `key`, or else the bucket where it can be inserted. There must be an empty bucket.
-    fn probe<Q: Hash + PartialEq + ?Sized>(&self, key: &Q) -> Result<usize, usize>
+    fn probe<Q: PartialEq + ?Sized>(&self, key: &Q, hash: u64) -> Result<usize, usize>
     where
         K: Borrow<Q>,
     {
         let mask = self.data.len() - 1;
-        let (mut index, control) = self.position(key);
+        let (mut index, control) = self.position(hash);
         let mut first_deleted = None;
         loop {
             // An erased bucket can become empty, so look at all 16 buckets, also after the first empty one
@@ -172,7 +171,7 @@ impl<K, V> UnorderedMap<K, V> {
     where
         K: Borrow<Q>,
     {
-        if self.is_empty() { None } else { self.probe(key).ok() }
+        if self.is_empty() { None } else { self.probe(key, key.get_hash()).ok() }
     }
 
     /// Finds the element with this key.
@@ -248,12 +247,13 @@ impl<K: Hash + PartialEq, V> UnorderedMap<K, V> {
             }
         }
 
-        let found = self.probe(&key);
+        let hash = key.get_hash();
+        let found = self.probe(&key, hash);
         if let Err(index) = found {
             if self.control[index] == EMPTY {
                 self.load_left -= 1;
             }
-            self.set_control(index, self.position(&key).1);
+            self.set_control(index, self.position(hash).1);
             self.size += 1;
         }
         // An unused bucket is always `None`
@@ -278,7 +278,7 @@ impl<K: Hash + PartialEq, V> UnorderedMap<K, V> {
             // Each step gives one element its final bucket
             while self.control[src] == DELETED {
                 let (key, _) = self.data[src].as_ref().expect("a marked bucket has an element");
-                let (start, control) = self.position(key);
+                let (start, control) = self.position(key.get_hash());
                 let mut dst = start;
                 let dst = loop {
                     let free = !self.group(dst) & u128::from_ne_bytes([USED; 16]);

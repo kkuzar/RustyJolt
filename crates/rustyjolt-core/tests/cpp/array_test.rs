@@ -452,6 +452,7 @@ fn test_shrink_to_fit() {
     assert_eq!(arr.capacity(), 5);
     assert_eq!(arr.len(), 0);
 
+    // An empty `Vec` has no memory, but its pointer is not null
     arr.shrink_to_fit();
     assert_eq!(arr.capacity(), 0);
 }
@@ -572,12 +573,10 @@ fn test_front_back() {
 // CPP: ArrayTest::TestAssign
 #[test]
 fn test_assign() {
-    // C++ also assigns an array to itself; Rust does not allow that
+    // C++ also assigns an array to itself; Rust cannot express that
     let mut arr = vec![1, 2, 3];
     let arr2 = vec![4, 5, 6];
     arr.clone_from(&arr2);
-    assert_eq!(arr, [4, 5, 6]);
-    arr = arr.clone();
     assert_eq!(arr, [4, 5, 6]);
     arr = vec![7, 8, 9];
     assert_eq!(arr, [7, 8, 9]);

@@ -13,13 +13,13 @@ pub struct StaticArray<T, const N: usize> {
     size: usize,
 }
 
-impl<T: Copy + Default, const N: usize> Default for StaticArray<T, N> {
+impl<T: Default, const N: usize> Default for StaticArray<T, N> {
     fn default() -> Self {
-        Self { elements: [T::default(); N], size: 0 }
+        Self { elements: std::array::from_fn(|_| T::default()), size: 0 }
     }
 }
 
-impl<T: Copy + Default, const N: usize> StaticArray<T, N> {
+impl<T: Default, const N: usize> StaticArray<T, N> {
     /// Adds an element at the end; panics when the array is full. C++ calls it `push_back` or `emplace_back`.
     pub fn push(&mut self, element: T) {
         self.elements[self.size] = element;
@@ -28,22 +28,21 @@ impl<T: Copy + Default, const N: usize> StaticArray<T, N> {
 
     /// Removes the last element. C++ calls it `pop_back`.
     pub fn pop(&mut self) -> Option<T> {
-        let last = self.last().copied();
-        self.size = self.size.saturating_sub(1);
-        last
+        let last = std::mem::take(self.last_mut()?);
+        self.size -= 1;
+        Some(last)
     }
 
     /// Changes the number of elements; panics when it is more than `N`. New elements have the default value.
     pub fn resize(&mut self, size: usize) {
-        if size > self.size {
-            self.elements[self.size..size].fill(T::default());
-        }
+        // Also when the array becomes shorter, to release what the removed elements own
+        self.elements[size.min(self.size)..size.max(self.size)].fill_with(T::default);
         self.size = size;
     }
 
     /// Removes all elements.
     pub fn clear(&mut self) {
-        self.size = 0;
+        self.resize(0);
     }
 }
 
@@ -61,7 +60,7 @@ impl<T, const N: usize> DerefMut for StaticArray<T, N> {
     }
 }
 
-impl<T: Copy + Default, const N: usize> FromIterator<T> for StaticArray<T, N> {
+impl<T: Default, const N: usize> FromIterator<T> for StaticArray<T, N> {
     fn from_iter<I: IntoIterator<Item = T>>(elements: I) -> Self {
         let mut array = Self::default();
         elements.into_iter().for_each(|element| array.push(element));
@@ -84,6 +83,7 @@ impl<T: Hash, const N: usize> Hash for StaticArray<T, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn behaves_like_an_array() {
@@ -100,6 +100,28 @@ mod tests {
         assert_eq!(*a, [5, 2, 0]);
         a.clear();
         assert_eq!(a.len(), 0);
+    }
+
+    #[test]
+    fn holds_static_arrays() {
+        let mut a = StaticArray::<StaticArray<u32, 2>, 2>::default();
+        a.push([1, 2].into_iter().collect());
+        a.resize(2);
+        a[1].push(3);
+        assert_eq!((&*a[0], &*a[1]), (&[1, 2][..], &[3][..]));
+    }
+
+    #[test]
+    fn removed_elements_are_released() {
+        let handle = Arc::new(());
+        let mut a: StaticArray<_, 4> = (0..4).map(|_| Some(handle.clone())).collect();
+        assert_eq!(Arc::strong_count(&handle), 5);
+        a.pop();
+        assert_eq!(Arc::strong_count(&handle), 4);
+        a.resize(1);
+        assert_eq!(Arc::strong_count(&handle), 2);
+        a.clear();
+        assert_eq!(Arc::strong_count(&handle), 1);
     }
 
     #[test]
