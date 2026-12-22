@@ -343,7 +343,8 @@ impl<'a> BodyRef<'a> {
         if self.is_static() {
             return Vec3::zero();
         }
-        self.get_linear_velocity() + self.get_angular_velocity().cross(point_relative_to_com)
+        let (arrays, index) = (self.arrays, self.motion_index());
+        arrays.get_linear_velocity(index) + arrays.get_angular_velocity(index).cross(point_relative_to_com)
     }
 
     /// The velocity of a point in world space.
@@ -1487,6 +1488,15 @@ mod tests {
         mass_properties.rotate(Mat44::rotation(rotation));
         body.as_mut().set_mass_properties(EAllowedDOFs::ALL, &mass_properties).unwrap();
         check_axes(&body);
+    }
+
+    /// The inertia of a very light body is small, but it is not zero.
+    #[test]
+    fn inertia_of_a_light_body() {
+        let mut body = create(&settings(EMotionType::Dynamic)).unwrap();
+        let mass_properties = MassProperties { mass: 1.0e-6, inertia: Mat44::scale(Vec3::replicate(1.0e-7)) };
+        body.as_mut().set_mass_properties(EAllowedDOFs::ALL, &mass_properties).unwrap();
+        assert_eq!(body.as_ref().get_inverse_inertia_diagonal(), Vec3::replicate(1.0e-7).reciprocal());
     }
 
     /// Settings that are wrong give an error and do not change a body.
