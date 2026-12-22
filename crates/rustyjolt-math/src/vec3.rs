@@ -503,6 +503,7 @@ fn create_unit_sphere() -> Vec<Vec3> {
             }
         }
     }
+    debug_assert_eq!(vertices.len(), 1026);
     vertices
 }
 
