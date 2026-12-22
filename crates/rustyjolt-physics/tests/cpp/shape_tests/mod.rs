@@ -3,9 +3,18 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+mod p060;
+mod p061a;
+mod p062;
+mod p063b;
+mod p065;
+mod p069;
+
 use crate::common::{Approx, assert_approx};
+use crate::physics_step_listener_tests::physics_test_context::PhysicsTestContext;
+use crate::test_layers::layers;
 use rustyjolt_geometry::Plane;
-use rustyjolt_math::{Mat44, Vec3};
+use rustyjolt_math::{Mat44, RVec3, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
 
@@ -103,4 +112,50 @@ fn shape_user_data() {
     assert_eq!(sphere.get_sub_type(), EShapeSubType::Sphere);
     assert_eq!(sphere.get_user_data(), 0x5678_1234_4321_8765);
     assert_eq!(radius(&sphere), RADIUS);
+}
+
+// CPP: ShapeTests::TestBoxShape
+#[test]
+fn box_shape() {
+    // Check half extents must be positive
+    assert!(BoxShapeSettings::new(Vec3::new(-1.0, 1.0, 1.0), DEFAULT_CONVEX_RADIUS, None).create().is_err());
+
+    // Check convex radius must be positive
+    assert!(BoxShapeSettings::new(Vec3::replicate(1.0), -1.0, None).create().is_err());
+
+    // Create zero sized box
+    let box1 = BoxShapeSettings::new(Vec3::zero(), 1.0, None).create().unwrap();
+
+    // Create another box by using a different constructor
+    let box2 = Shape::from(BoxShape::new(Vec3::zero(), 1.0, None).unwrap());
+
+    // Check convex radius is adjusted to zero
+    assert_eq!(box1.as_box().unwrap().get_convex_radius(), 0.0);
+    assert_eq!(box2.as_box().unwrap().get_convex_radius(), 0.0);
+
+    // Check that it successfully rests on a floor
+    let c = PhysicsTestContext::new(1.0 / 60.0, 1);
+    c.create_floor();
+
+    // Override speculative contact distance and penetration slop to 0 so that we land exactly at (0, 0, 0)
+    c.system.set_physics_settings(PhysicsSettings {
+        speculative_contact_distance: 0.0,
+        penetration_slop: 0.0,
+        ..Default::default()
+    });
+
+    // Create bodies and check it lands on the floor
+    let mut settings = BodyCreationSettings::default();
+    settings.override_mass_properties = EOverrideMassProperties::MassAndInertiaProvided;
+    settings.mass_properties_override = MassProperties { mass: 1.0, inertia: Mat44::identity() };
+    settings.object_layer = layers::MOVING;
+    let bodies = [(box1, 0.0), (box2, 1.0)].map(|(shape, x)| {
+        settings.set_shape(shape);
+        settings.position = RVec3::new(x, 1.0, 0.0);
+        c.create_body(&settings, EActivation::Activate)
+    });
+    c.simulate(1.0, || ());
+    let position = |body| c.system.get_body_interface().get_position(body);
+    assert_approx!(position(bodies[0]), RVec3::zero());
+    assert_approx!(position(bodies[1]), RVec3::new(1.0, 0.0, 0.0));
 }

@@ -161,7 +161,7 @@ impl Body {
     pub fn fixed_to_world() -> BodyRef<'static> {
         static BODY: OnceLock<Body> = OnceLock::new();
         // The PR of `EmptyShape` changes the shape
-        BODY.get_or_init(|| Self::with_shape(SphereShape::default().into())).as_ref()
+        BODY.get_or_init(|| Self::with_shape(SphereShape::empty().into())).as_ref()
     }
 
     /// Reads the body.
