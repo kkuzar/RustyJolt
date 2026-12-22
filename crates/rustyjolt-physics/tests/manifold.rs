@@ -214,7 +214,7 @@ fn collide_shape_vs_shape_flushes() {
     dispatch.register_collide_shape(EShapeSubType::Sphere, EShapeSubType::Sphere, collide);
     assert!(dispatch.set_global().is_ok());
 
-    let shape = Shape::from(SphereShape::default());
+    let shape = Shape::from(SphereShape::new(1.0, None).unwrap());
     let mut settings = CollideShapeSettings::default();
     settings.base.active_edge_mode = EActiveEdgeMode::CollideWithAll;
     settings.base.collect_faces_mode = ECollectFacesMode::CollectFaces;

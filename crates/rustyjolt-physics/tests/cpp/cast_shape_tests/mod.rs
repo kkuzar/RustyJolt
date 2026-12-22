@@ -3,4 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+mod p061a;
+mod p061b;
+mod p065;
 mod p068;
+mod p069;
