@@ -5,7 +5,6 @@
 
 //! Geometric shapes, closest points, collision detection of convex shapes and convex hulls.
 
-mod aabb_tree;
 mod aabox;
 mod aabox4;
 mod clip_poly;
@@ -30,7 +29,6 @@ mod ray_triangle;
 mod sphere;
 mod triangle;
 
-pub use aabb_tree::*;
 pub use aabox::AABox;
 pub use aabox4::*;
 pub use clip_poly::*;
