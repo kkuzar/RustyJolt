@@ -1,0 +1,32 @@
+# Hard and soft limits of hinges, each kind of spring, a minimum equal to the maximum, and changes of both.
+steps 90
+add static box 1 1 1 0.05  0 0 0
+add dynamic box 0.5 0.1 0.2 0.05  2 1 0  velocity 0 4 0
+add dynamic box 0.5 0.1 0.2 0.05  2 1 5  angular_velocity 0 0 8
+add dynamic box 0.5 0.1 0.2 0.05  2 1 10
+add dynamic box 0.5 0.1 0.2 0.05  2 1 15
+add dynamic box 0.5 0.1 0.2 0.05  2 1 20
+add dynamic box 0.5 0.1 0.2 0.05  3.2 1 20
+add dynamic box 0.5 0.1 0.2 0.05  4.4 1 20
+constraint Hinge 0 1 mPoint1 1.4 1 0 mPoint2 1.4 1 0 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mLimitsMin -0.5 mLimitsMax 0.3
+constraint Hinge world 2 mPoint1 1.4 1 5 mPoint2 1.4 1 5 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mLimitsMin -0.5 mLimitsMax 1 mLimitsSpringSettings 0 4 0.2
+constraint Hinge 3 world mPoint1 1.4 1 10 mPoint2 1.4 1 10 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mLimitsMin 0 mLimitsMax 0 mLimitsSpringSettings 1 2000 50
+constraint Hinge world 4 mPoint1 1.4 1 15 mPoint2 1.4 1 15 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mLimitsMin -0.1 mLimitsSpringSettings 2 300 5
+constraint Hinge world 5 mPoint1 1.4 1 20 mPoint2 1.4 1 20 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mLimitsMin -0.8 mLimitsMax 0.8 mConstraintPriority 2 mNumPositionStepsOverride 6
+constraint Hinge 5 6 mPoint1 2.6 1 20 mPoint2 2.6 1 20 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mLimitsMin -0.2 mLimitsMax 0.2 mConstraintPriority 1
+constraint Hinge 6 7 mPoint1 3.8 1 20 mPoint2 3.8 1 20 mHingeAxis1 0 0 1 mHingeAxis2 0 0.1 0.9949874 mNormalAxis2 1 0 0 mLimitsMin -0.2 mLimitsMax 0.2 mNumVelocityStepsOverride 15
+step 30
+constraint_limits 0 0 -1.5 1.5
+spring 1 0 0 0 0
+spring 2 0 0 1.5 0.1
+constraint_limits 3 0 -0.6 0.6
+save
+step 45
+spring 4 0 2 200 10
+motor 3 0 2 0 2
+friction 4 0 50
+constraint_limits 5 0 0 3.1
+step 60
+restore
+step 70
+time_step 0.0333333 2
