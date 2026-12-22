@@ -595,3 +595,209 @@ fn dmat44() {
         put!(o, m, s);
     });
 }
+
+fn vector<const R: usize>(i: &mut In) -> Vector<R> {
+    Vector(i.f32s())
+}
+
+/// One in three matrices holds small integers.
+fn matrix<const R: usize, const C: usize>(i: &mut In) -> Matrix<R, C> {
+    let small = i.u32() == 0;
+    Matrix(std::array::from_fn(|_| Vector(std::array::from_fn(|_| if small { i.i32() as f32 } else { i.f32() }))))
+}
+
+fn push<const R: usize, const C: usize>(o: &mut Out, m: &Matrix<R, C>) {
+    m.0.iter().for_each(|column| o.f32s(&column.0));
+}
+
+fn inverse<const N: usize>(i: &mut In, o: &mut Out) {
+    let m = matrix::<N, N>(i);
+    let mut inv = Matrix::zero();
+    o.bool(inv.set_inversed(&m));
+    push(o, &inv);
+}
+
+fn gauss<const N: usize, const M: usize>(i: &mut In, o: &mut Out) {
+    let mut a = matrix::<N, N>(i);
+    let mut b = matrix::<N, M>(i);
+    let tolerance = if i.u32() == 0 { 1.0e-16 } else { 1.0e-2 };
+    o.bool(gaussian_elimination(&mut a, &mut b, tolerance));
+    push(o, &a);
+    push(o, &b);
+}
+
+fn eigen<const N: usize>(o: &mut Out, m: &Matrix<N, N>) {
+    let mut vec = Matrix::identity();
+    let mut val = Vector::zero();
+    o.bool(eigen_value_symmetric(m, &mut vec, &mut val));
+    o.f32s(&val.0);
+    push(o, &vec);
+}
+
+fn eigen_random<const N: usize>(i: &mut In, o: &mut Out) {
+    let b = Matrix::<N, N>(std::array::from_fn(|_| vector(i)));
+    eigen(o, &(b * b.transposed() + Matrix::identity()));
+}
+
+#[test]
+fn bvec16() {
+    let g = Golden::load("math.bvec16");
+    g.check("all", |i, o| {
+        let bytes = |v: [u32; 4]| BVec16::new(std::array::from_fn(|k| v[k / 4].to_le_bytes()[k % 4]));
+        let (x, y) = (bytes(i.u32s()), bytes(i.u32s()));
+        for v in [BVec16::equals(x, y), BVec16::or(x, y), BVec16::xor(x, y), BVec16::and(x, y), BVec16::not(x)] {
+            (0..4).for_each(|w| o.u32(u32::from_le_bytes(std::array::from_fn(|k| v[w * 4 + k]))));
+        }
+        o.u32(x.get_trues());
+        o.bool(x.test_any_true());
+        o.bool(x.test_all_true());
+        o.bool(x == y);
+    });
+}
+
+#[test]
+fn half_float() {
+    use RoundingMode::{ToNearest, ToNegInf, ToPosInf};
+    use half_float_conversion::*;
+    let to_f = |v: u32| to_float(UVec4::new(v, 0, 0, 0)).get_x();
+    let all_modes = |o: &mut Out, v: f32| {
+        [ToNegInf, ToPosInf, ToNearest].into_iter().for_each(|m| o.u32(from_float(v, m).into()));
+    };
+    // FNV-1a over 32 bit words
+    let hash = |h: u32, v: u32| (h ^ v).wrapping_mul(0x0100_0193);
+
+    let g = Golden::load("math.half");
+    g.check("to_float_all", |i, o| {
+        let first = i.u32();
+        o.u32((first..first + 2048).fold(0x811c_9dc5, |h, v| hash(h, to_f(v).to_bits())));
+    });
+    g.check("boundaries", |i, o| {
+        let first = i.u32();
+        let mut h = 0x811c_9dc5;
+        for v in first..first + 1024 {
+            let a = to_f(v);
+            let b = if v == 0x7bff { 65536.0 } else { to_f(v + 1) };
+            for f in [a, (a + b) * 0.5] {
+                for offset in [-1, 0, 1] {
+                    for sign in 0..2_u32 {
+                        let bits = f.to_bits();
+                        if bits == 0 && offset < 0 {
+                            continue;
+                        }
+                        let x = f32::from_bits(bits.wrapping_add_signed(offset) | (sign << 31));
+                        for mode in [ToNegInf, ToPosInf, ToNearest] {
+                            h = hash(h, from_float(x, mode).into());
+                        }
+                    }
+                }
+            }
+        }
+        o.u32(h);
+    });
+    g.check("from_float", |i, o| {
+        let exact = i.u32() != 0;
+        let raw = i.u32();
+        let exponent = if i.u32() == 0 { 255 } else { i.u32() };
+        for v in [raw, (raw & 0x807f_ffff) | (exponent << 23)] {
+            if exact || v & 0x7fff_ffff <= 0x7f80_0000 {
+                all_modes(o, f32::from_bits(v));
+            }
+        }
+    });
+    g.check("special", |i, o| all_modes(o, i.f32()));
+    g.check("to_float", |i, o| o.u32s(&to_float(i.u4()).reinterpret_as_int().store_int4()));
+}
+
+#[test]
+fn matrix_and_vector() {
+    let g = Golden::load("math.matrix");
+    g.check("vector", |i, o| {
+        let (a, b, s) = (vector::<5>(i), vector::<5>(i), i.f32());
+        for v in [a * s, a / s, a + b, a - b, -a, a.normalized()] {
+            o.f32s(&v.0);
+        }
+        o.f32(a.dot(b));
+        o.f32(a.length_sq());
+        o.f32(a.length());
+        o.bool(a == b);
+        o.bool(a.is_zero());
+        o.bool(a.is_near_zero(1.0e-12));
+        o.bool(a.is_close(b, 1.0e-12));
+        o.bool(a.is_normalized(1.0e-6));
+    });
+    g.check("multiply", |i, o| {
+        let (a, b, v) = (matrix::<3, 5>(i), matrix::<5, 4>(i), vector::<5>(i));
+        push(o, &(a * b));
+        o.f32s(&(a * v).0);
+        push(o, &a.transposed());
+    });
+    g.check("arithmetic", |i, o| {
+        let (a, b, s) = (matrix::<3, 4>(i), matrix::<3, 4>(i), i.f32());
+        for m in [a * s, a + b, a - b] {
+            push(o, &m);
+        }
+        o.bool(a == b);
+        o.bool(a.is_zero());
+        o.bool(a.is_identity());
+        push(o, &Matrix::<3, 4>::diagonal(&vector::<3>(i)));
+    });
+    g.check("inverse2", inverse::<2>);
+    g.check("inverse3", inverse::<3>);
+    g.check("inverse4", inverse::<4>);
+    g.check("inverse6", inverse::<6>);
+}
+
+#[test]
+fn gaussian() {
+    let g = Golden::load("math.gaussian");
+    g.check("g1x1", gauss::<1, 1>);
+    g.check("g2x3", gauss::<2, 3>);
+    g.check("g3x2", gauss::<3, 2>);
+    g.check("g4x4", gauss::<4, 4>);
+    g.check("g6x1", gauss::<6, 1>);
+    g.check("dynamic", |i, o| {
+        let n = i.u32() as usize;
+        let small = i.u32() == 0;
+        let (mut a, mut b) = (DynMatrix::new(n, n), DynMatrix::new(n, 1));
+        for r in 0..n {
+            for c in 0..n {
+                a[(r, c)] = if small { i.i32() as f32 } else { i.f32() };
+            }
+            b[(r, 0)] = i.f32();
+        }
+        o.bool(gaussian_elimination(&mut a, &mut b, 1.0e-16));
+        (0..n).for_each(|r| o.f32(b[(r, 0)]));
+    });
+}
+
+#[test]
+fn eigen_values() {
+    let g = Golden::load("math.eigen");
+    g.check("inertia", |i, o| {
+        let rotation = Mat44::rotation(i.q());
+        let x = i.f32();
+        let y = if i.u32() == 0 { x } else { i.f32() };
+        let z = if i.u32() == 0 { y } else { i.f32() };
+        let unit = if i.u32() == 0 { 1.0e6 } else { 1.0 };
+        let scale = Mat44::scale(Vec3::new(x, y, z) * unit);
+        let mut m = Matrix::<3, 3>::zero();
+        m.copy_part(&rotation.multiply_3x3_mat(scale).multiply_3x3_right_transposed(rotation), 0, 0, 3, 3, 0, 0);
+        eigen(o, &m);
+    });
+    g.check("diagonal", |i, o| {
+        let m = Matrix::<3, 3>::diagonal(&Vector::<3>(std::array::from_fn(|_| i.i32() as f32)));
+        eigen(o, &m);
+    });
+    g.check("n1", eigen_random::<1>);
+    g.check("n2", eigen_random::<2>);
+    g.check("n4", eigen_random::<4>);
+    g.check("n6", eigen_random::<6>);
+    g.check("failure", |i, o| {
+        let mut m = Matrix::<3, 3>::diagonal(&vector::<3>(i));
+        m[(0, 1)] = f32::NAN;
+        m[(1, 0)] = f32::NAN;
+        m[(0, 2)] = i.f32();
+        m[(2, 0)] = m[(0, 2)];
+        eigen(o, &m);
+    });
+}
