@@ -12,6 +12,7 @@ use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
 use rustyjolt_testkit::{Golden, In, Out};
+use std::sync::Arc;
 
 struct Layers;
 
@@ -153,4 +154,125 @@ fn swing_twist_part() {
         }
     });
     g.check("part", |i, o| (0..9).for_each(|swing| part_case(i, o, swing)));
+}
+
+fn motor(i: &mut In) -> MotorSettings {
+    use ESpringMode::*;
+    let mode = [FrequencyAndDamping, StiffnessAndDamping, MassNormalizedStiffnessAndDamping][i.u32() as usize];
+    let [frequency, damping, max_force_limit, max_torque_limit, min_torque_limit, min_force_limit] = i.f32s();
+    let spring_settings = SpringSettings::new(mode, frequency, damping);
+    MotorSettings { spring_settings, min_force_limit, max_force_limit, min_torque_limit, max_torque_limit }
+}
+
+fn motor_state(i: &mut In) -> EMotorState {
+    use EMotorState::*;
+    [Off, Velocity, Position, PositionAndVelocity][i.u32() as usize]
+}
+
+fn log(c: &SwingTwistConstraint, b1: BodyRef, b2: BodyRef, o: &mut Out) {
+    let mut vec3 = |v: Vec3| o.f32s(&[v[0], v[1], v[2]]);
+    vec3(c.get_local_space_position1());
+    vec3(c.get_local_space_position2());
+    o.f32s(&quat_words(c.get_constraint_to_body1()));
+    o.f32s(&quat_words(c.get_constraint_to_body2()));
+    for m in [c.get_constraint_to_body1_matrix(), c.get_constraint_to_body2_matrix()] {
+        (0..4).map(|i| m.get_column4(i)).for_each(|v| o.f32s(&[v[0], v[1], v[2], v[3]]));
+    }
+    o.f32s(&quat_words(c.get_rotation_in_constraint_space(b1, b2)));
+    o.f32s(&[c.get_normal_half_cone_angle(), c.get_plane_half_cone_angle()]);
+    o.f32s(&[c.get_twist_min_angle(), c.get_twist_max_angle(), c.get_max_friction_torque()]);
+    let mut settings = Vec::new();
+    c.get_constraint_settings().unwrap().save_binary_state(&mut settings).unwrap();
+    let mut state = StateRecorder::default();
+    c.save_state(&mut state).unwrap();
+    for bytes in [&settings[..], state.get_data()] {
+        o.u32(bytes.len() as u32);
+        o.u64(hash_bytes(bytes, HASH_SEED));
+    }
+
+    // Another constraint has the same state after a restore
+    let settings = SwingTwistConstraintSettings::default();
+    let mut other = SwingTwistConstraint::new(b1, b2, &settings);
+    other.restore_state(&mut state).unwrap();
+    let mut state2 = StateRecorder::default();
+    other.save_state(&mut state2).unwrap();
+    assert!(state2.is_equal(&state));
+}
+
+#[test]
+fn swing_twist_constraint() {
+    Golden::load("phys.constraints_swing_twist").check("constraint", |i, o| {
+        let system = PhysicsSystem::new(PhysicsSystemSettings {
+            max_bodies: 2,
+            num_body_mutexes: 0,
+            max_body_pairs: 1,
+            max_contact_constraints: 1,
+            broad_phase_layer_interface: Arc::new(Layers),
+            object_vs_broad_phase_layer_filter: Arc::new(()),
+            object_layer_pair_filter: Arc::new(()),
+        })
+        .unwrap();
+        let bodies = system.get_body_interface();
+        let ids = [(); 2].map(|()| {
+            let settings = body_settings(i, EMotionType::Dynamic);
+            bodies.create_and_add_body(&settings, EActivation::DontActivate).unwrap()
+        });
+        let world = i.u32();
+        let space = [EConstraintSpace::LocalToBodyCOM, EConstraintSpace::WorldSpace][i.u32() as usize];
+        let (position1, position2, q1, q2) = (vec3(i), vec3(i), quat(i), quat(i));
+        let swing_type = [ESwingType::Cone, ESwingType::Pyramid][i.u32() as usize];
+        let [normal_half_cone_angle, plane_half_cone_angle, twist_min_angle, twist_max_angle] = i.f32s();
+        let max_friction_torque = i.f32();
+        let mut base = TwoBodyConstraintSettingsBase::default();
+        base.base.constraint_priority = i.u32();
+        base.base.user_data = i.u32().into();
+        let settings = SwingTwistConstraintSettings {
+            base,
+            space,
+            position1: position1.into(),
+            twist_axis1: q1.rotate_axis_x(),
+            plane_axis1: q1.rotate_axis_z(),
+            position2: position2.into(),
+            twist_axis2: q2.rotate_axis_x(),
+            plane_axis2: q2.rotate_axis_z(),
+            swing_type,
+            normal_half_cone_angle,
+            plane_half_cone_angle,
+            twist_min_angle,
+            twist_max_angle,
+            max_friction_torque,
+            swing_motor_settings: motor(i),
+            twist_motor_settings: motor(i),
+        };
+        let id1 = if world == 1 { BodyID::INVALID } else { ids[0] };
+        let id2 = if world == 2 { BodyID::INVALID } else { ids[1] };
+        let id = system.add_constraint(bodies.create_constraint(&settings, id1, id2).unwrap());
+        let done = system.with_constraint_and_bodies(id, |c: &mut SwingTwistConstraint, b1, b2| {
+            log(c, b1, b2, o);
+            assert_eq!(*c.get_swing_motor_settings(), settings.swing_motor_settings);
+            assert_eq!(*c.get_twist_motor_settings(), settings.twist_motor_settings);
+            c.set_target_orientation_cs(quat(i));
+            o.f32s(&quat_words(c.get_target_orientation_cs()));
+            c.set_normal_half_cone_angle(i.f32());
+            c.set_plane_half_cone_angle(i.f32());
+            c.set_twist_min_angle(i.f32());
+            c.set_twist_max_angle(i.f32());
+            c.set_max_friction_torque(i.f32());
+            c.set_target_orientation_bs(quat(i));
+            o.f32s(&quat_words(c.get_target_orientation_cs()));
+            c.set_target_angular_velocity_bs(vec3(i));
+            let velocity = c.get_target_angular_velocity_cs();
+            o.f32s(&[velocity[0], velocity[1], velocity[2]]);
+            let (swing, twist) = (motor_state(i), motor_state(i));
+            c.set_swing_motor_state(swing);
+            c.set_twist_motor_state(twist);
+            assert_eq!((c.get_swing_motor_state(), c.get_twist_motor_state()), (swing, twist));
+            c.get_swing_motor_settings_mut().set_torque_limit(i.f32());
+            c.get_twist_motor_settings_mut().set_force_limit(i.f32());
+            c.notify_shape_changed(ids[0], vec3(i));
+            c.notify_shape_changed(ids[1], vec3(i));
+            log(c, b1, b2, o);
+        });
+        assert!(done.is_some());
+    });
 }

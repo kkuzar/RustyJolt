@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 #include "Oracle.h"
+#include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Constraints/ConstraintPart/SwingTwistConstraintPart.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
+#include <sstream>
 
 namespace {
 
@@ -170,6 +172,86 @@ Register sPart("phys.swing_twist_part", {
 				i.mWords.resize(in_size);
 				o.mWords.resize(out_size);
 			}
+	} },
+});
+
+void sMotor(In &i, MotorSettings &o)
+{
+	o.mSpringSettings.mMode = ESpringMode(i.Int(0, 2));
+	o.mSpringSettings.mFrequency = i.Range(0, 5);
+	o.mSpringSettings.mDamping = i.Range(0, 5);
+	o.mMaxForceLimit = i.Range(0, 5);
+	o.mMaxTorqueLimit = i.Range(0, 5);
+	o.mMinTorqueLimit = i.Range(-5, 0);
+	o.mMinForceLimit = i.Range(-5, 0);
+}
+
+/// All that does not need a step
+Register sConstraint("phys.constraints_swing_twist", {
+	{ "constraint", [](In &i, Out &o) {
+		System system;
+		Body &b1 = system.Create(i, D);
+		Body &b2 = system.Create(i, D);
+		int world = i.Int(0, 3); // 1 and 2: the number of the body that is the world
+
+		SwingTwistConstraintSettings s;
+		s.mSpace = EConstraintSpace(i.Int(0, 1));
+		s.mPosition1 = RVec3(i.V3(-3, 3));
+		s.mPosition2 = RVec3(i.V3(-3, 3));
+		Quat q1 = i.Rot(), q2 = i.Rot();
+		s.mTwistAxis1 = q1.RotateAxisX();
+		s.mPlaneAxis1 = q1.RotateAxisZ();
+		s.mTwistAxis2 = q2.RotateAxisX();
+		s.mPlaneAxis2 = q2.RotateAxisZ();
+		s.mSwingType = ESwingType(i.Int(0, 1));
+		s.mNormalHalfConeAngle = i.Range(0.1f, 3);
+		s.mPlaneHalfConeAngle = i.Range(0.1f, 3);
+		s.mTwistMinAngle = i.Range(-3, 0);
+		s.mTwistMaxAngle = i.Range(0, 3);
+		s.mMaxFrictionTorque = i.Range(0, 9);
+		s.mConstraintPriority = i.Bits();
+		s.mUserData = i.Bits();
+		sMotor(i, s.mSwingMotorSettings);
+		sMotor(i, s.mTwistMotorSettings);
+		Ref<TwoBodyConstraint> constraint = s.Create(world == 1? Body::sFixedToWorld : b1, world == 2? Body::sFixedToWorld : b2);
+		SwingTwistConstraint &c = *static_cast<SwingTwistConstraint *>(constraint.GetPtr());
+
+		auto log = [&] {
+			o(c.GetLocalSpacePosition1(), c.GetLocalSpacePosition2(), c.GetConstraintToBody1(), c.GetConstraintToBody2());
+			o(c.GetConstraintToBody1Matrix(), c.GetConstraintToBody2Matrix(), c.GetRotationInConstraintSpace());
+			o(c.GetNormalHalfConeAngle(), c.GetPlaneHalfConeAngle(), c.GetTwistMinAngle(), c.GetTwistMaxAngle(), c.GetMaxFrictionTorque());
+			std::ostringstream stream;
+			StreamOutWrapper wrapper(stream);
+			c.GetConstraintSettings()->SaveBinaryState(wrapper);
+			std::string bytes = stream.str();
+			o(uint32(bytes.size()), HashBytes(bytes.data(), uint(bytes.size())));
+			StateRecorderImpl recorder;
+			c.SaveState(recorder);
+			bytes = recorder.GetData();
+			o(uint32(bytes.size()), HashBytes(bytes.data(), uint(bytes.size())));
+		};
+		log();
+		c.SetTargetOrientationCS(i.Rot());
+		o(c.GetTargetOrientationCS());
+		c.SetNormalHalfConeAngle(i.Range(0.1f, 1));
+		c.SetPlaneHalfConeAngle(i.Range(0.1f, 1));
+		c.SetTwistMinAngle(i.Range(-1, 0));
+		c.SetTwistMaxAngle(i.Range(0, 1));
+		c.SetMaxFrictionTorque(i.Range(0, 9));
+		c.SetTargetOrientationBS(i.Rot());
+		o(c.GetTargetOrientationCS());
+		c.SetTargetAngularVelocityBS(i.V3(-3, 3));
+		o(c.GetTargetAngularVelocityCS());
+		c.SetSwingMotorState(EMotorState(i.Int(0, 3)));
+		c.SetTwistMotorState(EMotorState(i.Int(0, 3)));
+		c.GetSwingMotorSettings().SetTorqueLimit(i.Range(0, 9));
+		c.GetTwistMotorSettings().SetForceLimit(i.Range(0, 9));
+		c.NotifyShapeChanged(b1.GetID(), i.V3(-1, 1));
+		c.NotifyShapeChanged(b2.GetID(), i.V3(-1, 1));
+		log();
+		constraint = nullptr;
+		system.Destroy(b1);
+		system.Destroy(b2);
 	} },
 });
 
