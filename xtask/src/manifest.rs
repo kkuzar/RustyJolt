@@ -46,12 +46,20 @@ fn cpp_keys(stem: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
+/// A file that only exists for the model checker: its tests do not run with a normal `cargo test`.
+fn is_loom(source: &str) -> bool {
+    source.lines().find(|l| !l.is_empty() && !l.starts_with("//")) == Some("#![cfg(loom)]")
+}
+
 /// The keys that the `// CPP:` comments of one Rust source claim.
 fn rust_keys(source: &str) -> Result<Vec<String>, String> {
     let lines: Vec<&str> = source.lines().map(str::trim).collect();
     let mut keys = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         if let Some(key) = line.strip_prefix("// CPP: ") {
+            if is_loom(source) {
+                return Err(format!("`{line}` is in a loom file, which a normal `cargo test` does not run"));
+            }
             // Several C++ tests may map to one Rust test, so more comments may follow.
             let mut code = lines[i..].iter().filter(|l| !l.starts_with("//"));
             if code.next() != Some(&"#[test]") || !code.next().is_some_and(|l| l.starts_with("fn ")) {
@@ -162,7 +170,8 @@ pub fn check() -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("no workspace root")?;
     let mut paths = Vec::new();
     files(&root.join("crates"), "rs", &mut paths)?;
-    let sources = paths.iter().map(|p| read(p)).collect::<Result<String, _>>()?;
+    let sources = paths.iter().map(|p| read(p)).collect::<Result<Vec<_>, _>>()?;
+    let sources: String = sources.into_iter().filter(|s| !is_loom(s)).collect();
     check_goldens(root, &sources)?;
     check_all_run(&sources)?;
     println!("{} ported, {} waived, {} to do", s.ported.len(), s.waived.len(), s.todo.len());
@@ -195,6 +204,14 @@ mod tests {
         assert_eq!(rust_keys("  // CPP: F::A\n  // CPP: F::B\n  #[test]\n  fn a() {}").unwrap(), ["F::A", "F::B"]);
         assert!(rust_keys("// CPP: F::A\nfn a() {}").is_err());
         assert!(rust_keys("// CPP: F::A\n#[test]\n#[ignore]\nfn a() {}").is_err());
+    }
+
+    #[test]
+    fn a_loom_file_has_no_claims() {
+        assert!(is_loom("// License\n\n//! Doc\n#![cfg(loom)]\nuse a;"));
+        assert!(!is_loom("// License\nuse a;\n#![cfg(loom)]"));
+        assert!(rust_keys("//! Doc\n#![cfg(loom)]\n#[test]\nfn a() {}").unwrap().is_empty());
+        assert!(rust_keys("#![cfg(loom)]\n// CPP: F::A\n#[test]\nfn a() {}").is_err());
     }
 
     #[test]
