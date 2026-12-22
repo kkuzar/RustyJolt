@@ -1278,6 +1278,7 @@ impl<'a> BodyMut<'a> {
 
     /// See [`BodyRef::get_collision_group`].
     pub fn set_collision_group(&mut self, group: CollisionGroup) {
+        self.arrays.set_flag(self.index, HAS_GROUP_FILTER, group.group_filter.is_some());
         self.cold.collision_group = group;
     }
 
@@ -1304,7 +1305,7 @@ impl<'a> BodyMut<'a> {
 
         // From here there are no errors
         self.cold.shape = shape;
-        self.cold.collision_group = settings.collision_group.clone();
+        self.set_collision_group(settings.collision_group.clone());
         self.set_object_layer_internal(settings.object_layer, layer_interface);
         let (arrays, index) = (self.arrays, self.index);
         arrays.set_user_data(index, settings.user_data);
