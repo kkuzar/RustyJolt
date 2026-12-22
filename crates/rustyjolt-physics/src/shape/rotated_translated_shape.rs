@@ -76,6 +76,7 @@ impl RotatedTranslatedShape {
         shape.validate()?;
         // The position is not stored, because everything is relative to the center of mass
         shape.center_of_mass = position + rotation * shape.base.inner.get_center_of_mass();
+        shape.validate()?; // The sum can overflow
         Ok(shape)
     }
 
