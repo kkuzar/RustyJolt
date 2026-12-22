@@ -18,6 +18,9 @@ use std::sync::Arc;
 /// The number of casts for a job.
 const CCD_BODIES_PER_JOB: usize = 4;
 
+/// The number of bodies that a hit wakes up at once.
+const ACTIVATION_BATCH_SIZE: usize = 64;
+
 /// The job that takes the bodies for continuous collision detection and starts the jobs that cast them.
 pub fn post_integrate_velocity(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
     let ccd_bodies: Vec<_> = std::mem::take(&mut *lock(&step.found_ccd_bodies)).into_iter().map(Mutex::new).collect();
@@ -52,10 +55,10 @@ fn calculate_body_motion(body: BodyRef, delta_time: f32) -> Vec3 {
 
 /// The place in [`Step::ccd_bodies`] of a body that is cast. C++ calls it `sGetCCDBody`.
 fn get_ccd_body(body: BodyRef, step: &Step) -> Option<usize> {
-    if !body.is_rigid_body() || !body.is_active() {
+    if !body.is_rigid_body() {
         return None;
     }
-    // Bodies that were activated after the map was made are not in it
+    // Inactive bodies and those that were activated after the map was made are not in it
     let map = step.active_body_to_ccd_body.get()?;
     let i = map.get(body.get_index_in_active_bodies_internal() as usize)?.load(Relaxed);
     (i != Step::NO_CCD_BODY).then_some(i as usize)
@@ -373,8 +376,8 @@ pub fn resolve_ccd_contacts(world: &StepWorld, step: &Step) {
     quick_sort(&mut order, |a, b| key(a) < key(b));
 
     let bodies = world.bodies();
-    // C++ activates them in batches of 64, which has the same result
-    let mut bodies_to_activate = Vec::new();
+    // Activated in batches, as in C++: the listener can see which bodies are active when it gets the impulses
+    let mut bodies_to_activate = Vec::with_capacity(ACTIVATION_BATCH_SIZE);
     for i in order {
         let ccd_body = ccd_bodies[i as usize];
         let body1 = bodies.get_step(ccd_body.body_id1.get_index());
@@ -399,22 +402,16 @@ pub fn resolve_ccd_contacts(world: &StepWorld, step: &Step) {
                 solve_contact(world, &ccd_body, body1, body2);
                 if body2.is_dynamic() && !body2.is_active() {
                     bodies_to_activate.push(ccd_body.body_id2);
+                    if bodies_to_activate.len() == ACTIVATION_BATCH_SIZE {
+                        world.active_bodies().activate(bodies, &bodies_to_activate);
+                        bodies_to_activate.clear();
+                    }
                 }
             }
         }
         body1.add_position_step(ccd_body.delta_position * ccd_body.fraction_plus_slop);
     }
     world.active_bodies().activate(bodies, &bodies_to_activate);
-}
-
-/// `ContactConstraintPart<Dynamic, Dynamic>` of C++ for a single iteration.
-struct ContactPart {
-    r1_x_axis: Vec3,
-    r2_x_axis: Vec3,
-    inv_i1_r1_x_axis: Vec3,
-    inv_i2_r2_x_axis: Vec3,
-    effective_mass: f32,
-    bias: f32,
 }
 
 /// Mass and inertia of the bodies, 0 for a body 2 that is not dynamic, and the contact point relative to both.
@@ -431,32 +428,23 @@ struct Masses {
 type Velocities = [Vec3; 4];
 
 impl Masses {
-    /// C++ `CalculateConstraintProperties`.
-    fn part(&self, axis: Vec3, bias: f32) -> ContactPart {
+    /// Changes the velocities and returns the impulse. A single iteration of `ContactConstraintPart<Dynamic, Dynamic>` of
+    /// C++.
+    fn solve(&self, axis: Vec3, bias: f32, v: &mut Velocities, min: f32, max: f32) -> f32 {
         debug_assert!(axis.is_normalized(1.0e-5));
-        let r1_x_axis = self.r1.cross(axis);
-        let inv_i1_r1_x_axis = self.inv_i1.multiply_3x3(r1_x_axis);
-        let mut inverse = self.inv_m1 + inv_i1_r1_x_axis.dot(r1_x_axis);
-        let r2_x_axis = self.r2.cross(axis);
-        let inv_i2_r2_x_axis = self.inv_i2.multiply_3x3(r2_x_axis);
-        inverse += self.inv_m2 + inv_i2_r2_x_axis.dot(r2_x_axis);
+        let (r1_x_axis, r2_x_axis) = (self.r1.cross(axis), self.r2.cross(axis));
+        let (i1, i2) = (self.inv_i1.multiply_3x3(r1_x_axis), self.inv_i2.multiply_3x3(r2_x_axis));
+        let inverse = (self.inv_m1 + i1.dot(r1_x_axis)) + (self.inv_m2 + i2.dot(r2_x_axis));
         // Without mass the constraint does nothing
         let effective_mass = if inverse < f32::MIN_POSITIVE { 0.0 } else { 1.0 / inverse };
-        ContactPart { r1_x_axis, r2_x_axis, inv_i1_r1_x_axis, inv_i2_r2_x_axis, effective_mass, bias }
-    }
-
-    /// Changes the velocities and returns the impulse. C++ `SolveVelocityConstraint`.
-    fn solve(&self, axis: Vec3, bias: f32, v: &mut Velocities, min: f32, max: f32) -> f32 {
-        let part = self.part(axis, bias);
-        let mut jv = axis * (v[0] - v[2]);
-        jv += part.r1_x_axis * v[1];
-        jv -= part.r2_x_axis * v[3];
-        let lambda = clamp(0.0 + part.effective_mass * (jv.reduce_sum() - part.bias), min, max);
+        let jv = (axis * (v[0] - v[2]) + r1_x_axis * v[1] - r2_x_axis * v[3]).reduce_sum();
+        // `0.0 +` is the impulse before the iteration. It makes +0 of -0, which the listener can see.
+        let lambda = clamp(0.0 + effective_mass * (jv - bias), min, max);
         if lambda != 0.0 {
             v[0] -= (lambda * self.inv_m1) * axis;
-            v[1] -= lambda * part.inv_i1_r1_x_axis;
+            v[1] -= lambda * i1;
             v[2] += (lambda * self.inv_m2) * axis;
-            v[3] += lambda * part.inv_i2_r2_x_axis;
+            v[3] += lambda * i2;
         }
         lambda
     }
