@@ -1,6 +1,6 @@
 # C++ tests: see xtask/src/manifest.rs. `ported` must equal the number of `// CPP:` claims, so a lost test fails CI.
 # A new `waived` line needs the approval of the owner.
-ported = 429
+ported = 434
 waived STLLocalAllocatorTest::TestAllocation: tests a C++ allocator; Rust uses Vec
 waived STLLocalAllocatorTest::TestAllocationAligned: tests a C++ allocator; Rust uses Vec
 waived STLLocalAllocatorTest::TestAllocationNonTrivial: tests a C++ allocator; Rust uses Vec

@@ -274,6 +274,11 @@ impl PhysicsSystem {
         &*self.shared.broad_phase
     }
 
+    /// Finds collisions with the shapes of the bodies.
+    pub fn get_narrow_phase_query(&self) -> NarrowPhaseQuery<'_> {
+        NarrowPhaseQuery::new(&self.shared.bodies, &*self.shared.broad_phase)
+    }
+
     /// Adds a constraint.
     pub fn add_constraint(&self, constraint: Box<dyn Constraint>) -> ConstraintId {
         self.add_constraints(vec![constraint])[0]
