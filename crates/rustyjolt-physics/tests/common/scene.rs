@@ -57,8 +57,23 @@ pub fn system([max_bodies, max_body_pairs, max_contact_constraints]: [u32; 3]) -
 }
 
 /// Jobs for this number of threads, the calling one included.
-pub fn jobs(num_threads: usize) -> Arc<dyn JobSystem> {
-    JobSystemThreadPool::new(Some(num_threads - 1)).unwrap().job_system()
+pub fn jobs(num_threads: usize) -> Jobs {
+    let pool = JobSystemThreadPool::new(Some(num_threads - 1)).unwrap();
+    Jobs { jobs: pool.job_system(), _pool: pool }
+}
+
+/// A job system with its threads, which stop when the pool is dropped.
+pub struct Jobs {
+    jobs: Arc<dyn JobSystem>,
+    _pool: JobSystemThreadPool,
+}
+
+impl std::ops::Deref for Jobs {
+    type Target = Arc<dyn JobSystem>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.jobs
+    }
 }
 
 /// The callbacks of a step, see `CallbackLog` in `Trace.cpp`.
