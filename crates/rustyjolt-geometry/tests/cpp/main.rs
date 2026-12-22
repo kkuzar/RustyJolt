@@ -10,5 +10,7 @@ mod closest_point_tests;
 mod common;
 mod convex_hull_builder_tests;
 mod ellipse_test;
+mod epa_tests;
+mod gjk_tests;
 mod plane_tests;
 mod ray_aabox_tests;
