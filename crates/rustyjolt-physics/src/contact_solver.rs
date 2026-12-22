@@ -452,16 +452,22 @@ impl ContactSolver {
 }
 
 /// X, Y and Z of the 4 points of a contact.
-type Points = [Quad; 3];
+pub(crate) type Points = [Quad; 3];
+
+/// Point `i`.
+#[inline(always)]
+pub(crate) fn point(p: &Points, i: usize) -> Vec3 {
+    Vec3::new(p[0].0[i], p[1].0[i], p[2].0[i])
+}
 
 #[inline(always)]
-fn lanes(f: impl Fn(usize) -> f32) -> Quad {
+pub(crate) fn lanes(f: impl Fn(usize) -> f32) -> Quad {
     Quad([f(0), f(1), f(2), f(3)])
 }
 
 /// `Mat44::multiply_3x3` with each point.
 #[inline(always)]
-fn multiply(columns: &[Vec4; 3], p: &Points) -> Points {
+pub(crate) fn multiply(columns: &[Vec4; 3], p: &Points) -> Points {
     let row = |a: f32, b: f32, c: f32| lanes(|i| p[0].0[i] * a + p[1].0[i] * b + p[2].0[i] * c);
     let [a, b, c] = columns;
     [row(a.get_x(), b.get_x(), c.get_x()), row(a.get_y(), b.get_y(), c.get_y()), row(a.get_z(), b.get_z(), c.get_z())]
@@ -469,7 +475,7 @@ fn multiply(columns: &[Vec4; 3], p: &Points) -> Points {
 
 /// `Vec3::cross` of each point with `v`.
 #[inline(always)]
-fn cross(p: &Points, v: &Quad) -> Points {
+pub(crate) fn cross(p: &Points, v: &Quad) -> Points {
     let [x, y, z, _] = v.0;
     [
         lanes(|i| z * p[1].0[i] - p[2].0[i] * y),
@@ -480,7 +486,7 @@ fn cross(p: &Points, v: &Quad) -> Points {
 
 /// `Vec3::dot` for each point.
 #[inline(always)]
-fn dot(a: &Points, b: &Points) -> Quad {
+pub(crate) fn dot(a: &Points, b: &Points) -> Quad {
     lanes(|i| (a[0].0[i] * b[0].0[i] + a[1].0[i] * b[1].0[i]) + (a[2].0[i] * b[2].0[i] + 0.0))
 }
 
