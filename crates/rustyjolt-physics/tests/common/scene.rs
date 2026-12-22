@@ -5,6 +5,8 @@
 
 //! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
 
+mod scene_constraints;
+
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{JobSystem, JobSystemThreadPool, quick_sort};
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
@@ -274,6 +276,7 @@ pub struct SceneFile {
     collision_steps: u32,
     commands: Vec<(Option<usize>, Vec<String>)>,
     bodies: Vec<BodyID>,
+    constraints: scene_constraints::SceneConstraints,
 }
 
 impl SceneFile {
@@ -306,6 +309,7 @@ impl SceneFile {
             collision_steps: 1,
             commands,
             bodies: Vec::new(),
+            constraints: Default::default(),
         }
     }
 
@@ -323,6 +327,7 @@ impl SceneFile {
                     let body = self.bodies[line.get::<usize>()];
                     self.system.add_step_listener(Arc::new(Listener(body, AtomicU32::new(0))));
                 }
+                _ if self.constraints.execute(&self.system, &self.bodies, &mut line) => {}
                 _ => execute(self.system.get_body_interface(), &mut self.bodies, &mut line),
             }
             assert_eq!(line.0.len(), 0, "{words:?} is too long");

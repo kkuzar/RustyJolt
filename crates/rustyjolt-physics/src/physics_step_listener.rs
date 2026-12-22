@@ -5,6 +5,7 @@
 
 use crate::*;
 use rustyjolt_math::{Quat, RVec3, Vec3};
+use std::any::Any;
 
 /// The default of `IsNearZero` in C++.
 const NEAR_ZERO: f32 = 1.0e-12;
@@ -170,6 +171,24 @@ impl<'a> StepListenerContext<'a> {
     /// See [`PhysicsSystem::with_constraint`]. `f` must not call it for the same constraint.
     pub fn with_constraint<R>(&self, id: ConstraintId, f: impl FnOnce(&mut dyn Constraint) -> R) -> Option<R> {
         self.constraints.with_constraint(id, f)
+    }
+
+    /// See [`PhysicsSystem::with_constraint_as`].
+    pub fn with_constraint_as<C: Constraint, R>(&self, id: ConstraintId, f: impl FnOnce(&mut C) -> R) -> Option<R> {
+        self.with_constraint(id, |constraint| (constraint as &mut dyn Any).downcast_mut().map(f))?
+    }
+
+    /// See [`PhysicsSystem::with_constraint_and_bodies`].
+    pub fn with_constraint_and_bodies<C: TwoBodyConstraint, R>(
+        &self,
+        id: ConstraintId,
+        f: impl FnOnce(&mut C, BodyRef, BodyRef) -> R,
+    ) -> Option<R> {
+        self.with_constraint_as(id, |constraint: &mut C| {
+            let body = |id: BodyID| if id.is_invalid() { Some(Body::fixed_to_world()) } else { self.step.body(id) };
+            let (body1, body2) = (body(constraint.get_body1())?, body(constraint.get_body2())?);
+            Some(f(constraint, body1, body2))
+        })?
     }
 }
 

@@ -10,6 +10,12 @@ use std::ops::{Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vector<const ROWS: usize>(pub [f32; ROWS]);
 
+impl<const ROWS: usize> Default for Vector<ROWS> {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
 impl<const ROWS: usize> Vector<ROWS> {
     /// The number of rows.
     #[inline(always)]

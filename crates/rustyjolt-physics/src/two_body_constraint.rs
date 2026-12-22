@@ -43,7 +43,8 @@ pub trait TwoBodyConstraint: Constraint {
 /// The functions of [`Constraint`] that are the same for all constraints between two bodies. In C++ these are the
 /// functions of the class `TwoBodyConstraint`.
 impl dyn TwoBodyConstraint {
-    fn bodies<'a>(&self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
+    /// The two bodies. The functions of a constraint call it once.
+    pub(crate) fn bodies<'a>(&self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
         [self.get_body1(), self.get_body2()].map(|id| bodies.get_or_fixed_to_world(id))
     }
 

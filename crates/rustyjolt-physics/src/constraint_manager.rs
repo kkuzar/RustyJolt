@@ -70,6 +70,12 @@ impl ConstraintList {
         Some(f(&mut **self.lock(index)))
     }
 
+    /// Locks the constraints of an island that is not split, for all its iterations. No other job waits for them,
+    /// because a constraint is in one island. Drop them before a callback of the user runs.
+    pub fn lock_island(&self, constraints: &[AtomicU32]) -> Vec<MutexGuard<'_, Box<dyn Constraint>>> {
+        constraints.iter().map(|c| self.lock(c.load(Relaxed))).collect()
+    }
+
     /// The active constraints of a part of the list.
     pub fn get_active_constraints(&self, range: std::ops::Range<u32>, bodies: Bodies) -> Vec<u32> {
         range.filter(|&i| self.lock(i).is_active(bodies)).collect()

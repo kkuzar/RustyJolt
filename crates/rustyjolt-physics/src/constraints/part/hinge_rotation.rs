@@ -1,0 +1,64 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+#![expect(unused_variables)]
+
+use crate::*;
+use rustyjolt_math::{Mat44, Vec3, Vector};
+use rustyjolt_stream::StreamIn;
+use std::io::{Result, Write};
+
+/// Removes 2 degrees of freedom of the rotation, so that only a rotation around the hinge axis is possible.
+#[derive(Clone, Debug, Default)]
+pub struct HingeRotationConstraintPart {}
+
+impl HingeRotationConstraintPart {
+    /// Calculates what does not change in the velocity phase. The axes are in world space.
+    pub fn calculate_constraint_properties(
+        &mut self,
+        bodies: &[BodyStep; 2],
+        rotation1: Mat44,
+        hinge_axis1: Vec3,
+        rotation2: Mat44,
+        hinge_axis2: Vec3,
+    ) {
+        todo!()
+    }
+
+    /// Forgets the impulse and does nothing until the properties are calculated again.
+    pub fn deactivate(&mut self) {
+        todo!()
+    }
+
+    /// Applies the impulse of the last step.
+    pub fn warm_start(&mut self, velocities: &mut VelocityPair, warm_start_impulse_ratio: f32) {
+        todo!()
+    }
+
+    /// One iteration for the velocities. Returns true when an impulse was applied.
+    pub fn solve_velocity_constraint(&mut self, velocities: &mut VelocityPair) -> bool {
+        todo!()
+    }
+
+    /// One iteration for the positions. Returns true when a body was moved.
+    pub fn solve_position_constraint(&self, bodies: &[BodyStep; 2], baumgarte: f32) -> bool {
+        todo!()
+    }
+
+    /// The two impulses of the last step.
+    pub fn get_total_lambda(&self) -> Vector<2> {
+        todo!()
+    }
+
+    /// Saves the impulse.
+    pub fn save_state(&self, stream: &mut dyn Write) -> Result<()> {
+        todo!()
+    }
+
+    /// Restores what [`save_state`](Self::save_state) saved.
+    pub fn restore_state(&mut self, stream: &mut StreamIn) -> Result<()> {
+        todo!()
+    }
+}
