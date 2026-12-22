@@ -5,10 +5,8 @@
 
 //! Properties of a scale vector. C++: the namespace `ScaleHelpers`.
 
+use crate::DEFAULT_CONVEX_RADIUS;
 use rustyjolt_math::*;
-
-/// `cDefaultConvexRadius` of `PhysicsSettings.h`.
-const DEFAULT_CONVEX_RADIUS: f32 = 0.05;
 
 /// The smallest valid scale, to prevent a division by zero.
 pub const MIN_SCALE: f32 = 1.0e-6;

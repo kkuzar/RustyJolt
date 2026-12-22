@@ -143,35 +143,24 @@ impl Vec4 {
     /// Sorts `value` from low to high and moves the components of `index` along.
     #[inline(always)]
     pub fn sort4(value: &mut Self, index: &mut UVec4) {
-        Self::sort(value, index, Self::less);
+        Self::sort(value, index, f32::lt);
     }
 
     /// Sorts `value` from high to low and moves the components of `index` along.
     #[inline(always)]
     pub fn sort4_reverse(value: &mut Self, index: &mut UVec4) {
-        Self::sort(value, index, Self::greater);
+        Self::sort(value, index, f32::gt);
     }
 
-    /// The sorting network of `sSort4`: <http://en.wikipedia.org/wiki/Sorting_network>
+    /// The sorting network of `sSort4`: <http://en.wikipedia.org/wiki/Sorting_network>. Conditional moves are faster
+    /// than the shuffles of C++ here.
     #[inline(always)]
-    fn sort(value: &mut Self, index: &mut UVec4, compare: impl Fn(Self, Self) -> UVec4) {
-        // Pass 1, test 1st vs 3rd, 2nd vs 4th
-        let v = value.swizzle::<2, 3, 0, 1>();
-        let c = compare(*value, v).swizzle::<2, 3, 2, 3>();
-        *value = Self::select(*value, v, c);
-        *index = UVec4::select(*index, index.swizzle::<2, 3, 0, 1>(), c);
-
-        // Pass 2, test 1st vs 2nd, 3rd vs 4th
-        let v = value.swizzle::<1, 0, 3, 2>();
-        let c = compare(*value, v).swizzle::<1, 1, 3, 3>();
-        *value = Self::select(*value, v, c);
-        *index = UVec4::select(*index, index.swizzle::<1, 0, 3, 2>(), c);
-
-        // Pass 3, test 2nd vs 3rd component
-        let v = value.swizzle::<0, 2, 1, 3>();
-        let c = compare(*value, v).swizzle::<0, 2, 2, 3>();
-        *value = Self::select(*value, v, c);
-        *index = UVec4::select(*index, index.swizzle::<0, 2, 1, 3>(), c);
+    fn sort(value: &mut Self, index: &mut UVec4, compare: impl Fn(&f32, &f32) -> bool) {
+        let (mut v, mut idx) = (value.0, index.0);
+        for (a, b) in [(0, 2), (1, 3), (0, 1), (2, 3), (1, 2)] {
+            compare_exchange(&mut v, &mut idx, a, b, &compare);
+        }
+        (value.0, index.0) = (v, idx);
     }
 
     /// The X component.
@@ -733,4 +722,12 @@ impl fmt::Display for Vec4 {
         let [x, y, z, w] = self.0;
         write!(f, "{x}, {y}, {z}, {w}")
     }
+}
+
+/// Exchanges the components `a` and `b` when they are not in order. It is not `inline(always)`, because the sort was
+/// slower with that.
+fn compare_exchange(v: &mut [f32; 4], idx: &mut [u32; 4], a: usize, b: usize, compare: &impl Fn(&f32, &f32) -> bool) {
+    let c = compare(&v[b], &v[a]);
+    (v[a], v[b]) = if c { (v[b], v[a]) } else { (v[a], v[b]) };
+    (idx[a], idx[b]) = if c { (idx[b], idx[a]) } else { (idx[a], idx[b]) };
 }
