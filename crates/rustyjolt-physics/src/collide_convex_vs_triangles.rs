@@ -118,11 +118,13 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
             return;
         }
 
-        // Get intersection between triangle and shape box, if there is none, we're done. Only NaN gets here without overlap
-        let mut triangle_bbox = AABox::from_two_points(v0, v1);
-        triangle_bbox.encapsulate(v2);
-        if !triangle_bbox.overlaps(&self.bounds_of1) {
-            return;
+        // The early test was exact, unless there is NaN
+        if (v0 + v1 + v2).is_nan() {
+            let mut triangle_bbox = AABox::from_two_points(v0, v1);
+            triangle_bbox.encapsulate(v2);
+            if !triangle_bbox.overlaps(&self.bounds_of1) {
+                return;
+            }
         }
 
         // Create triangle support function
