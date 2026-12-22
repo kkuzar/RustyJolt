@@ -6,10 +6,13 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/PhysicsStepListener.h>
+#include <Jolt/Physics/PhysicsSystem.h>
 #include <PerformanceTest/Layers.h>
 #include <PerformanceTest/PerformanceTestScene.h>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -87,9 +90,34 @@ public:
 	int					mSteps = 0;
 	int					mMaxThreads = INT_MAX;
 	bool				mChangeContacts = false;									///< If the listener changes the settings of contacts
+	float				mDeltaTime = 1.0f / 60.0f;
+	int					mCollisionSteps = 1;
 	uint64				mExpect = 0;												///< Hash of the positions and rotations after the last step, 0 when not known
 
 private:
+	/// Counts the collision steps from 0 and changes a body in some of them
+	class Listener : public PhysicsStepListener
+	{
+	public:
+		explicit		Listener(const BodyID &inID) : mID(inID)					{ }
+
+		void			OnStep(const PhysicsStepListenerContext &inContext) override
+		{
+			BodyInterface &bodies = inContext.mPhysicsSystem->GetBodyInterfaceNoLock();
+			int step = mStep++;
+			if (step % 40 == 10)
+				bodies.ActivateBody(mID);
+			if (step % 40 == 20)
+				bodies.AddTorque(mID, Vec3(100, 200, 300));
+			if (step % 40 == 21)
+				bodies.AddForce(mID, Vec3(1000, 2000, 0));
+		}
+
+	private:
+		BodyID			mID;
+		int				mStep = 0;
+	};
+
 	template <class T>
 	static T			Get(Line &ioLine)
 	{
@@ -122,21 +150,33 @@ private:
 			if (step == inStep)
 			{
 				Line line(text);
-				Execute(inSystem.GetBodyInterface(), line);
+				Execute(inSystem, line);
 				End(line);
 			}
 	}
 
-	void				Execute(BodyInterface &ioBodies, Line &ioLine)
+	void				Execute(PhysicsSystem &ioSystem, Line &ioLine)
 	{
+		BodyInterface &ioBodies = ioSystem.GetBodyInterface();
 		std::string command = Get<std::string>(ioLine);
 		if (command == "add")
 			return Add(ioBodies, ioLine);
+		if (command == "time_step")
+		{
+			mDeltaTime = Get<float>(ioLine);
+			mCollisionSteps = Get<int>(ioLine);
+			return;
+		}
 		size_t index = Get<size_t>(ioLine);
 		if (index >= mBodies.size())
 			Fail(ioLine);
 		BodyID id = mBodies[index];
-		if (command == "remove")
+		if (command == "listener")
+		{
+			mListeners.push_back(std::make_unique<Listener>(id));
+			ioSystem.AddStepListener(mListeners.back().get());
+		}
+		else if (command == "remove")
 			ioBodies.RemoveBody(id);
 		else if (command == "destroy")
 			ioBodies.DestroyBody(id);
@@ -242,6 +282,7 @@ private:
 	uint				mPositionSteps = PhysicsSettings().mNumPositionSteps;
 	int					mMaxInFlightBodyPairs = PhysicsSettings().mMaxInFlightBodyPairs;
 	int					mStep = 0;
+	std::vector<std::unique_ptr<Listener>> mListeners;
 	std::vector<std::pair<int, std::string>> mCommands;								///< Step before which the command runs (-1 = at the start), text
 	std::vector<BodyID>	mBodies;													///< In order of creation; invalid when the system was full
 };

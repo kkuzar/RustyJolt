@@ -50,7 +50,7 @@ impl StepWorld {
         move |scope: &JobScope| {
             let _step_scope = world.shared.bodies.lock_context().enter_step();
             #[cfg(test)]
-            assert!(world.options.panic_in_job != Some(_name), "a panic of the test");
+            world.options.before_job.iter().for_each(|before_job| before_job(index as u32, _name));
             function(&world, &world.steps[index], scope);
         }
     }

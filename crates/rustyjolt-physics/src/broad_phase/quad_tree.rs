@@ -246,6 +246,12 @@ pub struct QuadTreeAllocator {
 }
 
 impl QuadTreeAllocator {
+    /// The number of nodes in use, for tests.
+    #[doc(hidden)]
+    pub fn num_used(&self) -> u32 {
+        self.num_used.load(Relaxed)
+    }
+
     fn get(&self, index: u32) -> &QuadTreeNode {
         self.nodes.get(index)
     }
