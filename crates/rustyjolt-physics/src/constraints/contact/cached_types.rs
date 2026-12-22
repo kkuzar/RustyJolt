@@ -20,10 +20,12 @@ const HEAD_WORDS: usize = 8;
 const FLAGS_AND_NUM_POINTS: usize = 7;
 pub(super) const BODY_PAIR_WORDS: u32 = 7;
 
+#[inline]
 fn float(words: &[AtomicU32], i: usize) -> f32 {
     f32::from_bits(words[i].load(Relaxed))
 }
 
+#[inline]
 fn float3(words: &[AtomicU32], i: usize) -> Float3 {
     Float3::new(float(words, i), float(words, i + 1), float(words, i + 2))
 }
@@ -46,11 +48,13 @@ pub struct CachedContactPoint {
 binary_state!(CachedContactPoint { position1, position2, non_penetration_lambda });
 
 impl CachedContactPoint {
-    fn load(words: &[AtomicU32]) -> Self {
+    #[inline]
+    fn load(words: &[AtomicU32; POINT_WORDS]) -> Self {
         Self { position1: float3(words, 0), position2: float3(words, 3), non_penetration_lambda: float(words, 6) }
     }
 
-    fn store(&self, words: &[AtomicU32]) {
+    #[inline]
+    fn store(&self, words: &[AtomicU32; POINT_WORDS]) {
         let (a, b) = (self.position1, self.position2);
         store(words, [a.x, a.y, a.z, b.x, b.y, b.z, self.non_penetration_lambda].map(f32::to_bits));
     }
@@ -88,18 +92,23 @@ impl CachedManifold {
     }
 
     /// The size of the entry: there is always space for one point.
+    #[inline]
     pub(super) fn words(&self) -> u32 {
         (HEAD_WORDS + self.contact_points.len().max(1) * POINT_WORDS) as u32
     }
 
     /// Writes all [`words`](Self::words), because they hold old data.
+    #[inline]
     pub(super) fn store(&self, words: &[AtomicU32]) {
         let (n, [f1, f2]) = (self.contact_normal, self.friction_lambda);
         let [x, y, z, f1, f2, angular] = [n.x, n.y, n.z, f1, f2, self.angular_friction_lambda].map(f32::to_bits);
         let flags_and_num_points = u32::from(self.flags) | (self.contact_points.len() as u32) << 16;
         store(words, [self.next_with_same_body_pair, x, y, z, f1, f2, angular, flags_and_num_points]);
-        let points = self.contact_points.iter().copied().chain(std::iter::repeat(CachedContactPoint::default()));
-        words[HEAD_WORDS..].chunks_exact(POINT_WORDS).zip(points).for_each(|(words, point)| point.store(words));
+        let (points, _) = words[HEAD_WORDS..].as_chunks();
+        self.contact_points.iter().zip(points).for_each(|(point, words)| point.store(words));
+        if self.contact_points.is_empty() {
+            CachedContactPoint::default().store(&points[0]);
+        }
     }
 }
 
@@ -108,6 +117,7 @@ impl CachedManifold {
 pub struct MKeyValue<'a>(pub(super) KeyValue<'a, 4>);
 
 impl<'a> MKeyValue<'a> {
+    #[inline]
     pub(super) fn words(key: &SubShapeIDPair) -> [u32; 4] {
         [
             key.body1_id.get_index_and_sequence_number(),
@@ -118,11 +128,13 @@ impl<'a> MKeyValue<'a> {
     }
 
     /// C++ `ToHandle`: a number for [`ManifoldCache::from_handle`](crate::ManifoldCache::from_handle).
+    #[inline]
     pub fn handle(&self) -> u32 {
         self.0.handle()
     }
 
     /// The key.
+    #[inline]
     pub fn key(&self) -> SubShapeIDPair {
         let [body1, sub_shape1, body2, sub_shape2] = self.0.key();
         SubShapeIDPair {
@@ -134,6 +146,7 @@ impl<'a> MKeyValue<'a> {
     }
 
     /// A copy of the manifold.
+    #[inline]
     pub fn get(&self) -> CachedManifold {
         let words = self.0.value();
         CachedManifold {
@@ -147,21 +160,32 @@ impl<'a> MKeyValue<'a> {
     }
 
     /// The flags of the manifold.
+    #[inline]
     pub fn flags(&self) -> u16 {
         self.0.value()[FLAGS_AND_NUM_POINTS].load(Relaxed) as u16
     }
 
     /// Adds flags. Other threads can do the same.
+    #[inline]
     pub fn add_flags(&self, flags: u16) {
         // They share the word with the number of points, so do not store it.
         self.0.value()[FLAGS_AND_NUM_POINTS].fetch_or(flags.into(), Relaxed);
     }
 
     /// The contact points of the manifold.
+    #[inline]
     pub fn contact_points(&self) -> impl ExactSizeIterator<Item = CachedContactPoint> + use<'a> {
         let words = self.0.value();
         let num_points = (words[FLAGS_AND_NUM_POINTS].load(Relaxed) >> 16) as usize;
-        words[HEAD_WORDS..][..num_points * POINT_WORDS].chunks_exact(POINT_WORDS).map(CachedContactPoint::load)
+        words[HEAD_WORDS..][..num_points * POINT_WORDS].as_chunks().0.iter().map(CachedContactPoint::load)
+    }
+
+    /// The words of the manifold, to copy it.
+    #[inline]
+    pub(super) fn value(&self) -> &'a [AtomicU32] {
+        let words = self.0.value();
+        let num_points = (words[FLAGS_AND_NUM_POINTS].load(Relaxed) >> 16) as usize;
+        &words[..HEAD_WORDS + num_points.max(1) * POINT_WORDS]
     }
 
     /// Removes the points of a new manifold for which there is no constraint. Only for the thread that created it.
@@ -170,6 +194,7 @@ impl<'a> MKeyValue<'a> {
     }
 
     /// Saves the total impulses for the next step: of each contact point, of the friction and of the angular friction.
+    #[inline]
     pub fn store_applied_impulses(
         &self,
         non_penetration: impl IntoIterator<Item = f32>,
@@ -210,17 +235,20 @@ impl CachedBodyPair {
 pub struct BPKeyValue<'a>(pub(super) KeyValue<'a, 2>);
 
 impl BPKeyValue<'_> {
+    #[inline]
     pub(super) fn words(key: &BodyPair) -> [u32; 2] {
         [key.body_a, key.body_b].map(BodyID::get_index_and_sequence_number)
     }
 
     /// The key.
+    #[inline]
     pub fn key(&self) -> BodyPair {
         let [body_a, body_b] = self.0.key().map(BodyID::new);
         BodyPair { body_a, body_b }
     }
 
     /// A copy of the body pair.
+    #[inline]
     pub fn get(&self) -> CachedBodyPair {
         let words = self.0.value();
         CachedBodyPair {
@@ -231,6 +259,7 @@ impl BPKeyValue<'_> {
     }
 
     /// Makes this manifold the first one of the pair. Only for the thread that created the pair.
+    #[inline]
     pub fn set_first_cached_manifold(&self, handle: u32) {
         self.0.value()[6].store(handle, Relaxed);
     }
