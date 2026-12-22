@@ -3,18 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::{put, v3};
 use rustyjolt_geometry::*;
 use rustyjolt_math::{Mat44, Quat, Vec3};
 use rustyjolt_testkit::{Golden, In, Out};
-
-fn v3(i: &mut In) -> Vec3 {
-    let [x, y, z] = i.f32s();
-    Vec3::new(x, y, z)
-}
-
-fn put(o: &mut Out, v: Vec3) {
-    o.f32s(&[v[0], v[1], v[2]]);
-}
 
 /// `Shape` of `GeomConvex.cpp`
 enum Shape {
@@ -111,7 +103,8 @@ fn gjk() {
 
     const MAX_LAMBDA: f32 = 1.0 + f32::EPSILON;
 
-    Golden::load("geom.gjk").check("all", |i, o| {
+    let g = Golden::load("geom.gjk");
+    g.check("all", |i, o| {
         let mut gjk = GJKClosestPoint::default();
         for _ in 0..NUM_CASES {
             let (a, b) = (Shape::new(i), Shape::new(i));
@@ -142,6 +135,12 @@ fn gjk() {
             o.bool(hit.is_some());
             o.f32(hit.unwrap_or(MAX_LAMBDA));
         }
+    });
+    g.check("cast_ray_many_steps", |i, o| {
+        let (origin, direction, triangle) = (v3(i), v3(i), TriangleConvexSupport([v3(i), v3(i), v3(i)]));
+        let hit = GJKClosestPoint::default().cast_ray(origin, direction, 1.0e-4, &triangle, 1.0);
+        o.bool(hit.is_some());
+        o.f32(hit.unwrap_or(1.0));
     });
 }
 

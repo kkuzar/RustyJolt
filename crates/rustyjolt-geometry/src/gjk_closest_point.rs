@@ -22,11 +22,12 @@ pub struct GJKClosestPoint {
     num_points: usize,
 }
 
-/// Limit for the steps of a cast, after which it assumes a hit. Normal casts need less than 100 steps.
+/// Limit for the steps of a cast, after which it assumes a hit. Most casts need less than 30 steps, but a long and thin
+/// triangle can need more than 30,000.
 ///
 /// C++ has no limit. With coordinates like 1.0e10 it can take millions of steps that each change lambda by the smallest
 /// possible amount.
-const MAX_CAST_STEPS: usize = 100_000;
+const MAX_CAST_STEPS: usize = 1_000_000;
 
 /// The hit of a cast of object A against object B.
 #[derive(Clone, Copy, Debug)]
@@ -548,7 +549,7 @@ impl GJKClosestPoint {
         // contains less terms.
         let ([y0, y1, y2, _], [p0, p1, p2, _], [q0, q1, q2, _]) = (self.y, self.p, self.q);
         let (point_a, point_b) = match self.num_points {
-            0 => (Vec3::zero(), Vec3::zero()), // Only if the input is not finite
+            0 => (Vec3::zero(), Vec3::zero()), // Only if the input is not finite or overflows
             1 => (p0 - radius_a, q0 + radius_b),
             2 => {
                 let (_, u, v) = get_bary_centric_coordinates_line(y0, y1);

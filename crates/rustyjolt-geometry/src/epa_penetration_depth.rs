@@ -190,7 +190,7 @@ impl EPAPenetrationDepth {
 
         // Fill up the amount of support points to 4
         match y.len() {
-            // GJK stopped at once because the input is not finite. C++ reads memory that has no value here.
+            // GJK stopped at once because the input is not finite or overflows. C++ reads memory that has no value here.
             0 => return None,
             1 => {
                 // 1 vertex, which must be at the origin, which is useless for our purpose

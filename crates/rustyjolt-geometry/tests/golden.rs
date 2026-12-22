@@ -11,3 +11,15 @@ mod closest_point;
 mod convex;
 #[path = "golden/primitives.rs"]
 mod primitives;
+
+use rustyjolt_math::Vec3;
+use rustyjolt_testkit::{In, Out};
+
+fn v3(i: &mut In) -> Vec3 {
+    let [x, y, z] = i.f32s();
+    Vec3::new(x, y, z)
+}
+
+fn put(o: &mut Out, v: Vec3) {
+    o.f32s(&[v[0], v[1], v[2]]);
+}
