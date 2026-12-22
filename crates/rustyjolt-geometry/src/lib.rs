@@ -7,12 +7,19 @@
 
 mod aabox;
 pub mod closest_point;
+mod convex_support;
+mod epa_convex_hull_builder;
+mod epa_penetration_depth;
+mod gjk_closest_point;
 mod indexed_triangle;
 mod plane;
 mod sphere;
 mod triangle;
 
 pub use aabox::AABox;
+pub use convex_support::*;
+pub use epa_penetration_depth::{EPAPenetrationDepth, PenetrationStatus};
+pub use gjk_closest_point::{CastShapeHit, GJKClosestPoint};
 pub use indexed_triangle::{IndexedTriangle, IndexedTriangleList, IndexedTriangleNoMaterial};
 pub use plane::Plane;
 pub use sphere::Sphere;

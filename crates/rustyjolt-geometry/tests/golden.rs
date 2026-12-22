@@ -7,5 +7,7 @@
 
 #[path = "golden/closest_point.rs"]
 mod closest_point;
+#[path = "golden/convex.rs"]
+mod convex;
 #[path = "golden/primitives.rs"]
 mod primitives;
