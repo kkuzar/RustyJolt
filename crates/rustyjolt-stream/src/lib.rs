@@ -12,11 +12,11 @@
 //! the end. Here each function stops and returns the `io::Error`: `UnexpectedEof` is `IsEOF`, `InvalidData` is an error
 //! of a C++ `Result` or a value that does not exist, and all others are the `IsFailed` of the stream.
 //!
-//! **Files can be hostile.** Do not reserve memory for a length from a stream: add the elements one by one, as `Vec` and
-//! `String` do here. An enum returns an error for an unknown number. Objects in objects use the stack: [`restore_object`]
-//! limits them with [`StreamIn::nested`], and `Shape::sRestoreWithChildren` must do the same. That one must also limit the
-//! longest chain of `Arc`s, because a shape can refer to one that was already read, and dropping a long chain uses the
-//! stack too.
+//! **Files can be hostile.** Do not reserve memory for a length from a stream: add the elements one by one, as `Vec`
+//! and `String` do here. An enum returns an error for an unknown number. Objects in objects use the stack:
+//! [`restore_object`] limits them with [`StreamIn::nested`], and `Shape::sRestoreWithChildren` must do the same. That
+//! one must also limit the longest chain of `Arc`s: a shape can refer to one that was already read, and dropping a long
+//! chain uses the stack too.
 //!
 //! **Values.** [`BinaryState`] is `SaveBinaryState` and `RestoreBinaryState`, also for numbers, vectors and arrays.
 //! [`binary_state!`] implements it for the fields of a struct; a base class is a field. Where C++ writes a whole struct
@@ -24,20 +24,19 @@
 //!
 //! **Classes.** [`rtti!`] gives a type its C++ name, and [`SerializableObject`] is an object of an unknown class. An
 //! abstract base class is a trait, `Ref<Base>` is `Arc<dyn Base>`, and [`dynamic_cast`] goes from one to the other.
-//! There is no global factory: the caller makes a [`Factory`] and registers the classes. [`save_object`] writes the hash
-//! of the class, so `save_binary_state` of a base class must not. [`save_object_reference`] and
+//! There is no global factory: the caller makes a [`Factory`] and registers the classes. [`save_object`] writes the
+//! hash of the class, so `save_binary_state` of a base class must not. [`save_object_reference`] and
 //! [`restore_object_reference`] keep shared objects shared.
 //!
-//! **Shapes** are created by sub type and not by hash, also those of the application (`User1`). For this the PR of `Shape`
-//! gives [`Factory`] a second map, from a number to an [`RTTI`], with functions to register and to find; its restore
-//! function gets it from [`StreamIn::factory`]. No signature changes.
-//!
-//! **Vehicles.** `VehicleConstraintSettings::RestoreBinaryState` of C++ cannot restore a new object, because its wheels
-//! are null: that PR must return an error or define which wheels it creates.
+//! **Shapes** are created by sub type and not by hash, also those of the application (`User1`). For this the PR of
+//! `Shape` gives [`Factory`] a second map, from a number to an [`RTTI`]; its restore function gets it from
+//! [`StreamIn::factory`]. No signature changes. **Vehicles:** `VehicleConstraintSettings::RestoreBinaryState` of C++
+//! cannot restore a new object (null wheels), so that PR must return an error or define which wheels it creates.
 //!
 //! **ObjectStream** (PR-021 and PR-022) adds to this, as its prototype showed with the files in `legacy/Assets`:
 //! - `rtti!(T, "T": dyn Base { ..base, "mName": field, "mAlias": field.inner })` lists the attributes. It makes
-//!   `RTTI::attributes` (names and types) and `SerializableObject::attributes`, `attributes_mut` (`&mut dyn Attribute`).
+//!   `RTTI::attributes` (names and types) and `SerializableObject::attributes`, `attributes_mut` (`&mut dyn
+//!   Attribute`).
 //! - The trait `Attribute` has the type, `read` and `write` for the 19 primitives, classes, enums, arrays,
 //!   `Option<Arc<T>>` for `Ref<T>`, and `Weak<T>` for `T *`. `RTTI::create` is `None` for an abstract class.
 //! - The reader first reads all objects and keeps the numbers of their references. Then it completes each object before

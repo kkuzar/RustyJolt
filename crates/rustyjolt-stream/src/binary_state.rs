@@ -233,8 +233,8 @@ impl<T: BinaryState + Default> BinaryState for Vec<T> {
     }
 }
 
-/// The number of bytes, then the bytes. C++ allows all bytes. If they are not UTF-8, each byte becomes the character with
-/// that number (Latin-1). Such a text is saved as UTF-8: the only value that does not get the bytes of C++ again.
+/// The number of bytes, then the bytes. C++ allows all bytes. If they are not UTF-8, each byte becomes the character
+/// with that number (Latin-1). Such a text is saved as UTF-8: the only value that does not get the bytes of C++ again.
 impl BinaryState for String {
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
         save_length(self.len(), stream)?;
