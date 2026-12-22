@@ -4,3 +4,9 @@
 // SPDX-License-Identifier: MIT
 
 //! Shapes, collision detection, rigid bodies and constraints.
+
+mod island_builder;
+mod large_island_splitter;
+
+pub use island_builder::{IslandBuilder, Islands};
+pub use large_island_splitter::{Fetch, LargeIslandSplitter, SplitBatch, SplitMasks};
