@@ -65,6 +65,12 @@ fn large_island() {
     check("LargeIsland");
 }
 
+/// Also the ratio of the warm start and the impulses for the listener.
+#[test]
+fn large_island_settings() {
+    check("LargeIslandSettings");
+}
+
 #[test]
 fn locked_dofs() {
     check("LockedDofs");
