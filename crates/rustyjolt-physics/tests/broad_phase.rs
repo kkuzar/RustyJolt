@@ -11,9 +11,11 @@ use rustyjolt_geometry::{AABox, OrientedBox};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::Random;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::thread;
+use std::time::Duration;
 
 const ALL: AABox = AABox::new(Vec3::replicate(-1.0e6), Vec3::replicate(1.0e6));
 
@@ -173,11 +175,14 @@ fn out_of_nodes() {
         }
         let inside = sorted(inside);
         assert_eq!(all(&tree), inside);
-        // An update needs nodes too. When it fails the tree stays as it is.
-        _ = tree.optimize();
+        // An update has its own nodes
+        tree.optimize().unwrap();
         assert_eq!(all(&tree), inside);
         tree.remove_bodies(&mut inside.clone());
         assert!(all(&tree).is_empty());
+        tree.optimize().unwrap();
+        add(&tree, &ids).unwrap();
+        assert_eq!(all(&tree), ids);
     }
     assert!(num_finalize > 5 && num_partial > 2, "{num_finalize} {num_partial}");
 }
@@ -208,6 +213,84 @@ impl CollisionCollector<BodyID, CollisionCollectorTraitsCollideShape> for Nested
             assert_eq!(all(self.broad_phase).len(), 200);
         }
         self.num_hits += 1;
+    }
+}
+
+/// Calls a function in each hit.
+struct Call<F>(F);
+
+impl<F: FnMut()> CollisionCollector<BodyID, CollisionCollectorTraitsCollideShape> for Call<F> {
+    fn get_early_out_fraction(&self) -> f32 {
+        f32::MAX
+    }
+
+    fn reset_early_out_fraction(&mut self, _: f32) {}
+
+    fn set_context(&mut self, _: Option<&TransformedShape>) {}
+
+    fn get_context(&self) -> Option<&TransformedShape> {
+        None
+    }
+
+    fn add_hit(&mut self, _: &BodyID) {
+        self.0();
+    }
+}
+
+/// `optimize` frees the nodes of the old tree, so it waits for a query in another thread. In the collector it panics.
+#[test]
+fn optimize_waits_for_a_query() {
+    let (bodies, ids) = manager(1, &mut Random::new(4));
+    let tree = BroadPhaseQuadTree::new(&bodies);
+    add(&tree, &ids).unwrap();
+    let is_done = AtomicBool::new(false);
+    thread::scope(|threads| {
+        let mut call = Call(|| {
+            threads.spawn(|| {
+                tree.optimize().unwrap();
+                is_done.store(true, Relaxed);
+            });
+            thread::sleep(Duration::from_millis(100));
+            assert!(!is_done.load(Relaxed));
+            for wait in [&|| _ = tree.optimize(), &|| tree.frame_sync()] as [&dyn Fn(); 2] {
+                let error = catch_unwind(AssertUnwindSafe(wait)).unwrap_err();
+                assert!(error.downcast_ref::<String>().unwrap().contains("this thread runs a collector"));
+            }
+        });
+        tree.collide_aabox(&ALL, &mut call, &(), &());
+    });
+    assert!(is_done.into_inner());
+    tree.optimize().unwrap();
+}
+
+/// An update with a new tree in each of its collision steps. The next one waits for a query that began before it.
+#[test]
+fn update_with_several_steps_waits_for_a_query() {
+    for num_steps in 1..=4 {
+        let (bodies, ids) = manager(8, &mut Random::new(5));
+        let tree = BroadPhaseQuadTree::new(&bodies);
+        add(&tree, &ids).unwrap();
+        let is_done = AtomicBool::new(false);
+        thread::scope(|threads| {
+            let mut is_first = true;
+            let mut call = Call(|| {
+                if std::mem::take(&mut is_first) {
+                    threads.spawn(|| {
+                        tree.frame_sync();
+                        for _ in 0..num_steps {
+                            let _lock = tree.lock_modifications();
+                            tree.update_finalize(tree.update_prepare().unwrap());
+                        }
+                        tree.frame_sync();
+                        is_done.store(true, Relaxed);
+                    });
+                    thread::sleep(Duration::from_millis(50));
+                    assert!(!is_done.load(Relaxed), "{num_steps} steps");
+                }
+            });
+            tree.collide_aabox(&ALL, &mut call, &(), &());
+        });
+        assert_eq!(all(&tree), ids);
     }
 }
 
