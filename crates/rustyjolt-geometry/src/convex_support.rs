@@ -125,15 +125,16 @@ pub struct PolygonConvexSupport<'a>(pub &'a [Vec3]);
 impl Support for PolygonConvexSupport<'_> {
     #[inline]
     fn get_support(&self, direction: Vec3) -> Vec3 {
-        let mut support_point = self.0[0];
-        let mut best_dot = support_point.dot(direction);
-        for &v in &self.0[1..] {
+        // The index instead of the point, so that the compiler does not make a branch that is hard to predict
+        let mut best = 0;
+        let mut best_dot = self.0[0].dot(direction);
+        for (i, v) in self.0.iter().enumerate().skip(1) {
             let dot = v.dot(direction);
             if dot > best_dot {
                 best_dot = dot;
-                support_point = v;
+                best = i;
             }
         }
-        support_point
+        self.0[best]
     }
 }
