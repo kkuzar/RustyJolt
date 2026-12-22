@@ -33,8 +33,11 @@ impl Golden {
         let root = std::env::var_os("RUSTYJOLT_GOLDEN").map_or(default, Into::into);
         let path = root.join(precision).join(format!("{module}.jgv"));
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert_eq!(&bytes[..4], b"JGV1");
+        Self::parse(module, &bytes)
+    }
 
+    fn parse(module: &str, bytes: &[u8]) -> Self {
+        assert!(bytes.starts_with(b"JGV1") && bytes.len().is_multiple_of(4), "{module}: not a JGV1 file");
         let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let mut at = 1;
         let mut take = |n: usize| {
@@ -47,6 +50,7 @@ impl Golden {
             let mut name: Vec<u8> = take(length.div_ceil(4)).iter().flat_map(|w| w.to_le_bytes()).collect();
             name.truncate(length);
             let count = take(1)[0];
+            assert!(count > 0, "{module}: no records for a function");
             let records = (0..count)
                 .map(|_| {
                     let sizes = take(2);
@@ -56,6 +60,7 @@ impl Golden {
             let name = String::from_utf8(name).expect("function names are ASCII");
             assert!(functions.insert(name, (Cell::new(false), records)).is_none());
         }
+        assert!(!functions.is_empty() && at == words.len(), "{module}: empty file or trailing data");
         Self { module: module.into(), functions }
     }
 
@@ -173,5 +178,53 @@ impl Out {
     /// Adds words.
     pub fn u32s(&mut self, v: &[u32]) {
         self.0.extend_from_slice(v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Golden;
+
+    /// One function `ab` with one record: input 7, output 1.0.
+    const FILE: [u32; 8] = [0x3156_474a, 1, 2, 0x6261, 1, 1, 1, 7];
+
+    fn parse(tail: &[u32]) -> Golden {
+        Golden::parse("m", &FILE.iter().chain(tail).flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn equal_results_pass() {
+        parse(&[1.0_f32.to_bits()]).check("ab", |i, o| o.f32(i.u32() as f32 - 6.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "m::ab record 0")]
+    fn another_bit_fails() {
+        parse(&[1.0_f32.to_bits()]).check("ab", |i, o| o.f32(i.u32() as f32 - 6.0 + f32::EPSILON));
+    }
+
+    #[test]
+    #[should_panic(expected = "did not read all inputs")]
+    fn unread_input_fails() {
+        parse(&[1.0_f32.to_bits()]).check("ab", |_, o| o.f32(1.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "recorded but not checked")]
+    fn unchecked_function_fails() {
+        parse(&[0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "trailing data")]
+    fn trailing_data_fails() {
+        parse(&[0, 0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "no records")]
+    fn empty_function_fails() {
+        let words = [0x3156_474a_u32, 1, 2, 0x6261, 0];
+        Golden::parse("m", &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
     }
 }
