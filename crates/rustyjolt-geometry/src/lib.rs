@@ -8,6 +8,9 @@
 mod aabox;
 mod aabox4;
 mod clip_poly;
+pub mod closest_point;
+mod convex_hull_builder;
+mod convex_hull_builder_2d;
 mod ellipse;
 mod indexed_triangle;
 mod indexify;
@@ -25,6 +28,8 @@ mod triangle;
 pub use aabox::AABox;
 pub use aabox4::*;
 pub use clip_poly::*;
+pub use convex_hull_builder::{ConvexHullBuilder, ConvexHullError, Face, MaxError};
+pub use convex_hull_builder_2d::{ConvexHullBuilder2D, ConvexHullResult};
 pub use ellipse::Ellipse;
 pub use indexed_triangle::{IndexedTriangle, IndexedTriangleList, IndexedTriangleNoMaterial};
 pub use indexify::{deindexify, indexify};
