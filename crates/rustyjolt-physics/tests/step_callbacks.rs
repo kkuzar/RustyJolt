@@ -8,14 +8,16 @@
 #[path = "common/scene.rs"]
 #[allow(dead_code)] // Only the world
 mod scene;
+#[path = "common/threads.rs"]
+mod threads;
 
+use rustyjolt_core::quick_sort;
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
-use rustyjolt_core::{Barrier, quick_sort};
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use threads::check_threads;
 
 /// A floor and layers of spheres and boxes that touch.
 fn pile(limits: [u32; 3], size: u32) -> PhysicsSystem {
@@ -291,28 +293,9 @@ fn threads_and_the_size_of_the_queue_change_nothing() {
     }
 }
 
-/// Without this, a test with many threads can run on one and still pass.
 #[test]
 fn the_jobs_of_the_tests_have_their_threads() {
     for num_threads in [2, 13] {
-        let jobs = scene::jobs(num_threads);
-        let running = Arc::new(AtomicU32::new(0));
-        let all_ran_at_once = Arc::new(AtomicU32::new(0));
-        let barrier = Barrier::new(&jobs);
-        let counters = (running.clone(), all_ran_at_once.clone());
-        barrier.create_jobs("Meet", num_threads, 0, move |_| {
-            let (running, all_ran_at_once) = counters;
-            running.fetch_add(1, Relaxed);
-            let start = Instant::now();
-            while running.load(Relaxed) < num_threads as u32 {
-                if start.elapsed() > Duration::from_secs(10) {
-                    return;
-                }
-                std::thread::yield_now();
-            }
-            all_ran_at_once.fetch_add(1, Relaxed);
-        });
-        assert!(barrier.wait().is_ok());
-        assert_eq!(all_ran_at_once.load(Relaxed), num_threads as u32);
+        check_threads(&scene::jobs(num_threads), num_threads);
     }
 }
