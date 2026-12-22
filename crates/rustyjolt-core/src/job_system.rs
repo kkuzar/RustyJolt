@@ -97,17 +97,14 @@ impl State {
         Some(self.first_waiting + self.jobs[self.first_waiting..].iter().position(Job::is_ready)?)
     }
 
-    /// Changes the number of dependencies. Returns true when none is left.
-    fn update(&mut self, index: usize, change: impl Fn(u32) -> Option<u32>) -> bool {
+    /// Changes the number of dependencies. Returns true when none is left, and `None` when the change is wrong.
+    fn update(&mut self, index: usize, change: impl Fn(u32) -> Option<u32>) -> Option<bool> {
         if self.cancelled {
-            return false;
+            return Some(false);
         }
-        let Job::Waiting { name, num_dependencies, .. } = &mut self.jobs[index] else {
-            panic!("a job that already started has no dependencies");
-        };
-        let new = change(*num_dependencies);
-        *num_dependencies = new.unwrap_or_else(|| panic!("wrong number of dependencies of job `{name}`"));
-        new == Some(0)
+        let Job::Waiting { num_dependencies, .. } = &mut self.jobs[index] else { return None };
+        *num_dependencies = change(*num_dependencies)?;
+        Some(*num_dependencies == 0)
     }
 }
 
@@ -137,6 +134,7 @@ pub struct JobScope(Arc<Shared>);
 
 impl JobScope {
     /// Creates a job that starts when `num_dependencies` dependencies were removed.
+    /// For many jobs that are ready at once, `create_jobs` is much faster: it locks the queue and wakes threads once.
     pub fn create_job(
         &self,
         name: &'static str,
@@ -179,7 +177,7 @@ impl JobScope {
     /// Also returns whether the owner of the barrier sleeps.
     fn add_job(&self, name: &'static str, num_dependencies: u32, function: Function) -> (JobHandle, bool) {
         let mut state = lock(&self.0.state);
-        let job = JobHandle { scope: JobScope(self.0.clone()), index: state.jobs.len() };
+        let job = JobHandle { scope: JobScope(self.0.clone()), index: state.jobs.len(), name };
         let sleeping = state.sleeper.is_some();
         if state.cancelled {
             state.jobs.push(Job::Done);
@@ -194,11 +192,12 @@ impl JobScope {
 
     /// `sleeping` is from the critical section that made the jobs ready. An owner that did not sleep then finds them.
     fn queue(&self, jobs: &[JobHandle], sleeping: bool) {
-        self.0.system.queue_jobs(jobs);
+        // First, because `queue_jobs` can panic.
         if sleeping {
             let sleeper = lock(&self.0.state).sleeper.take();
             sleeper.iter().for_each(Thread::unpark);
         }
+        self.0.system.queue_jobs(jobs);
     }
 
     /// Executes a job that is ready.
@@ -259,15 +258,21 @@ impl JobScope {
 pub struct JobHandle {
     scope: JobScope,
     index: usize,
+    name: &'static str,
 }
 
 impl Clone for JobHandle {
     fn clone(&self) -> Self {
-        Self { scope: JobScope(self.scope.0.clone()), index: self.index }
+        Self { scope: JobScope(self.scope.0.clone()), index: self.index, name: self.name }
     }
 }
 
 impl JobHandle {
+    /// The name that the job was created with, for example for a profiler.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
     /// True when the job ran, or was dropped because of a panic.
     pub fn is_done(&self) -> bool {
         matches!(lock(&self.scope.0.state).jobs[self.index], Job::Done)
@@ -275,7 +280,9 @@ impl JobHandle {
 
     /// Adds dependencies. The job must still have one.
     pub fn add_dependency(&self, count: u32) {
-        lock(&self.scope.0.state).update(self.index, |n| if n == 0 { None } else { n.checked_add(count) });
+        let change = |n: u32| if n == 0 { None } else { n.checked_add(count) };
+        let updated = lock(&self.scope.0.state).update(self.index, change);
+        assert!(updated.is_some(), "wrong number of dependencies of job `{}`", self.name);
     }
 
     /// Removes one dependency. The job starts when none is left.
@@ -288,7 +295,14 @@ impl JobHandle {
         let Some(JobHandle { scope, .. }) = jobs.first() else { return };
         assert!(jobs.iter().all(|j| Arc::ptr_eq(&j.scope.0, &scope.0)), "jobs of different barriers");
         let mut state = lock(&scope.0.state);
-        let num_ready = jobs.iter().filter(|j| state.update(j.index, |n| n.checked_sub(1))).count();
+        let mut wrong = None;
+        let mut remove = |j: &&JobHandle| {
+            state.update(j.index, |n| n.checked_sub(1)).unwrap_or_else(|| {
+                wrong = Some(j.name);
+                false
+            })
+        };
+        let num_ready = jobs.iter().filter(&mut remove).count();
         let sleeping = state.sleeper.is_some();
         if num_ready == jobs.len() {
             drop(state);
@@ -297,6 +311,10 @@ impl JobHandle {
             let ready: Vec<JobHandle> = jobs.iter().filter(|j| state.jobs[j.index].is_ready()).cloned().collect();
             drop(state);
             scope.queue(&ready, sleeping);
+        }
+        // Not earlier: the ready jobs must be queued, or `wait` never returns.
+        if let Some(name) = wrong {
+            panic!("job `{name}` has no dependency to remove");
         }
     }
 
