@@ -9,11 +9,11 @@
 pub mod layers {
     use rustyjolt_physics::ObjectLayer;
 
-    pub const NON_MOVING: ObjectLayer = 5;
-    pub const MOVING: ObjectLayer = 6;
-    pub const HQ_DEBRIS: ObjectLayer = 8;
-    pub const LQ_DEBRIS: ObjectLayer = 9;
-    pub const SENSOR: ObjectLayer = 10;
+    pub const NON_MOVING: ObjectLayer = ObjectLayer(5);
+    pub const MOVING: ObjectLayer = ObjectLayer(6);
+    pub const HQ_DEBRIS: ObjectLayer = ObjectLayer(8);
+    pub const LQ_DEBRIS: ObjectLayer = ObjectLayer(9);
+    pub const SENSOR: ObjectLayer = ObjectLayer(10);
     pub const NUM_LAYERS: u32 = 11;
 }
 

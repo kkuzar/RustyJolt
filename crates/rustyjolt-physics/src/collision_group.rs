@@ -75,7 +75,8 @@ impl PartialEq for CollisionGroup {
 ///
 /// - Objects of different groups, or without a group, collide.
 /// - Objects of one group with different filters do not collide.
-/// - Else the table decides. Objects of the same sub group never collide.
+/// - Else the table decides. Objects of the same sub group never collide. A sub group that is not in the table collides
+///   with all others; it is an error, which only debug builds report.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GroupFilterTable {
     num_sub_groups: u32,
@@ -94,29 +95,33 @@ impl GroupFilterTable {
         (n * n.saturating_sub(1) / 2).div_ceil(8)
     }
 
-    fn get_bit(&self, sub_group1: u32, sub_group2: u32) -> usize {
-        debug_assert!(sub_group1 != sub_group2);
+    /// The bit of two different sub groups, or `None` when one does not exist.
+    fn get_bit(&self, sub_group1: u32, sub_group2: u32) -> Option<usize> {
         let (low, high) = if sub_group1 > sub_group2 { (sub_group2, sub_group1) } else { (sub_group1, sub_group2) };
-        debug_assert!(high < self.num_sub_groups);
         let (low, high) = (low as usize, high as usize);
-        high * (high - 1) / 2 + low
+        (high < self.num_sub_groups as usize).then(|| high * (high - 1) / 2 + low)
     }
 
-    /// Two different sub groups do not collide. Panics when one does not exist.
+    fn get_existing_bit(&self, sub_group1: u32, sub_group2: u32) -> usize {
+        assert!(sub_group1 != sub_group2, "objects of one sub group never collide");
+        self.get_bit(sub_group1, sub_group2).expect("a sub group does not exist")
+    }
+
+    /// Two different sub groups do not collide. Panics when they are equal or one does not exist.
     pub fn disable_collision(&mut self, sub_group1: u32, sub_group2: u32) {
-        let bit = self.get_bit(sub_group1, sub_group2);
+        let bit = self.get_existing_bit(sub_group1, sub_group2);
         set_bit(&mut self.table, bit, false);
     }
 
-    /// Two different sub groups collide. Panics when one does not exist.
+    /// Two different sub groups collide. Panics when they are equal or one does not exist.
     pub fn enable_collision(&mut self, sub_group1: u32, sub_group2: u32) {
-        let bit = self.get_bit(sub_group1, sub_group2);
+        let bit = self.get_existing_bit(sub_group1, sub_group2);
         set_bit(&mut self.table, bit, true);
     }
 
-    /// If two different sub groups collide. Panics when one does not exist.
+    /// If two different sub groups collide. Panics when they are equal or one does not exist.
     pub fn is_collision_enabled(&self, sub_group1: u32, sub_group2: u32) -> bool {
-        get_bit(&self.table, self.get_bit(sub_group1, sub_group2))
+        get_bit(&self.table, self.get_existing_bit(sub_group1, sub_group2))
     }
 }
 
@@ -125,9 +130,12 @@ impl GroupFilter for GroupFilterTable {
         if group1.group_id == CollisionGroup::INVALID_GROUP || group1.group_id != group2.group_id {
             return true;
         }
-        group1.has_same_filter(group2)
-            && group1.sub_group_id != group2.sub_group_id
-            && self.is_collision_enabled(group1.sub_group_id, group2.sub_group_id)
+        if !group1.has_same_filter(group2) || group1.sub_group_id == group2.sub_group_id {
+            return false;
+        }
+        let bit = self.get_bit(group1.sub_group_id, group2.sub_group_id);
+        debug_assert!(bit.is_some());
+        bit.is_none_or(|bit| get_bit(&self.table, bit))
     }
 }
 
