@@ -369,7 +369,7 @@ impl QuadTree {
         let num_leaves = max_bodies.div_ceil(2).max(1); // Half full
         let num_nodes = num_leaves + num_leaves.div_ceil(3); // The sum of all levels
         // Twice, because an update builds a new tree while the old one exists
-        let allocator = QuadTreeAllocator::new(2 * num_nodes, 256, QuadTreeNode::new);
+        let allocator = QuadTreeAllocator::new(2 * num_nodes, if cfg!(loom) { 1 } else { 256 }, QuadTreeNode::new);
         #[cfg(not(loom))]
         debug_assert!(std::ptr::from_ref(allocator.get(1)).addr().is_multiple_of(64));
         allocator
@@ -971,5 +971,312 @@ impl QuadTree {
             stack.extend(children);
         }
         nodes
+    }
+}
+
+#[cfg(all(test, not(loom)))]
+mod tests {
+    use super::*;
+    use rustyjolt_core::hash_combine;
+    use rustyjolt_testkit::{Golden, In, Out, Random};
+
+    struct World {
+        arrays: BodyArrays,
+        tracking: Vec<Tracking>,
+        tree: QuadTree,
+    }
+
+    impl World {
+        /// The nodes are for `max_bodies / divisor` bodies.
+        fn new(max_bodies: u32, divisor: u32) -> Self {
+            let arrays = BodyArrays::new(max_bodies);
+            let tracking: Vec<_> = (0..max_bodies).map(|_| Tracking::default()).collect();
+            for (b, tracking) in (0..).zip(&tracking) {
+                arrays.set_layers(b, ObjectLayer(0), BroadPhaseLayer(0));
+                tracking.set_layers(BroadPhaseLayer(0), ObjectLayer(0));
+                arrays.set_bounds(b, &AABox::from_center_and_radius(10.0 * b as f32 * Vec3::one(), 1.0));
+            }
+            Self { arrays, tracking, tree: QuadTree::new(Arc::new(QuadTree::new_allocator(max_bodies / divisor))) }
+        }
+
+        fn add(&self, bodies: std::ops::Range<u32>) -> Result<(), OutOfNodes> {
+            let mut ids: Vec<_> = bodies.map(id).collect();
+            let state = self.tree.add_bodies_prepare(&self.arrays, &self.tracking, &mut ids)?;
+            let result = self.tree.add_bodies_finalize(&self.tracking, ids.len() as u32, state);
+            if result.is_err() {
+                self.tree.add_bodies_abort(&self.tracking, state);
+            }
+            result
+        }
+
+        fn update(&self, full_rebuild: bool) -> Result<QuadTreeUpdateState, OutOfNodes> {
+            self.tree.discard_old_tree();
+            self.tree.update_prepare(&self.arrays, &self.tracking, full_rebuild)
+        }
+
+        fn finalize(&self, state: QuadTreeUpdateState) {
+            self.tree.update_finalize(&self.arrays, &self.tracking, state);
+        }
+
+        /// Each body is found at its place, and only if it is in the tree.
+        fn check(&self, bodies: std::ops::Range<u32>) {
+            self.tree.validate_tree(&self.arrays, &self.tracking, self.tree.get_root_node());
+            assert_eq!(self.tree.has_bodies(), !bodies.is_empty());
+            for b in 0..self.arrays.len() {
+                let mut hits = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
+                self.tree.collide_aabox(&self.arrays.get_bounds(b), &mut hits, &(), &self.tracking);
+                assert_eq!(hits.hits.contains(&id(b)), bodies.contains(&b), "body {b}");
+                let location = self.tracking[b as usize].body_location.load(Relaxed);
+                assert_eq!(location != INVALID, bodies.contains(&b));
+            }
+        }
+
+        /// How many nodes can be allocated.
+        fn num_free_nodes(&self) -> usize {
+            let nodes: Vec<_> = std::iter::from_fn(|| self.tree.allocator.construct_object()).collect();
+            nodes.iter().for_each(|&node| self.tree.allocator.destruct_object(node));
+            nodes.len()
+        }
+    }
+
+    fn id(index: u32) -> BodyID {
+        BodyID::with_sequence_number(index, 1)
+    }
+
+    /// See `sPairs` in `oracle/src/PhysQuadTree.cpp`. It is here because only this crate can give a body its ID.
+    fn pairs(i: &mut In, o: &mut Out) {
+        #[derive(Default)]
+        struct Hits(u64, u32);
+
+        impl CollisionCollector<BodyPair, CollisionCollectorTraitsCollideShape> for Hits {
+            // The search ignores it
+            fn get_early_out_fraction(&self) -> f32 {
+                -f32::MAX
+            }
+            fn reset_early_out_fraction(&mut self, _: f32) {}
+            fn set_context(&mut self, _: Option<&TransformedShape>) {}
+            fn get_context(&self) -> Option<&TransformedShape> {
+                None
+            }
+            fn add_hit(&mut self, hit: &BodyPair) {
+                hash_combine(&mut self.0, &hit.body_a.get_index_and_sequence_number());
+                hash_combine(&mut self.0, &hit.body_b.get_index_and_sequence_number());
+                self.1 += 1;
+            }
+        }
+
+        struct NotSum;
+
+        impl ObjectLayerPairFilter for NotSum {
+            fn should_collide(&self, layer1: ObjectLayer, layer2: ObjectLayer) -> bool {
+                layer1.0 + layer2.0 != 3
+            }
+        }
+
+        fn range3(random: &mut Random, min: f32, max: f32) -> Vec3 {
+            let [x, y, z] = [(); 3].map(|()| min + (max - min) * ((random.bits() >> 8) as f32 / 16_777_216.0));
+            Vec3::new(x, y, z)
+        }
+
+        let random = &mut Random::new(i.u32());
+        let (num_bodies, space) = [(1, 6.0), (10, 13.0), (300, 40.0), (3000, 87.0)][i.u32() as usize];
+        let world = World::new(num_bodies, 1);
+        let World { arrays, tracking, tree } = &world;
+        let set_bounds = |random: &mut Random, b: u32| {
+            let (center, half) = (range3(random, 0.0, space), range3(random, 0.5, 3.0));
+            arrays.set_bounds(b, &AABox::new(center - half, center + half));
+        };
+        let (mut cold, mut active) = (Vec::new(), Vec::new());
+        for b in 0..num_bodies {
+            let r = random.bits();
+            arrays.set_flag(b, body_flags::HAS_MOTION_PROPERTIES, true);
+            arrays.set_motion_type(
+                b,
+                [EMotionType::Static, EMotionType::Kinematic, EMotionType::Dynamic][r as usize % 3],
+            );
+            let layer = ObjectLayer(((r >> 2) % 4) as _);
+            arrays.set_layers(b, layer, BroadPhaseLayer(0));
+            tracking[b as usize].set_layers(BroadPhaseLayer(0), layer);
+            arrays.set_flag(b, body_flags::IS_SENSOR, (r >> 4).is_multiple_of(8));
+            arrays.set_flag(b, body_flags::COLLIDE_KINEMATIC_VS_NON_DYNAMIC, (r >> 4) % 8 == 1);
+            cold.push(Some(ColdBody { id: id(b), ..ColdBody::new(SphereShape::default().into()) }));
+            set_bounds(random, b);
+            if !r.is_multiple_of(3) && !(r >> 8).is_multiple_of(4) {
+                active.push(id(b));
+            }
+        }
+        for a in (1..active.len()).rev() {
+            active.swap(a, random.bits() as usize % (a + 1));
+        }
+        let mut order: Vec<_> = (0..num_bodies).map(id).collect();
+        let state = tree.add_bodies_prepare(arrays, tracking, &mut order).unwrap();
+        tree.add_bodies_finalize(tracking, num_bodies, state).unwrap();
+        if active.is_empty() {
+            return;
+        }
+        (0..).zip(&active).for_each(|(a, id)| arrays.set_index_in_active_bodies(id.get_index(), a));
+        let cold = ColdShards::new(vec![cold]);
+
+        let mut hash = 0;
+        order.iter().for_each(|id| hash_combine(&mut hash, &id.get_index_and_sequence_number()));
+        for step in 0..4 {
+            let mut hits = Hits(hash, 0);
+            tree.find_colliding_pairs(Bodies::new(arrays, &cold), &active, 0.02 * step as f32, &NotSum, &mut hits);
+            hash = hits.0;
+            o.u32(hits.1);
+            o.u64(hash);
+            for id in &active {
+                if random.bits().is_multiple_of(4) {
+                    set_bounds(random, id.get_index());
+                    tree.notify_bodies_aabb_changed(arrays, tracking, &[*id]);
+                }
+            }
+            if step == 1 {
+                world.finalize(world.update(false).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn golden_pairs() {
+        Golden::load("physics.quad_tree_pairs").check("pairs", pairs);
+    }
+
+    #[test]
+    fn number_of_nodes() {
+        // 1500 leaves and 500 nodes above them, twice, in pages of 256
+        let world = World::new(3000, 1);
+        assert_eq!(world.num_free_nodes(), 4096 - 1);
+        assert_eq!(World::new(0, 1).num_free_nodes(), 256 - 1);
+    }
+
+    /// C++ writes behind the end of its stack when a tree has more than 32 levels.
+    #[test]
+    fn tree_with_many_levels() {
+        let world = World::new(300, 1);
+        for b in 0..300 {
+            let mut center = Vec3::zero();
+            center.set_component(b as usize % 3, f32::from_bits((b / 3 + 70) << 23)); // Powers of 2
+            world.arrays.set_bounds(b, &AABox::new(center, center));
+        }
+        world.add(0..300).unwrap();
+        world.check(0..300);
+        world.finalize(world.update(true).unwrap());
+        world.check(0..300);
+    }
+
+    #[test]
+    fn stack_that_is_full() {
+        let (mut stack, mut expected, mut random) = (Stack::new(0), vec![0], Random::default());
+        for round in 0..2000 {
+            let n = random.bits() as usize % 5;
+            let values: [u32; 4] = from_fn(|i| 4 * round + i as u32);
+            stack.push(values, n);
+            expected.extend(&values[..n]);
+            // First it grows, then it shrinks
+            for _ in 0..if round < 1000 { 1 } else { 4 } {
+                assert_eq!(stack.pop(), expected.pop());
+            }
+        }
+        while let Some(v) = expected.pop() {
+            assert_eq!(stack.pop(), Some(v));
+        }
+        assert_eq!(stack.pop(), None);
+    }
+
+    /// In C++ the program stops.
+    #[test]
+    fn out_of_nodes() {
+        // 256 nodes
+        let world = World::new(2000, 100);
+        let mut n = 0;
+        while world.num_free_nodes() > 10 {
+            world.add(n..n + 1).unwrap();
+            n += 1;
+        }
+        // A batch and an update need more nodes than there are. They change nothing.
+        let nodes = world.tree.dump();
+        assert_eq!(world.add(n..2000), Err(OutOfNodes));
+        assert_eq!(world.update(true).err(), Some(OutOfNodes));
+        assert_eq!(world.update(false).err(), Some(OutOfNodes));
+        assert!(world.tree.is_dirty() && world.tree.can_be_updated());
+        assert_eq!((world.tree.dump(), world.num_free_nodes()), (nodes, 10));
+        world.check(0..n);
+        // The same for a new root
+        while world.add(n..n + 1).is_ok() {
+            n += 1;
+        }
+        assert_eq!(world.num_free_nodes(), 0);
+        world.check(0..n);
+        // Places of removed bodies can be used
+        world.tree.remove_bodies(&world.tracking, &[id(n - 1)]);
+        world.check(0..n - 1);
+        world.add(n - 1..n).unwrap();
+        world.check(0..n);
+    }
+
+    /// A step that panics between the two functions gives the new tree back.
+    #[test]
+    fn discarded_update() {
+        let world = World::new(1000, 1);
+        world.add(0..600).unwrap();
+        world.finalize(world.update(true).unwrap());
+        world.tree.discard_old_tree();
+        for full_rebuild in [false, true] {
+            // Now there are changed nodes and others
+            let n = if full_rebuild { 1000 } else { 800 };
+            world.add(n - 200..n).unwrap();
+            world.tree.remove_bodies(&world.tracking, &[id(3)]);
+            world.add(3..4).unwrap();
+            let (nodes, num_free_nodes) = (world.tree.dump(), world.num_free_nodes());
+            let state = world.update(full_rebuild).unwrap();
+            assert_eq!(state.old_nodes.len() == nodes.len(), full_rebuild);
+            world.tree.discard_update(&world.tracking, state);
+            assert_eq!((world.tree.dump(), world.num_free_nodes()), (nodes, num_free_nodes));
+            assert!(world.tree.is_dirty());
+            world.check(0..n);
+            world.finalize(world.update(false).unwrap());
+            world.check(0..n);
+            world.tree.discard_old_tree();
+        }
+    }
+
+    /// The new root is the old root when nothing changed, and an empty tree has a root too.
+    #[test]
+    fn update_without_changes() {
+        let world = World::new(300, 1);
+        for n in [0, 300] {
+            if n > 0 {
+                world.add(0..n).unwrap();
+            }
+            for _ in 0..3 {
+                world.finalize(world.update(false).unwrap());
+                world.check(0..n);
+                let state = world.update(false).unwrap();
+                world.tree.discard_update(&world.tracking, state);
+                world.check(0..n);
+            }
+        }
+        world.tree.remove_bodies(&world.tracking, &(0..300).map(id).collect::<Vec<_>>());
+        world.check(0..0);
+        world.finalize(world.update(false).unwrap());
+        world.tree.discard_old_tree();
+        assert_eq!(world.num_free_nodes(), 512 - 1);
+    }
+
+    /// A query can find a body that another thread removes: then it has no layer.
+    #[test]
+    fn body_without_layer() {
+        let world = World::new(2, 1);
+        world.add(0..2).unwrap();
+        world.tracking[0].set_layers(BROAD_PHASE_LAYER_INVALID, OBJECT_LAYER_INVALID);
+        let everywhere = AABox::from_center_and_radius(Vec3::zero(), 100.0);
+        let mut hits = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
+        world.tree.collide_aabox(&everywhere, &mut hits, &(), &world.tracking);
+        assert_eq!(hits.hits, [id(1)]);
+        let mut hits = AllHitCollisionCollector::<BroadPhaseCastResult, CollisionCollectorTraitsCastRay>::default();
+        let ray = RayCast { origin: -Vec3::one() * 5.0, direction: Vec3::one() * 50.0 };
+        world.tree.cast_ray(&ray, &mut hits, &(), &world.tracking);
+        assert_eq!(hits.hits.iter().map(|hit| hit.body_id).collect::<Vec<_>>(), [id(1)]);
     }
 }
