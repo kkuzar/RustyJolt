@@ -175,6 +175,7 @@ impl Attribute for String {
 
     fn write(&self, stream: &mut ObjectStreamOut) -> Result<()> {
         stream.hint_next_item()?;
+        stream.charge(self.len());
         stream.string(self)
     }
 

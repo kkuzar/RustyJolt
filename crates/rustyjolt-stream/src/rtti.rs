@@ -110,7 +110,7 @@ pub fn attributes_of<S, T: HasRTTI>(_: fn(&S) -> &T) -> Vec<(&'static str, Attri
 /// ```
 #[macro_export]
 macro_rules! rtti {
-    (dyn $base:path, $name:literal $({ ..$attributes:ty })?) => {
+    (dyn $base:path, $name:literal $({ ..$attributes:ty $(,)? })?) => {
         impl $crate::HasRTTI for dyn $base {
             const RTTI: &'static $crate::RTTI = &$crate::RTTI {
                 name: $name,
@@ -122,6 +122,9 @@ macro_rules! rtti {
                 },
             };
         }
+    };
+    ($type:ty, $name:literal $(: $($base:ty),+)? { $(..$parent:ident),+ }) => {
+        $crate::rtti!($type, $name $(: $($base),+)? { $(..$parent,)+ });
     };
     ($type:ty, $name:literal $(: $($base:ty),+)? $({
         $(..$parent:ident,)* $($attribute:literal: $($field:ident).+),* $(,)?
@@ -198,7 +201,10 @@ impl Factory {
     #[must_use]
     pub fn register(&mut self, rtti: &'static RTTI) -> bool {
         if let Some(known) = self.find_hash(rtti.get_hash()) {
-            return known.name == rtti.name;
+            // A `dyn Base` can be known before the class of the same name that can be created
+            if known.name != rtti.name || known.create.is_some() || rtti.create.is_none() {
+                return known.name == rtti.name;
+            }
         }
         self.0.insert(rtti.get_hash(), rtti);
         (rtti.attributes)().iter().filter_map(|(_, attribute)| attribute.class).all(|class| self.register(class))
