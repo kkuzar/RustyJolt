@@ -240,7 +240,7 @@ struct NodeBatch {
 /// use the rest, so it never fails and frees the nodes of removed bodies. The rest is enough. With `n` bodies a tree has at
 /// least `(n - 1) / 3` nodes, a new one at most `max(1, (2 n - 1) / 3)`, and after some updates it has at most
 /// `max(1, n - 1)`, because each node has 2 children or more. So without new bodies all trees together grow by at most
-/// `2 / 3` of the number of bodies, and the next new tree needs the same again. That is less than `2 * num_nodes`.
+/// `2 / 3` of the number of bodies, and one new tree for each of them needs the same again. That is less than `2 * num_nodes`.
 pub struct QuadTreeAllocator {
     nodes: FixedSizeFreeList<QuadTreeNode>,
     /// Never less than the number of nodes in use.
