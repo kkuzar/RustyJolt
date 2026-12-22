@@ -4,11 +4,28 @@
 // SPDX-License-Identifier: MIT
 
 use crate::bits::{binary_enum, bit_field};
-use rustyjolt_stream::{BinaryState, StreamIn};
+use rustyjolt_stream::{BinaryState, StreamIn, enum_attribute};
 use std::io::{Result, Write};
 
-/// How a body moves.
+/// If a body is rigid or soft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EBodyType {
+    /// The shape does not change.
+    RigidBody,
+    /// The vertices move.
+    SoftBody,
+}
+
+/// If a body moved so little that it can go to sleep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum ECanSleep {
+    CannotSleep,
+    CanSleep,
+}
+
+/// How a body moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EMotionType {
     /// Does not move.
     Static,
@@ -19,6 +36,7 @@ pub enum EMotionType {
 }
 
 binary_enum!(EMotionType { Static, Kinematic, Dynamic });
+enum_attribute!(EMotionType { Static, Kinematic, Dynamic });
 
 /// How well collisions are found at a high velocity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +52,7 @@ pub enum EMotionQuality {
 }
 
 binary_enum!(EMotionQuality { Discrete, LinearCast });
+enum_attribute!(EMotionQuality { Discrete, LinearCast });
 
 /// If a body that is added becomes active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +83,7 @@ impl EAllowedDOFs {
 }
 
 bit_field!(EAllowedDOFs);
+enum_attribute!(EAllowedDOFs(u8));
 
 impl BinaryState for EAllowedDOFs {
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
