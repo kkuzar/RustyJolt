@@ -75,7 +75,7 @@ void sEstimate(In &i, Out &o)
 		settings.mRelativeAngularSurfaceVelocity = i.V3(-2, 2);
 	}
 	float min_velocity = i.Range(0, 2);
-	uint iterations = is_one_point && i.Int(0, 1) == 0? 0 : uint(i.Int(0, 10)); // More than one gives the same
+	uint iterations = is_one_point? 0 : uint(i.Int(0, 10)); // One point gets one iteration, and more give the same
 
 	CollisionEstimationResult result;
 	EstimateCollisionResponse(*bodies[0], *bodies[1], manifold, result, settings, min_velocity, iterations);
