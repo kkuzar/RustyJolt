@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 rustyjolt-core = { path = "crates/rustyjolt-core" }
+rustyjolt-geometry = { path = "crates/rustyjolt-geometry" }
 rustyjolt-math = { path = "crates/rustyjolt-math" }
 rustyjolt-physics = { path = "crates/rustyjolt-physics" }
 rustyjolt-stream = { path = "crates/rustyjolt-stream" }
