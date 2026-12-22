@@ -92,7 +92,8 @@ fn try_spawn_job(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
     }
     let num_pairs: u32 = (0..max_jobs).map(|queue| step.body_pairs.len(queue)).sum();
     let read = step.active_body_read.0.load(Relaxed);
-    let num_active_bodies = world.active_bodies().len(EBodyType::RigidBody) - read;
+    // `read` can be newer than the number of bodies that this thread sees
+    let num_active_bodies = world.active_bodies().len(EBodyType::RigidBody).saturating_sub(read);
     let num_jobs = num_pairs.div_ceil(NARROW_PHASE_BATCH_SIZE) + num_active_bodies.div_ceil(ACTIVE_BODIES_BATCH_SIZE);
     loop {
         let job = active_jobs.load(Relaxed).trailing_ones();
@@ -147,5 +148,55 @@ impl CollisionCollector<BodyPair, CollisionCollectorTraitsCollideShape> for Find
         if !self.step.body_pairs.push(self.job, pair) {
             self.process(pair);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustyjolt_core::sync::AtomicU32;
+    use rustyjolt_core::{JobHandle, JobSystem};
+    use rustyjolt_math::{Quat, RVec3, Real};
+
+    /// The thread that waits executes all jobs, so their number is always the same.
+    struct WaitingThreadOnly;
+
+    impl JobSystem for WaitingThreadOnly {
+        fn max_concurrency(&self) -> usize {
+            8
+        }
+
+        fn queue_jobs(&self, _: &[JobHandle]) {}
+    }
+
+    #[test]
+    fn many_pairs_start_one_more_job() {
+        let system = PhysicsSystem::new(PhysicsSystemSettings {
+            max_bodies: ACTIVE_BODIES_BATCH_SIZE,
+            num_body_mutexes: 0,
+            max_body_pairs: 1000,
+            max_contact_constraints: 1000,
+            broad_phase_layer_interface: Arc::new(BroadPhaseLayerInterfaceTable::new(1, 1)),
+            object_vs_broad_phase_layer_filter: Arc::new(()),
+            object_layer_pair_filter: Arc::new(()),
+        })
+        .unwrap();
+        let shape: Shape = SphereShape::new(0.5, None).unwrap().into();
+        // The first job takes all bodies, so only the pairs can start another
+        for i in 0..ACTIVE_BODIES_BATCH_SIZE {
+            let (position, motion) = (RVec3::new(0.01 * i as Real, 0.0, 0.0), EMotionType::Dynamic);
+            let body = BodyCreationSettings::new(shape.clone(), position, Quat::identity(), motion, ObjectLayer(0));
+            system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap();
+        }
+        let num_jobs = Arc::new(AtomicU32::new(0));
+        let counter = num_jobs.clone();
+        system.change_options(|options| {
+            options.before_job = Some(Arc::new(move |_, name| {
+                counter.fetch_add(u32::from(name == "FindCollisions"), Relaxed);
+            }))
+        });
+        let jobs: Arc<dyn JobSystem> = Arc::new(WaitingThreadOnly);
+        assert_eq!(system.update(0.001, 1, &jobs), EPhysicsUpdateError::NONE);
+        assert_eq!(num_jobs.load(Relaxed), 3); // An update starts with 2
     }
 }

@@ -193,6 +193,7 @@ fn update(i: &mut In, o: &mut Out, replace: bool) {
         system.set_sim_shape_filter(Some(log.clone()));
     }
     system.set_physics_settings(PhysicsSettings {
+        internal_edge_removal_vertex_tolerance_sq: 1.0e-6, // Not the default
         use_manifold_reduction: !r.is_multiple_of(4),
         use_body_pair_contact_cache: !(r >> 2).is_multiple_of(4),
         check_active_edges: !(r >> 4).is_multiple_of(4),

@@ -335,8 +335,7 @@ fn add_contact(
         penetration_depth: hit.penetration_depth,
         sub_shape_id1: hit.sub_shape_id1,
         sub_shape_id2: hit.sub_shape_id2,
-        relative_contact_points_on1: ContactPoints::default(),
-        relative_contact_points_on2: ContactPoints::default(),
+        ..Default::default()
     };
     manifold_between_two_faces(
         hit.contact_point_on1,
