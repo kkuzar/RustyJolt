@@ -1,0 +1,24 @@
+# Builds `jolt-oracle`: unmodified C++ Jolt that writes reference results for the Rust tests.
+# cmake -S oracle -B target/oracle-f -G Ninja [-DDOUBLE_PRECISION=ON] && cmake --build target/oracle-f
+cmake_minimum_required(VERSION 3.23)
+project(jolt-oracle CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_FLAGS_DISTRIBUTION "${CMAKE_CXX_FLAGS_RELEASE}")
+
+if(NOT CMAKE_BUILD_TYPE)
+	set(CMAKE_BUILD_TYPE Distribution)
+endif()
+set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
+foreach(OPTION GENERATE_DEBUG_SYMBOLS ENABLE_INSTALL JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_WGPU TARGET_UNIT_TESTS TARGET_HELLO_WORLD TARGET_PERFORMANCE_TEST TARGET_SAMPLES TARGET_VIEWER)
+	set(${OPTION} OFF CACHE BOOL "" FORCE)
+endforeach()
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../legacy/Build jolt)
+
+file(GLOB ORACLE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
+add_executable(jolt-oracle ${ORACLE_SOURCES})
+target_link_libraries(jolt-oracle PRIVATE Jolt)
+# Jolt sets its flags per directory. Its math is inlined here too, so a fused multiply-add would give wrong references.
+target_compile_options(jolt-oracle PRIVATE -ffp-contract=off)
+target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
