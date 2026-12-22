@@ -573,3 +573,80 @@ impl Support for ConvexSupport<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn invalid_sizes_are_errors() {
+        let sphere = |radius| SphereShape::new(radius, None).map(drop).map_err(|e| e.to_string());
+        let cube = |x, y, z, radius| BoxShape::new(Vec3::new(x, y, z), radius, None).map(|b| b.get_convex_radius());
+        let invalid = |text: &'static str| Err(ShapeError(text.into()));
+        assert_eq!(sphere(0.1), Ok(()));
+        for radius in [0.0, -0.0, -1.0, f32::NAN] {
+            assert_eq!(sphere(radius), Err("Invalid radius".into()));
+        }
+        assert_eq!(cube(0.0, 0.0, 0.0, 0.05), Ok(0.0));
+        assert_eq!(cube(1.0, 0.02, 1.0, 0.05), Ok(0.02));
+        for [x, y, z] in [[-1.0, 1.0, 1.0], [1.0, f32::NAN, 1.0], [1.0, 1.0, f32::NAN]] {
+            assert_eq!(cube(x, y, z, 0.05), invalid("Invalid half extent"));
+        }
+        for radius in [-0.1, f32::NAN] {
+            assert_eq!(cube(1.0, 1.0, 1.0, radius), invalid("Invalid convex radius"));
+        }
+    }
+
+    #[test]
+    fn restored_values_are_tested() {
+        let restore = |shape: &mut dyn CustomShape, floats: &[f32]| {
+            let mut bytes = vec![0; 8];
+            floats.iter().for_each(|f| bytes.extend(f.to_le_bytes()));
+            shape.restore_binary_state(&mut StreamIn::without_factory(&mut &bytes[..])).map_err(|e| e.to_string())
+        };
+        let mut sphere = SphereShape::default();
+        assert_eq!(restore(&mut sphere, &[500.0, 2.0]), Ok(()));
+        assert_eq!((sphere.base.density, sphere.get_radius()), (500.0, 2.0));
+        assert_eq!(restore(&mut sphere, &[500.0, 0.0]), Err("Invalid radius".into()));
+        assert!(restore(&mut sphere, &[500.0]).is_err());
+
+        let mut cube = BoxShape::default();
+        assert_eq!(restore(&mut cube, &[500.0, 1.0, 2.0, 3.0, 0.1]), Ok(()));
+        assert_eq!((cube.get_half_extent(), cube.get_convex_radius()), (Vec3::new(1.0, 2.0, 3.0), 0.1));
+        assert_eq!(restore(&mut cube, &[500.0, 1.0, -2.0, 3.0, 0.1]), Err("Invalid half extent".into()));
+        assert_eq!(restore(&mut cube, &[500.0, 1.0, 2.0, 3.0, f32::NAN]), Err("Invalid convex radius".into()));
+
+        // A radius that does not fit in the box would give a box with a negative size
+        assert_eq!(restore(&mut cube, &[500.0, 1.0, 2.0, 3.0, 9.0]), Ok(()));
+        assert_eq!(cube.get_convex_radius(), 1.0);
+    }
+
+    #[test]
+    fn a_convex_shape_has_one_material() {
+        let material: PhysicsMaterialRef = Arc::new(PhysicsMaterialSimple::default());
+        let mut shape = SphereShape::new(1.0, None).unwrap();
+        assert!(Arc::ptr_eq(shape.base.get_material(), default_physics_material()));
+        assert!(shape.restore_material_state(&[]).is_err());
+        assert!(shape.restore_material_state(&[None, None]).is_err());
+        shape.restore_material_state(&[Some(material.clone())]).unwrap();
+        assert!(Arc::ptr_eq(&shape.get_material(SubShapeID::default()), &material));
+        assert!(Arc::ptr_eq(shape.save_material_state()[0].as_ref().unwrap(), &material));
+
+        let mut context = shape.get_triangles_start(&AABox::biggest(), Vec3::zero(), Quat::identity(), Vec3::one());
+        let mut vertices = [Vec3::zero().store_float3(); 96];
+        let mut materials: Vec<_> = (0..32).map(|_| default_physics_material().clone()).collect();
+        assert_eq!(context.get_triangles_next(32, &mut vertices, Some(&mut materials)), 32);
+        assert!(materials.iter().all(|m| Arc::ptr_eq(m, &material)));
+        assert_eq!(GetTrianglesContext::default().get_triangles_next(32, &mut vertices, None), 0);
+    }
+
+    #[test]
+    fn no_point_is_further_than_the_lowest_float() {
+        let support =
+            |points: &[Vec3], direction| ConvexSupport::Points { points, convex_radius: 0.0 }.get_support(direction);
+        assert_eq!(support(&[], Vec3::axis_x()), Vec3::zero());
+        assert_eq!(support(&[Vec3::nan()], Vec3::axis_x()), Vec3::zero());
+        assert_eq!(support(&[Vec3::axis_y(), Vec3::axis_z()], Vec3::axis_x()), Vec3::axis_y());
+    }
+}
