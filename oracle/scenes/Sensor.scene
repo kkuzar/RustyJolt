@@ -1,0 +1,6 @@
+# A sphere falls through a static and a kinematic sensor on a floor
+steps 90
+add static box 20 1 20 0.05  0 -1 0
+add static box 1 0.5 1 0.05  0 2.5 0  sensor
+add kinematic box 1 0.25 1 0.05  0 1.25 0  sensor
+add dynamic sphere 0.3  0 4 0

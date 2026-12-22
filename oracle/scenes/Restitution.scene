@@ -1,0 +1,6 @@
+# Spheres and a box that bounce with other restitutions
+steps 90
+add static box 20 1 20 0.05  0 -1 0
+add dynamic sphere 0.5  0 2 0  restitution 0.5
+add dynamic sphere 0.5  3 2 0  restitution 1
+add dynamic box 0.5 0.5 0.5 0.05  6 2 0  rotation 0 0 0.28 0.96 restitution 0.8
