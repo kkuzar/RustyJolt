@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use rustyjolt_math::{Float3, Vec3};
+use rustyjolt_stream::rtti;
 
 /// A triangle with its material.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -15,6 +16,8 @@ pub struct Triangle {
     /// Free for use by the application, for example for the original index of the triangle.
     pub user_data: u32,
 }
+
+rtti!(Triangle, "Triangle" { "mV": v, "mMaterialIndex": material_index, "mUserData": user_data });
 
 /// A list of triangles.
 pub type TriangleList = Vec<Triangle>;

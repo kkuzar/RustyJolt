@@ -28,9 +28,8 @@
 //! hash of the class, so `save_binary_state` of a base class must not. [`save_object_reference`] and
 //! [`restore_object_reference`] keep shared objects shared.
 //!
-//! **Shapes** are created by sub type and not by hash, also those of the application (`User1`). For this the PR of
-//! `Shape` gives [`Factory`] a second map, from a number to an [`RTTI`]; its restore function gets it from
-//! [`StreamIn::factory`]. No signature changes. **Vehicles:** `VehicleConstraintSettings::RestoreBinaryState` of C++
+//! **Shapes** are created by sub type and not by hash. The application adds its own (`User1`) with
+//! [`Factory::register_sub_type`]. **Vehicles:** `VehicleConstraintSettings::RestoreBinaryState` of C++
 //! cannot restore a new object (null wheels), so that PR must return an error or define which wheels it creates.
 //!
 //! **ObjectStream.** [`write_object`] and [`read_object`] are for files that must survive changes of the classes: the

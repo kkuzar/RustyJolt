@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::{CollidePointResult, CollideShapeResult, RayCastResult, ShapeCastResult, TransformedShape};
 use rustyjolt_core::quick_sort;
 use rustyjolt_math::std_max;
 use std::marker::PhantomData;
@@ -45,6 +46,20 @@ impl CollisionCollectorTraits for CollisionCollectorTraitsCollideShape {
 /// For `CollidePoint`.
 pub type CollisionCollectorTraitsCollidePoint = CollisionCollectorTraitsCollideShape;
 
+/// Receives the hits of `CastRay`.
+pub type CastRayCollector<'a> = dyn CollisionCollector<RayCastResult, CollisionCollectorTraitsCastRay> + 'a;
+/// Receives the hits of `CastShape`.
+pub type CastShapeCollector<'a> = dyn CollisionCollector<ShapeCastResult, CollisionCollectorTraitsCastShape> + 'a;
+/// Receives the hits of `CollidePoint`.
+pub type CollidePointCollector<'a> =
+    dyn CollisionCollector<CollidePointResult, CollisionCollectorTraitsCollidePoint> + 'a;
+/// Receives the hits of `CollideShape`.
+pub type CollideShapeCollector<'a> =
+    dyn CollisionCollector<CollideShapeResult, CollisionCollectorTraitsCollideShape> + 'a;
+/// Receives the leaf shapes of `CollectTransformedShapes`.
+pub type TransformedShapeCollector<'a> =
+    dyn CollisionCollector<TransformedShape, CollisionCollectorTraitsCollideShape> + 'a;
+
 /// A result that the collectors can compare.
 pub trait CollisionResult {
     /// A smaller fraction is a better hit.
@@ -54,7 +69,7 @@ pub trait CollisionResult {
 /// Receives the hits of a collision query. `R` is the result and `T` the kind of query.
 ///
 /// An implementation stores the early out fraction, which starts at [`T::INITIAL_EARLY_OUT_FRACTION`]. A collector that
-/// passes its hits to another one starts with the fraction of that one.
+/// passes its hits to another one starts with the fraction of that one, and gives it the context.
 ///
 /// [`T::INITIAL_EARLY_OUT_FRACTION`]: CollisionCollectorTraits::INITIAL_EARLY_OUT_FRACTION
 pub trait CollisionCollector<R, T: CollisionCollectorTraits> {
@@ -63,6 +78,15 @@ pub trait CollisionCollector<R, T: CollisionCollectorTraits> {
 
     /// Replaces the early out fraction, also by a higher one.
     fn reset_early_out_fraction(&mut self, fraction: f32);
+
+    /// Sets the shape that is tested now. The collector keeps a copy, because it lives longer than the shape.
+    ///
+    /// The collectors of this crate keep it without [`TransformedShape::shape`]: a clone of an `Arc` that all threads use
+    /// is slow. A collector that needs the shape must keep its own clone.
+    fn set_context(&mut self, context: Option<&TransformedShape>);
+
+    /// The shape that is tested now, `None` when the query is not for a [`TransformedShape`].
+    fn get_context(&self) -> Option<&TransformedShape>;
 
     /// Called for each hit.
     fn add_hit(&mut self, result: &R);
@@ -111,18 +135,25 @@ macro_rules! collector {
         pub struct $name<R, T> {
             $($(#[$field_doc])* $vis $field: $type,)*
             early_out_fraction: f32,
+            context: Option<TransformedShape>,
             traits: PhantomData<T>,
         }
 
         impl<R, T: CollisionCollectorTraits> Default for $name<R, T> {
             fn default() -> Self {
-                Self { $($field: $value,)* early_out_fraction: T::INITIAL_EARLY_OUT_FRACTION, traits: PhantomData }
+                Self {
+                    $($field: $value,)*
+                    early_out_fraction: T::INITIAL_EARLY_OUT_FRACTION,
+                    context: None,
+                    traits: PhantomData,
+                }
             }
         }
     };
 }
 
-macro_rules! early_out_fraction {
+/// The functions of the trait that are the same in all collectors here.
+macro_rules! state {
     () => {
         fn get_early_out_fraction(&self) -> f32 {
             self.early_out_fraction
@@ -130,6 +161,14 @@ macro_rules! early_out_fraction {
 
         fn reset_early_out_fraction(&mut self, fraction: f32) {
             self.early_out_fraction = fraction;
+        }
+
+        fn set_context(&mut self, context: Option<&TransformedShape>) {
+            self.context = context.map(|context| TransformedShape { shape: None, ..*context });
+        }
+
+        fn get_context(&self) -> Option<&TransformedShape> {
+            self.context.as_ref()
         }
     };
 }
@@ -176,7 +215,7 @@ collector! {
 hits!(AllHitCollisionCollector);
 
 impl<R: Clone, T: CollisionCollectorTraits> CollisionCollector<R, T> for AllHitCollisionCollector<R, T> {
-    early_out_fraction!();
+    state!();
 
     fn reset(&mut self) {
         self.early_out_fraction = T::INITIAL_EARLY_OUT_FRACTION;
@@ -200,7 +239,7 @@ hit!(ClosestHitCollisionCollector);
 impl<R: CollisionResult + Clone, T: CollisionCollectorTraits> CollisionCollector<R, T>
     for ClosestHitCollisionCollector<R, T>
 {
-    early_out_fraction!();
+    state!();
 
     fn reset(&mut self) {
         self.early_out_fraction = T::INITIAL_EARLY_OUT_FRACTION;
@@ -230,7 +269,7 @@ hits!(ClosestHitPerBodyCollisionCollector);
 impl<R: CollisionResult + Clone, T: CollisionCollectorTraits> CollisionCollector<R, T>
     for ClosestHitPerBodyCollisionCollector<R, T>
 {
-    early_out_fraction!();
+    state!();
 
     fn reset(&mut self) {
         self.early_out_fraction = T::INITIAL_EARLY_OUT_FRACTION;
@@ -278,7 +317,7 @@ collector! {
 hit!(AnyHitCollisionCollector);
 
 impl<R: Clone, T: CollisionCollectorTraits> CollisionCollector<R, T> for AnyHitCollisionCollector<R, T> {
-    early_out_fraction!();
+    state!();
 
     fn reset(&mut self) {
         self.early_out_fraction = T::INITIAL_EARLY_OUT_FRACTION;

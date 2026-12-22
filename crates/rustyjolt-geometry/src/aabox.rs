@@ -5,6 +5,7 @@
 
 use crate::{IndexedTriangleNoMaterial, Plane, Triangle};
 use rustyjolt_math::{DMat44, DVec3, Float3, Mat44, RMat44, RVec3, UVec4, Vec3};
+use rustyjolt_stream::rtti;
 
 /// An axis aligned box. The default is an empty box, that contains nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,6 +15,8 @@ pub struct AABox {
     /// The highest corner.
     pub max: Vec3,
 }
+
+rtti!(AABox, "AABox" { "mMin": min, "mMax": max });
 
 impl Default for AABox {
     #[inline]

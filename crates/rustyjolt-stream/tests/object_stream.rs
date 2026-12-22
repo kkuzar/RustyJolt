@@ -419,3 +419,13 @@ fn errors_of_the_writer_reach_the_caller() {
     let error = write_object(&create_test_object(), EStreamType::Binary, &mut &mut space[..]);
     assert_eq!(error.unwrap_err().kind(), ErrorKind::WriteZero);
 }
+
+#[test]
+fn a_sub_type_has_one_class() {
+    let mut factory = Factory::new();
+    assert!(factory.find_sub_type(15).is_none());
+    assert!(factory.register_sub_type(15, Node::RTTI) && factory.register_sub_type(15, Node::RTTI));
+    assert!(!factory.register_sub_type(15, TestSerializable::RTTI));
+    assert_eq!(factory.find_sub_type(15).unwrap().name, "Node");
+    assert!(factory.find("Node").is_none());
+}

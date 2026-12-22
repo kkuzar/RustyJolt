@@ -5,6 +5,7 @@
 
 use rustyjolt_core::{HASH_SEED, Hash, hash_bytes};
 use rustyjolt_math::{Float3, Vec3};
+use rustyjolt_stream::rtti;
 use std::ops::{Deref, DerefMut};
 
 /// A triangle that has the indices of its vertices.
@@ -23,6 +24,9 @@ pub struct IndexedTriangle {
     /// Free for use by the application, for example for the original index of the triangle.
     pub user_data: u32,
 }
+
+rtti!(IndexedTriangleNoMaterial, "IndexedTriangleNoMaterial" { "mIdx": idx });
+rtti!(IndexedTriangle, "IndexedTriangle" { ..triangle, "mMaterialIndex": material_index, "mUserData": user_data });
 
 /// A list of triangles with indices.
 pub type IndexedTriangleList = Vec<IndexedTriangle>;

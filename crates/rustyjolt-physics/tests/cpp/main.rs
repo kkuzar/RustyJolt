@@ -5,8 +5,12 @@
 
 //! The C++ unit tests of `legacy/UnitTests/Physics`.
 
+mod collide_point_tests;
+mod collide_shape_tests;
 mod collision_group_tests;
+mod common;
 mod object_layer_pair_filter_mask_tests;
 mod object_layer_pair_filter_table_tests;
+mod shape_tests;
 mod sub_shape_id_test;
 mod test_layers;

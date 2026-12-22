@@ -6,10 +6,18 @@
 //! Compares with C++. See `oracle/src/PhysicsCollision.cpp` and `oracle/src/PhysicsFilters.cpp`, which has layers of 16 bits.
 #![cfg(not(feature = "object-layer-32"))]
 
+#[path = "golden/attributes.rs"]
+mod attributes;
 #[path = "golden/islands.rs"]
 mod islands;
+#[path = "golden/manifold.rs"]
+mod manifold;
 #[path = "golden/mass.rs"]
 mod mass;
+#[path = "golden/shapes.rs"]
+mod shapes;
+#[path = "golden/transformed_shape.rs"]
+mod transformed_shape;
 
 use rustyjolt_core::Hash;
 use rustyjolt_math::*;
