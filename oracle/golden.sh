@@ -11,4 +11,9 @@ for P in f:OFF d:ON; do
 	cmake -S oracle -B "$DIR" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DDOUBLE_PRECISION=${P#*:} ${FLAGS[@]+"${FLAGS[@]}"} > /dev/null
 	cmake --build "$DIR"
 	"$DIR/jolt-oracle" "$OUT/${P%:*}" "${2:-32}" "${3:-1}"
+	for SCENE in oracle/scenes/*.scene; do
+		EXTENSION=jgt
+		grep -q '^hashes' "$SCENE" && EXTENSION=jgh
+		"$DIR/jolt-oracle" trace "$SCENE" 0 4 "$OUT/${P%:*}/$(basename "$SCENE" .scene).$EXTENSION"
+	done
 done

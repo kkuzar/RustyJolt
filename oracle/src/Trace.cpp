@@ -5,13 +5,19 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/BodyActivationListener.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 
 using namespace JPH::literals;
 using namespace std;
@@ -21,6 +27,7 @@ using namespace std;
 #include <PerformanceTest/HighSpeedScene.h>
 #include <PerformanceTest/PyramidScene.h>
 #include <PerformanceTest/CharacterVirtualScene.h>
+#include "SceneFile.h"
 
 static int sFill = -1;
 
@@ -46,12 +53,105 @@ void InstallFillAllocator(int inFill)
 	AlignedFree = [](void *inBlock) { free(inBlock); };
 }
 
-/// File: "JGT1"; per step: size in bytes as little endian u32, then the bytes of PhysicsSystem::SaveState after the step
-/// and the 8 byte hash of the state that the scene itself keeps (characters are not in SaveState).
-/// The motion quality of each scene is the one that determinism_check.yml uses.
+/// Logs the callbacks of one step. Threads call them in any order, so the log is sorted. The words of an entry:
+/// - contact validate (0): body 1, sub shape 1, body 2, sub shape 2, base offset, point on 1, point on 2, penetration
+///   axis, depth, face of shape 1 and of shape 2 (each: number of points, points)
+/// - contact added (1), persisted (2): body 1, sub shape 1, body 2, sub shape 2, base offset, normal, depth, number of
+///   points, points on 1, points on 2, and the ContactSettings that the listener gets, without mReportContactSolved
+/// - contact removed (3): body 1, sub shape 1, body 2, sub shape 2
+/// - body activated (4), deactivated (5): body, user data
+class CallbackLog : public ContactListener, public BodyActivationListener
+{
+public:
+	ValidateResult		OnContactValidate(const Body &inBody1, const Body &inBody2, RVec3Arg inBaseOffset, const CollideShapeResult &inResult) override
+	{
+		Out o;
+		o(0, ToWord(inBody1.GetID()), inResult.mSubShapeID1.GetValue(), ToWord(inBody2.GetID()), inResult.mSubShapeID2.GetValue());
+		o(inBaseOffset, inResult.mContactPointOn1, inResult.mContactPointOn2, inResult.mPenetrationAxis, inResult.mPenetrationDepth);
+		for (const CollideShapeResult::Face *face : { &inResult.mShape1Face, &inResult.mShape2Face })
+		{
+			o(uint32(face->size()));
+			for (Vec3 v : *face)
+				o(v);
+		}
+		Add(o);
+		return ValidateResult::AcceptAllContactsForThisBodyPair;
+	}
+
+	void				OnContactAdded(const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, ContactSettings &ioSettings) override
+	{
+		AddManifold(1, inBody1, inBody2, inManifold, ioSettings);
+	}
+
+	void				OnContactPersisted(const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, ContactSettings &ioSettings) override
+	{
+		AddManifold(2, inBody1, inBody2, inManifold, ioSettings);
+	}
+
+	void				OnContactRemoved(const SubShapeIDPair &inPair) override
+	{
+		Out o;
+		o(3, ToWord(inPair.GetBody1ID()), inPair.GetSubShapeID1().GetValue(), ToWord(inPair.GetBody2ID()), inPair.GetSubShapeID2().GetValue());
+		Add(o);
+	}
+
+	void				OnBodyActivated(const BodyID &inBodyID, uint64 inUserData) override
+	{
+		Out o;
+		o(4, ToWord(inBodyID), inUserData);
+		Add(o);
+	}
+
+	void				OnBodyDeactivated(const BodyID &inBodyID, uint64 inUserData) override
+	{
+		Out o;
+		o(5, ToWord(inBodyID), inUserData);
+		Add(o);
+	}
+
+	static uint32		ToWord(const BodyID &inBodyID)								{ return inBodyID.GetIndexAndSequenceNumber(); }
+
+	std::vector<Words>	mEntries;
+
+private:
+	void				AddManifold(int inType, const Body &inBody1, const Body &inBody2, const ContactManifold &inManifold, const ContactSettings &inSettings)
+	{
+		Out o;
+		o(inType, ToWord(inBody1.GetID()), inManifold.mSubShapeID1.GetValue(), ToWord(inBody2.GetID()), inManifold.mSubShapeID2.GetValue());
+		o(inManifold.mBaseOffset, inManifold.mWorldSpaceNormal, inManifold.mPenetrationDepth, uint32(inManifold.mRelativeContactPointsOn1.size()));
+		for (Vec3 v : inManifold.mRelativeContactPointsOn1)
+			o(v);
+		for (Vec3 v : inManifold.mRelativeContactPointsOn2)
+			o(v);
+		o(inSettings.mCombinedFriction, inSettings.mCombinedRestitution, inSettings.mInvMassScale1, inSettings.mInvInertiaScale1, inSettings.mInvMassScale2, inSettings.mInvInertiaScale2);
+		o(inSettings.mIsSensor, inSettings.mRelativeLinearSurfaceVelocity, inSettings.mRelativeAngularSurfaceVelocity);
+		Add(o);
+	}
+
+	void				Add(const Out &inEntry)
+	{
+		lock_guard lock(mMutex);
+		mEntries.push_back(inEntry.mWords);
+	}
+
+	mutex				mMutex;
+};
+
+/// File: "JGT2", size of Real in bytes as u32; per step: size in bytes as u32, then
+/// - EPhysicsUpdateError as u32
+/// - number of bodies in the broad phase; per body, by index: ID, 1 if it has motion properties, bounds (min, max)
+/// - number of callbacks since the last step; per callback, sorted: number of words, words (see CallbackLog)
+/// - 8 byte hash of the state that the scene itself keeps (characters are not in SaveState)
+/// - the bytes of PhysicsSystem::SaveState
+/// All numbers are little endian, and u32 where nothing else is said. A file with the extension "jgh" starts with "JGH2"
+/// and has instead of each step only the 8 byte HashBytes of what follows the size.
+/// inScene is a file (*.scene) or a scene of PerformanceTest with the motion quality that determinism_check.yml uses.
+/// 0 steps: as the file says.
 int TraceScene(const string &inScene, int inSteps, int inThreads, const char *inPath)
 {
 	unique_ptr<PerformanceTestScene> scene;
+	SceneFile *scene_file = nullptr;
+	string assets = "legacy/Assets/";
 	EMotionQuality quality = EMotionQuality::LinearCast;
 	if (inScene == "Ragdoll")
 		scene = make_unique<RagdollScene>(4, 10, 0.6f);
@@ -66,10 +166,25 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 		scene = make_unique<CharacterVirtualScene>();
 		quality = EMotionQuality::Discrete;
 	}
-	if (scene == nullptr || !scene->Load("legacy/Assets/"))
+	else if (filesystem::path(inScene).extension() == ".scene")
+	{
+		scene_file = new SceneFile;
+		scene.reset(scene_file);
+		assets = inScene;
+	}
+	if (scene == nullptr || !scene->Load(assets.c_str()) || (scene_file == nullptr && inSteps == 0))
 	{
 		cerr << "Cannot load scene " << inScene << " (run from the repository root)" << endl;
 		return 1;
+	}
+	uint64 expect = 0;
+	if (scene_file != nullptr)
+	{
+		if (inSteps == 0 || inSteps == scene_file->mSteps)
+			expect = scene_file->mExpect;
+		if (inSteps == 0)
+			inSteps = scene_file->mSteps;
+		inThreads = min(inThreads, scene_file->mMaxThreads);
 	}
 
 	BPLayerInterfaceImpl broad_phase_layers;
@@ -79,24 +194,64 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 	JobSystemThreadPool jobs(cMaxPhysicsJobs, cMaxPhysicsBarriers, inThreads - 1);
 	PhysicsSystem system;
 	system.Init(scene->GetMaxBodies(), 0, scene->GetMaxBodyPairs(), scene->GetMaxContactConstraints(), broad_phase_layers, object_vs_broad_phase, object_vs_object);
+	CallbackLog log;
+	system.SetContactListener(&log);
+	system.SetBodyActivationListener(&log);
 	scene->StartTest(system, quality);
 	system.OptimizeBroadPhase();
 
+	bool only_hashes = filesystem::path(inPath).extension() == ".jgh";
 	ofstream file(inPath, ios::binary);
-	file.write("JGT1", 4);
+	file.write(only_hashes? "JGH2" : "JGT2", 4);
+	uint32 real_size = sizeof(Real);
+	file.write(reinterpret_cast<const char *>(&real_size), 4);
 	for (int i = 0; i < inSteps; ++i)
 	{
 		scene->UpdateTest(system, temp_allocator, 1.0f / 60.0f);
-		system.Update(1.0f / 60.0f, 1, &temp_allocator, &jobs);
+		EPhysicsUpdateError error = system.Update(1.0f / 60.0f, 1, &temp_allocator, &jobs);
+
+		Out o;
+		uint32 num_bodies = 0;
+		BodyIDVector ids;
+		system.GetBodies(ids);
+		for (BodyID id : ids)
+		{
+			const Body &body = *system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+			if (body.IsInBroadPhase())
+			{
+				++num_bodies;
+				o(CallbackLog::ToWord(id), body.GetMotionPropertiesUnchecked() != nullptr, body.GetWorldSpaceBounds().mMin, body.GetWorldSpaceBounds().mMax);
+			}
+		}
+		o(uint32(log.mEntries.size()));
+		std::sort(log.mEntries.begin(), log.mEntries.end());
+		for (const Words &entry : log.mEntries)
+		{
+			o(uint32(entry.size()));
+			o.mWords.insert(o.mWords.end(), entry.begin(), entry.end());
+		}
+		log.mEntries.clear();
+
 		StateRecorderImpl recorder;
-		system.SaveState(recorder);
+		recorder.Write(uint32(error));
+		recorder.Write(num_bodies);
+		recorder.WriteBytes(o.mWords.data(), o.mWords.size() * sizeof(uint32));
 		uint64 scene_hash = HashBytes(nullptr, 0);
 		scene->UpdateHash(scene_hash);
 		recorder.Write(scene_hash);
+		system.SaveState(recorder);
 		string data = recorder.GetData();
 		uint32 size = uint32(data.size());
-		file.write(reinterpret_cast<const char *>(&size), 4);
-		file.write(data.data(), streamsize(size));
+		if (only_hashes)
+		{
+			uint64 step_hash = HashBytes(data.data(), size);
+			file.write(reinterpret_cast<const char *>(&step_hash), 8);
+		}
+		else
+		{
+			file.write(reinterpret_cast<const char *>(&size), 4);
+			file.write(data.data(), streamsize(size));
+		}
 	}
 
 	uint64 hash = HashBytes(nullptr, 0);
@@ -112,6 +267,11 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 	scene->UpdateHash(hash);
 	printf("%s 0x%llx\n", inScene.c_str(), static_cast<unsigned long long>(hash));
 	scene->StopTest(system);
+	if (expect != 0 && hash != expect)
+	{
+		cerr << "Expected hash 0x" << hex << expect << endl;
+		return 1;
+	}
 	file.close();
 	if (!file.good())
 		cerr << "Cannot write " << inPath << endl;
