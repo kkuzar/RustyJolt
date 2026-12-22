@@ -17,32 +17,32 @@ use rustyjolt_testkit::{Golden, In, Out};
 use std::sync::Arc;
 use test_shape::TestShape;
 
-fn quat(i: &mut In) -> Quat {
+pub(super) fn quat(i: &mut In) -> Quat {
     let [x, y, z, w] = i.f32s();
     Quat::new(x, y, z, w)
 }
 
-fn put4(o: &mut Out, v: Vec4) {
+pub(super) fn put4(o: &mut Out, v: Vec4) {
     o.f32s(&[v[0], v[1], v[2], v[3]]);
 }
 
 #[cfg(not(feature = "double-precision"))]
-fn put_r(o: &mut Out, v: RVec3) {
+pub(super) fn put_r(o: &mut Out, v: RVec3) {
     put(o, v);
 }
 
 #[cfg(feature = "double-precision")]
-fn put_r(o: &mut Out, v: RVec3) {
+pub(super) fn put_r(o: &mut Out, v: RVec3) {
     o.f64s(&[v[0], v[1], v[2]]);
 }
 
 #[cfg(not(feature = "double-precision"))]
-fn put_transform(o: &mut Out, m: RMat44) {
+pub(super) fn put_transform(o: &mut Out, m: RMat44) {
     (0..4).for_each(|column| put4(o, m.get_column4(column)));
 }
 
 #[cfg(feature = "double-precision")]
-fn put_transform(o: &mut Out, m: RMat44) {
+pub(super) fn put_transform(o: &mut Out, m: RMat44) {
     (0..3).for_each(|column| put4(o, m.get_column4(column)));
     put_r(o, m.get_translation());
 }
@@ -69,7 +69,7 @@ fn scale(i: &mut In, uniform: bool) -> Vec3 {
     scale * Vec3::new(sign(1), sign(2), sign(4))
 }
 
-fn position(i: &mut In) -> RVec3 {
+pub(super) fn position(i: &mut In) -> RVec3 {
     i.u32();
     rvec3(i)
 }
@@ -85,14 +85,14 @@ fn place(i: &mut In, shape: Shape, uniform: bool) -> TransformedShape {
     s
 }
 
-fn probe(center_of_mass: Vec3) -> (Arc<TestShape>, Shape) {
+pub(super) fn probe(center_of_mass: Vec3) -> (Arc<TestShape>, Shape) {
     let probe = TestShape { base: ShapeBase::new(7), center_of_mass, ..Default::default() };
     let probe = Arc::new(probe);
     (probe.clone(), Shape::custom(probe).unwrap())
 }
 
 /// A sphere (then the second value is true) or a box.
-fn shape(i: &mut In) -> (Shape, bool) {
+pub(super) fn shape(i: &mut In) -> (Shape, bool) {
     if i.u32() != 0 {
         return (SphereShape::new(i.f32(), None).unwrap().into(), true);
     }
