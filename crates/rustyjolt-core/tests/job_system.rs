@@ -5,10 +5,10 @@
 
 //! `legacy/UnitTests/Core/JobSystemTest.cpp`, panics, shutdown and a small copy of the jobs of a physics step.
 
-use rustyjolt_core::{Barrier, JobHandle, JobScope, JobSystem, JobSystemSingleThreaded, JobSystemThreadPool};
+use rustyjolt_core::{Barrier, JobHandle, JobPanic, JobScope, JobSystem, JobSystemSingleThreaded, JobSystemThreadPool};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread::{scope, sleep};
 use std::time::{Duration, Instant};
 
@@ -140,6 +140,8 @@ fn barrier_frees_jobs_when_workers_are_stalled() {
     };
     let pool = JobSystemThreadPool::with_hooks(Some(1), stall, |_| ()).unwrap();
     let system = pool.job_system();
+    // Also when an assert fails: the drop of the pool waits for the worker.
+    let _release = OnDrop(|| release_worker.store(true, Release));
     let num_references = Arc::strong_count(&system);
     let counter = Arc::new(AtomicU32::new(0));
     for _ in 0..NUM_ITERATIONS {
@@ -156,7 +158,6 @@ fn barrier_frees_jobs_when_workers_are_stalled() {
         assert!(Arc::strong_count(&system) <= num_references + 1);
     }
     assert_eq!(counter.load(Relaxed) as usize, NUM_ITERATIONS * MAX_JOBS);
-    release_worker.store(true, Release);
 }
 
 #[test]
@@ -268,6 +269,45 @@ fn wrong_number_of_dependencies_is_reported() {
             assert_eq!(barrier.wait().unwrap_err().job, "Wrong");
         }
     });
+}
+
+/// Waits on another thread until it sleeps, then calls `wake_up`. A lost wake-up fails the test and does not hang it.
+fn wake_up_sleeping_owner(barrier: Barrier, wake_up: impl FnOnce()) -> Result<(), JobPanic> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || sender.send(barrier.wait()));
+    sleep(Duration::from_millis(50));
+    assert!(catch_unwind(AssertUnwindSafe(wake_up)).is_err());
+    receiver.recv_timeout(Duration::from_secs(20)).expect("the owner of the barrier still sleeps")
+}
+
+#[test]
+fn a_wrong_job_in_a_batch_does_not_stop_the_others() {
+    let barrier = Barrier::new(&(Arc::new(NoThreads) as _));
+    let started = barrier.create_job("Started", 0, |_| ());
+    started.execute();
+    let good = barrier.create_job("Good", 1, |_| ());
+    // `good` twice: the second time it has no dependency any more.
+    let batch = [good.clone(), good.clone(), started];
+    wake_up_sleeping_owner(barrier, || JobHandle::remove_dependencies(&batch)).unwrap();
+    assert!(good.is_done());
+    assert_eq!(good.name(), "Good");
+}
+
+#[test]
+fn a_panic_in_queue_jobs_does_not_stop_the_owner() {
+    struct Panics;
+    impl JobSystem for Panics {
+        fn max_concurrency(&self) -> usize {
+            1
+        }
+        fn queue_jobs(&self, _: &[JobHandle]) {
+            resume_unwind(Box::new(()));
+        }
+    }
+    let barrier = Barrier::new(&(Arc::new(Panics) as _));
+    let job = barrier.create_job("Job", 1, |_| ());
+    wake_up_sleeping_owner(barrier, || job.remove_dependency()).unwrap();
+    assert!(job.is_done());
 }
 
 #[test]

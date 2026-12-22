@@ -71,6 +71,30 @@ fn the_last_job_wakes_the_owner() {
     });
 }
 
+/// Only the owner can execute the added job, and the job that added it stays open until then.
+#[test]
+fn an_added_job_wakes_the_owner() {
+    model(|| {
+        let system = Arc::new(Manual::default());
+        let barrier = Barrier::new(&(system.clone() as Arc<dyn JobSystem>));
+        let owner = thread::current().id();
+        barrier.create_job("First", 0, move |s| {
+            let this = thread::current();
+            let is_worker = this.id() != owner;
+            s.create_job("Second", 0, move |_| this.unpark());
+            if is_worker {
+                thread::park();
+            }
+        });
+        let worker = thread::spawn(move || {
+            let job = system.0.lock().unwrap().pop();
+            job.iter().for_each(JobHandle::execute);
+        });
+        barrier.wait().unwrap();
+        worker.join().unwrap();
+    });
+}
+
 /// The panic comes while the owner searches, goes to sleep or sleeps. "Never" must be dropped before `wait` returns.
 #[test]
 fn a_panic_wakes_the_owner() {
