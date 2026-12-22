@@ -53,10 +53,13 @@ impl Vec4 {
         Self([v; 4])
     }
 
-    /// Loads the 4 floats that start `offsets * SCALE` bytes after the start of `base`.
+    /// Loads the 4 floats that start `offsets * SCALE` bytes after the start of `base`. The byte offsets must be multiples of 4.
     #[inline]
     pub fn gather_float4<const SCALE: usize>(base: &[f32], offsets: UVec4) -> Self {
-        Self(offsets.0.map(|o| base[o as usize * SCALE / 4]))
+        Self(offsets.0.map(|o| {
+            debug_assert!((o as usize * SCALE).is_multiple_of(4));
+            base[o as usize * SCALE / 4]
+        }))
     }
 
     /// Minimum of each component, `b` when they are equal or one is NaN.
