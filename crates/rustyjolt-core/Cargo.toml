@@ -12,12 +12,12 @@ publish.workspace = true
 # Only the tests look at the test kit; it has to read the golden files of the same precision.
 double-precision = ["rustyjolt-testkit/double-precision"]
 
-[dev-dependencies]
-rustyjolt-testkit.workspace = true
-
 # Only with `--cfg loom`, so a normal build has no dependencies.
 [target.'cfg(loom)'.dependencies]
 loom = "0.7.3"
+
+[dev-dependencies]
+rustyjolt-testkit.workspace = true
 
 [lints]
 workspace = true
