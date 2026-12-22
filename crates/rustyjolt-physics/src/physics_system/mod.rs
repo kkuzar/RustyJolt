@@ -75,6 +75,8 @@ pub(crate) struct SystemShared {
     pub islands: IslandBuilder,
     pub object_vs_broad_phase_layer_filter: Arc<dyn ObjectVsBroadPhaseLayerFilter>,
     pub object_layer_pair_filter: Arc<dyn ObjectLayerPairFilter>,
+    /// The first lock of an update, for its whole time.
+    pub update_lock: Mutex<()>,
     pub step_listeners: Mutex<Vec<Arc<dyn PhysicsStepListener>>>,
     pub options: RwLock<Options>,
 }
@@ -123,6 +125,7 @@ impl PhysicsSystem {
                 contacts,
                 object_vs_broad_phase_layer_filter: settings.object_vs_broad_phase_layer_filter,
                 object_layer_pair_filter: settings.object_layer_pair_filter,
+                update_lock: Mutex::default(),
                 step_listeners: Mutex::default(),
                 options: RwLock::new(Options {
                     settings: PhysicsSettings::default(),
@@ -137,14 +140,22 @@ impl PhysicsSystem {
         })
     }
 
-    /// Waits for the end of an update, and blocks the next one. An update takes this lock first and then all others, so a
-    /// thread that has another lock would wait forever: it panics.
+    /// For a function that waits for an update. The update takes all other locks, so a thread that has one would wait
+    /// forever: it panics.
     #[track_caller]
-    fn lock_update(&self, function: &str) -> MutexGuard<'_, Vec<Arc<dyn PhysicsStepListener>>> {
+    fn check_locks(&self, function: &str) {
         let context = self.shared.bodies.lock_context();
         context.check(function);
         drop(context.lock(EPhysicsLockTypes::BroadPhaseQuery)); // The lowest one, only for its check
-        lock(&self.shared.step_listeners)
+    }
+
+    /// Waits for the end of an update, and blocks the next one. An update waits for the queries, so a collector must not
+    /// call this: it panics.
+    #[track_caller]
+    fn lock_update(&self, function: &str) -> MutexGuard<'_, ()> {
+        self.check_locks(function);
+        self.shared.bodies.lock_context().check_query(function);
+        lock(&self.shared.update_lock)
     }
 
     fn options(&self) -> RwLockReadGuard<'_, Options> {
@@ -304,14 +315,16 @@ impl PhysicsSystem {
 
     /// Adds a listener for the start of a step.
     pub fn add_step_listener(&self, listener: Arc<dyn PhysicsStepListener>) {
-        let mut listeners = self.lock_update("PhysicsSystem::add_step_listener");
+        self.check_locks("PhysicsSystem::add_step_listener");
+        let mut listeners = lock(&self.shared.step_listeners);
         debug_assert!(!listeners.iter().any(|l| std::ptr::addr_eq(Arc::as_ptr(l), Arc::as_ptr(&listener))));
         listeners.push(listener);
     }
 
     /// Removes a listener. The last one takes its place.
     pub fn remove_step_listener(&self, listener: &Arc<dyn PhysicsStepListener>) {
-        let mut listeners = self.lock_update("PhysicsSystem::remove_step_listener");
+        self.check_locks("PhysicsSystem::remove_step_listener");
+        let mut listeners = lock(&self.shared.step_listeners);
         // Not `Arc::ptr_eq`, which also compares the function tables: a type can have several
         let i = listeners.iter().position(|l| std::ptr::addr_eq(Arc::as_ptr(l), Arc::as_ptr(listener)));
         debug_assert!(i.is_some(), "the listener was not added");
