@@ -8,7 +8,7 @@
 
 #[cfg(loom)]
 pub use loom::{
-    sync::{Arc, Condvar, Mutex, RwLock, RwLockWriteGuard, atomic::Ordering},
+    sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, atomic::Ordering},
     thread,
 };
 #[cfg(loom)]
@@ -16,8 +16,8 @@ pub use model::{AtomicBool, AtomicU32, AtomicU64};
 #[cfg(not(loom))]
 pub use std::{
     sync::{
-        Arc, Condvar, Mutex, RwLock, RwLockWriteGuard, atomic::AtomicBool, atomic::AtomicU32, atomic::AtomicU64,
-        atomic::Ordering,
+        Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, atomic::AtomicBool, atomic::AtomicU32,
+        atomic::AtomicU64, atomic::Ordering,
     },
     thread,
 };
