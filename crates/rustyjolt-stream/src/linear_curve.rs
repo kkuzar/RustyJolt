@@ -24,8 +24,8 @@ pub struct LinearCurvePoint {
 
 binary_state!(LinearCurvePoint { x, y });
 binary_state!(LinearCurve { points });
-rtti!(LinearCurvePoint, "LinearCurve::Point");
-rtti!(LinearCurve, "LinearCurve");
+rtti!(LinearCurvePoint, "LinearCurve::Point" { "mX": x, "mY": y });
+rtti!(LinearCurve, "LinearCurve" { "mPoints": points });
 
 impl LinearCurve {
     /// Adds a point at the end. Call [`sort`](Self::sort) after the last one if they are not in ascending order of x.

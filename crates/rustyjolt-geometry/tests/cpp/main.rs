@@ -5,8 +5,11 @@
 
 //! The C++ unit tests of `legacy/UnitTests/Geometry`.
 
+mod clip_poly_tests;
 mod closest_point_tests;
 mod common;
+mod ellipse_test;
 mod epa_tests;
 mod gjk_tests;
 mod plane_tests;
+mod ray_aabox_tests;
