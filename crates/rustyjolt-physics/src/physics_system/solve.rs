@@ -129,14 +129,12 @@ impl Velocity<'_> {
             let ratio = self.warm_start_impulse_ratio;
             if batch.iteration == 0 {
                 world.constraints.warm_start_velocity_constraints(batch.constraints, bodies, ratio, None);
-                solver.load(contacts, batch.contacts, bodies);
-                solver.warm_start(contacts, bodies, ratio, None);
+                solver.load_batch(contacts, batch.contacts);
+                solver.warm_start_batch(contacts, bodies, ratio);
             } else {
                 world.constraints.solve_velocity_constraints(batch.constraints, bodies, world.step_delta_time);
-                solver.load_velocities(bodies);
-                solver.solve_velocity(contacts);
+                solver.solve_velocity_batch(contacts, bodies);
             }
-            solver.store_velocities(bodies);
             // C++ does it after the batch is marked. Here a callback never reads a batch that still works.
             if batch.is_last_iteration {
                 world.shared.contacts.store_applied_impulses(contacts, &solver);

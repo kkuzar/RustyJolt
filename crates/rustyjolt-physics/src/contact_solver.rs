@@ -281,12 +281,12 @@ fn solve_velocity<const A: u8, const B: u8>(
     any
 }
 
-/// Solves the velocities of an island, or of a batch of a large island, on its own copy of velocities and impulses.
-/// Keep it for the next island, to use its memory again.
+/// Solves the velocities of an island on its own copy of velocities and impulses. Keep it for the next island, to use its
+/// memory again. For a batch of a large island it only has the impulses: see the functions with `batch`.
 ///
 /// Order: [`load`](Self::load), [`warm_start`](Self::warm_start), several times
 /// [`solve_velocity`](Self::solve_velocity), then [`store_velocities`](Self::store_velocities). When other constraints
-/// or batches change the same bodies, store after each function and call [`load_velocities`](Self::load_velocities)
+/// change the same bodies, store after each function and call [`load_velocities`](Self::load_velocities)
 /// before the next one.
 #[derive(Default)]
 pub struct ContactSolver {
@@ -300,6 +300,21 @@ pub struct ContactSolver {
     lambdas: Vec<Lambdas>,
     /// A hash table from the index of a body to its place.
     table: Vec<u32>,
+}
+
+/// Calls `f` with a copy of the velocities of both bodies, and writes those of dynamic bodies back. For a batch this is
+/// faster than a copy for all its contacts: the CPU solves a contact while it waits for the velocities of the next one.
+#[inline(always)]
+fn with_velocities(c: &Contact, bodies: Bodies, f: impl FnOnce(&mut [[Quad; 2]])) {
+    let (arrays, index1, index2) = (bodies.arrays(), c.body1.get_index(), c.body2.get_index());
+    let mut v = [arrays.get_velocities(index1).map(Quad), arrays.get_velocities(index2).map(Quad)];
+    f(&mut v);
+    if c.kind / 3 == DYNAMIC {
+        arrays.set_velocities(index1, v[0].map(|v| v.0));
+    }
+    if c.kind % 3 == DYNAMIC {
+        arrays.set_velocities(index2, v[1].map(|v| v.0));
+    }
 }
 
 /// The bit of a body that does not change.
@@ -386,6 +401,32 @@ impl ContactSolver {
             let reports =
                 self.contacts.iter().filter(|&&handle| contacts.get(handle).flags & Contact::REPORT_SOLVED != 0);
             reports.for_each(|_| steps.mark_on_contact_solved_callback());
+        }
+    }
+
+    /// [`load`](Self::load) for a batch of a large island: the velocities stay with the bodies.
+    pub fn load_batch(&mut self, contacts: &Contacts, handles: &[AtomicU32]) {
+        self.contacts.clear();
+        self.contacts.extend(handles.iter().map(|handle| handle.load(Relaxed)));
+        self.lambdas.clear();
+        self.lambdas.extend(self.contacts.iter().map(|&handle| contacts.get(handle).lambdas));
+    }
+
+    /// [`warm_start`](Self::warm_start) for a batch.
+    pub fn warm_start_batch(&mut self, contacts: &Contacts, bodies: Bodies, ratio: f32) {
+        for (&handle, l) in self.contacts.iter().zip(&mut self.lambdas) {
+            let c = contacts.get(handle);
+            with_velocities(c, bodies, |v| dispatch!(c.kind, warm_start(c, [0, 1], l, v, ratio)));
+        }
+    }
+
+    /// [`solve_velocity`](Self::solve_velocity) for a batch.
+    pub fn solve_velocity_batch(&mut self, contacts: &Contacts, bodies: Bodies) {
+        for (&handle, l) in self.contacts.iter().zip(&mut self.lambdas) {
+            let c = contacts.get(handle);
+            with_velocities(c, bodies, |v| {
+                dispatch!(c.kind, solve_velocity(c, [0, 1], l, v));
+            });
         }
     }
 
