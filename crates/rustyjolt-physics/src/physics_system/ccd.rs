@@ -205,7 +205,8 @@ impl CollisionCollector<BroadPhaseCastResult, CollisionCollectorTraitsCastShape>
             return;
         }
 
-        // The broad phase did not know the movement of body 2
+        // The broad phase did not know the movement of body 2. So as in C++ it finds no body 2 that starts further away than
+        // body 1 moves, also if both move and meet.
         let mut bounds = body2.get_world_space_bounds();
         bounds.min -= self.body1_extent;
         bounds.max += self.body1_extent;

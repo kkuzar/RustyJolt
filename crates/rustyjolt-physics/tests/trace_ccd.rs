@@ -147,6 +147,7 @@ impl World {
         self.listener.take()
     }
 
+    #[cfg_attr(not(feature = "double-precision"), expect(clippy::unnecessary_cast))]
     fn x(&self, id: BodyID) -> f32 {
         self.system.get_body_interface().get_position(id).get_x() as f32
     }
@@ -242,33 +243,49 @@ fn two_fast_bodies_hit_each_other_once() {
 
 #[test]
 fn an_earlier_hit_of_the_other_body_wins() {
-    // Both orders of the IDs. The bullets would meet at 0, but a wall stops the right one before.
+    // The bullets would meet near 0, but a wall that only the right one touches stops it before. Both orders of the IDs.
     for is_swapped in [false, true] {
         let world = World::new(Listener::default());
-        let add =
-            |right: bool| world.bullet(if right { 1.4 } else { -1.4 }, 0.0, if right { -150.0 } else { 150.0 });
+        let add = |right: bool| {
+            let (x, y, velocity) = if right { (1.1, 0.15, -150.0) } else { (-1.1, 0.0, 150.0) };
+            world.bullet(x, y, velocity)
+        };
         let first = add(is_swapped);
         let second = add(!is_swapped);
         let (left, right) = if is_swapped { (second, first) } else { (first, second) };
-        world.wall(0.8);
+        world.add(BoxShape::new(Vec3::new(0.05, 5.0, 5.0), 0.0, None).unwrap(), 0.8, 5.12, None);
         world.step();
         assert_close(world.x(right), 0.85 + RADIUS - SLOP);
         assert_close(world.velocity(right).get_x(), 0.0);
-        assert!(world.x(left) < 0.8);
-        // C++: the left bullet stops where it would have met the right one, but keeps its velocity when it found that hit
-        let expected = if is_swapped { 0.75 - RADIUS + SLOP } else { -RADIUS };
-        assert!((world.x(left) - expected).abs() < SLOP + 1.0e-3, "{}", world.x(left));
-        assert_close(world.velocity(left).get_x(), if is_swapped { 0.0 } else { 150.0 });
+        // C++: when the left bullet found the right one it stops there, but keeps its velocity
+        let expected = if is_swapped { -1.1 + 150.0 * DELTA_TIME } else { -0.05 };
+        assert!((world.x(left) - expected).abs() < SLOP, "{}", world.x(left));
+        assert_eq!(world.velocity(left).get_x(), 150.0);
     }
+}
+
+/// The broad phase only knows where the other body is at the start, as in C++.
+#[test]
+fn two_fast_bodies_that_start_far_apart_do_not_hit() {
+    let world = World::new(Listener::default());
+    let bullets = [(-1.4, 150.0), (1.4, -150.0)].map(|(x, velocity)| world.bullet(x, 0.0, velocity));
+    assert_eq!(world.step(), []);
+    assert!(world.x(bullets[0]) > world.x(bullets[1]));
 }
 
 #[test]
 fn of_equal_hits_the_lowest_id_counts() {
-    for y in [0.3, -0.3] {
+    // Each order in the tree of the broad phase, with the boxes on both sides
+    for (y, is_first_later) in [(0.3, false), (0.3, true), (-0.3, false), (-0.3, true)] {
         let world = World::new(Listener::default());
         let shape = || BoxShape::new(Vec3::new(0.05, 0.3, 0.3), 0.0, None).unwrap();
         let first = world.add(shape(), 1.0, y, None);
-        world.add(shape(), 1.0, -y, None);
+        let second = world.add(shape(), 1.0, -y, None);
+        let bodies = world.system.get_body_interface();
+        let again = if is_first_later { first } else { second };
+        bodies.remove_body(again);
+        assert_eq!(world.step(), []);
+        bodies.add_body(again, EActivation::DontActivate).unwrap();
         let bullet = world.bullet(0.0, 0.0, 200.0);
         let events = world.step();
         let added: Vec<_> = events.into_iter().filter(|event| matches!(event, Event::Added(..))).collect();
