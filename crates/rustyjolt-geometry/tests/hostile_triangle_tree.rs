@@ -178,7 +178,7 @@ fn each_wrong_value_gives_an_error() {
         error(far, offset, 2.0e38_f32.to_bits());
     }
     // 9 triangles: the third group is the user data
-    error(leaf.clone(), 24, 56 / 4 | 9 << 28);
+    error(leaf.clone(), 24, (56 / 4) | (9 << 28));
     // More and fewer bits than the ID of the highest block has
     for bits in [0, 3, 5] {
         error(leaf.clone(), 28, bits);
@@ -186,7 +186,7 @@ fn each_wrong_value_gives_an_error() {
     // The user data is behind the end
     let one = new(1, false);
     let header = read(&one, 56);
-    error(one, 56, header | 7 << 29);
+    error(one, 56, header | (7 << 29));
     // More bytes than the last vertex needs
     let mut long = leaf.clone();
     long.extend([0; 8]);
