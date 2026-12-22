@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{Double3, Vec3, Vec4, sse_max, sse_min};
+use rustyjolt_core::{Hash, hash_combine_args};
 use std::array::from_fn;
 use std::fmt;
 use std::ops::{Add, AddAssign, Index, Sub, SubAssign};
@@ -353,6 +354,12 @@ impl PartialEq for DVec3 {
     #[inline(always)]
     fn eq(&self, rhs: &Self) -> bool {
         self.0[..3] == rhs.0[..3]
+    }
+}
+
+impl Hash for DVec3 {
+    fn get_hash(&self) -> u64 {
+        hash_combine_args(&self.0[0], &self.0[1..3])
     }
 }
 

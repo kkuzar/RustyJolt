@@ -14,6 +14,7 @@ publish = false
 rustyjolt-core = { path = "crates/rustyjolt-core" }
 rustyjolt-geometry = { path = "crates/rustyjolt-geometry" }
 rustyjolt-math = { path = "crates/rustyjolt-math" }
+rustyjolt-stream = { path = "crates/rustyjolt-stream" }
 rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
 
 [workspace.lints.rust]
