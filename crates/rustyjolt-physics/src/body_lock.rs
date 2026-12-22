@@ -16,11 +16,11 @@ pub(crate) fn write(shard: &RwLock<Shard>) -> RwLockWriteGuard<'_, Shard> {
     shard.write().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(crate) fn find(shard: &Shard, slot: usize, id: BodyID) -> Option<&ColdBody> {
+fn find(shard: &Shard, slot: usize, id: BodyID) -> Option<&ColdBody> {
     shard.get(slot)?.as_ref().filter(|cold| cold.id == id)
 }
 
-pub(crate) fn find_mut(shard: &mut Shard, slot: usize, id: BodyID) -> Option<&mut ColdBody> {
+fn find_mut(shard: &mut Shard, slot: usize, id: BodyID) -> Option<&mut ColdBody> {
     shard.get_mut(slot)?.as_mut().filter(|cold| cold.id == id)
 }
 
@@ -142,6 +142,16 @@ impl BodyLockMultiWrite<'_> {
         let (id, index) = (self.ids[i], self.ids[i].get_index());
         let shard = self.shards[self.manager.shard_index(index)].as_mut()?;
         Some(BodyMut::new(index, self.manager.arrays(), find_mut(shard, self.manager.slot(index), id)?))
+    }
+
+    /// The bodies that exist, for [`BodyManager::activate_bodies`].
+    pub fn steps(&self) -> impl Iterator<Item = BodyStep<'_>> {
+        self.ids.iter().filter_map(|&id| {
+            let index = id.get_index();
+            let shard = self.shards[self.manager.shard_index(index)].as_ref()?;
+            let cold = find(shard, self.manager.slot(index), id)?;
+            Some(BodyStep::new(BodyRef::new(index, self.manager.arrays(), cold)))
+        })
     }
 
     /// Two bodies at the same time. `None` when one does not exist or when they are the same.

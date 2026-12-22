@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::physics_lock::{EPhysicsLockTypes, LockScope, PhysicsLockContext};
-use crate::{BodyArrays, BodyID, EBodyType, EMotionQuality, EMotionType, body_flags};
+use crate::{Bodies, BodyArrays, BodyID, BodyStep, EBodyType, EMotionQuality, body_flags};
 use rustyjolt_core::sync::{
     AtomicU32, Mutex, MutexGuard,
     Ordering::{Acquire, Relaxed, Release},
@@ -105,27 +105,23 @@ impl ActiveBodies {
         }
     }
 
-    /// Adds bodies. Ignores invalid IDs, static bodies and bodies that are not in the broad phase; the IDs must not be
-    /// old. C++ calls it `ActivateBodies`.
-    ///
-    /// C++ also resets the sleep timers. That needs the shapes, so here the caller must do it before, for each body that
-    /// is not static: [`BodyStep::reset_sleep_timer`](crate::BodyStep::reset_sleep_timer).
-    pub fn activate(&self, arrays: &BodyArrays, ids: &[BodyID]) {
-        if ids.is_empty() {
-            return;
+    /// Adds bodies and resets their sleep timers. Ignores IDs without a body, static bodies and bodies that are not in the
+    /// broad phase. C++ calls it `ActivateBodies`.
+    pub fn activate(&self, bodies: Bodies, ids: &[BodyID]) {
+        if !ids.is_empty() {
+            self.activate_each(bodies.arrays(), ids.iter().filter_map(|&id| bodies.try_get(id)).map(BodyStep::new));
         }
+    }
+
+    /// As [`activate`](Self::activate), for bodies of `arrays`.
+    pub(crate) fn activate_each<'a>(&self, arrays: &BodyArrays, bodies: impl Iterator<Item = BodyStep<'a>>) {
         let (listener, _scope) = self.lock("ActiveBodies::activate");
-        for &id in ids.iter().filter(|id| !id.is_invalid()) {
-            let index = id.get_index();
-            if arrays.get_motion_type(index) == EMotionType::Static
-                || !arrays.get_flag(index, body_flags::IS_IN_BROAD_PHASE)
-            {
-                continue;
-            }
-            debug_assert!(arrays.get_sleep_timer(index) == 0.0, "reset the sleep timer before the activation");
-            if arrays.get_index_in_active_bodies(index) == BodyArrays::INACTIVE_INDEX {
-                self.add(arrays, id);
-                self.notify(&listener, |listener| listener.on_body_activated(id, arrays.get_user_data(index)));
+        for body in bodies.filter(|body| !body.is_static() && body.is_in_broad_phase()) {
+            // Also when it is active, so that it does not go to sleep now
+            body.reset_sleep_timer();
+            if !body.is_active() {
+                self.add(arrays, body.get_id());
+                self.notify(&listener, |listener| listener.on_body_activated(body.get_id(), body.get_user_data()));
             }
         }
     }

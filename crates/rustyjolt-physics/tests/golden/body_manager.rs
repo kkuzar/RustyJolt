@@ -110,13 +110,7 @@ impl World {
     }
 
     fn activate(&self, ids: &[BodyID]) {
-        let mut lock = self.bodies.body_lock_interface().write_multi(ids);
-        for i in 0..ids.len() {
-            if let Some(body) = lock.body(i).filter(|body| !body.as_ref().is_static()) {
-                body.as_step().reset_sleep_timer();
-            }
-        }
-        self.bodies.activate_bodies(ids);
+        self.bodies.activate_bodies(self.bodies.body_lock_interface().write_multi(ids).steps());
     }
 
     fn deactivate(&self, ids: &[BodyID]) {
