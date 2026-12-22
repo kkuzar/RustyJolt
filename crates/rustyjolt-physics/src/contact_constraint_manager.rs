@@ -176,19 +176,18 @@ impl ContactConstraintManager {
         self.num_constraints.store(0, Relaxed);
     }
 
-    /// Writes the impulses into the cache for the next step.
-    pub fn store_applied_impulses(&self, contacts: &Contacts, solver: &ContactSolver) {
-        let cache = self.caches.write(self.caches.step());
-        for (&handle, l) in solver.handles().iter().zip(solver.lambdas()) {
-            let c = contacts.get(handle);
-            let non_penetration = l[POINTS..].iter().copied().take(c.num_points.into());
-            let friction = [l[FRICTION1], l[FRICTION2]];
-            cache.from_handle(c.handle).store_applied_impulses(non_penetration, friction, l[ANGULAR_FRICTION]);
-        }
+    /// Locks the cache of this step for the impulses. A job does this once: all threads change the counter of the lock, so
+    /// a lock for each island is slow.
+    pub fn impulse_cache(&self) -> ImpulseCache<'_> {
+        ImpulseCache(self.caches.write(self.caches.step()))
     }
 
-    /// Calls [`ContactListener::on_contact_solved`] with the impulses in the cache. So each batch of the island must call
-    /// [`store_applied_impulses`](Self::store_applied_impulses) before `LargeIslandSplitter::mark_batch_processed`.
+    /// See [`ImpulseCache::store_applied_impulses`].
+    pub fn store_applied_impulses(&self, contacts: &Contacts, solver: &ContactSolver) {
+        self.impulse_cache().store_applied_impulses(contacts, solver);
+    }
+
+    /// See [`ImpulseCache::report_contacts_solved`].
     pub fn report_contacts_solved(
         &self,
         context: StepContext,
@@ -197,25 +196,7 @@ impl ContactConstraintManager {
         handles: &[AtomicU32],
         num_to_report: u32,
     ) {
-        let Some(listener) = &callbacks.listener else {
-            debug_assert!(false, "Only a listener can ask for this");
-            return;
-        };
-        let cache = self.caches.write(self.caches.step());
-        let contacts = handles.iter().map(|handle| contacts.get(handle.load(Relaxed)));
-        let reported = contacts.filter(|c| c.flags & Contact::REPORT_SOLVED != 0).take(num_to_report as usize);
-        let mut num_reported = 0;
-        for c in reported {
-            let (body1, body2) = (context.bodies().get(c.body1.get_index()), context.bodies().get(c.body2.get_index()));
-            listener.on_contact_solved(
-                context,
-                body1,
-                body2,
-                &solved_manifold(c, cache.from_handle(c.handle), body1, body2),
-            );
-            num_reported += 1;
-        }
-        debug_assert_eq!(num_reported, num_to_report);
+        self.impulse_cache().report_contacts_solved(context, callbacks, contacts, handles, num_to_report);
     }
 
     /// Calls [`ContactListener::on_contact_removed`] and makes this cache the one of the last step. C++ calls it
@@ -256,6 +237,51 @@ impl ContactConstraintManager {
     /// Restores them.
     pub fn restore_state(&self, stream: &mut StateRecorder, filter: Option<&dyn StateRecorderFilter>) -> Result<()> {
         self.caches.restore_state(stream, filter.unwrap_or(&()))
+    }
+}
+
+/// The cache of this step, while the impulses are written.
+pub struct ImpulseCache<'a>(RwLockReadGuard<'a, ManifoldCache>);
+
+impl ImpulseCache<'_> {
+    /// Writes the impulses into the cache for the next step.
+    pub fn store_applied_impulses(&self, contacts: &Contacts, solver: &ContactSolver) {
+        for (&handle, l) in solver.handles().iter().zip(solver.lambdas()) {
+            let c = contacts.get(handle);
+            let non_penetration = l[POINTS..].iter().copied().take(c.num_points.into());
+            let friction = [l[FRICTION1], l[FRICTION2]];
+            self.0.from_handle(c.handle).store_applied_impulses(non_penetration, friction, l[ANGULAR_FRICTION]);
+        }
+    }
+
+    /// Calls [`ContactListener::on_contact_solved`] with the impulses in the cache. So each batch of the island must call
+    /// [`store_applied_impulses`](Self::store_applied_impulses) before `LargeIslandSplitter::mark_batch_processed`.
+    pub fn report_contacts_solved(
+        &self,
+        context: StepContext,
+        callbacks: &ContactCallbacks,
+        contacts: &Contacts,
+        handles: &[AtomicU32],
+        num_to_report: u32,
+    ) {
+        let Some(listener) = &callbacks.listener else {
+            debug_assert!(false, "Only a listener can ask for this");
+            return;
+        };
+        let contacts = handles.iter().map(|handle| contacts.get(handle.load(Relaxed)));
+        let reported = contacts.filter(|c| c.flags & Contact::REPORT_SOLVED != 0).take(num_to_report as usize);
+        let mut num_reported = 0;
+        for c in reported {
+            let (body1, body2) = (context.bodies().get(c.body1.get_index()), context.bodies().get(c.body2.get_index()));
+            listener.on_contact_solved(
+                context,
+                body1,
+                body2,
+                &solved_manifold(c, self.0.from_handle(c.handle), body1, body2),
+            );
+            num_reported += 1;
+        }
+        debug_assert_eq!(num_reported, num_to_report);
     }
 }
 
