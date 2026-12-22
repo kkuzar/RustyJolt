@@ -6,14 +6,16 @@
 //! Tracks which C++ `TEST_CASE`s are ported.
 //!
 //! A C++ test is named `File::Case`. A Rust test claims it with the comment `// CPP: File::Case` directly above
-//! `#[test]`. `tests/manifest.txt` holds the waived tests and the minimum number of ported ones.
+//! `#[test]`. `tests/manifest.txt` holds the waived tests and the number of ported ones.
+//! A claim counts only when `cargo test` really runs the test.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 struct Status {
-    ported: BTreeMap<String, PathBuf>,
+    ported: BTreeMap<String, (PathBuf, String)>,
     waived: BTreeMap<String, String>,
     todo: Vec<String>,
     minimum: usize,
@@ -44,18 +46,20 @@ fn cpp_keys(stem: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
-/// The keys that the `// CPP:` comments of one Rust source claim.
-fn rust_keys(source: &str) -> Result<Vec<String>, String> {
+/// The keys that the `// CPP:` comments of one Rust source claim, each with the name of its test function.
+fn rust_keys(source: &str) -> Result<Vec<(String, String)>, String> {
     let lines: Vec<&str> = source.lines().map(str::trim).collect();
     let mut keys = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         if let Some(key) = line.strip_prefix("// CPP: ") {
             // Several C++ tests may map to one Rust test, so more comments may follow.
-            let test = lines[i..].iter().find(|l| !l.starts_with("//"));
-            if test != Some(&"#[test]") {
-                return Err(format!("`{line}` is not directly above #[test]"));
-            }
-            keys.push(key.to_string());
+            let mut code = lines[i..].iter().filter(|l| !l.starts_with("//"));
+            let name = match (code.next(), code.next()) {
+                (Some(&"#[test]"), Some(f)) => f.strip_prefix("fn ").and_then(|f| f.split('(').next()),
+                _ => None,
+            };
+            let name = name.ok_or_else(|| format!("`{line}` is not directly above #[test] and fn"))?;
+            keys.push((key.to_string(), name.to_string()));
         }
     }
     Ok(keys)
@@ -82,12 +86,12 @@ fn status() -> Result<Status, String> {
     files(&root.join("crates"), "rs", &mut paths)?;
     let mut ported = BTreeMap::new();
     for path in paths {
-        for key in rust_keys(&read(&path)?).map_err(|e| format!("{}: {e}", path.display()))? {
+        for (key, name) in rust_keys(&read(&path)?).map_err(|e| format!("{}: {e}", path.display()))? {
             if !cpp.contains(&key) {
                 return Err(format!("{}: no C++ test {key}", path.display()));
             }
-            if let Some(first) = ported.insert(key.clone(), path.clone()) {
-                return Err(format!("{key} is claimed in {} and {}", first.display(), path.display()));
+            if let Some(first) = ported.insert(key.clone(), (path.clone(), name)) {
+                return Err(format!("{key} is claimed in {} and {}", first.0.display(), path.display()));
             }
         }
     }
@@ -110,9 +114,50 @@ fn status() -> Result<Status, String> {
     Ok(Status { ported, waived, todo, minimum })
 }
 
-/// Fails when a claim is wrong or a ported test got lost.
+/// The function names of the tests that `cargo test` lists; `filter` can be `--ignored`.
+fn listed(filter: &[&str]) -> Result<Vec<String>, String> {
+    let mut command = Command::new(env!("CARGO"));
+    command.args(["test", "--workspace", "--all-targets", "-q", "--", "--list"]).args(filter);
+    let output = command.output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into());
+    }
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    Ok(text.lines().filter_map(|l| l.strip_suffix(": test")?.rsplit("::").next().map(str::to_string)).collect())
+}
+
+/// Every recorded result file must be read by a Rust test.
+fn check_goldens(root: &Path) -> Result<(), String> {
+    let (mut goldens, mut sources) = (Vec::new(), Vec::new());
+    if root.join("golden").exists() {
+        files(&root.join("golden"), "jgv", &mut goldens)?;
+    }
+    files(&root.join("crates"), "rs", &mut sources)?;
+    let sources = sources.iter().map(|p| read(p)).collect::<Result<String, _>>()?;
+    for golden in goldens {
+        let module = golden.file_stem().unwrap_or_default().to_string_lossy();
+        if !sources.contains(&format!("Golden::load(\"{module}\")")) {
+            return Err(format!("no Rust test loads {}", golden.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Fails when a claim is wrong, a ported test got lost or does not run, or a golden file is not used.
 pub fn check() -> Result<(), String> {
     let s = status()?;
+    check_goldens(Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("no workspace root")?)?;
+    let ignored = listed(&["--ignored"])?;
+    if !ignored.is_empty() {
+        return Err(format!("ignored tests are not allowed: {ignored:?}"));
+    }
+    let mut running = listed(&[])?;
+    // Several C++ tests may claim one Rust test, so count each Rust test once.
+    let claimed: BTreeSet<_> = s.ported.values().collect();
+    for (path, name) in claimed {
+        let at = running.iter().position(|r| r == name);
+        running.swap_remove(at.ok_or_else(|| format!("{}: `cargo test` does not run {name}", path.display()))?);
+    }
     println!("{} ported, {} waived, {} to do", s.ported.len(), s.waived.len(), s.todo.len());
     if s.ported.len() != s.minimum {
         return Err(format!("tests/manifest.txt says `ported = {}`; set it to {}", s.minimum, s.ported.len()));
@@ -140,8 +185,12 @@ mod tests {
 
     #[test]
     fn a_claim_must_be_above_a_test() {
-        assert_eq!(rust_keys("  // CPP: F::A\n  // CPP: F::B\n  #[test]\n  fn a() {}").unwrap(), ["F::A", "F::B"]);
+        assert_eq!(
+            rust_keys("  // CPP: F::A\n  // CPP: F::B\n  #[test]\n  fn a() {}").unwrap(),
+            [("F::A".into(), "a".into()), ("F::B".into(), "a".into())]
+        );
         assert!(rust_keys("// CPP: F::A\nfn a() {}").is_err());
+        assert!(rust_keys("// CPP: F::A\n#[test]\n#[ignore]\nfn a() {}").is_err());
     }
 
     #[test]
