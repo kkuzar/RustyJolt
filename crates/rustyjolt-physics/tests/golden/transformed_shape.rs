@@ -189,6 +189,26 @@ fn transformed_shape() {
         put_shape(o, &child);
         o.u32(remainder.get_value());
     });
+    g.check("shape_casts", |i, o| {
+        let shape = probe(vec3(i)).1;
+        let (scale, position, rotation) = (scale(i, false), position(i), quat(i));
+        let (direction, fraction) = (vec3(i), i.f32());
+        let transform = RMat44::rotation_translation(rotation, position);
+        let cast = RShapeCast::from_world_transform(&shape, scale, transform, direction);
+        put_transform(o, cast.center_of_mass_start);
+        put_r(o, cast.get_point_on_ray(fraction));
+        put(o, cast.shape_world_bounds.min);
+        put(o, cast.shape_world_bounds.max);
+        let transform = Mat44::rotation_translation(quat(i), vec3(i));
+        let cast = ShapeCast::from_world_transform(&shape, scale, transform, direction);
+        for cast in [cast, cast.post_transformed(transform)] {
+            (0..4).for_each(|column| put4(o, cast.center_of_mass_start.get_column4(column)));
+            put(o, cast.direction);
+            put(o, cast.get_point_on_ray(fraction));
+            put(o, cast.shape_world_bounds.min);
+            put(o, cast.shape_world_bounds.max);
+        }
+    });
     g.check("collide_shape", |i, o| {
         let p = pair(i);
         let settings =

@@ -41,6 +41,9 @@ use rustyjolt_testkit::{Golden, In, Out};
 use std::io::Write;
 use std::sync::Arc;
 
+#[path = "golden/manifold_cache.rs"]
+mod manifold_cache;
+
 fn vec3(i: &mut In) -> Vec3 {
     let [x, y, z] = i.f32s();
     Vec3::new(x, y, z)

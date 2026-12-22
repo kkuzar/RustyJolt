@@ -8,7 +8,7 @@
 use rustyjolt_geometry::*;
 use rustyjolt_math::*;
 use rustyjolt_physics::scale_helpers::scale_convex_radius;
-use rustyjolt_physics::*;
+use rustyjolt_physics::{Face, *};
 use rustyjolt_testkit::{Golden, In, Out};
 use std::array::from_fn;
 use std::sync::Arc;

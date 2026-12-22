@@ -12,7 +12,7 @@ use rustyjolt_geometry::{AABox, Plane};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use test_shape::TestShape;
@@ -245,7 +245,7 @@ fn stats_count_the_memory_of_a_shared_shape_once() {
     let child = TestShape::default().shape();
     let children = vec![Some(child.clone()), None, Some(child.clone())];
     let parent = TestShape { children, ..Default::default() }.shape();
-    let mut visited = BTreeSet::new();
+    let mut visited = BTreeMap::new();
     assert_eq!(parent.get_stats_recursive(&mut visited), Stats { size_bytes: 20, num_triangles: 3 });
     assert_eq!(child.get_stats_recursive(&mut visited), Stats { size_bytes: 0, num_triangles: 1 });
 }
@@ -286,7 +286,7 @@ fn a_soft_body_vertex_keeps_the_largest_penetration() {
 }
 
 #[test]
-fn collectors_keep_a_clone_of_the_context() {
+fn collectors_keep_the_context_without_the_shape() {
     fn check<R: CollisionResult + Clone, T: CollisionCollectorTraits>() {
         let mut all = AllHitCollisionCollector::<R, T>::default();
         let mut closest = ClosestHitCollisionCollector::<R, T>::default();
@@ -295,7 +295,9 @@ fn collectors_keep_a_clone_of_the_context() {
         let collectors: [&mut dyn CollisionCollector<R, T>; 4] = [&mut all, &mut closest, &mut per_body, &mut any];
         for collector in collectors {
             assert!(TransformedShape::get_body_id(collector.get_context()).is_invalid());
-            collector.set_context(Some(&TransformedShape { body_id: BodyID::new(5), ..Default::default() }));
+            let shape = TransformedShape { shape: Some(sphere()), body_id: BodyID::new(5), ..Default::default() };
+            collector.set_context(Some(&shape));
+            assert!(collector.get_context().unwrap().shape.is_none());
             assert_eq!(TransformedShape::get_body_id(collector.get_context()), BodyID::new(5));
             collector.set_context(None);
             assert!(collector.get_context().is_none());

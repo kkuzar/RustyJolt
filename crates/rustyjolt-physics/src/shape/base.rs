@@ -14,7 +14,7 @@ use rustyjolt_stream::{
 };
 use std::any::Any;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::{Debug, Display, Formatter};
 use std::io::{Error, ErrorKind, Result, Write};
 use std::ops::Deref;
@@ -234,7 +234,8 @@ pub trait CustomShape: Any + Send + Sync {
         Vec3::zero()
     }
 
-    /// 1 for a shape without children, otherwise 1 more than the largest value of the children. C++ does not have it.
+    /// 1 for a shape without children, otherwise 1 more than the largest value of the children. [`Shape`] stores it.
+    /// C++ does not have it.
     fn get_depth(&self) -> u32 {
         1
     }
@@ -242,7 +243,8 @@ pub trait CustomShape: Any + Send + Sync {
     /// The bounding box, with the convex radius.
     fn get_local_bounds(&self) -> AABox;
 
-    /// The largest number of bits that a [`SubShapeID`] in this shape needs.
+    /// The largest number of bits that a [`SubShapeID`] in this shape needs. A shape with children must store it: a child
+    /// can be shared, so that a calculation at each call takes twice the time for each level.
     fn get_sub_shape_id_bits_recursive(&self) -> u32;
 
     /// The bounding box in world space.
@@ -436,6 +438,8 @@ pub trait CustomShape: Any + Send + Sync {
 #[derive(Clone)]
 pub struct CustomShapeRef {
     sub_type: EShapeSubType,
+    /// Stored, because children can be shared: without it the time doubles for each level.
+    depth: u32,
     shape: Arc<dyn CustomShape>,
 }
 
@@ -460,7 +464,8 @@ pub enum Shape {
     Custom(CustomShapeRef),
 }
 
-/// The list of all variants, for `Arc`s that are shared.
+/// Calls a function of the shape in any variant. `get_sub_type`, `get_mut` and the restore function also list the
+/// variants.
 macro_rules! with_shape {
     ($shape:expr, $s:ident => $call:expr) => {
         match $shape {
@@ -529,17 +534,17 @@ impl Shape {
         if !valid {
             return Err(ShapeError("Not a type for the application".into()));
         }
-        if shape.get_depth() > StreamIn::MAX_DEPTH {
+        let depth = shape.get_depth();
+        if depth > StreamIn::MAX_DEPTH {
             return Err(ShapeError(TOO_DEEP.into()));
         }
-        Ok(Self::Custom(CustomShapeRef { sub_type, shape }))
+        Ok(Self::Custom(CustomShapeRef { sub_type, depth, shape }))
     }
 
     forward! {
         get_type() -> EShapeType;
         must_be_static() -> bool;
         get_center_of_mass() -> Vec3;
-        get_depth() -> u32;
         get_local_bounds() -> AABox;
         get_sub_shape_id_bits_recursive() -> u32;
         get_world_space_bounds(center_of_mass_transform: Mat44, scale: Vec3) -> AABox;
@@ -615,6 +620,14 @@ impl Shape {
             Self::Sphere(_) => EShapeSubType::Sphere,
             Self::Box(_) => EShapeSubType::Box,
             Self::Custom(shape) => shape.sub_type,
+        }
+    }
+
+    /// See [`CustomShape::get_depth`].
+    pub fn get_depth(&self) -> u32 {
+        match self {
+            Self::Custom(shape) => shape.depth,
+            _ => with_shape!(self, s => s.get_depth()),
         }
     }
 
@@ -714,7 +727,11 @@ impl Shape {
         if sub_shapes.iter().flatten().any(|shape| shape.get_depth() >= StreamIn::MAX_DEPTH) {
             return Err(invalid(TOO_DEEP));
         }
-        self.get_mut()?.restore_sub_shape_state(sub_shapes)
+        let result = self.get_mut()?.restore_sub_shape_state(sub_shapes);
+        if let Self::Custom(shape) = self {
+            shape.depth = shape.shape.get_depth();
+        }
+        result
     }
 
     /// Saves the shape, its children and materials. With the same maps, more shapes can go into the same stream without
@@ -778,18 +795,19 @@ impl Shape {
         Ok(Some(shape))
     }
 
-    /// The size with the children. `visited` has the addresses of the shapes that were counted: their memory counts once,
-    /// their triangles each time.
-    pub fn get_stats_recursive(&self, visited: &mut BTreeSet<*const ()>) -> Stats {
-        let mut stats = self.get_stats();
-        if !visited.insert(self.as_ptr()) {
-            stats.size_bytes = 0;
+    /// The size with the children. `visited` has the addresses of the shapes that were counted, with the number of their
+    /// triangles: the memory counts once, the triangles each time.
+    pub fn get_stats_recursive(&self, visited: &mut BTreeMap<*const (), u32>) -> Stats {
+        if let Some(&num_triangles) = visited.get(&self.as_ptr()) {
+            return Stats { size_bytes: 0, num_triangles };
         }
+        let mut stats = self.get_stats();
         for shape in self.save_sub_shape_state().into_iter().flatten() {
             let child = shape.get_stats_recursive(visited);
             stats.size_bytes += child.size_bytes;
             stats.num_triangles = stats.num_triangles.wrapping_add(child.num_triangles);
         }
+        visited.insert(self.as_ptr(), stats.num_triangles);
         stats
     }
 }
