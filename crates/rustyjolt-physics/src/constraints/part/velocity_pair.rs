@@ -23,6 +23,7 @@ pub struct VelocityPair {
 impl VelocityPair {
     /// Reads the velocities.
     pub fn load(bodies: &[BodyStep; 2]) -> Self {
+        debug_assert!(bodies[0].get_id().is_invalid() || bodies[0].get_id() != bodies[1].get_id());
         Self {
             linear: bodies.map(|body| body.get_linear_velocity()),
             angular: bodies.map(|body| body.get_angular_velocity()),
