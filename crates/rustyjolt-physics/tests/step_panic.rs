@@ -339,6 +339,11 @@ fn a_replaced_listener_is_dropped_after_the_locks() {
 
     impl ContactListener for Old {}
 
+    impl BodyActivationListener for Old {
+        fn on_body_activated(&self, _: BodyID, _: u64) {}
+        fn on_body_deactivated(&self, _: BodyID, _: u64) {}
+    }
+
     impl Drop for Old {
         fn drop(&mut self) {
             let system = self.0.upgrade().unwrap();
@@ -352,16 +357,19 @@ fn a_replaced_listener_is_dropped_after_the_locks() {
 
     impl PhysicsStepListener for Replace {
         fn on_step(&self, _: &StepListenerContext) {
-            self.0.upgrade().unwrap().set_contact_listener(None);
+            let system = self.0.upgrade().unwrap();
+            system.set_contact_listener(None);
+            system.set_body_activation_listener(None);
         }
     }
 
     let system = Arc::new(scene::system([1, 1, 1]));
     let num_dropped = Arc::new(AtomicU32::new(0));
     system.set_contact_listener(Some(Arc::new(Old(Arc::downgrade(&system), num_dropped.clone()))));
+    system.set_body_activation_listener(Some(Arc::new(Old(Arc::downgrade(&system), num_dropped.clone()))));
     system.add_step_listener(Arc::new(Replace(Arc::downgrade(&system))));
     assert_eq!(system.update(0.1, 1, &scene::jobs(2)), EPhysicsUpdateError::NONE);
-    assert_eq!(num_dropped.load(Relaxed), 1);
+    assert_eq!(num_dropped.load(Relaxed), 2);
 }
 
 /// Calls a function for each hit of a query.

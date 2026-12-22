@@ -25,14 +25,19 @@ impl PhysicsSystem {
     ///
     /// A panic in a callback stops the step and comes back to the caller. Then some bodies have moved and others not, and
     /// the contacts are forgotten, but the next update works.
+    ///
+    /// The step listeners of two systems that update at the same time must not use each other's system: both would wait.
     #[must_use]
     pub fn update(&self, delta_time: f32, collision_steps: u32, jobs: &Arc<dyn JobSystem>) -> EPhysicsUpdateError {
         debug_assert!(collision_steps > 0 && delta_time >= 0.0);
         let shared = &self.shared;
         // What the user replaces during the step is dropped here, after all locks: its `drop` can use this system
-        let (callbacks, options);
+        let (callbacks, options, _activation_listener);
+        // Code of the user, so before the lock
+        let max_concurrency = jobs.max_concurrency().clamp(1, MAX_CONCURRENCY as usize) as u32;
         let _update = self.lock_update("PhysicsSystem::update");
         callbacks = shared.contacts.get_callbacks();
+        _activation_listener = self.get_body_activation_listener();
         // Cleans up while nothing else is locked
         shared.broad_phase.frame_sync();
         // Only now, because a collector of a query can wait for this lock
@@ -55,7 +60,6 @@ impl PhysicsSystem {
         });
         let warm_start_impulse_ratio = if previous > 0.0 { std_min(step_delta_time / previous, 4.0) } else { 0.0 };
 
-        let max_concurrency = jobs.max_concurrency().clamp(1, MAX_CONCURRENCY as usize) as u32;
         let max_pairs = options.settings.max_in_flight_body_pairs.max(0) as u32;
         let steps =
             (0..num_steps).map(|i| Step::new(i, num_steps, BodyPairQueues::new(max_concurrency, max_pairs))).collect();
