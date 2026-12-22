@@ -8,6 +8,8 @@
 
 #[path = "golden/islands.rs"]
 mod islands;
+#[path = "golden/mass.rs"]
+mod mass;
 
 use rustyjolt_core::Hash;
 use rustyjolt_math::*;
