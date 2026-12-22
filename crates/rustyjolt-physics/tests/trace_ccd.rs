@@ -87,13 +87,7 @@ impl ContactListener for Listener {
         (self.settings)(settings);
     }
 
-    fn on_contact_solved(
-        &self,
-        _: StepContext,
-        body1: BodyRef,
-        body2: BodyRef,
-        manifold: &SolvedContactManifold,
-    ) {
+    fn on_contact_solved(&self, _: StepContext, body1: BodyRef, body2: BodyRef, manifold: &SolvedContactManifold) {
         self.add(Event::Solved(body1.get_id(), body2.get_id(), manifold.linear_impulse));
     }
 }
@@ -251,7 +245,8 @@ fn an_earlier_hit_of_the_other_body_wins() {
     // Both orders of the IDs. The bullets would meet at 0, but a wall stops the right one before.
     for is_swapped in [false, true] {
         let world = World::new(Listener::default());
-        let mut add = |right: bool| world.bullet(if right { 1.4 } else { -1.4 }, 0.0, if right { -150.0 } else { 150.0 });
+        let add =
+            |right: bool| world.bullet(if right { 1.4 } else { -1.4 }, 0.0, if right { -150.0 } else { 150.0 });
         let first = add(is_swapped);
         let second = add(!is_swapped);
         let (left, right) = if is_swapped { (second, first) } else { (first, second) };
@@ -315,7 +310,15 @@ fn the_listener_can_ignore_a_hit() {
 fn sensors_groups_and_shape_filters_are_ignored() {
     struct Filter;
     impl SimShapeFilter for Filter {
-        fn should_collide(&self, _: BodyRef, _: &Shape, _: SubShapeID, body2: BodyRef, _: &Shape, _: SubShapeID) -> bool {
+        fn should_collide(
+            &self,
+            _: BodyRef,
+            _: &Shape,
+            _: SubShapeID,
+            body2: BodyRef,
+            _: &Shape,
+            _: SubShapeID,
+        ) -> bool {
             body2.get_user_data() != 1
         }
     }
@@ -336,9 +339,9 @@ fn sensors_groups_and_shape_filters_are_ignored() {
 #[test]
 fn a_hit_wakes_a_body_up() {
     let world = World::new(Listener::default());
-    let sleeping: Vec<_> = (0..100).map(|i| world.bullet(1.0, Real::from(i), 0.0)).collect();
+    let sleeping: Vec<_> = (0..100_u16).map(|i| world.bullet(1.0, Real::from(i), 0.0)).collect();
     world.system.get_body_interface().deactivate_bodies(&sleeping);
-    let bullets: Vec<_> = (0..100).map(|i| world.bullet(0.0, Real::from(i), 200.0)).collect();
+    let bullets: Vec<_> = (0..100_u16).map(|i| world.bullet(0.0, Real::from(i), 200.0)).collect();
     world.step();
     assert_eq!(world.system.get_num_active_bodies(EBodyType::RigidBody), 200);
     for (sleeping, bullet) in sleeping.into_iter().zip(bullets) {
@@ -354,7 +357,7 @@ fn a_full_cache_does_not_stop_the_collisions() {
     for num_threads in [1, 4] {
         let world = World::with_limits(Listener::default(), [2000, 4, 4], num_threads);
         world.wall(1.0);
-        let bullets: Vec<_> = (0..1000)
+        let bullets: Vec<_> = (0..1000_u16)
             .map(|i| {
                 let velocity = Some(Vec3::new(200.0, 0.0, 0.0));
                 world.add_with(ball(), 0.0, 0.0, velocity, |settings| {
