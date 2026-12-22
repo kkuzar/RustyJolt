@@ -317,6 +317,9 @@ struct World
 		for (uint32 b = 0; b < mNumBodies; ++b)
 			if (mBodies[b]->IsActive())
 			{
+				// Or the velocities of some worlds grow to NaN
+				mBodies[b]->GetMotionProperties()->ClampLinearVelocity();
+				mBodies[b]->GetMotionProperties()->ClampAngularVelocity();
 				mBodies[b]->AddRotationStep(mBodies[b]->GetAngularVelocity() * mContext.mStepDeltaTime);
 				mBodies[b]->AddPositionStep(mBodies[b]->GetLinearVelocity() * mContext.mStepDeltaTime);
 			}

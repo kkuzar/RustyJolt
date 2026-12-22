@@ -117,16 +117,7 @@ impl Manifolds {
     /// Starts a manifold without points at place `i`, which is at most the length.
     fn start(&mut self, i: usize, body1: BodyRef, normal: Vec3, result: &CollideShapeResult) {
         if i == self.manifolds.len() {
-            let manifold = ContactManifold {
-                base_offset: body1.get_center_of_mass_position(),
-                world_space_normal: normal,
-                penetration_depth: 0.0,
-                sub_shape_id1: SubShapeID::default(),
-                sub_shape_id2: SubShapeID::default(),
-                relative_contact_points_on1: ContactPoints::default(),
-                relative_contact_points_on2: ContactPoints::default(),
-            };
-            self.manifolds.push((manifold, normal));
+            self.manifolds.push(Default::default());
         }
         self.len = self.len.max(i + 1);
         let (m, first_normal) = &mut self.manifolds[i];
