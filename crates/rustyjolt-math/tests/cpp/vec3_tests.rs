@@ -47,6 +47,7 @@ fn test_vec3_construct_components() {
 // CPP: Vec3Tests::TestVec3LoadStoreFloat3
 #[test]
 fn test_vec3_load_store_float3() {
+    // One load function stands for sLoadFloat3 and sLoadFloat3Unsafe.
     let f3 = Float3::new(1.0, 2.0, 3.0);
     assert_eq!(Vec3::from(f3), Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(Vec3::new(1.0, 2.0, 3.0).store_float3(), f3);
