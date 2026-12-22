@@ -3,10 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::epa_convex_hull_builder::{EPAConvexHullBuilder, MAX_POINTS};
+use crate::epa_convex_hull_builder::{EPAConvexHullBuilder, MAX_POINTS, SupportPoint};
 use crate::{AddConvexRadius, CastShapeHit, GJKClosestPoint, Support, TransformedConvexObject};
-use rustyjolt_core::StaticArray;
 use rustyjolt_math::{Mat44, Vec3, degrees_to_radians, square, std_min};
+use std::cell::Cell;
 
 const MAX_POINTS_TO_INCLUDE_ORIGIN_IN_HULL: usize = 32;
 
@@ -51,29 +51,48 @@ pub enum PenetrationStatus {
 
 /// The support points for the EPA algorithm.
 struct SupportPoints {
-    /// Points on A - B
-    y: StaticArray<Vec3, MAX_POINTS>,
-    /// Points on A
-    p: [Vec3; MAX_POINTS],
-    /// Points on B
-    q: [Vec3; MAX_POINTS],
+    points: [SupportPoint; MAX_POINTS],
+    size: usize,
+}
+
+/// The memory of the EPA step. C++ has it on the stack without a value; to clear these 24 KB for each call would take as
+/// long as a typical EPA run. So each thread keeps the memory of its last call. No result depends on what is in it.
+struct Memory {
+    support_points: SupportPoints,
+    hull: EPAConvexHullBuilder,
+}
+
+thread_local! {
+    static MEMORY: Cell<Option<Box<Memory>>> = const { Cell::new(None) };
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self {
+            support_points: SupportPoints { points: [SupportPoint::default(); MAX_POINTS], size: 0 },
+            hull: EPAConvexHullBuilder::default(),
+        }
+    }
 }
 
 impl SupportPoints {
+    #[inline(always)]
+    fn push(&mut self, point: SupportPoint) {
+        self.points[self.size] = point;
+        self.size += 1;
+    }
+
     /// Adds the support point of A - B in `direction` and returns its position and index.
     #[inline(always)]
     fn add(&mut self, a: &impl Support, b: &impl Support, direction: Vec3) -> (Vec3, u8) {
         // Get support point of the minkowski sum A - B
         let p = a.get_support(direction);
         let q = b.get_support(-direction);
-        let w = p - q;
+        let y = p - q;
 
         // Store new point
-        let index = self.y.len();
-        self.y.push(w);
-        self.p[index] = p;
-        self.q[index] = q;
-        (w, index as u8)
+        self.push(SupportPoint { y, p, q });
+        (y, (self.size - 1) as u8)
     }
 }
 
@@ -142,20 +161,32 @@ impl EPAPenetrationDepth {
         tolerance: f32,
         v: &mut Vec3,
     ) -> Option<(Vec3, Vec3)> {
+        // A support function that calls this function finds no memory, and gets its own
+        let mut memory = MEMORY.take().unwrap_or_default();
+        let hit = self.expand_polytope(&mut memory, a_including_convex_radius, b_including_convex_radius, tolerance, v);
+        MEMORY.set(Some(memory));
+        hit
+    }
+
+    fn expand_polytope(
+        &self,
+        memory: &mut Memory,
+        a: &impl Support,
+        b: &impl Support,
+        tolerance: f32,
+        v: &mut Vec3,
+    ) -> Option<(Vec3, Vec3)> {
         // Check that the tolerance makes sense (smaller value than this will just result in needless iterations)
         debug_assert!(tolerance >= f32::EPSILON);
 
-        let (a, b) = (a_including_convex_radius, b_including_convex_radius);
+        let Memory { support_points, hull } = memory;
 
         // Fetch the simplex from GJK algorithm
         let (y, p, q) = self.gjk.get_closest_points_simplex();
-        let mut support_points = SupportPoints {
-            y: y.iter().copied().collect(),
-            p: [Vec3::zero(); MAX_POINTS],
-            q: [Vec3::zero(); MAX_POINTS],
-        };
-        support_points.p[..p.len()].copy_from_slice(p);
-        support_points.q[..q.len()].copy_from_slice(q);
+        support_points.size = 0;
+        for i in 0..y.len() {
+            support_points.push(SupportPoint { y: y[i], p: p[i], q: q[i] });
+        }
 
         // Fill up the amount of support points to 4
         match y.len() {
@@ -163,7 +194,7 @@ impl EPAPenetrationDepth {
             0 => return None,
             1 => {
                 // 1 vertex, which must be at the origin, which is useless for our purpose
-                support_points.y.pop();
+                support_points.size = 0;
 
                 // Add support points in 4 directions to form a tetrahedron around the origin
                 support_points.add(a, b, Vec3::new(0.0, 1.0, 0.0));
@@ -187,13 +218,15 @@ impl EPAPenetrationDepth {
         }
 
         // Create hull out of the initial points
-        let mut hull = EPAConvexHullBuilder::new(0, 1, 2, &support_points.y);
-        for i in 3..support_points.y.len() {
-            if let Some(t) = hull.find_facing_triangle(support_points.y[i]) {
+        hull.initialize(0, 1, 2, &support_points.points);
+        for i in 3..support_points.size {
+            if let Some(t) = hull.find_facing_triangle(support_points.points[i].y) {
                 // We can't recover from a failure to add a point to the hull because the old triangles have been
                 // unlinked already. Assume no collision. This can happen if the shapes touch in 1 point (or plane) in
                 // which case the hull is degenerate.
-                hull.add_point(t, i as u8, f32::MAX, &support_points.y)?;
+                if !hull.add_point(t, i as u8, f32::MAX, &support_points.points) {
+                    return None;
+                }
             }
         }
 
@@ -232,17 +265,16 @@ impl EPAPenetrationDepth {
             let (w, new_index) = support_points.add(a, b, t.normal);
 
             // Add the point to the hull, if we fail we terminate and report no collision
-            if !t.is_facing(w) {
+            if !t.is_facing(w) || !hull.add_point(i, new_index, f32::MAX, &support_points.points) {
                 return None;
             }
-            hull.add_point(i, new_index, f32::MAX, &support_points.y)?;
 
             // The triangle is facing the support point "w" and can now be safely removed
             hull.free_triangle(i);
 
             // If we run out of triangles or points, we couldn't include the origin in the hull so there must be very
             // little penetration and we report no collision.
-            if !hull.has_next_triangle() || support_points.y.len() >= MAX_POINTS_TO_INCLUDE_ORIGIN_IN_HULL {
+            if !hull.has_next_triangle() || support_points.size >= MAX_POINTS_TO_INCLUDE_ORIGIN_IN_HULL {
                 return None;
             }
         }
@@ -257,7 +289,7 @@ impl EPAPenetrationDepth {
         let mut flip_v_sign = false;
 
         // Loop until closest point found
-        while hull.has_next_triangle() && support_points.y.len() < MAX_POINTS {
+        while hull.has_next_triangle() && support_points.size < MAX_POINTS {
             // Get closest triangle to the origin
             let i = hull.pop_closest_triangle_from_queue();
             let t = hull.triangles[usize::from(i)];
@@ -312,12 +344,12 @@ impl EPAPenetrationDepth {
             }
 
             // Add point to hull
-            let Some(new_triangles) = hull.add_point(i, new_index, closest_dist_sq, &support_points.y) else {
+            if !hull.add_point(i, new_index, closest_dist_sq, &support_points.points) {
                 break;
-            };
+            }
 
             // If the hull is starting to form defects then we're reaching numerical precision and we have to stop
-            if new_triangles.iter().any(|&nt| hull.triangles[usize::from(nt)].is_facing_origin()) {
+            if hull.new_triangles.iter().any(|&nt| hull.triangles[usize::from(nt)].is_facing_origin()) {
                 // When the hull has defects it is possible that the origin has been classified on the wrong side of the
                 // triangle so we do an additional check to see if the penetration in the -triangle normal direction is
                 // smaller than the penetration in the triangle normal direction. If so we must flip the sign of the
@@ -348,12 +380,13 @@ impl EPAPenetrationDepth {
         }
 
         // Use the barycentric coordinates for the closest point to the origin to find the contact points on A and B
-        let point = |points: &[Vec3; MAX_POINTS]| {
-            let [p0, p1, p2] = last.edge.map(|e| points[usize::from(e.start_idx)]);
-            let (reference, other) = if last.lambda_relative_to_0 { (p0, p1) } else { (p1, p0) };
-            reference + last.lambda[0] * (other - reference) + last.lambda[1] * (p2 - reference)
+        let [s0, s1, s2] = last.edge.map(|e| support_points.points[usize::from(e.start_idx)]);
+        let (reference, other) = if last.lambda_relative_to_0 { (s0, s1) } else { (s1, s0) };
+        let point = |p: fn(&SupportPoint) -> Vec3| {
+            let origin = p(&reference);
+            origin + last.lambda[0] * (p(&other) - origin) + last.lambda[1] * (p(&s2) - origin)
         };
-        Some((point(&support_points.p), point(&support_points.q)))
+        Some((point(|s| s.p), point(|s| s.q)))
     }
 
     /// Combines the GJK and EPA steps, see those for the parameters. This is less performant since you're providing all

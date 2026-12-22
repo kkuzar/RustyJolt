@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{Hash, hash_combine_args};
+use std::mem::needs_drop;
 use std::ops::{Deref, DerefMut};
 
 /// An array with a variable length of at most `N`, without heap memory. It has all functions of a slice.
@@ -36,7 +37,8 @@ impl<T: Default, const N: usize> StaticArray<T, N> {
     /// Changes the number of elements; panics when it is more than `N`. New elements have the default value.
     pub fn resize(&mut self, size: usize) {
         // Also when the array becomes shorter, to release what the removed elements own
-        self.elements[size.min(self.size)..size.max(self.size)].fill_with(T::default);
+        let end = if needs_drop::<T>() { size.max(self.size) } else { size };
+        self.elements[size.min(self.size)..end].fill_with(T::default);
         self.size = size;
     }
 
