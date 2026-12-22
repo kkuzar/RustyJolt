@@ -1,0 +1,5 @@
+* text=auto
+*.sh text eol=lf
+# Golden files are compared byte by byte.
+*.jgv binary
+*.jgt binary
