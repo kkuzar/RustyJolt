@@ -66,6 +66,16 @@ fn shape(s: &mut Script, kind: u32) -> Shape {
             let inner = shape(s, 0);
             OffsetCenterOfMassShape::new(inner, s.v(-0.2, 0.2)).unwrap().into()
         }
+        7 => {
+            let (v1, v2, v3) = (s.v(-2.0, 2.0), s.v(-2.0, 2.0), s.v(-2.0, 2.0));
+            TriangleShape::new(v1, v2, v3, 0.0, None).unwrap().into()
+        }
+        8 => {
+            let inner = shape(s, 1);
+            let rotation = Quat::rotation(Vec3::axis_z(), 0.5 * std::f32::consts::PI);
+            let rotated = RotatedTranslatedShape::new(Vec3::zero(), rotation, inner).unwrap();
+            ScaledShape::new(rotated.into(), s.v(0.5, 1.5)).unwrap().into()
+        }
         _ => {
             let (position, rotation, inner) = (s.v(-0.3, 0.3), s.rot(), shape(s, 2));
             let scaled = ScaledShape::new(inner, Vec3::replicate(s.f(0.5, 1.5))).unwrap();
@@ -157,8 +167,41 @@ impl CharacterContactListener for Listener {
     }
 }
 
-/// `CharacterVsCharacterCollisionSimple` of C++, without the character that asks.
-struct List(Vec<Arc<CharacterHandle>>);
+/// A hit that no shape gives, so that all rules of the collectors are reached.
+struct Hit {
+    /// A dummy character (0, 1) or a body (2 + index).
+    target: u32,
+    result: CollideShapeResult,
+    fraction: f32,
+    sub_shape: u32,
+}
+
+/// `CharacterVsCharacterCollisionSimple` of C++ without the character that asks, then the made up hits.
+struct List {
+    others: Vec<Arc<CharacterHandle>>,
+    hits: Vec<Hit>,
+    dummies: Vec<CharacterVirtual>,
+    /// The first bodies, as they are during all queries.
+    bodies: Vec<(BodyID, TransformedShape)>,
+    listener: Arc<Listener>,
+}
+
+impl List {
+    /// The result of a made up hit, with the character and the shape that the collector needs for it.
+    fn target<'a>(
+        &'a self,
+        hit: &Hit,
+    ) -> (CollideShapeResult, Option<&'a Arc<CharacterHandle>>, Option<&'a TransformedShape>) {
+        let mut result = hit.result.clone();
+        if let Some(dummy) = self.dummies.get(hit.target as usize) {
+            result.sub_shape_id2 = SubShapeID::from_value(hit.sub_shape);
+            return (result, Some(dummy.get_handle()), None);
+        }
+        let (id, shape) = &self.bodies[hit.target as usize - 2];
+        result.body_id2 = *id;
+        (result, None, Some(shape))
+    }
+}
 
 impl CharacterVsCharacterCollision for List {
     fn collide_character(
@@ -173,7 +216,7 @@ impl CharacterVsCharacterCollision for List {
         let shape1 = character.get_shape();
         let bounds1 = shape1.get_world_space_bounds(transform1, Vec3::one());
         let mut own = *settings;
-        for other in &self.0 {
+        for other in &self.others {
             if collector.should_early_out() {
                 break;
             }
@@ -200,7 +243,17 @@ impl CharacterVsCharacterCollision for List {
                 ShapeFilterArg::default(),
             );
         }
+        for hit in &self.hits {
+            if collector.should_early_out() {
+                break;
+            }
+            let (result, other, shape) = self.target(hit);
+            collector.set_context(shape);
+            collector.set_other_character(other);
+            collector.add_hit(&result);
+        }
         collector.set_other_character(None);
+        collector.set_context(None);
     }
 
     fn cast_character(
@@ -217,7 +270,8 @@ impl CharacterVsCharacterCollision for List {
         let origin = cast.shape_world_bounds.get_center();
         let extents = cast.shape_world_bounds.get_extent() + Vec3::replicate(settings.extra_convex_radius);
         let mut own = *settings;
-        for other in &self.0 {
+        self.listener.log(10, collector.get_early_out_fraction().to_bits(), 0);
+        for other in &self.others {
             if collector.should_early_out() {
                 break;
             }
@@ -242,7 +296,18 @@ impl CharacterVsCharacterCollision for List {
                 collector,
             );
         }
+        for hit in &self.hits {
+            if collector.should_early_out() {
+                break;
+            }
+            let (base, other, shape) = self.target(hit);
+            collector.set_context(shape);
+            collector.set_other_character(other);
+            collector.add_hit(&ShapeCastResult { base, fraction: hit.fraction, is_back_face_hit: false });
+            self.listener.log(11, collector.get_early_out_fraction().to_bits(), 0);
+        }
         collector.set_other_character(None);
+        collector.set_context(None);
     }
 }
 
@@ -311,11 +376,12 @@ impl World {
 
         let bodies: Vec<BodyID> = (0..3 + s.u(8))
             .map(|_| {
-                let kind = s.u(7);
+                let kind = s.u(8);
                 let shape = shape(&mut s, kind);
                 let position = origin + s.v(-2.0, 2.0);
                 let rotation = s.rot();
                 let motion_type = [EMotionType::Static, EMotionType::Kinematic, EMotionType::Dynamic][s.u(3) as usize];
+                let motion_type = if kind == 7 { EMotionType::Static } else { motion_type };
                 let mut body = BodyCreationSettings::new(shape, position, rotation, motion_type, ObjectLayer(0));
                 body.is_sensor = s.u(6) == 0;
                 body.user_data = s.u(1000).into();
@@ -327,9 +393,9 @@ impl World {
             })
             .collect();
 
-        let kind = s.u(7);
+        let kind = s.u(8);
         let mut settings = CharacterVirtualSettings { id: CharacterID::new(77), ..Default::default() };
-        settings.base.shape = Some(shape(&mut s, kind));
+        settings.base.shape = Some(shape(&mut s, if kind == 7 { 8 } else { kind }));
         let position = origin + s.v(-1.0, 1.0);
         let rotation = if s.u(2) == 0 { Quat::identity() } else { s.rot() };
         settings.base.up = if s.u(3) == 0 { s.v(-1.0, 1.0).normalized_or(Vec3::axis_y()) } else { Vec3::axis_y() };
@@ -369,8 +435,49 @@ impl World {
                 other
             })
             .collect();
-        if !others.is_empty() {
-            let list = List(others.iter().map(|c| c.get_handle().clone()).collect());
+        let mut list = List {
+            others: others.iter().map(|c| c.get_handle().clone()).collect(),
+            hits: Vec::new(),
+            dummies: Vec::new(),
+            bodies: bodies.iter().take(2).map(|&id| (id, bi.get_transformed_shape(id))).collect(),
+            listener: listener.clone(),
+        };
+        let synthetic = s.u(2) == 0;
+        if synthetic {
+            for i in 0..2 {
+                let mut dummy = CharacterVirtualSettings { id: CharacterID::new(300 + i), ..Default::default() };
+                dummy.base.shape = Some(SphereShape::new(0.5, None).unwrap().into());
+                let position = origin + s.v(-2.0, 2.0);
+                dummy.character_padding = s.f(0.0, 0.1);
+                let user_data = s.u(1000).into();
+                let mut dummy = CharacterVirtual::new(&dummy, position, Quat::identity(), user_data, &system).unwrap();
+                dummy.set_linear_velocity(s.v(-2.0, 2.0));
+                list.dummies.push(dummy);
+            }
+            let p = settings.character_padding;
+            let axes = [Vec3::axis_x(), -Vec3::axis_x(), Vec3::axis_y(), -Vec3::axis_y()];
+            let depths = [-0.01, 0.0, 0.1 * p, 0.25 * p, 0.3 * p, 0.1, 0.1, 0.5];
+            let fractions = [0.0, 0.001, 0.5, 0.5, 1.0, 1.001];
+            for _ in 0..1 + s.u(16) {
+                let target = s.u(3);
+                let target = if target < 2 { target } else { 2 + s.u(list.bodies.len() as u32) };
+                let point = s.v(-1.0, 1.0);
+                let axis = s.u(6) as usize;
+                let axis = if axis < 4 { axes[axis] } else { s.v(-1.0, 1.0) };
+                let depth = s.u(9) as usize;
+                let depth = if depth < 8 { depths[depth] } else { s.f(-0.1, 0.2) };
+                let fraction = s.u(7) as usize;
+                let fraction = if fraction < 6 { fractions[fraction] } else { s.f(0.0, 1.2) };
+                let result = CollideShapeResult {
+                    contact_point_on2: point,
+                    penetration_axis: axis,
+                    penetration_depth: depth,
+                    ..Default::default()
+                };
+                list.hits.push(Hit { target, result, fraction, sub_shape: s.u(3) });
+            }
+        }
+        if !others.is_empty() || synthetic {
             character.set_character_vs_character_collision(Some(Arc::new(list)));
         }
 
