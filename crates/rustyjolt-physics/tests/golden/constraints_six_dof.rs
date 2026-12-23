@@ -261,11 +261,7 @@ fn case(r: &mut Source, o: &mut Log, mut combination: usize) {
         }
         manager.add_body(r.body(exact, types[i])).ok().unwrap()
     });
-    let lock = manager.lock_all_bodies();
-    let all = lock.bodies();
-    let bodies = &ids.map(|id| all.get_or_fixed_to_world(id));
-    let (b1, b2) = (*bodies[0], *bodies[1]);
-
+    let mut lock = manager.lock_all_bodies();
     let mut s = SixDOFConstraintSettings::default();
     let point = |r: &mut Source| if exact { r.grid() } else { r.vec3(-1.0, 1.0) };
     s.space = [EConstraintSpace::LocalToBodyCOM, EConstraintSpace::WorldSpace][r.index(2)];
@@ -292,6 +288,7 @@ fn case(r: &mut Source, o: &mut Log, mut combination: usize) {
         s.limits_spring_settings = [(); 3].map(|()| r.spring());
     }
 
+    let [b1, b2] = ids.map(|id| *lock.bodies().get_or_fixed_to_world(id));
     let mut c = SixDOFConstraint::new(b1, b2, &s);
     for m in [c.get_constraint_to_body1_matrix(), c.get_constraint_to_body2_matrix()] {
         (0..4).map(|i| m.get_column4(i)).for_each(|v| o.f32s(&[v[0], v[1], v[2], v[3]]));
@@ -316,6 +313,7 @@ fn case(r: &mut Source, o: &mut Log, mut combination: usize) {
             0 => {
                 let mut state = StateRecorder::default();
                 c.save_state(&mut state).unwrap();
+                let [b1, b2] = ids.map(|id| *lock.bodies().get_or_fixed_to_world(id));
                 c = SixDOFConstraint::new(b1, b2, &s);
                 c.restore_state(&mut state).unwrap();
             }
@@ -328,6 +326,18 @@ fn case(r: &mut Source, o: &mut Log, mut combination: usize) {
             }
             _ => {}
         }
+
+        if pair < 2 {
+            let mut body1 = lock.body_mut(ids[0]).unwrap();
+            match r.index(6) {
+                0 => body1.set_motion_type(if body1.as_ref().is_dynamic() { K } else { D }),
+                1 => body1.set_inverse_mass(0.01),
+                _ => {}
+            }
+        }
+        let all = lock.bodies();
+        let bodies = &ids.map(|id| all.get_or_fixed_to_world(id));
+        let (b1, b2) = (*bodies[0], *bodies[1]);
 
         let delta_time = 1.0 / (r.int(1, 4) * 30) as f32;
         c.setup_velocity_constraint(all, delta_time);
