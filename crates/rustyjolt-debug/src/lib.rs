@@ -14,11 +14,20 @@
 //! call `initialize` first to prevent this.
 
 mod batch;
+mod hash;
+mod playback;
+mod recorder;
 mod renderer;
 mod settings;
 mod shapes;
+mod simple;
 
 pub use batch::{Batch, Geometry, GeometryRef, Lod};
+pub use playback::DebugRendererPlayback;
+pub use recorder::{
+    Command, DebugRendererRecorder, Frame, RecordedGeometry, RecordedLine, RecordedText, RecordedTriangle,
+};
 pub use renderer::{CastShadow, CullMode, DebugRenderer, DrawMode, GeometryInstance, Triangle, Vertex};
 pub use settings::DrawSwitches;
 pub use shapes::{DebugRendererBase, RendererId};
+pub use simple::{DebugRendererSimple, SimpleOutput};
