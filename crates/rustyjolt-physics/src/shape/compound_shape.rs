@@ -176,6 +176,18 @@ impl Totals {
     const MAX_LEAVES: u64 = 1 << 24;
 
     fn new<'a>(sub_shapes: impl ExactSizeIterator<Item = &'a Shape>) -> std::result::Result<Self, ShapeError> {
+        let totals = Self::sum(sub_shapes);
+        if totals.depth > StreamIn::MAX_DEPTH || totals.num_leaves > Self::MAX_LEAVES {
+            return Err(ShapeError(TOO_DEEP.into()));
+        }
+        if totals.sub_shape_id_bits > SubShapeID::MAX_BITS {
+            return Err(ShapeError(TOO_MANY_BITS.into()));
+        }
+        Ok(totals)
+    }
+
+    /// [`Self::new`] without the limits.
+    fn sum<'a>(sub_shapes: impl ExactSizeIterator<Item = &'a Shape>) -> Self {
         fn count(shape: &Shape) -> u64 {
             match shape {
                 Shape::StaticCompound(shape) => shape.data().totals.num_leaves,
@@ -198,13 +210,7 @@ impl Totals {
             totals.sub_shape_id_bits = totals.sub_shape_id_bits.max(own_bits + shape.get_sub_shape_id_bits_recursive());
             totals.num_leaves += count(shape);
         }
-        if totals.depth > StreamIn::MAX_DEPTH || totals.num_leaves > Self::MAX_LEAVES {
-            return Err(ShapeError(TOO_DEEP.into()));
-        }
-        if totals.sub_shape_id_bits > SubShapeID::MAX_BITS {
-            return Err(ShapeError(TOO_MANY_BITS.into()));
-        }
-        Ok(totals)
+        totals
     }
 }
 
@@ -278,6 +284,11 @@ impl CompoundData {
             && self.inner_radius.is_finite()
             && self.sub_shapes.iter().all(|s| s.get_position_com().length_sq().is_finite());
         if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
+    }
+
+    /// [`Self::update_totals`] without the limits, for a removal, which C++ cannot refuse.
+    pub(super) fn sum_totals(&mut self) {
+        self.totals = Totals::sum(self.sub_shapes.iter().map(|s| &s.shape));
     }
 
     /// Calculates the [`Totals`] again, after the children changed. After an error they are the old ones.

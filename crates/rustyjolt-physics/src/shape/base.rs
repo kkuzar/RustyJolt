@@ -771,8 +771,11 @@ impl Shape {
         if id != new_id {
             return Ok(());
         }
-        self.save_binary_state(stream)?;
-        let sub_shapes = self.save_sub_shape_state();
+        // Its bytes and children must be of one state, also when another thread edits it
+        let snapshot = self.as_mutable_compound().map(|compound| Self::from(compound.clone_shape()));
+        let shape = snapshot.as_ref().unwrap_or(self);
+        shape.save_binary_state(stream)?;
+        let sub_shapes = shape.save_sub_shape_state();
         (sub_shapes.len() as u32).save_binary_state(stream)?;
         for shape in sub_shapes {
             match shape {
@@ -780,7 +783,7 @@ impl Shape {
                 None => NULL.save_binary_state(stream)?,
             }
         }
-        save_object_array(&self.save_material_state(), Some(materials), stream)
+        save_object_array(&shape.save_material_state(), Some(materials), stream)
     }
 
     /// Restores a shape of [`Self::save_with_children`]. `None` is a null reference. C++ calls it

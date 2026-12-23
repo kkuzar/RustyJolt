@@ -3,15 +3,16 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use super::base::{TOO_DEEP, invalid};
 use super::compound_shape::*;
 use super::compound_shape_visitors::*;
 use super::rotated_translated_shape::ROTATION_TOLERANCE;
 use crate::*;
-use rustyjolt_core::sync::{Mutex, RwLock};
+use rustyjolt_core::sync::{AtomicU32, Mutex, Ordering, RwLock};
 use rustyjolt_geometry::{AABox, AABox4, OrientedBox, RayInvDirection, aabox4_vs_box, aabox4_vs_oriented_box};
 use rustyjolt_math::*;
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io::{Result, Write};
 use std::ops::Deref;
 use std::sync::{Arc, LazyLock, PoisonError};
@@ -112,19 +113,29 @@ fn no_sub_shape() -> ShapeError {
 ///
 /// The children are around the center of mass, which only [`Self::adjust_center_of_mass`] updates.
 ///
-/// Other threads can query while one edits: each function sees the shape before or after an edit. So 2 functions can see
-/// 2 states, and a [`SubShapeID`] from before an edit can name another child or none. Do not edit while you save.
+/// Other threads can query and save while one edits: each function sees the shape before or after an edit. So 2 functions
+/// can see 2 states, and a [`SubShapeID`] from before an edit can name another child or none. A save takes each mutable
+/// compound at one moment, but not all at the same one: do not move shapes between compounds during a save.
+///
+/// Edit between the steps of a simulation, not during one. A debug build panics when a step uses a body whose shape
+/// changed without a notification, when a query gets the [`SubShapeID`] of a child that is gone, and when a path needs more
+/// than 32 bits. A path can get that long when a child is edited after it was added.
+///
+/// A shape knows how many shapes it has had above it, so that there are never more than 100 shapes in shapes. A removal
+/// does not lower that number. As in C++, the time of queries doubles for each level when a compound has a child twice.
 ///
 /// After an edit call [`BodyInterface::notify_shape_changed`] for the bodies with this shape. A compound that contains this
 /// one does not see the edit: its bounds and the bits of its [`SubShapeID`]s stay as they were, as in C++.
 pub struct MutableCompoundShape {
     base: ShapeBase,
     data: RwLock<Arc<MutableData>>,
+    /// The greatest number of shapes above this one, when it was added to mutable compounds.
+    above: AtomicU32,
 }
 
 impl MutableCompoundShape {
     fn new(user_data: u64, data: MutableData) -> Self {
-        Self { base: ShapeBase::new(user_data), data: RwLock::new(Arc::new(data)) }
+        Self { base: ShapeBase::new(user_data), data: RwLock::new(Arc::new(data)), above: AtomicU32::new(0) }
     }
 
     /// The value before it is restored.
@@ -143,7 +154,11 @@ impl MutableCompoundShape {
         };
         data.update(0, data.sub_shapes.len());
         data.validate()?;
-        Ok(Self::new(settings.base.base.user_data, data))
+        let children: Vec<_> = data.sub_shapes.iter().map(|s| s.get_shape().clone()).collect();
+        let shape = Self::new(settings.base.base.user_data, data);
+        let _edit = lock_shape_edits();
+        shape.adopt(&children)?;
+        Ok(shape)
     }
 
     /// The present values. No lock is held after this, so callbacks can edit the shape.
@@ -157,15 +172,29 @@ impl MutableCompoundShape {
         change(Arc::make_mut(&mut self.data.write().unwrap_or_else(PoisonError::into_inner)))
     }
 
-    /// A shape in a shape in itself would recurse without end. C++ has no test.
-    fn check_cycle(&self, shape: &Shape) -> std::result::Result<(), ShapeError> {
-        let (mut shapes, mut visited) = (vec![shape.clone()], BTreeSet::new());
-        while let Some(shape) = shapes.pop() {
+    /// Tests that the shapes can be children: a shape in itself would recurse without end, and too many shapes in shapes
+    /// overflow the stack. C++ has no tests. Then tells each mutable compound in them how many shapes are above it. The
+    /// caller holds [`lock_shape_edits`].
+    fn adopt(&self, children: &[Shape]) -> std::result::Result<(), ShapeError> {
+        let above = self.above.load(Ordering::Relaxed) + 1;
+        let mut todo: Vec<_> = children.iter().map(|shape| (shape.clone(), above)).collect();
+        // Each shape with the greatest number above it
+        let mut found = BTreeMap::new();
+        while let Some((shape, above)) = todo.pop() {
             if shape.as_mutable_compound().is_some_and(|compound| std::ptr::eq(&**compound, self)) {
                 return Err(ShapeError("A compound cannot contain itself".into()));
             }
-            if visited.insert(shape.as_ptr()) {
-                shapes.extend(shape.save_sub_shape_state().into_iter().flatten());
+            if above >= StreamIn::MAX_DEPTH {
+                return Err(ShapeError(TOO_DEEP.into()));
+            }
+            if found.get(&shape.as_ptr()).is_none_or(|&(old, _)| old < above) {
+                todo.extend(shape.save_sub_shape_state().into_iter().flatten().map(|child| (child, above + 1)));
+                found.insert(shape.as_ptr(), (above, shape));
+            }
+        }
+        for (above, shape) in found.into_values() {
+            if let Some(compound) = shape.as_mutable_compound() {
+                compound.above.store(above.max(compound.above.load(Ordering::Relaxed)), Ordering::Relaxed);
             }
         }
         Ok(())
@@ -174,7 +203,8 @@ impl MutableCompoundShape {
     /// A shape with the same values that can change on its own. The children are not copied. C++ calls it `Clone`.
     pub fn clone_shape(&self) -> Self {
         // The first edit of one of them makes a copy
-        Self { base: ShapeBase::new(self.base.get_user_data()), data: RwLock::new(self.data()) }
+        let base = ShapeBase::new(self.base.get_user_data());
+        Self { base, data: RwLock::new(self.data()), above: AtomicU32::new(0) }
     }
 
     /// A copy of the list of the children.
@@ -197,7 +227,7 @@ impl MutableCompoundShape {
         index: usize,
     ) -> std::result::Result<usize, ShapeError> {
         let _edit = lock_shape_edits();
-        self.check_cycle(&shape)?;
+        self.adopt(std::slice::from_ref(&shape))?;
         self.edit(|data| {
             let index = index.min(data.sub_shapes.len());
             let sub_shape =
@@ -218,12 +248,8 @@ impl MutableCompoundShape {
             if index >= data.sub_shapes.len() {
                 return Err(no_sub_shape());
             }
-            let removed = data.compound.sub_shapes.remove(index);
-            // Only a child that was edited after it was added can need too many bits now
-            if let Err(error) = data.compound.update_totals() {
-                data.compound.sub_shapes.insert(index, removed);
-                return Err(error);
-            }
+            data.compound.sub_shapes.remove(index);
+            data.compound.sum_totals();
             data.update(index, data.sub_shapes.len() - index);
             Ok(())
         })
@@ -254,7 +280,7 @@ impl MutableCompoundShape {
                     return Err(ShapeError("Wrong number of shapes".into()));
                 }
                 let lock = lock_shape_edits();
-                shapes.iter().try_for_each(|shape| self.check_cycle(shape))?;
+                self.adopt(shapes)?;
                 Some(lock)
             }
             None => None,
@@ -559,6 +585,9 @@ impl CustomShape for MutableCompoundShape {
 
     fn restore_sub_shape_state(&mut self, sub_shapes: &[Option<Shape>]) -> Result<()> {
         let data = self.data.get_mut().unwrap_or_else(PoisonError::into_inner);
-        Arc::make_mut(data).compound.restore_sub_shape_state(sub_shapes)
+        Arc::make_mut(data).compound.restore_sub_shape_state(sub_shapes)?;
+        let _edit = lock_shape_edits();
+        let children: Vec<_> = sub_shapes.iter().flatten().cloned().collect();
+        self.adopt(&children).map_err(invalid)
     }
 }
