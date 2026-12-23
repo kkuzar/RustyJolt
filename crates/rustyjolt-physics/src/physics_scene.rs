@@ -190,8 +190,11 @@ impl PhysicsScene {
                 Some((c.get_body1(), c.get_body2(), constraint.get_constraint_settings()))
             });
             let Some(Some((body1, body2, settings))) = constraint else { continue };
-            let settings: Arc<dyn SerializableObject> = settings;
-            let settings = dynamic_cast::<dyn TwoBodyConstraintSettings>(settings);
+            // A path constraint has no settings
+            let settings = settings.and_then(|settings| {
+                let settings: Arc<dyn SerializableObject> = settings;
+                dynamic_cast::<dyn TwoBodyConstraintSettings>(settings)
+            });
             let (Some(settings), Some(&body1), Some(&body2)) = (settings, index.get(&body1), index.get(&body2)) else {
                 return Err(PhysicsSceneError::Constraint(i));
             };
