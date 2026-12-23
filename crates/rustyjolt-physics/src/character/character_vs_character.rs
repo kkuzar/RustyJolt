@@ -62,6 +62,11 @@ impl CharacterHandle {
         self.id
     }
 
+    /// Runs `f` on the state, under its lock.
+    fn read<R>(&self, f: impl FnOnce(&CharacterState) -> R) -> R {
+        f(&self.state.read().unwrap())
+    }
+
     /// A copy of the state.
     pub fn get_state(&self) -> CharacterState {
         self.state.read().unwrap().clone()
@@ -117,32 +122,26 @@ pub trait CharacterVsCharacterCollision: Send + Sync {
 /// Tests all characters of a list, in the order in which they were added.
 #[derive(Default)]
 pub struct CharacterVsCharacterCollisionSimple {
-    characters: RwLock<Vec<Arc<CharacterHandle>>>,
+    characters: RwLock<Arc<Vec<Arc<CharacterHandle>>>>,
 }
 
 impl CharacterVsCharacterCollisionSimple {
     /// Adds a character, see [`CharacterVirtual::get_handle`].
     pub fn add(&self, character: Arc<CharacterHandle>) {
-        self.characters.write().unwrap().push(character);
+        Arc::make_mut(&mut self.characters.write().unwrap()).push(character);
     }
 
     /// Removes a character, the others keep their order.
     pub fn remove(&self, character: &CharacterHandle) {
         let mut characters = self.characters.write().unwrap();
         if let Some(i) = characters.iter().position(|c| std::ptr::eq(c.as_ref(), character)) {
-            characters.remove(i);
+            Arc::make_mut(&mut characters).remove(i);
         }
     }
 
-    /// The living characters other than `character`. A copy, so that no lock is held during a callback, which can
-    /// change the list.
-    fn others(&self, character: &CharacterVirtual) -> impl Iterator<Item = (Arc<CharacterHandle>, CharacterState)> {
-        let own = Arc::as_ptr(character.get_handle());
-        let characters = self.characters.read().unwrap().clone();
-        characters.into_iter().filter(move |c| Arc::as_ptr(c) != own).filter_map(|c| {
-            let state = c.get_state();
-            state.is_alive.then_some((c, state))
-        })
+    /// The list as it is now, shared until the next change: no lock is held during a callback, which can change it.
+    fn snapshot(&self) -> Arc<Vec<Arc<CharacterHandle>>> {
+        self.characters.read().unwrap().clone()
     }
 }
 
@@ -160,23 +159,32 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple {
         let shape1 = character.get_shape();
         let bounds1 = shape1.get_world_space_bounds(transform1, Vec3::one());
 
-        for (other, state) in self.others(character) {
+        for other in self.snapshot().iter() {
+            if Arc::ptr_eq(other, character.get_handle()) {
+                continue;
+            }
             if collector.should_early_out() {
                 break;
             }
-            let transform2 = state.get_center_of_mass_transform().post_translated(-base_offset).to_mat44();
-            // With the padding of the other one, to find its outer shell
+            // Only a character that passes the bounds test is copied
+            let passed = other.read(|state| {
+                if !state.is_alive {
+                    return None;
+                }
+                let transform2 = state.get_center_of_mass_transform().post_translated(-base_offset).to_mat44();
+                // With the padding of the other one, to find its outer shell
+                let max_separation_distance = settings.max_separation_distance + state.character_padding;
+                let mut bounds2 = state.shape.get_world_space_bounds(transform2, Vec3::one());
+                bounds2.expand_by(Vec3::replicate(max_separation_distance));
+                bounds1.overlaps(&bounds2).then(|| (state.shape.clone(), transform2, max_separation_distance))
+            });
+            let Some((shape2, transform2, max_separation_distance)) = passed else { continue };
             let mut settings2 = *settings;
-            settings2.max_separation_distance = settings.max_separation_distance + state.character_padding;
-            let mut bounds2 = state.shape.get_world_space_bounds(transform2, Vec3::one());
-            bounds2.expand_by(Vec3::replicate(settings2.max_separation_distance));
-            if !bounds1.overlaps(&bounds2) {
-                continue;
-            }
-            collector.set_other_character(Some(&other));
+            settings2.max_separation_distance = max_separation_distance;
+            collector.set_other_character(Some(other));
             CollisionDispatch::collide_shape_vs_shape(
                 shape1,
-                &state.shape,
+                &shape2,
                 Vec3::one(),
                 Vec3::one(),
                 &transform1,
@@ -205,23 +213,31 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple {
         let origin = shape_cast.shape_world_bounds.get_center();
         let extents = shape_cast.shape_world_bounds.get_extent() + Vec3::replicate(settings.extra_convex_radius);
 
-        for (other, state) in self.others(character) {
+        for other in self.snapshot().iter() {
+            if Arc::ptr_eq(other, character.get_handle()) {
+                continue;
+            }
             if collector.should_early_out() {
                 break;
             }
-            let transform2 = state.get_center_of_mass_transform().post_translated(-base_offset).to_mat44();
+            let passed = other.read(|state| {
+                if !state.is_alive {
+                    return None;
+                }
+                let transform2 = state.get_center_of_mass_transform().post_translated(-base_offset).to_mat44();
+                let mut bounds2 = state.shape.get_world_space_bounds(transform2, Vec3::one());
+                bounds2.expand_by(extents + Vec3::replicate(state.character_padding));
+                ray_aabox_hits_direction(origin, direction, &bounds2)
+                    .then(|| (state.shape.clone(), transform2, state.character_padding))
+            });
+            let Some((shape2, transform2, character_padding)) = passed else { continue };
             let mut settings2 = *settings;
-            settings2.extra_convex_radius = settings.extra_convex_radius + state.character_padding;
-            let mut bounds2 = state.shape.get_world_space_bounds(transform2, Vec3::one());
-            bounds2.expand_by(extents + Vec3::replicate(state.character_padding));
-            if !ray_aabox_hits_direction(origin, direction, &bounds2) {
-                continue;
-            }
-            collector.set_other_character(Some(&other));
+            settings2.extra_convex_radius = settings.extra_convex_radius + character_padding;
+            collector.set_other_character(Some(other));
             CollisionDispatch::cast_shape_vs_shape_world_space(
                 &shape_cast,
                 &settings2,
-                &state.shape,
+                &shape2,
                 Vec3::one(),
                 ShapeFilterArg::default(),
                 &transform2,
