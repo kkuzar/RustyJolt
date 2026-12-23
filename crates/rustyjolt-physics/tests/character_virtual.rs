@@ -586,3 +586,35 @@ fn check_collision_gives_the_other_character() {
     );
     assert_eq!(collector.0, [2, 0]);
 }
+
+/// The padding of a character is corrected for each child of a mutable compound too.
+#[test]
+fn a_mutable_compound_moves_as_the_static_compound() {
+    let walk = |mutable: bool| {
+        let system = world();
+        add_floor(&system);
+        add_box(&system, RVec3::new(2.0, 1.0, 0.3), Vec3::new(0.3, 1.0, 1.0), false);
+        let mut base = CompoundShapeSettings::default();
+        for x in [-0.3, 0.3] {
+            let child = BoxShape::new(Vec3::replicate(0.3), 0.05, None).unwrap();
+            base.add_shape(Vec3::new(x, 0.0, 0.0), Quat::identity(), Shape::from(child), 0);
+        }
+        let shape: Shape = if mutable {
+            MutableCompoundShapeSettings { base }.create().unwrap()
+        } else {
+            StaticCompoundShapeSettings { base }.create().unwrap()
+        };
+        let mut c = character(&system, 1, 0.0);
+        assert!(c.set_shape(&system, &shape, f32::MAX, &CharacterFilters::default()));
+        // A cast at an angle into the wall, where the padding changes the fraction
+        let (position, filters) = (c.get_position(), CharacterFilters::default());
+        let cast = c.validate_movement(&system, position, Vec3::new(3.0, 0.0, 0.7), &[], &filters);
+        let mut positions = vec![(position, cast.unwrap().fraction)];
+        for _ in 0..90 {
+            update(&mut c, &system, Vec3::new(3.0, 0.0, 0.7));
+            positions.push((c.get_position(), 0.0));
+        }
+        positions
+    };
+    assert_eq!(walk(true), walk(false));
+}
