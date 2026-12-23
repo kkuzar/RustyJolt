@@ -429,6 +429,8 @@ impl CompoundData {
         if total.submerged_volume > 0.0 {
             total.center_of_buoyancy /= total.submerged_volume;
         }
+        #[cfg(feature = "debug-renderer")]
+        crate::draw::submerged_center(total.center_of_buoyancy);
         total
     }
 

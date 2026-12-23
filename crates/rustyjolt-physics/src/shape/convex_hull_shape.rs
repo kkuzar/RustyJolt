@@ -810,6 +810,8 @@ impl CustomShape for ConvexHullShape {
             }
             calculator.get_result()
         };
+        #[cfg(feature = "debug-renderer")]
+        crate::draw::submerged_center(center_of_buoyancy);
         SubmergedVolume { total_volume, submerged_volume, center_of_buoyancy }
     }
 

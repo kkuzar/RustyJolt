@@ -51,10 +51,13 @@ fn height_field(i: &mut In) -> Shape {
     let big = i.i32() == 0;
     let block = i.i32() as u32;
     let n = if big { 66 } else { block * i.i32() as u32 };
+    let empty = !big && i.i32() == 0;
     let mut samples = Vec::new();
     for y in 0..n {
         for x in 0..n {
-            samples.push(if big {
+            samples.push(if empty {
+                HeightFieldShape::NO_COLLISION_VALUE
+            } else if big {
                 if (x * 5 + y * 3) % 17 == 0 {
                     HeightFieldShape::NO_COLLISION_VALUE
                 } else {
@@ -201,9 +204,11 @@ fn draw(i: &mut In, o: &mut Out) {
     if let Some(field) = shape.as_height_field() {
         let block = field.get_block_size();
         let heights: Vec<f32> = (0..block * block).map(|_| i.f32()).collect();
-        field.set_heights(0, 0, block, block, &heights, block as isize, 0.996195).unwrap();
-        draw_once(i, &shape, matrix, scale, &renderer);
-        renderer.result(o);
+        // A field without collision cannot be changed
+        if field.set_heights(0, 0, block, block, &heights, block as isize, 0.996195).is_ok() {
+            draw_once(i, &shape, matrix, scale, &renderer);
+            renderer.result(o);
+        }
     }
 }
 
@@ -235,6 +240,25 @@ fn support(i: &mut In, o: &mut Out) {
     renderer.result(o);
 }
 
+fn turned(i: &mut In, o: &mut Out) {
+    let mut settings = CompoundShapeSettings::default();
+    for _ in 0..2 {
+        let position = vec3(i);
+        let rotation = if i.i32() == 0 { Quat::identity() } else { Quat::new(0.0, 0.0, 0.707_106_77, 0.707_106_77) };
+        settings.add_shape(position, rotation, Shape::from(BoxShape::new(vec3(i), 0.05, None).unwrap()), 0);
+    }
+    let shape = StaticCompoundShapeSettings { base: settings }.create().unwrap();
+    let scale = vec3(i);
+    let matrix = matrix(i);
+    let renderer = DrawLogger::new();
+    draw_once(i, &shape, matrix, scale, &renderer);
+    renderer.result(o);
+    shape.draw_get_support_function(&renderer, matrix, scale, Color::WHITE, false);
+    renderer.result(o);
+    shape.draw_get_supporting_face(&renderer, matrix, scale);
+    renderer.result(o);
+}
+
 fn shrunk(i: &mut In, o: &mut Out) {
     let points = (0..i.i32()).map(|_| vec3(i)).collect();
     let radius = if i.i32() == 0 { 0.0 } else { i.f32() };
@@ -253,6 +277,7 @@ fn draw_shapes() {
     golden.check("mirrored", mirrored);
     golden.check("support", support);
     golden.check("shrunk", shrunk);
+    golden.check("turned", turned);
 }
 
 fn plain_settings() -> ShapeDrawSettings {
@@ -321,4 +346,32 @@ fn cache_belongs_to_one_renderer() {
         shape.draw(&renderers[0], RMat44::identity(), Vec3::one(), &settings);
         assert!(renderers[0].take_bytes().is_empty());
     }
+}
+
+/// New batches are made when the coloring changes, and a clone of a height field has the batches of the original.
+#[test]
+fn cache_follows_the_colors_and_a_clone() {
+    let [a, b, c] = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)].map(|(x, y, z)| Vec3::new(x, y, z));
+    let mesh =
+        MeshShapeSettings::new(&[rustyjolt_geometry::Triangle::new(a, b, c, 0, 0)], Vec::new()).create().unwrap();
+    let field = HeightFieldShapeSettings::new(vec![0.0; 16], Vec3::zero(), Vec3::one(), 4, Vec::new(), Vec::new());
+    let field = field.create().unwrap();
+    let recorder = DebugRendererRecorder::new();
+    recorder.take_bytes();
+    let drawn = |shape: &Shape, use_material_colors| {
+        shape.draw(
+            &recorder,
+            RMat44::identity(),
+            Vec3::one(),
+            &ShapeDrawSettings { use_material_colors, ..plain_settings() },
+        );
+        !recorder.take_bytes().is_empty()
+    };
+    for shape in [&mesh, &field] {
+        assert!(drawn(shape, false));
+        assert!(drawn(shape, true));
+        assert!(!drawn(shape, true));
+    }
+    let clone = Shape::from(field.as_height_field().unwrap().clone_shape());
+    assert!(!drawn(&clone, true));
 }

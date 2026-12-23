@@ -71,6 +71,9 @@ mod draw_shapes;
 #[path = "golden/draw_skeleton.rs"]
 mod draw_skeleton;
 #[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_step.rs"]
+mod draw_step;
+#[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_vehicles.rs"]
 mod draw_vehicles;
 #[path = "golden/height_field.rs"]

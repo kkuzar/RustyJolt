@@ -61,10 +61,13 @@ Ref<Shape> sHeightField(In &i)
 	bool big = i.Int(0, 15) == 0;
 	int block = i.Int(2, 4);
 	int n = big? 66 : block * i.Int(2, 3);
+	bool empty = !big && i.Int(0, 3) == 0; // Without any collision
 	Array<float> samples;
 	for (int y = 0; y < n; ++y)
 		for (int x = 0; x < n; ++x)
-			if (big)
+			if (empty)
+				samples.push_back(HeightFieldShapeConstants::cNoCollisionValue);
+			else if (big)
 				samples.push_back((x * 5 + y * 3) % 17 == 0? HeightFieldShapeConstants::cNoCollisionValue : float((x * 7 + y * 13) % 11) * 0.1f);
 			else if (i.Int(0, 7) == 0)
 				samples.push_back(HeightFieldShapeConstants::cNoCollisionValue);
@@ -221,6 +224,12 @@ void sDraw(In &i, Out &o)
 		Array<float> heights;
 		for (uint n = 0; n < block * block; ++n)
 			heights.push_back(i.Range(-0.2f, 0.2f));
+		bool empty = true;
+		for (uint y = 0; y < field.GetSampleCount(); ++y)
+			for (uint x = 0; x < field.GetSampleCount(); ++x)
+				empty &= field.IsNoCollision(x, y);
+		if (empty)
+			return; // SetHeights crashes without collision
 		TempAllocatorMalloc allocator;
 		field.SetHeights(0, 0, block, block, heights.data(), block, allocator);
 		sDrawOnce(i, *shape, matrix, scale, renderer);
@@ -268,6 +277,28 @@ void sSupport(In &i, Out &o)
 	renderer.Result(o);
 }
 
+/// A scale that is not uniform reaches the children of a compound turned by a quarter
+void sTurned(In &i, Out &o)
+{
+	StaticCompoundShapeSettings settings;
+	for (int n = 0; n < 2; ++n)
+	{
+		Vec3 position = i.V3(-3, 3);
+		Quat rotation = i.Int(0, 1) == 0? Quat::sIdentity() : Quat(0, 0, 0.70710677f, 0.70710677f);
+		settings.AddShape(position, rotation, new BoxShape(i.V3(0.5f, 2)));
+	}
+	Ref<Shape> shape = settings.Create().Get();
+	Vec3 scale = i.V3(0.5f, 2);
+	RMat44 matrix = sMatrix(i);
+	DrawLogger renderer;
+	sDrawOnce(i, *shape, matrix, scale, renderer);
+	renderer.Result(o);
+	shape->DrawGetSupportFunction(&renderer, matrix, scale, Color::sWhite, false);
+	renderer.Result(o);
+	shape->DrawGetSupportingFace(&renderer, matrix, scale);
+	renderer.Result(o);
+}
+
 void sShrunk(In &i, Out &o)
 {
 	Array<Vec3> points;
@@ -287,6 +318,7 @@ Register sRegister("phys.draw_shapes", {
 	{ "mirrored", sMirrored },
 	{ "support", sSupport },
 	{ "shrunk", sShrunk },
+	{ "turned", sTurned },
 });
 
 } // namespace
