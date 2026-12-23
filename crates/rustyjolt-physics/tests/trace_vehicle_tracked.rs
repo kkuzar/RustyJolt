@@ -39,7 +39,7 @@ fn only_the_wheels_on_the_floor_brake() {
     let system = scene::system([16, 64, 64]);
     let add = |half, y: f32, motion| {
         let shape = BoxShape::new(half, 0.05, None).unwrap();
-        let layer = ObjectLayer(u16::from(motion != EMotionType::Static));
+        let layer = ObjectLayer((motion != EMotionType::Static).into());
         let position = RVec3::new(0.0, y.into(), 0.0);
         let settings = BodyCreationSettings::new(shape, position, Quat::identity(), motion, layer);
         system.get_body_interface().create_and_add_body(&settings, EActivation::Activate).unwrap()
