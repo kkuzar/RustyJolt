@@ -63,22 +63,6 @@ fn check_hits(hits: &Hits, expected: [f32; 2], tolerance: f32) {
     }
 }
 
-/// All bodies that the broad phase finds. `NarrowPhaseQuery::cast_ray` and `cast_ray_all` replace the functions that use it.
-fn bodies_on_ray(system: &PhysicsSystem, ray: &RRayCast) -> Vec<TransformedShape> {
-    let mut bodies = AllHitCollisionCollector::default();
-    system.get_broad_phase_query().cast_ray(&RayCast::from(*ray), &mut bodies, &(), &());
-    bodies.hits.iter().map(|hit| system.get_body_interface().get_transformed_shape(hit.body_id)).collect()
-}
-
-fn cast_ray(system: &PhysicsSystem, ray: &RRayCast, hit: &mut RayCastResult) -> bool {
-    bodies_on_ray(system, ray).iter().filter(|body| body.cast_ray(ray, hit)).count() > 0
-}
-
-fn cast_ray_all(system: &PhysicsSystem, ray: &RRayCast, settings: &RayCastSettings, hits: &mut Hits) {
-    let bodies = bodies_on_ray(system, ray);
-    bodies.iter().for_each(|body| body.cast_ray_all(ray, settings, hits, ShapeFilterArg::default()));
-}
-
 /// Tests a shape alone and in a world, with all settings. The points are on opposite sides of the shape.
 fn test_ray_helper(shape: impl Into<Shape>, hit_a: Vec3, hit_b: Vec3) {
     let shape = shape.into();
@@ -130,10 +114,11 @@ fn test_ray_helper(shape: impl Into<Shape>, hit_a: Vec3, hit_b: Vec3) {
     let world = |ray: RayCast| RRayCast::from(ray.transformed(matrix));
 
     // Test a ray against a shape through a physics system
+    let query = c.system.get_narrow_phase_query();
     test_rays(hit_a, hit_b, &|ray, fraction1, _| {
-        let mut hit = RayCastResult::default();
-        assert_eq!(cast_ray(&c.system, &world(ray), &mut hit), fraction1 != f32::MAX);
-        if fraction1 != f32::MAX {
+        let hit = query.cast_ray(&world(ray), 1.0 + f32::EPSILON, &(), &(), &());
+        assert_eq!(hit.is_some(), fraction1 != f32::MAX);
+        if let Some(hit) = hit {
             assert_approx!(hit.fraction, fraction1, 2.5e-5);
         }
     });
@@ -142,7 +127,8 @@ fn test_ray_helper(shape: impl Into<Shape>, hit_a: Vec3, hit_b: Vec3) {
     for back_face_mode in [ignore, collide] {
         test_rays(hit_a, hit_b, &|ray, fraction1, fraction2| {
             let mut hits = Hits::default();
-            cast_ray_all(&c.system, &world(ray), &settings(back_face_mode, true), &mut hits);
+            let settings = settings(back_face_mode, true);
+            query.cast_ray_all(&world(ray), &settings, &mut hits, &(), &(), &(), ShapeFilterArg::default());
             hits.sort();
             check_hits(&hits, [fraction1, if back_face_mode == ignore { f32::MAX } else { fraction2 }], 2.5e-5);
         });
