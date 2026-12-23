@@ -16,7 +16,7 @@ pub(super) fn cloth_attributes() -> VertexAttributes {
 }
 
 /// The attributes of a sphere when C++ gives none.
-pub(super) fn sphere_attributes() -> VertexAttributes {
+pub(crate) fn sphere_attributes() -> VertexAttributes {
     VertexAttributes::new(1.0e-4, 1.0e-4, 1.0e-3, ELRAType::None, 1.0)
 }
 
@@ -85,7 +85,7 @@ pub(crate) fn create_cloth_with_fixated_corners(
 }
 
 /// A hollow sphere. C++ has a radius of 1 and 10 by 20 segments by default.
-pub(super) fn create_sphere(
+pub(crate) fn create_sphere(
     radius: f32,
     num_theta: u32,
     num_phi: u32,
