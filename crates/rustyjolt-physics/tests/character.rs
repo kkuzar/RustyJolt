@@ -50,3 +50,44 @@ fn a_character_without_its_body_does_nothing() {
     character.set_linear_velocity(&system, Vec3::axis_x());
     character.destroy(&system);
 }
+
+/// As `CharacterTest` of the C++ samples: the state of the system and of the character make one state.
+#[test]
+fn a_restored_character_takes_the_same_steps() {
+    let system = scene::system([4, 16, 16]);
+    let floor: Shape = BoxShape::new(Vec3::new(10.0, 0.5, 10.0), 0.05, None).unwrap().into();
+    let position = RVec3::new(0.0, -0.5, 0.0);
+    let floor = BodyCreationSettings::new(floor, position, Quat::identity(), EMotionType::Static, ObjectLayer(0));
+    system.get_body_interface().create_and_add_body(&floor, EActivation::DontActivate).unwrap();
+    let mut settings = settings();
+    settings.base.shape = Some(CapsuleShape::new(0.5, 0.3, None).unwrap().into());
+    let position = RVec3::new(0.0, 0.8, 0.0);
+    let mut character = Character::new(&settings, position, Quat::identity(), 7, &system).unwrap();
+    character.add_to_physics_system(&system, EActivation::Activate).unwrap();
+    let jobs = scene::jobs(1);
+    let step = |character: &mut Character| {
+        system.update(1.0 / 60.0, 1, &jobs);
+        character.post_simulation(&system, 0.05);
+    };
+    let save = |character: &Character| {
+        let mut state = StateRecorder::default();
+        system.save_state(&mut state, EStateRecorderState::ALL, None).unwrap();
+        character.save_state(&mut state).unwrap();
+        state
+    };
+    let jump = |character: &mut Character| {
+        character.set_linear_velocity(&system, Vec3::new(1.0, 5.0, 0.0));
+        (0..30).for_each(|_| step(character));
+        save(character)
+    };
+
+    (0..10).for_each(|_| step(&mut character));
+    assert!(character.is_supported());
+    let mut state = save(&character);
+    let first = jump(&mut character);
+    assert!(!character.is_supported());
+    system.restore_state(&mut state, None).unwrap();
+    character.restore_state(&mut state).unwrap();
+    assert!(character.is_supported());
+    assert_eq!(jump(&mut character).get_data(), first.get_data());
+}

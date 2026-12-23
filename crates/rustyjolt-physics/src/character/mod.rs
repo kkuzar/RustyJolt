@@ -10,9 +10,6 @@ mod character;
 mod character_base;
 mod character_id;
 
+pub use character::*;
 pub use character_base::*;
 pub use character_id::*;
-
-// Empty until its package is merged. Remove the attribute then
-#[allow(unused_imports)]
-pub use character::*;
