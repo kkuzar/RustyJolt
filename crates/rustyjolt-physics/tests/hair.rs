@@ -292,6 +292,34 @@ fn no_iterations() {
     );
 }
 
+/// Hair without strands does nothing, as in C++, also with collisions and a grid, and without any vertex.
+#[test]
+fn no_strands() {
+    let clear: Configure = |settings| {
+        scalp(settings);
+        settings.sim_strands.clear();
+        settings.render_vertices.clear();
+        settings.materials[0].grid_velocity_factor = Gradient::constant(0.5);
+    };
+    let clear_all: Configure = |settings| {
+        settings.sim_vertices.clear();
+        settings.sim_strands.clear();
+        settings.render_vertices.clear();
+    };
+    for configure in [clear, clear_all] {
+        let mut test = Test::new(configure).init();
+        add_hull(&test.system, Vec3::zero(), EMotionType::Static);
+        for step in 0..3 {
+            test.hair.set_position(RVec3::zero() + Vec3::new(0.1 * step as f32, 0.0, 0.0));
+            test.update();
+        }
+        test.queue.execute().unwrap();
+        test.read_back().unwrap();
+        assert_eq!(test.hair.get_positions_cb().unwrap().get_size(), 0);
+        assert_eq!(test.hair.get_grid_velocity_and_density(), [Float4::new(0.0, 0.0, 0.0, 0.0); 8]);
+    }
+}
+
 /// Render positions with an own format: here the buffer of the application is larger than necessary.
 #[test]
 fn own_render_positions() {
