@@ -49,8 +49,8 @@ pub(crate) struct SoftBodyUpdate {
     states: States,
     /// What the soft body can hit, until the first iteration takes it.
     bodies: RwLock<CollidingBodies>,
-    /// The vertices that hit a shape: index, plane and number of the shape.
-    planes: Mutex<Vec<(u32, Plane, i32)>>,
+    /// The vertices of each batch that hit a shape: index, plane and number of the shape. No two threads use one lock.
+    planes: Vec<Mutex<Vec<(u32, Plane, i32)>>>,
     /// The sensors that a vertex is in.
     touched_sensors: Mutex<Vec<u32>>,
     solver: OnceLock<Solver>,
@@ -117,7 +117,7 @@ impl SoftBodyUpdate {
             is_flat: num_parallel_groups == 0,
             states: States::new(motion.vertices.len() as u32, num_parallel_groups, motion.num_iterations),
             bodies: RwLock::default(),
-            planes: Mutex::default(),
+            planes: motion.vertices.chunks(VERTEX_COLLISION_BATCH as usize).map(|_| Mutex::default()).collect(),
             touched_sensors: Mutex::default(),
             solver: OnceLock::new(),
             output,
@@ -212,9 +212,11 @@ impl SoftBodyUpdate {
             bodies: std::mem::take(&mut *self.bodies.write().unwrap_or_else(PoisonError::into_inner)),
             need_contact_callback: motion.need_contact_callback,
         };
-        for (i, plane, shape) in std::mem::take(&mut *lock(&self.planes)) {
-            let v = &mut serial.vertices[i as usize];
-            (v.collision_plane, v.colliding_shape_index) = (plane, shape);
+        for batch in &self.planes {
+            for (i, plane, shape) in std::mem::take(&mut *lock(batch)) {
+                let v = &mut serial.vertices[i as usize];
+                (v.collision_plane, v.colliding_shape_index) = (plane, shape);
+            }
         }
         for i in std::mem::take(&mut *lock(&self.touched_sensors)) {
             serial.bodies.sensors[i as usize].has_contact = true;
@@ -340,8 +342,9 @@ impl<F: Fn(SoftBodyMotionProperties, CollidingBodies)> Work for UpdateWork<'_, F
             (to.position, to.inv_mass) = (v.position, v.inv_mass);
         }
         determine_collision_planes(&bodies.shapes, batch);
+        let slot = &update.planes[(vertices.start / VERTEX_COLLISION_BATCH) as usize];
         let hits = batch.iter().zip(vertices).filter(|(v, _)| v.colliding_shape_index >= 0);
-        lock(&update.planes).extend(hits.map(|(v, i)| (i, v.collision_plane, v.colliding_shape_index)));
+        *lock(slot) = hits.map(|(v, i)| (i, v.collision_plane, v.colliding_shape_index)).collect();
     }
 
     fn collide_sensor(&self, sensor: u32) {
