@@ -47,7 +47,8 @@ impl Default for ConvexHullShapeSettings {
 }
 
 impl ConvexHullShapeSettings {
-    /// The settings with the default density. The convex radius is [`DEFAULT_CONVEX_RADIUS`] by default in C++.
+    /// The settings with the default density. A constructor of C++ with points has [`DEFAULT_CONVEX_RADIUS`] by default,
+    /// settings without points have 0.
     pub fn new(points: Vec<Vec3>, max_convex_radius: f32, material: Option<PhysicsMaterialRef>) -> Self {
         Self {
             base: ConvexShapeSettings { material, ..Default::default() },
