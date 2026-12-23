@@ -11,6 +11,7 @@ mod scene;
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_testkit::Trace;
+use std::io::Write;
 
 fn check(name: &str) {
     let golden = Trace::load(name);
@@ -83,6 +84,63 @@ fn collision_steps_do_not_depend_on_threads() {
         });
         assert_eq!(a, b);
     }
+}
+
+/// As in the sample `ChangeMotionType`: a body is active in the saved state and static when it comes back.
+#[test]
+fn restore_an_active_body_that_is_static_now() {
+    let (system, jobs) = (falling_bodies(), scene::jobs(4));
+    let step = || assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
+    let (interface, ids) = (system.get_body_interface(), &system.get_bodies()[..100]);
+    // `Activate` would start the time until sleep again
+    let set = |motion_type| {
+        ids.iter().for_each(|&id| interface.set_motion_type(id, motion_type, EActivation::DontActivate));
+    };
+    (0..10).for_each(|_| step());
+    let mut start = state(&system);
+    (0..10).for_each(|_| step());
+    let end = state(&system);
+
+    set(EMotionType::Static);
+    assert!(!interface.is_active(ids[0]));
+    system.restore_state(&mut start, None).unwrap();
+    assert!(interface.is_active(ids[0]) && state(&system).is_equal(&start));
+    // The validation has the same rule
+    start.rewind();
+    start.is_validating = true;
+    system.restore_state(&mut start, None).unwrap();
+    set(EMotionType::Dynamic);
+    (0..10).for_each(|_| step());
+    assert!(state(&system).is_equal(&end));
+
+    // One body. It stays static and active, and does not move
+    let mut one = StateRecorder::default();
+    system.save_body_state(ids[0], &mut one).unwrap();
+    set(EMotionType::Static);
+    system.restore_body_state(ids[0], &mut one).unwrap();
+    let position = interface.get_position(ids[0]);
+    (0..100).for_each(|_| step());
+    assert_eq!(interface.get_position(ids[0]), position);
+    interface.remove_body(ids[0]);
+    interface.destroy_body(ids[0]);
+    step();
+}
+
+/// C++ has no motion properties to activate, a null pointer.
+#[test]
+fn a_body_that_is_always_static_cannot_be_active() {
+    let system = scene::system([1, 1, 1]);
+    let shape: Shape = SphereShape::new(1.0, None).unwrap().into();
+    let settings =
+        BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), EMotionType::Static, ObjectLayer(0));
+    let id = system.get_body_interface().create_and_add_body(&settings, EActivation::DontActivate).unwrap();
+    let mut saved = StateRecorder::default();
+    system.save_body_state(id, &mut saved).unwrap();
+    let mut active = StateRecorder::default();
+    active.write_all(&[1]).unwrap();
+    active.write_all(&saved.get_data()[1..]).unwrap();
+    system.restore_body_state(id, &mut active).unwrap_err();
+    assert!(!system.get_body_interface().is_active(id));
 }
 
 #[test]

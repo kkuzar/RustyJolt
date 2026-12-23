@@ -980,7 +980,6 @@ impl QuadTree {
         let (mut stack, mut len) = (Stack::new(INVALID), 0);
         for &body_a in active_ids {
             let body1 = bodies.get(body_a.get_index());
-            debug_assert!(!body1.is_static());
             let has_filter1 = has_filter(body_a);
             let (layer1, mut bounds) = (body1.get_object_layer(), body1.get_world_space_bounds());
             bounds.expand_by(Vec3::replicate(speculative_contact_distance));
