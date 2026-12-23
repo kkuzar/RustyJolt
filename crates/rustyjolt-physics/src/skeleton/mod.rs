@@ -11,6 +11,4 @@ mod skeleton;
 mod skeleton_mapper;
 mod skeleton_pose;
 
-// Empty until their package is merged. Remove the attribute then
-#[allow(unused_imports)]
 pub use {skeletal_animation::*, skeleton::*, skeleton_mapper::*, skeleton_pose::*};
