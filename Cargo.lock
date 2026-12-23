@@ -153,6 +153,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustyjolt-debug"
+version = "0.0.0"
+dependencies = [
+ "rustyjolt-core",
+ "rustyjolt-geometry",
+ "rustyjolt-math",
+ "rustyjolt-stream",
+ "rustyjolt-testkit",
+]
+
+[[package]]
 name = "rustyjolt-geometry"
 version = "0.0.0"
 dependencies = [
@@ -189,6 +200,7 @@ version = "0.0.0"
 dependencies = [
  "loom",
  "rustyjolt-core",
+ "rustyjolt-debug",
  "rustyjolt-geometry",
  "rustyjolt-math",
  "rustyjolt-stream",
