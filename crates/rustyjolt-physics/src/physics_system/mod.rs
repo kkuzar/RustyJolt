@@ -7,6 +7,8 @@
 
 mod body_pair_queue;
 mod ccd;
+#[cfg(feature = "debug-renderer")]
+mod draw;
 mod find_collisions;
 mod gravity;
 mod integrate;

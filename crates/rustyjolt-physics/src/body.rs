@@ -531,6 +531,21 @@ impl<'a> BodyRef<'a> {
         TransformedShape::new(position, rotation, shape, self.cold.id, SubShapeIDCreator::default())
     }
 
+    /// The sleep timer, and the centers and radii of the spheres of the sleep test.
+    #[cfg(feature = "debug-renderer")]
+    pub(crate) fn get_sleep_state(self) -> (f32, [(RVec3, f32); 3]) {
+        let index = self.motion_index();
+        let spheres = std::array::from_fn(|i| {
+            let sphere = self.arrays.get_sleep_sphere(index, i);
+            #[cfg(feature = "double-precision")]
+            let center = self.arrays.get_sleep_offset(index) + sphere.get_center();
+            #[cfg(not(feature = "double-precision"))]
+            let center = sphere.get_center();
+            (center, sphere.get_radius())
+        });
+        (self.arrays.get_sleep_timer(index), spheres)
+    }
+
     /// The points that decide if the body can sleep: the center of mass, and one on each of the two
     /// longest axes of the bounding box.
     pub fn get_sleep_test_points(self) -> [RVec3; 3] {
