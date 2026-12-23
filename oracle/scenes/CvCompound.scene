@@ -1,0 +1,50 @@
+# Characters of compound shapes, also a compound in a compound, scaled and rotated, up stairs and against a wall.
+steps 180
+hashes
+add static box 40 1 40 0.05  0 -1 0
+add static box 3 0.1 0.2 0.02  0 0.1 0
+add static box 3 0.2 0.2 0.02  0 0.2 0.4
+add static box 3 0.3 1.5 0.02  0 0.3 2.1
+add static box 3 2 0.1 0.02  0 1 4  rotation 0 0.130526185 0 0.991444886
+add static box 6 1.5 0.1 0.02  0 1 -4
+add static box 0.1 1.5 6 0.02  -3 1 0  rotation 0 0.258819045 0 0.965925826
+add static box 0.1 1.5 6 0.02  3 1 0
+add static mesh_grid 8 0.5 0.3  -10 0 0
+character_virtual 1  0 0.05 -2  rotated_translated 0 1 0  0 0 0 1  compound static 2  0 -0.4 0  0 0 0 1  capsule 0.3 0.3  0 0.4 0  0 0 0.707106769 0.707106769  capsule 0.2 0.25  predictive 0
+character_virtual 2  -1.5 0.05 -2  rotated_translated 0 1 0  0 0.382683432 0 0.923879533  scaled 0.8 1.2 1  compound static 2  0 -0.3 0  0 0 0 1  compound static 2  -0.2 0 0  0 0 0.707106769 0.707106769  box 0.2 0.3 0.3 0.05  0.2 0 0  0 0.707106769 0 0.707106769  box 0.25 0.2 0.3 0.05  0 0.4 0  0 0 0 1  box 0.3 0.3 0.3 0.05  predictive 0
+character_virtual 3  1.5 0.05 -2  rotated_translated 0 1 0  0 0 0 1  scaled 1.2 1.2 1.2  compound static 2  0 -0.3 0  0 0.382683432 0 0.923879533  compound static 2  -0.15 0 0  0.258819045 0 0 0.965925826  box 0.2 0.2 0.2 0.05  0.15 0 0  0 0 0 1  sphere 0.25  0 0.3 0  0 0 0 1  sphere 0.3  predictive 0
+character_virtual 4  -10 1.5 -2  rotated_translated 0 1 0  0 0 0 1  compound static 2  0 -0.3 0  0 0 0 1  sphere 0.3  0.3 0.2 0.2  0 0 0 1  box 0.2 0.2 0.2 0.05  predictive 0
+cv_velocity 0 3 0 12
+cv_velocity 1 -5 0 14
+cv_velocity 2 9 0 -11
+cv_velocity 3 -6 0 -16
+step 25
+cv_velocity 0 -12 0 3
+cv_velocity 1 -14 0 -5
+cv_velocity 2 11 0 9
+cv_velocity 3 16 0 -6
+step 50
+cv_velocity 0 -3 0 -12
+cv_velocity 1 5 0 -14
+cv_velocity 2 -9 0 11
+cv_velocity 3 6 0 16
+step 75
+cv_velocity 0 12 0 -3
+cv_velocity 1 14 0 5
+cv_velocity 2 -11 0 -9
+cv_velocity 3 -16 0 6
+step 100
+cv_velocity 0 3 0 12
+cv_velocity 1 -5 0 14
+cv_velocity 2 9 0 -11
+cv_velocity 3 -6 0 -16
+step 125
+cv_velocity 0 -12 0 3
+cv_velocity 1 -14 0 -5
+cv_velocity 2 11 0 9
+cv_velocity 3 16 0 -6
+step 150
+cv_velocity 0 -3 0 -12
+cv_velocity 1 5 0 -14
+cv_velocity 2 -9 0 11
+cv_velocity 3 6 0 16
