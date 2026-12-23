@@ -1,0 +1,59 @@
+# Characters on ramps below, at and above the steepest slope, on round shapes, a hull and a plane
+steps 300
+hashes
+add static plane 0 1 0 0 30  0 -2 0
+add static box 2 0.2 1 0.05  -15 0 0  rotation 0 0 0.258819045 0.965925826
+add static box 2 0.2 1 0.05  -9 0 0  rotation 0 0 0.421827198 0.906676246
+add static box 2 0.2 1 0.05  -3 0 0  rotation 0 0 0.422618262 0.906307787
+add static box 2 0.2 1 0.05  3 0 0  rotation 0 0 0.423409003 0.905938638
+add static box 2 0.2 1 0.05  9 0 0  rotation 0 0 0.537299608 0.843391446
+add static box 2 0.2 1 0.05  15 0 0  rotation 0 0 0.64278761 0.766044443
+add static sphere 1.5  -12 -1 6
+add static capsule 1 1  -6 -1 6  rotation 0 0 0.573576436 0.819152044
+add static hull 0.05 5 -2 0 -2 2 0 -2 -2 0 2 2 0 2 0 2.5 0  0 -2 6
+add static cylinder 1 1 0.05  6 -1 6
+add static tapered_capsule 1 0.4 1  12 -0.6 6
+character capsule 0.4 0.3  -15 2 0
+character capsule 0.4 0.3  -9 2 0
+character capsule 0.4 0.3  -3 2 0
+character capsule 0.4 0.3  3 2 0
+character capsule 0.4 0.3  9 2 0
+character capsule 0.4 0.3  15 2 0
+character sphere 0.3  -11.4 2.5 6.2  friction 0.8
+character sphere 0.3  -5.4 2.5 6.2  friction 0.8
+character sphere 0.3  0.6 2.5 6.2  friction 0.8
+character sphere 0.3  6.6 2.5 6.2  friction 0.8
+character sphere 0.3  12.6 2.5 6.2  friction 0.8
+character capsule 0.4 0.3  -9 2 0.3  slope 1.2
+character capsule 0.4 0.3  -3 2 -0.3  slope 0.2 rotation 0 0 0.173648178 0.984807753
+character box 0.3 0.3 0.3 0.05  20 -1.6 0  slope 0.001
+step 90
+character_walk 0 1 0.3
+character_walk 1 -1 0.3
+character_walk 2 1 0.3
+character_walk 3 -1 0.3
+character_walk 4 1 0.3
+character_walk 5 -1 0.3
+character_walk 6 1 0.3
+character_walk 7 -1 -0.6
+character_walk 8 1 -0.6
+character_walk 9 -1 -0.6
+character_walk 10 1 -0.6
+character_walk 11 -1 -0.6
+character_walk 12 1 -0.6
+character_walk 13 -1 -0.6
+step 180
+character_velocity 0 -2 4 -1
+character_velocity 1 2 4 1
+character_velocity 2 2 4 -1
+character_velocity 3 -2 4 1
+character_velocity 4 2 4 -1
+character_velocity 5 2 4 1
+character_velocity 6 -2 4 -1
+character_velocity 7 2 4 1
+character_velocity 8 2 4 -1
+character_velocity 9 -2 4 1
+character_velocity 10 2 4 -1
+character_velocity 11 2 4 1
+character_velocity 12 -2 4 -1
+character_velocity 13 2 4 1
