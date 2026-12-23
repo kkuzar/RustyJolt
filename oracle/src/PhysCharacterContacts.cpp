@@ -14,6 +14,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -97,7 +98,7 @@ static ShapeRefC sShape(Script &s, uint32 inKind)
 	}
 }
 
-/// A scaled compound of boxes and a compound of boxes
+/// A scaled compound of boxes and a compound of boxes. One of them can be mutable
 static ShapeRefC sCompound(Script &s)
 {
 	// Any rotation only allows a uniform scale
@@ -108,12 +109,20 @@ static ShapeRefC sCompound(Script &s)
 		ioSettings.AddShape(position, rotation(inAxis), inShape);
 	};
 	StaticCompoundShapeSettings inner, outer;
+	uint32 kind = s(3);
+	auto create = [](const CompoundShapeSettings &inSettings, bool inMutable) -> ShapeRefC {
+		if (!inMutable)
+			return inSettings.Create().Get();
+		MutableCompoundShapeSettings settings;
+		settings.mSubShapes = inSettings.mSubShapes;
+		return settings.Create().Get();
+	};
 	for (int i = 0; i < 2; ++i)
 		add(inner, Vec3::sAxisZ(), sShape(s, 1));
-	add(outer, Vec3::sAxisY(), inner.Create().Get());
+	add(outer, Vec3::sAxisY(), create(inner, kind == 1));
 	add(outer, Vec3::sAxisX(), sShape(s, 1));
 	Vec3 scale = uniform? Vec3::sReplicate(s.F(0.5f, 1.5f)) : s.V(0.5f, 1.5f);
-	return new ScaledShape(outer.Create().Get(), scale);
+	return new ScaledShape(create(outer, kind == 2), scale);
 }
 
 class Listener : public CharacterContactListener

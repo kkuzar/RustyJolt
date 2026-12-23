@@ -30,7 +30,6 @@ mod static_compound_shape;
 mod tapered_capsule_shape;
 mod tapered_cylinder_shape;
 mod triangle_shape;
-mod unported;
 
 pub use base::*;
 pub use box_shape::{BoxShape, BoxShapeSettings};
