@@ -21,14 +21,20 @@ const MOVING: ObjectLayer = ObjectLayer(1);
 
 /// A world with a scene in it.
 pub struct World {
-    pub system: PhysicsSystem,
+    pub scene: SceneFile,
     /// Only the scene `CharacterVirtual` does something in each step and adds to the hash.
     pub characters: Option<character_virtual::Characters>,
 }
 
 impl From<PhysicsSystem> for World {
     fn from(system: PhysicsSystem) -> Self {
-        Self { system, characters: None }
+        SceneFile::new(system).into()
+    }
+}
+
+impl From<SceneFile> for World {
+    fn from(scene: SceneFile) -> Self {
+        Self { scene, characters: None }
     }
 }
 
@@ -37,6 +43,15 @@ pub type Start = Box<dyn Fn(EMotionQuality) -> World>;
 
 /// Loads the shapes of a scene (`Load`).
 pub type Load = fn() -> Start;
+
+/// A file of `oracle/scenes`, which decides the motion quality itself.
+pub fn file(name: String) -> Start {
+    Box::new(move |_| {
+        let mut scene = SceneFile::load(&name);
+        scene.execute(None);
+        scene.into()
+    })
+}
 
 /// The names of `-s=`.
 pub const SCENES: [(&str, Load); 8] = [
