@@ -66,6 +66,10 @@ macro_rules! constraint_settings {
             fn create(&self, body1: $crate::BodyRef, body2: $crate::BodyRef) -> Box<dyn $crate::TwoBodyConstraint> {
                 Box::new($crate::$constraint::new(body1, body2, self))
             }
+
+            fn clone_settings(&self) -> ::std::sync::Arc<dyn $crate::TwoBodyConstraintSettings> {
+                ::std::sync::Arc::new(self.clone())
+            }
         }
     };
 }

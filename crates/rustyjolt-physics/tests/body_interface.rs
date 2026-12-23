@@ -118,6 +118,10 @@ impl TwoBodyConstraintSettings for JointSettings {
     fn create(&self, body1: BodyRef, body2: BodyRef) -> Box<dyn TwoBodyConstraint> {
         Box::new(Joint { base: ConstraintBase::new(&self.0.base), bodies: [body1.get_id(), body2.get_id()] })
     }
+
+    fn clone_settings(&self) -> Arc<dyn TwoBodyConstraintSettings> {
+        Arc::new(self.clone())
+    }
 }
 
 impl Constraint for Joint {
