@@ -65,8 +65,8 @@ impl Listener {
 
     fn added(&self, kind: u32, ch: &CharacterVirtual, c: &CharacterContact, s: &mut CharacterContactSettings) {
         if self.has(4) {
-            s.can_push_character = c.user_data % 2 == 0;
-            s.can_receive_impulses = c.user_data % 3 != 0;
+            s.can_push_character = c.user_data.is_multiple_of(2);
+            s.can_receive_impulses = !c.user_data.is_multiple_of(3);
         }
         self.contact(kind, ch, c);
     }
@@ -106,7 +106,7 @@ fn key(key: &ContactKey) -> Vec<u32> {
 
 impl CharacterContactListener for Listener {
     fn on_adjust_body_velocity(&self, ch: &CharacterVirtual, body: BodyRef, linear: &mut Vec3, angular: &mut Vec3) {
-        if self.has(1) && body.get_user_data() % 2 == 0 {
+        if self.has(1) && body.get_user_data().is_multiple_of(2) {
             *linear += Vec3::axis_z();
         }
         let mut o = vec![body.get_id().get_index_and_sequence_number()];
@@ -276,13 +276,7 @@ impl Group {
 }
 
 impl SceneGroup for Group {
-    fn execute(
-        &mut self,
-        command: &str,
-        system: &PhysicsSystem,
-        _bodies: &mut Vec<BodyID>,
-        line: &mut Line,
-    ) -> bool {
+    fn execute(&mut self, command: &str, system: &PhysicsSystem, _bodies: &mut Vec<BodyID>, line: &mut Line) -> bool {
         if command == "character_virtual" {
             self.add(system, line);
             return true;
@@ -313,8 +307,7 @@ impl SceneGroup for Group {
             "cv_shape" => {
                 let max_penetration = line.get();
                 let shape = shape_settings(line).create().unwrap();
-                let changed =
-                    with_filters(system, |f| c.character.set_shape(system, &shape, max_penetration, f));
+                let changed = with_filters(system, |f| c.character.set_shape(system, &shape, max_penetration, f));
                 if changed {
                     c.character.set_inner_body_shape(system, &shape);
                 }
