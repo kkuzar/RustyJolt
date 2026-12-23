@@ -8,12 +8,12 @@
 use crate::*;
 use contact_constraint::*;
 use contact_setup::ContactSetupPoints;
-use contact_solver::{Points, columns, dot, lanes, multiply, point};
+use contact_solver::{Points, dot, multiply, normals, point};
 use rustyjolt_core::{
     Hash, StaticArray,
     sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard},
 };
-use rustyjolt_math::{Float3, Mat44, Quat, RVec3, Real, Vec3, Vec4, std_max};
+use rustyjolt_math::{Mat44, Quat, RVec3, Real, Vec3, Vec4, std_max};
 use std::io::Result;
 use std::sync::{Arc, PoisonError};
 
@@ -379,10 +379,16 @@ fn sort_bodies<'a>(body1: BodyRef<'a>, body2: BodyRef<'a>) -> (BodyRef<'a>, Body
 }
 
 /// Position and rotation of body 2 in the space of body 1.
+#[inline(always)]
 fn relative_pose(body1: BodyRef, body2: BodyRef) -> (Vec3, Quat) {
-    let inv_r1 = body1.get_rotation().conjugated();
+    let inv_r1 = Lanes::from(body1.get_rotation().conjugated().get_xyzw());
     let delta = Vec3::from(body2.get_center_of_mass_position() - body1.get_center_of_mass_position());
-    (inv_r1 * delta, inv_r1 * body2.get_rotation())
+    let [x, y, z, w] = inv_r1.multiply_quat(body2.get_rotation().get_xyzw().into()).to_array();
+    // As `Quat * Vec3`
+    let delta = Lanes::from(delta);
+    let a = inv_r1.cross(delta);
+    let r = inv_r1.to_array()[3] * a + inv_r1.cross(a);
+    ((delta + (r + r)).into(), Quat::new(x, y, z, w))
 }
 
 impl ContactWriter<'_> {
@@ -417,9 +423,9 @@ impl ContactWriter<'_> {
     /// Adds the manifolds of the last step again and returns the first one. C++ calls it
     /// `TemplatedGetContactsFromCache`.
     fn copy_manifolds(&mut self, body1: BodyRef, body2: BodyRef, first: u32) -> u32 {
-        let rotations = [Mat44::rotation(body1.get_rotation()), Mat44::rotation(body2.get_rotation())];
-        let axes = rotations.map(columns);
+        let rotations = [Columns::rotation(body1.get_rotation()), Columns::rotation(body2.get_rotation())];
         let delta_com = Vec3::from(body1.get_center_of_mass_position() - body2.get_center_of_mass_position());
+        let delta = normals(delta_com);
         let mut activate_and_link_bodies = true;
         let (mut next, mut new_handle) = (first, INVALID_MANIFOLD_HANDLE);
         while next != INVALID_MANIFOLD_HANDLE {
@@ -429,14 +435,13 @@ impl ContactWriter<'_> {
             let Some(new) = self.allocator.copy_manifold(old, key_hash, new_handle) else { break };
             new_handle = new.handle();
 
-            let manifold = old.get();
             let mut settings = self.default_settings(body1, key.sub_shape_id1, body2, key.sub_shape_id2);
-            let normal = rotations[1].multiply_3x3(manifold.contact_normal.into()).normalized();
-            let (local, lambdas) = local_points(&manifold.contact_points);
-            let r = [multiply(&axes[0], &local[0]), multiply(&axes[1], &local[1])];
-            let distance = |k: usize| lanes(|i| r[0][k].0[i] - r[1][k].0[i] + delta_com[k]);
+            let normal = Vec3::from(rotations[1].multiply_3x3(old.contact_normal())).normalized();
+            let (local, lambdas) = old.points_in_lanes();
+            let r = [multiply(&rotations[0], &local[0]), multiply(&rotations[1], &local[1])];
+            let distance = |k: usize| r[0][k] - r[1][k] + delta[k];
             let penetration = dot(&[distance(0), distance(1), distance(2)], &normals(normal));
-            let num_points = manifold.contact_points.len();
+            let num_points = old.num_points();
             let points = ContactSetupPoints { num_points, r, penetration, local, lambdas };
 
             if let Some(listener) = &self.context.callbacks.listener {
@@ -459,17 +464,15 @@ impl ContactWriter<'_> {
 
             if has_constraint(&settings, body1, body2) {
                 let setup = self.context.setup();
-                let [friction1, friction2] = manifold.friction_lambda;
-                let friction_lambdas = [friction1, friction2, manifold.angular_friction_lambda];
                 let Some(contact) =
                     self.create_constraint(&mut activate_and_link_bodies, body1, body2, key_hash, new_handle)
                 else {
                     break;
                 };
-                setup.create(contact, [body1, body2], rotations, normal, &points, friction_lambdas, &settings);
+                setup.create(contact, [body1, body2], &rotations, normal, &points, old.friction_lambdas(), &settings);
             }
             old.add_flags(CachedManifold::CONTACT_PERSISTED);
-            next = manifold.next_with_same_body_pair;
+            next = old.next_with_same_body_pair();
         }
         new_handle
     }
@@ -564,19 +567,23 @@ impl ContactWriter<'_> {
 
         // The points in the space of the bodies
         let coms = [body1, body2].map(|body| Vec3::from(body.get_center_of_mass_position() - manifold.base_offset));
-        let inverse1 = Mat44::inverse_rotation_translation(body1.get_rotation(), coms[0]);
-        let inverse2 = Mat44::inverse_rotation_translation(body2.get_rotation(), coms[1]);
+        let inverse1 = Columns::rotation(body1.get_rotation().conjugated());
+        let inverse2 = Columns::rotation(body2.get_rotation().conjugated());
         debug_assert!(m.on1.len() <= MAX_CONTACT_POINTS && m.on1.len() == m.on2.len());
-        let mut cached = CachedManifold {
-            next_with_same_body_pair: self.body_pair.expect("no pair was started").get().first_cached_manifold,
-            contact_normal: inverse2.multiply_3x3(m.normal).normalized().store_float3(),
-            ..Default::default()
+        let points = [points_in_lanes(m.on1), points_in_lanes(m.on2)];
+        // As `Mat44::inverse_rotation_translation(rotation, com) * point`
+        let to_local = |inverse: &Columns, com: Vec3, p: &Points| {
+            let (p, t) = (multiply(inverse, p), normals((-inverse.multiply_3x3(com.into())).into()));
+            [p[0] + t[0], p[1] + t[1], p[2] + t[2]]
         };
-        for (&p1, &p2) in m.on1.iter().zip(m.on2) {
-            let (position1, position2) = ((inverse1 * p1).store_float3(), (inverse2 * p2).store_float3());
-            cached.contact_points.push(CachedContactPoint { position1, position2, non_penetration_lambda: 0.0 });
-        }
-        let Some(new) = self.allocator.create_manifold(&key, key_hash, &cached) else { return };
+        let local = [to_local(&inverse1, coms[0], &points[0]), to_local(&inverse2, coms[1], &points[1])];
+        let cached = NewManifold {
+            next_with_same_body_pair: self.body_pair.expect("no pair was started").get().first_cached_manifold,
+            contact_normal: Vec3::from(inverse2.multiply_3x3(m.normal.into())).normalized().into(),
+            num_points: m.on1.len(),
+            local,
+        };
+        let Some(new) = self.allocator.create_new_manifold(&key, key_hash, &cached) else { return };
 
         let mut settings = self.default_settings(body1, m.sub_shape_id1, body2, m.sub_shape_id2);
         let old = self.read_cache.find_manifold(&key, key_hash);
@@ -584,17 +591,22 @@ impl ContactWriter<'_> {
         let (mut friction_lambdas, mut lambdas) = ([0.0; 3], [0.0; MAX_CONTACT_POINTS]);
         if let Some(old) = old {
             old.add_flags(CachedManifold::CONTACT_PERSISTED);
-            let old = old.get();
-            let [friction1, friction2] = old.friction_lambda;
-            friction_lambdas = [friction1, friction2, old.angular_friction_lambda];
+            friction_lambdas = old.friction_lambdas();
             // Take the impulse of a close point
-            let max_dist_sq = self.context.settings.contact_point_preserve_lambda_max_dist_sq;
-            let is_close = |a: Float3, b: Float3| Vec3::from(a).is_close(b.into(), max_dist_sq);
-            for (lambda, new) in lambdas.iter_mut().zip(cached.contact_points.iter()) {
-                let mut old_points = old.contact_points.iter();
-                let close = old_points
-                    .find(|old| is_close(old.position1, new.position1) && is_close(old.position2, new.position2));
-                *lambda = close.map_or(0.0, |old| old.non_penetration_lambda);
+            let max_dist_sq = Lanes::splat(self.context.settings.contact_point_preserve_lambda_max_dist_sq);
+            let (old_local, old_lambdas) = old.points_in_lanes();
+            for (i, lambda) in lambdas.iter_mut().enumerate().take(m.on1.len()) {
+                // A bit for each old point that is close, as `Vec3::is_close`
+                let close = |k: usize| {
+                    let (old, new) = (&old_local[k], normals(point(&local[k], i)));
+                    let delta = [new[0] - old[0], new[1] - old[1], new[2] - old[2]];
+                    dot(&delta, &delta).less_or_equal(max_dist_sq)
+                };
+                // Behind the last old point the impulse is 0, as without a close point
+                let close = close(0) & close(1);
+                if close != 0 {
+                    *lambda = old_lambdas.to_array()[close.trailing_zeros() as usize & 3];
+                }
             }
         }
 
@@ -606,16 +618,24 @@ impl ContactWriter<'_> {
                 // are 0, so nobody sees them.
                 return;
             };
-            let mut points =
-                ContactSetupPoints { num_points: m.on1.len(), lambdas: Quad(lambdas), ..Default::default() };
-            points.local = local_points(&cached.contact_points).0;
-            for (i, (&p1, &p2)) in m.on1.iter().zip(m.on2).enumerate() {
-                let r = [p1 - coms[0], p2 - coms[1]];
-                (0..3).for_each(|k| (points.r[0][k].0[i], points.r[1][k].0[i]) = (r[0][k], r[1][k]));
-                points.penetration.0[i] = (p1 - p2).dot(m.normal);
-            }
-            let rotations = [inverse1.transposed_3x3(), inverse2.transposed_3x3()];
-            setup.create(contact, [body1, body2], rotations, m.normal, &points, friction_lambdas, &settings);
+            let relative = |p: &Points, com: Vec3| {
+                let com = normals(com);
+                [p[0] - com[0], p[1] - com[1], p[2] - com[2]]
+            };
+            let delta = |k: usize| points[0][k] - points[1][k];
+            let points = ContactSetupPoints {
+                num_points: m.on1.len(),
+                r: [relative(&points[0], coms[0]), relative(&points[1], coms[1])],
+                penetration: dot(&[delta(0), delta(1), delta(2)], &normals(m.normal)),
+                local,
+                lambdas: Quad(lambdas).into(),
+            };
+            let transposed = |m: &Columns| {
+                let [x, y, z, _] = Lanes::transpose([m.0[0], m.0[1], m.0[2], Lanes::zero()]);
+                Columns([x, y, z])
+            };
+            let rotations = [transposed(&inverse1), transposed(&inverse2)];
+            setup.create(contact, [body1, body2], &rotations, m.normal, &points, friction_lambdas, &settings);
         }
         if let Some(pair) = self.body_pair {
             pair.set_first_cached_manifold(new.handle());
@@ -699,22 +719,12 @@ impl ContactWriter<'_> {
     }
 }
 
-/// The points in the space of the bodies, and their impulses.
-fn local_points(points: &[CachedContactPoint]) -> ([Points; 2], Quad) {
-    let (mut local, mut lambdas) = ([Points::default(); 2], Quad::default());
-    for (i, p) in points.iter().enumerate().take(MAX_CONTACT_POINTS) {
-        for (to, from) in local.iter_mut().zip([p.position1, p.position2]) {
-            (to[0].0[i], to[1].0[i], to[2].0[i]) = (from.x, from.y, from.z);
-        }
-        lambdas.0[i] = p.non_penetration_lambda;
-    }
-    (local, lambdas)
-}
-
-/// The same vector in all lanes.
+/// At most 4 points, 0 behind the last one.
 #[inline(always)]
-pub(crate) fn normals(v: Vec3) -> Points {
-    [lanes(|_| v[0]), lanes(|_| v[1]), lanes(|_| v[2])]
+fn points_in_lanes(points: &[Vec3]) -> Points {
+    let row = |i: usize| points.get(i).map_or(Lanes::zero(), |&p| p.into());
+    let [x, y, z, _] = Lanes::transpose([row(0), row(1), row(2), row(3)]);
+    [x, y, z]
 }
 
 /// A manifold for the body with the lower ID as body 1.
