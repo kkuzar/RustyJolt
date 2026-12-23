@@ -163,6 +163,7 @@ impl Drop for StepLocks<'_> {
             self.bodies.put_cold(world.cold);
             *self.constraints = world.constraints;
             if !self.is_done {
+                world.steps.iter().for_each(|step| step.put_constraints(&self.constraints));
                 self.clean_up(&world.steps);
             }
         }
