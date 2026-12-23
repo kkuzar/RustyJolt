@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: MIT
 
 use super::character_base_test::{
-    HEIGHT_STANDING, RADIUS_STANDING, camera_behind, control_input, standing_capsule, supporting_volume,
+    HEIGHT_STANDING, RADIUS_STANDING, camera_behind, control_input, draw_character_shape, standing_capsule,
+    supporting_volume,
 };
 use crate::{CameraState, Error, InputParams, Key, PreUpdateParams, Sample, SampleContext, layers};
 use rustyjolt_math::{Quat, RMat44, RVec3, Vec3, cos, sin};
@@ -143,7 +144,9 @@ impl Sample for CharacterSpaceShipTest {
         character.set_up(transform.get_axis_y());
         character.set_rotation(system, transform.get_quaternion());
 
-        // C++ draws the shape of the character here
+        // Draw character pre update (the sim is also drawn pre update). The position already matches
+        // the new position of the ship
+        draw_character_shape(context, character.get_shape(), character.get_center_of_mass_transform());
 
         // Determine new character velocity
         let up = character.get_up();

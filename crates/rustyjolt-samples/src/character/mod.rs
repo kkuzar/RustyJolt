@@ -24,28 +24,19 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "CharacterVirtualTest",
         "Character Virtual",
-        Port::State(
-            || Box::<character_virtual_test::CharacterVirtualTest>::default(),
-            "it draws the shape of the character with `Shape::Draw`, which is not there yet",
-        ),
+        Port::Equal(|| Box::<character_virtual_test::CharacterVirtualTest>::default()),
         "Shows the CharacterVirtual class. Move around with the arrow keys, Shift for crouch and Ctrl for jump.",
     ),
     Entry::new(
         "CharacterSpaceShipTest",
         "Character Virtual vs Space Ship",
-        Port::State(
-            || Box::<character_space_ship_test::CharacterSpaceShipTest>::default(),
-            "it draws the shape of the character with `Shape::Draw`, which is not there yet",
-        ),
+        Port::Equal(|| Box::<character_space_ship_test::CharacterSpaceShipTest>::default()),
         "Demonstrates how a character may walk around a fast moving/accelerating sci-fi space ship that is equipped with inertial dampeners.\nNote that this is 'game physics' and not real physics, inertial dampeners only exist in the movies.\nYou can walk off the ship and remain attached to the ship. A proper implementation would detect this and detach the character.",
     ),
     Entry::new(
         "CharacterPlanetTest",
         "Character Virtual vs Planet",
-        Port::State(
-            || Box::<character_planet_test::CharacterPlanetTest>::default(),
-            "it draws the shape of the character with `Shape::Draw`, which is not there yet",
-        ),
+        Port::Equal(|| Box::<character_planet_test::CharacterPlanetTest>::default()),
         "Demonstrates how to do custom gravity to simulate a character walking on a planet.",
     ),
     Entry::new(
