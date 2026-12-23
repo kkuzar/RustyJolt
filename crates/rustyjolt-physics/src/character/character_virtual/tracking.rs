@@ -64,9 +64,10 @@ impl CharacterVirtual {
         }
     }
 
-    /// Runs `f` between start and finish. After a panic of a callback or a filter the tracking starts again, else no
-    /// contact would get a callback any more.
+    /// Runs `f` between start and finish. After a panic of a callback or a filter the tracking is as before the call,
+    /// else no contact would get a callback any more.
     pub(super) fn tracked<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let count = self.tracking_contact_changes;
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.start_tracking_contact_changes();
             let result = f(self);
@@ -74,8 +75,10 @@ impl CharacterVirtual {
             result
         }));
         result.unwrap_or_else(|panic| {
-            std::mem::take(&mut self.tracking_contact_changes); // Not `= 0`: rustc 1.93 warns about it
-            self.listener_contacts.clear_and_keep_memory();
+            self.tracking_contact_changes.clone_from(&count); // Not `=`: rustc 1.93 warns about it
+            if count == 0 {
+                self.listener_contacts.clear_and_keep_memory();
+            }
             resume_unwind(panic)
         })
     }

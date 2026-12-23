@@ -41,9 +41,9 @@ impl CharacterVirtual {
             let stream = &mut StreamIn::without_factory(stream);
             self.position.restore_binary_state(stream)?;
             rotation.restore_binary_state(stream)?;
-            // C++ asserts later, in the transform of the character
-            if !rotation.is_normalized(1.0e-5) {
-                return Err(Error::new(ErrorKind::InvalidData, "Rotation is not normalized"));
+            // Any finite one, as C++: a rotation that drifted by many products was saved too
+            if ![rotation.get_x(), rotation.get_y(), rotation.get_z(), rotation.get_w()].iter().all(|v| v.is_finite()) {
+                return Err(Error::new(ErrorKind::InvalidData, "Rotation is not finite"));
             }
             self.rotation = rotation;
             self.linear_velocity.restore_binary_state(stream)?;
