@@ -438,6 +438,23 @@ fn walk_stairs_at_an_angle_and_onto_an_edge() {
     assert!(!walk(true, small, Vec3::new(1.0e-5, 0.0, 0.0)));
 }
 
+/// The forward test lands on the ledge, but goes less far than the step that ended on the steep slope behind it.
+#[test]
+fn walk_stairs_whose_forward_test_does_not_go_further() {
+    let system = world();
+    // A slope of 60 degrees from (1.1, 0.35) up
+    let shape = BoxShape::new(Vec3::new(0.5, 0.1, 5.0), 0.0, None).unwrap();
+    let rotation = Quat::rotation(Vec3::axis_z(), std::f32::consts::FRAC_PI_3);
+    let position = RVec3::new(1.4366, 0.733, 0.0);
+    let settings = BodyCreationSettings::new(shape, position, rotation, EMotionType::Static, ObjectLayer(0));
+    system.get_body_interface().create_and_add_body(&settings, EActivation::DontActivate).unwrap();
+    let mut c = at_a_box(&system, 0.35, false);
+
+    let (up, forward) = (Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.4, 0.0, 0.0));
+    let filters = CharacterFilters::default();
+    assert!(!c.walk_stairs(&system, DT, up, forward, Vec3::new(0.1, 0.0, 0.0), Vec3::zero(), &filters));
+}
+
 /// A collector of the application sees the ID of the other character, and 0 after the last one.
 #[test]
 fn check_collision_gives_the_other_character() {
