@@ -12,8 +12,10 @@ impl CharacterVirtual {
         if delta_time <= 0.0 {
             return;
         }
-        self.start_tracking_contact_changes();
+        self.tracked(|character| character.move_and_push(system, delta_time, gravity, filters));
+    }
 
+    fn move_and_push(&mut self, system: &PhysicsSystem, delta_time: f32, gravity: Vec3, filters: &CharacterFilters) {
         // To find the ground velocity later
         self.last_delta_time = delta_time;
 
@@ -31,8 +33,6 @@ impl CharacterVirtual {
                 system.get_body_interface().add_impulse_at(ground, impulse, self.base.ground_position);
             }
         }
-
-        self.finish_tracking_contact_changes();
     }
 
     /// Finds the contacts again, for example after a change of the position.

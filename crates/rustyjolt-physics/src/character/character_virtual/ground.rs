@@ -147,10 +147,10 @@ impl CharacterVirtual {
     /// Makes these the active contacts and finds the ground.
     #[doc(hidden)]
     pub fn store_active_contacts(&mut self, system: &PhysicsSystem, contacts: Vec<CharacterContact>) {
-        self.start_tracking_contact_changes();
-        self.set_active_contacts(contacts);
-        self.update_supporting_contact(system, true);
-        self.finish_tracking_contact_changes();
+        self.tracked(|character| {
+            character.set_active_contacts(contacts);
+            character.update_supporting_contact(system, true);
+        });
     }
 
     /// The velocity of the character on ground that turns.
