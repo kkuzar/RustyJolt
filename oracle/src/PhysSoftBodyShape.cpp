@@ -399,7 +399,7 @@ void sCollide(In &i, Out &o)
 	Soft soft(i);
 	Vec3 scale1, scale2 = sScale(i, false);
 	RefConst<Shape> shape1 = sConvex(i, scale1).GetPtr(), shape2 = sDecorate(i, soft.Get(), scale2);
-	for (int n = 0; n < 2; ++n)
+	for (int n = 0; n < 8; ++n)
 	{
 		Mat44 transform2 = sTransform(i, 5);
 		Quat rotation = i.Rot();
@@ -425,7 +425,7 @@ void sCast(In &i, Out &o)
 	Soft soft(i);
 	Vec3 scale1, scale2 = sScale(i, false);
 	RefConst<Shape> shape1 = sConvex(i, scale1).GetPtr(), shape2 = sDecorate(i, soft.Get(), scale2);
-	for (int n = 0; n < 2; ++n)
+	for (int n = 0; n < 8; ++n)
 	{
 		Mat44 transform2 = sTransform(i, 5);
 		Mat44 start = sTransform(i, 0.5f);

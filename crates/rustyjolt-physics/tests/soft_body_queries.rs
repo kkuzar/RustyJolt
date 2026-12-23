@@ -27,11 +27,12 @@ impl BroadPhaseLayerInterface for Layers {
 impl ObjectVsBroadPhaseLayerFilter for Layers {}
 impl ObjectLayerPairFilter for Layers {}
 
-/// Three times the same flat triangle in the XZ plane, with its front up.
+/// Three times the same flat triangle in the XZ plane.
 fn creation(position: RVec3) -> SoftBodyCreationSettings {
     let mut settings = SoftBodySharedSettings::default();
-    for (x, z) in [(-1.0, -1.0), (0.0, 2.0), (1.0, -1.0)] {
-        let position = Float3::new(x, 0.0, z);
+    // The last vertex is in no face: it gives the bounds a height
+    for (x, y, z) in [(-1.0, 0.0, -1.0), (0.0, 0.0, 2.0), (1.0, 0.0, -1.0), (0.0, 1.0, 0.0)] {
+        let position = Float3::new(x, y, z);
         settings.vertices.push(rustyjolt_physics::soft_body::SoftBodySharedSettingsVertex {
             position,
             velocity: Float3::default(),
@@ -165,10 +166,109 @@ fn an_id_of_no_face() {
     assert!(face.is_empty());
 }
 
+/// The queries see the back of a face only when the faces of the body are double sided, also when their settings ignore
+/// back faces.
+#[test]
+fn double_sided_faces_have_no_back() {
+    let sphere = Shape::from(SphereShape::new(0.5, None).unwrap());
+    let cube = Shape::from(BoxShape::new(Vec3::replicate(0.5), 0.05, None).unwrap());
+    for (double_sided, num_hits) in [(false, 0), (true, 3)] {
+        let mut settings = creation(RVec3::zero());
+        settings.faces_double_sided = double_sided;
+        let body = Body::new_soft(&settings, &Layers).unwrap();
+        let soft = body.as_ref().get_shape();
+        // The front is up, so this is behind the faces
+        let below = Mat44::translation(Vec3::new(0.0, -0.3, 0.0));
+        let (id, one, identity) = (SubShapeIDCreator::default(), Vec3::one(), Mat44::identity());
+        for shape in [&sphere, &cube] {
+            let mut hits = AllHitCollisionCollector::default();
+            let (settings, filter) = (CollideShapeSettings::default(), ShapeFilterArg::default());
+            CollisionDispatch::collide_shape_vs_shape(
+                shape, soft, one, one, &below, &identity, id, id, &settings, &mut hits, filter,
+            );
+            assert_eq!(hits.hits.len(), num_hits);
+
+            let start = Mat44::translation(Vec3::new(0.0, -2.0, 0.0));
+            let cast = ShapeCast::new(shape, one, start, Vec3::new(0.0, 4.0, 0.0));
+            let mut hits = AllHitCollisionCollector::default();
+            let settings = ShapeCastSettings::default();
+            CollisionDispatch::cast_shape_vs_shape_local_space(
+                &cast, &settings, soft, one, filter, &identity, id, id, &mut hits,
+            );
+            assert_eq!(hits.hits.len(), num_hits);
+        }
+    }
+}
+
+/// Faces at the same place give one hit to a collector that wants only closer ones, as in C++.
+#[test]
+fn a_hit_at_the_early_out_fraction_is_not_passed_on() {
+    struct Closer(f32, u32);
+    impl CollisionCollector<RayCastResult, CollisionCollectorTraitsCastRay> for Closer {
+        fn get_early_out_fraction(&self) -> f32 {
+            self.0
+        }
+        fn reset_early_out_fraction(&mut self, fraction: f32) {
+            self.0 = fraction;
+        }
+        fn set_context(&mut self, _: Option<&TransformedShape>) {}
+        fn get_context(&self) -> Option<&TransformedShape> {
+            None
+        }
+        fn add_hit(&mut self, result: &RayCastResult) {
+            self.0 = result.fraction;
+            self.1 += 1;
+        }
+    }
+    let body = body();
+    let shape = body.as_ref().get_shape();
+    let mut collector = Closer(1.0, 0);
+    let settings = RayCastSettings::default();
+    shape.cast_ray_all(&DOWN, &settings, SubShapeIDCreator::default(), &mut collector, ShapeFilterArg::default());
+    assert_eq!(collector.1, 1);
+}
+
+/// The bounds are those of the creation until the body is simulated. As C++, a point outside of them is not inside, also
+/// when a ray from it has an odd number of hits.
+#[test]
+fn a_point_outside_of_the_bounds() {
+    let body = body();
+    let shape = body.as_ref().get_shape();
+    let mut hits = AllHitCollisionCollector::default();
+    let (id, filter) = (SubShapeIDCreator::default(), ShapeFilterArg::default());
+    shape.collide_point(Vec3::new(0.0, -1.0, 0.0), id, &mut hits, filter);
+    assert!(hits.hits.is_empty());
+    // On the faces, so in the bounds
+    shape.collide_point(Vec3::zero(), id, &mut hits, filter);
+    assert_eq!(hits.hits.len(), 1);
+}
+
+/// Asks for the report of each contact that it gets.
+struct Report;
+
+impl ContactListener for Report {
+    fn on_contact_added(
+        &self,
+        _: StepContext,
+        _: BodyRef,
+        _: BodyRef,
+        _: &ContactManifold,
+        settings: &mut ContactSettings,
+    ) {
+        settings.report_contact_solved = true;
+    }
+}
+
 /// A rigid body with continuous collision detection can hit a soft body now. The response to the hit is not ported yet,
 /// but the step must work.
 #[test]
 fn a_step_with_a_fast_body_that_hits_a_soft_body() {
+    for activation in [EActivation::Activate, EActivation::DontActivate] {
+        step_with_a_fast_body(activation);
+    }
+}
+
+fn step_with_a_fast_body(activation: EActivation) {
     let system = PhysicsSystem::new(PhysicsSystemSettings {
         max_bodies: 4,
         num_body_mutexes: 0,
@@ -179,8 +279,9 @@ fn a_step_with_a_fast_body_that_hits_a_soft_body() {
         object_layer_pair_filter: Arc::new(Layers),
     })
     .unwrap();
+    system.set_contact_listener(Some(Arc::new(Report)));
     let bodies = system.get_body_interface();
-    bodies.create_and_add_soft_body(&creation(RVec3::zero()), EActivation::Activate).unwrap();
+    bodies.create_and_add_soft_body(&creation(RVec3::zero()), activation).unwrap();
     let mut settings = BodyCreationSettings::new(
         SphereShape::new(0.1, None).unwrap(),
         RVec3::new(0.0, 1.0, 0.0),
