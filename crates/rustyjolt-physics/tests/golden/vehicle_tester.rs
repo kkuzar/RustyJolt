@@ -332,8 +332,7 @@ fn run(seed: u32, kind: u32) -> Out {
         if motion != EMotionType::Static {
             settings.linear_velocity = velocity;
         }
-        let activation =
-            if motion == EMotionType::Static { EActivation::DontActivate } else { EActivation::Activate };
+        let activation = if motion == EMotionType::Static { EActivation::DontActivate } else { EActivation::Activate };
         bodies.create_and_add_body(&settings, activation).unwrap();
         *body_position = position;
     }
