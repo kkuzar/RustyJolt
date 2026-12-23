@@ -713,6 +713,27 @@ mod tests {
         }
     }
 
+    /// A parallel group that is not the first one: its rods do not start at 0.
+    #[test]
+    fn rods_of_a_later_group() {
+        let rods = vec![Quat::identity(), Quat::zero()];
+        let mut chunk = Chunk { positions: [Vec4::zero(); 256], rods };
+        let mut positions = OneChunk { chunk: &mut chunk, first_rod: 5 };
+        assert_eq!(positions.get_rod(6), Quat::zero());
+        positions.set_rod(5, Quat::new(1.0, 2.0, 3.0, 4.0));
+        assert_eq!(chunk.rods, [Quat::new(1.0, 2.0, 3.0, 4.0), Quat::zero()]);
+    }
+
+    /// States that the settings have no rods for, see [`AllChunks`].
+    #[test]
+    fn rods_beyond_the_layout() {
+        let chunk = |rods| Mutex::new(Chunk { positions: [Vec4::zero(); 256], rods });
+        let chunks = [chunk(vec![Quat::identity()]), chunk(vec![Quat::zero(), Quat::identity()])];
+        let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
+        let positions = AllChunks { chunks: guards, rods: &[0..1, 1..1] };
+        assert_eq!([0, 1, 2].map(|r| positions.get_rod(r)), [Quat::identity(), Quat::zero(), Quat::identity()]);
+    }
+
     #[test]
     fn golden() {
         let golden = Golden::load("phys.soft_body_solver");
