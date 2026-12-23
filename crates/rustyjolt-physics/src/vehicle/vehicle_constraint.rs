@@ -7,7 +7,8 @@
 #![expect(unused_variables, dead_code)] // J7 removes it with the last `todo!()`
 
 use crate::*;
-use rustyjolt_math::{Mat44, RMat44, Vec3};
+use rustyjolt_core::hash64;
+use rustyjolt_math::{Mat44, Quat, RMat44, Vec3, Vec4, acos, cos};
 use std::any::Any;
 use std::io::Result;
 use std::ops::{Deref, DerefMut};
@@ -89,7 +90,48 @@ impl DerefMut for VehicleConstraint {
 impl VehicleConstraint {
     /// A vehicle on a body. Add it with [`PhysicsSystem::add_constraint`] and then add a [`VehicleStepListener`].
     pub fn new(body: BodyRef, settings: &VehicleConstraintSettings) -> std::result::Result<Self, VehicleError> {
-        todo!("J7")
+        debug_assert!(settings.up.is_normalized(1.0e-6) && settings.forward.is_normalized(1.0e-6));
+        if settings.wheels.is_empty() {
+            return Err(VehicleError::NoWheels);
+        }
+        let num_wheels = settings.wheels.len() as u32;
+        for (i, bar) in (0..).zip(&settings.anti_roll_bars) {
+            if [bar.left_wheel, bar.right_wheel].iter().any(|&wheel| wheel as u32 >= num_wheels) {
+                return Err(VehicleError::AntiRollBar(i));
+            }
+        }
+        let controller_settings = settings.controller.as_ref().ok_or(VehicleError::NoController)?;
+        let controller = controller_settings.construct_controller(&settings.wheels)?;
+        let mut vehicle = Vehicle {
+            body: body.get_id(),
+            forward: settings.forward,
+            up: settings.up,
+            world_up: settings.up,
+            wheels: settings.wheels.iter().map(|wheel| Wheel::new(wheel.clone())).collect(),
+            anti_roll_bars: settings.anti_roll_bars.clone(),
+            tester: None,
+            combine_friction: None,
+            gravity_override: None,
+            is_active: false,
+            num_steps_between_collision_test_active: 1,
+            num_steps_between_collision_test_inactive: 1,
+            // So that not all vehicles test on the same step
+            current_step: hash64(body.get_id().get_index().into()) as u32,
+            cos_max_pitch_roll_angle: 0.0,
+            cos_pitch_roll_angle: 0.0,
+            pitch_roll_rotation_axis: Vec3::axis_y(),
+            pitch_roll_part: Default::default(),
+            pitch_roll_bodies: Default::default(),
+        };
+        vehicle.set_max_pitch_roll_angle(settings.max_pitch_roll_angle);
+        Ok(Self {
+            base: ConstraintBase::new(&settings.base),
+            vehicle,
+            controller,
+            pre_step_callback: None,
+            post_collide_callback: None,
+            post_step_callback: None,
+        })
     }
 
     /// The controller.
@@ -176,12 +218,12 @@ impl Vehicle {
 
     /// The largest angle (rad) between up of the vehicle and up of the world. Pi turns the limit off.
     pub fn set_max_pitch_roll_angle(&mut self, max_pitch_roll_angle: f32) {
-        todo!("J7")
+        self.cos_max_pitch_roll_angle = cos(max_pitch_roll_angle);
     }
 
     /// See [`set_max_pitch_roll_angle`](Self::set_max_pitch_roll_angle).
     pub fn get_max_pitch_roll_angle(&self) -> f32 {
-        todo!("J7")
+        acos(self.cos_max_pitch_roll_angle)
     }
 
     /// What finds the ground. A vehicle needs one before its first step.
@@ -233,13 +275,33 @@ impl Vehicle {
 
     /// The basis of a wheel in the space of the body, without the rotation about its axle: forward, up, right.
     pub fn get_wheel_local_basis(&self, wheel_index: u32) -> [Vec3; 3] {
-        todo!("J7")
+        let wheel = &self.wheels[wheel_index as usize];
+        let settings = wheel.settings.base();
+        let steer_rotation = Quat::rotation(settings.steering_axis, wheel.steer_angle);
+        let up = steer_rotation * settings.wheel_up;
+        let forward = steer_rotation * settings.wheel_forward;
+        let right = forward.cross(up).normalized();
+        [up.cross(right).normalized(), up, right]
     }
 
     /// From the model of a wheel, with `wheel_right` and `wheel_up` as its axes, to the space of the body (not of the
     /// center of mass).
     pub fn get_wheel_local_transform(&self, wheel_index: u32, wheel_right: Vec3, wheel_up: Vec3) -> Mat44 {
-        todo!("J7")
+        let wheel = &self.wheels[wheel_index as usize];
+        let settings = wheel.settings.base();
+
+        // From the model of the wheel to X = right, Y = up, Z = forward, where the wheel rotates
+        let axis = |v: Vec3| Vec4::from_vec3(v, 0.0);
+        let w = Vec4::new(0.0, 0.0, 0.0, 1.0);
+        let wheel_to_rotational =
+            Mat44::new(axis(wheel_right), axis(wheel_up), axis(wheel_up.cross(wheel_right)), w).transposed();
+
+        // From there to the space of the vehicle
+        let [forward, up, right] = self.get_wheel_local_basis(wheel_index);
+        let position = settings.position + settings.suspension_direction * wheel.suspension_length;
+        let rotational_to_local = Mat44::new(axis(right), axis(up), axis(forward), Vec4::from_vec3(position, 1.0));
+
+        rotational_to_local * Mat44::rotation_x(wheel.angle) * wheel_to_rotational
     }
 
     /// As [`get_wheel_local_transform`](Self::get_wheel_local_transform) to world space. `body` is the vehicle body.
@@ -250,7 +312,7 @@ impl Vehicle {
         wheel_up: Vec3,
         body: BodyRef,
     ) -> RMat44 {
-        todo!("J7")
+        body.get_world_transform() * self.get_wheel_local_transform(wheel_index, wheel_right, wheel_up)
     }
 
     /// The number of steps between two collision tests of a wheel of an active vehicle; 0 is never, 1 the default.
