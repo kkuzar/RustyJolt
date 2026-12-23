@@ -1,0 +1,42 @@
+# The motors, friction, limits and state of swing twist constraints, changed between the steps
+steps 80
+add dynamic box 0.4 0.2 0.3 0.05  1 0 0  no_sleep grid 1 1 8 0 0 2
+constraint SwingTwist world 0  mPosition1 0.5 0 0 mPosition2 0.5 0 0 mNormalHalfConeAngle 1 mPlaneHalfConeAngle 0.7 mTwistMinAngle -1 mTwistMaxAngle 1.2 mMaxFrictionTorque 0.5
+constraint SwingTwist world 1  mPosition1 0.5 0 2 mPosition2 0.5 0 2 mNormalHalfConeAngle 1 mPlaneHalfConeAngle 0.7 mTwistMinAngle -1 mTwistMaxAngle 1.2
+constraint SwingTwist 2 world  mPosition1 0.5 0 4 mPosition2 0.5 0 4 mNormalHalfConeAngle 1 mPlaneHalfConeAngle 0.7 mTwistMinAngle -1 mTwistMaxAngle 1.2 mSwingType 1
+constraint SwingTwist world 3  mPosition1 0.5 0 6 mPosition2 0.5 0 6 mNormalHalfConeAngle 1 mPlaneHalfConeAngle 0.7 mTwistMinAngle -1 mTwistMaxAngle 1.2 mSwingMotorSettings 1 5000 200 -1 1 -900 1000 mTwistMotorSettings 0 4 0.5 -1 1 -50 60
+constraint SwingTwist 4 5  mPosition1 1 0 9 mPosition2 1 0 9 mTwistAxis1 0 0 1 mTwistAxis2 0 0 1 mPlaneAxis1 1 0 0 mPlaneAxis2 1 0 0 mNormalHalfConeAngle 0.8 mPlaneHalfConeAngle 0.6 mTwistMinAngle -1 mTwistMaxAngle 1
+constraint SwingTwist world 6  mPosition1 0.5 0 12 mPosition2 0.5 0 12 mNormalHalfConeAngle 1 mPlaneHalfConeAngle 0.7 mTwistMinAngle -3.1415 mTwistMaxAngle 3.1415 mTwistMotorSettings 2 0 3 -1 1 -100 100 mSwingMotorSettings 0 0 0 -1 1 -100 100
+constraint SwingTwist world 7  mPosition1 0.5 0 14 mPosition2 0.5 0 14 mNormalHalfConeAngle 1 mPlaneHalfConeAngle 0.7 mTwistMinAngle -1 mTwistMaxAngle 1 mMaxFrictionTorque 40
+# state: 1 velocity, 2 position, 3 both
+motor 1 0 1 2 0
+motor 1 1 1 1.5 0
+motor 2 0 2 2 0.5
+motor 2 2 2 0 0.4
+motor 3 0 3 0.5 0.3
+motor 3 1 3 -0.5 0.3
+motor 5 0 3 4 0
+motor 5 1 2 0 0.2
+step 15
+friction 0 0 100
+motor 2 1 2 0 -0.6
+orientation 3 -0.1 -0.3 0.3 -0.9
+motor 4 0 1 -3 0
+constraint_limits 6 0 -0.1 0.2
+constraint_limits 6 1 0 0.2
+constraint_limits 6 2 0 0.1
+step 30
+save
+motor 1 0 0 0 0
+motor 1 2 3 0 0.5
+friction 0 0 0
+motor 6 0 2 0 -0.5
+enable 6 0
+step 45
+restore
+enable 4 0
+step 55
+enable 4 1
+remove_constraint 2
+motor 5 0 2 0 1
+orientation 1 0.9 0.1 0.3 -0.3
