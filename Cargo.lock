@@ -193,6 +193,7 @@ dependencies = [
  "rustyjolt-math",
  "rustyjolt-stream",
  "rustyjolt-testkit",
+ "wide",
 ]
 
 [[package]]
