@@ -79,8 +79,8 @@ anti_roll 2 3 1000
 vehicle 14 wheeled ray 1
 wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
 wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
-wheel 0.9 -0.18 -1.4 -- steer 0 longitudinal 0 lateral 2 0 0.2 30 0.8
-wheel -0.9 -0.18 -1.4 -- steer 0 longitudinal 0 lateral 2 0 0.2 30 0.8
+wheel 0.9 -0.18 -1.4 -- steer 0 longitudinal 0 lateral 2 0 0.2 30 0.8 damping 100
+wheel -0.9 -0.18 -1.4 -- steer 0 longitudinal 0 lateral 2 0 0.2 30 0.8 damping 100
 controller differential 2 3 3.42 0.5 1.4 1
 anti_roll 0 1 1000
 anti_roll 2 3 1000
@@ -89,15 +89,16 @@ wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
 wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
 wheel 0.9 -0.18 -1.4 -- steer 0
 wheel -0.9 -0.18 -1.4 -- steer 0
-controller differential 0 1 3.42 0.5 1.4 0.5
-controller differential 2 3 3.42 0.5 1.4 0.5
-controller limited_slip 1.4
+controller differential 0 1 3.42 0.5 1.4 0
+controller differential 2 3 3.42 0.5 1.4 1
+controller limited_slip 3.4028235e38
 anti_roll 0 1 1000
 anti_roll 2 3 1000
 vehicle 16 wheeled ray 1
 vehicle_input 1 tire 10
 vehicle_input 2 tire 10
 vehicle_input 3 tire 10
+vehicle_input 7 tire 10
 step 90
 vehicle_input 0 1 0 0 0
 vehicle_input 1 1 0 0 0
