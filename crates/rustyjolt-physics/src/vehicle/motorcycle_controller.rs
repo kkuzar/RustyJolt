@@ -101,6 +101,10 @@ impl VehicleControllerSettings for MotorcycleControllerSettings {
 }
 
 /// A [`WheeledVehicleController`] that balances a two wheeled vehicle. It has all functions of the wheeled controller.
+///
+/// Unlike the C++ cast, `get_controller_as::<WheeledVehicleController>` gives `None` for a motorcycle. Ask for a
+/// `MotorcycleController`: it derefs to its wheeled controller.
+/// To swap the wheeled controllers of two motorcycles with `mem::swap` is not supported.
 pub struct MotorcycleController {
     wheeled: WheeledVehicleController,
     enable_lean_controller: bool,
