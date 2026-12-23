@@ -18,8 +18,9 @@ use rustyjolt_core::{
     quick_sort,
     sync::{AtomicU32, Ordering::Relaxed},
 };
-use rustyjolt_math::{Mat44, Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square, std_max};
+use rustyjolt_math::{Mat44, Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square};
 use std::hint::black_box;
+use wide::f32x4;
 
 /// The compiler does not know that W is 0, so it keeps instructions with four lanes.
 #[inline(always)]
@@ -461,42 +462,80 @@ impl ContactSolver {
 }
 
 /// X, Y and Z of the 4 points of a contact.
-pub(crate) type Points = [Quad; 3];
+pub(crate) type Points = [Lanes; 3];
 
 /// Point `i`.
 #[inline(always)]
 pub(crate) fn point(p: &Points, i: usize) -> Vec3 {
-    Vec3::new(p[0].0[i], p[1].0[i], p[2].0[i])
+    Vec3::new(p[0].to_array()[i], p[1].to_array()[i], p[2].to_array()[i])
 }
 
 #[inline(always)]
-pub(crate) fn lanes(f: impl Fn(usize) -> f32) -> Quad {
-    Quad([f(0), f(1), f(2), f(3)])
+pub(crate) fn load_points(p: &[Quad; 3]) -> Points {
+    [p[0].into(), p[1].into(), p[2].into()]
+}
+
+/// The same vector in all lanes.
+#[inline(always)]
+pub(crate) fn normals(v: Vec3) -> Points {
+    [Lanes::splat(v.get_x()), Lanes::splat(v.get_y()), Lanes::splat(v.get_z())]
+}
+
+#[inline(always)]
+pub(crate) fn wide(v: Lanes) -> f32x4 {
+    f32x4::from_array(v.to_array())
+}
+
+#[inline(always)]
+fn from_wide(v: f32x4) -> Lanes {
+    let [x, y, z, w] = v.to_array();
+    Lanes::new(x, y, z, w)
+}
+
+/// `if a < b { x } else { y }` for each lane.
+#[inline(always)]
+pub(crate) fn select_less(a: Lanes, b: Lanes, x: Lanes, y: Lanes) -> Lanes {
+    from_wide(wide(a).simd_lt(wide(b)).bitselect(wide(x), wide(y)))
+}
+
+/// The square root of each lane.
+#[inline(always)]
+pub(crate) fn sqrt(v: Lanes) -> Lanes {
+    from_wide(wide(v).sqrt())
+}
+
+/// Rows from columns and columns from rows.
+#[inline(always)]
+pub(crate) fn transpose([a, b, c, d]: [Lanes; 4]) -> [Lanes; 4] {
+    let [a, b, c, d] = f32x4::transpose([wide(a), wide(b), wide(c), wide(d)]);
+    [from_wide(a), from_wide(b), from_wide(c), from_wide(d)]
 }
 
 /// `Mat44::multiply_3x3` with each point.
 #[inline(always)]
-pub(crate) fn multiply(columns: &[Vec4; 3], p: &Points) -> Points {
-    let row = |a: f32, b: f32, c: f32| lanes(|i| p[0].0[i] * a + p[1].0[i] * b + p[2].0[i] * c);
-    let [a, b, c] = columns;
-    [row(a.get_x(), b.get_x(), c.get_x()), row(a.get_y(), b.get_y(), c.get_y()), row(a.get_z(), b.get_z(), c.get_z())]
+pub(crate) fn multiply(m: &Columns, p: &Points) -> Points {
+    let (a, b, c) = (m.0[0].to_array(), m.0[1].to_array(), m.0[2].to_array());
+    let row = |k: usize| p[0] * a[k] + p[1] * b[k] + p[2] * c[k];
+    [row(0), row(1), row(2)]
 }
 
 /// `Vec3::cross` of each point with `v`.
 #[inline(always)]
-pub(crate) fn cross(p: &Points, v: &Quad) -> Points {
-    let [x, y, z, _] = v.0;
-    [
-        lanes(|i| z * p[1].0[i] - p[2].0[i] * y),
-        lanes(|i| x * p[2].0[i] - p[0].0[i] * z),
-        lanes(|i| y * p[0].0[i] - p[1].0[i] * x),
-    ]
+pub(crate) fn cross(p: &Points, v: &Points) -> Points {
+    let [x, y, z] = *v;
+    [z * p[1] - p[2] * y, x * p[2] - p[0] * z, y * p[0] - p[1] * x]
 }
 
 /// `Vec3::dot` for each point.
 #[inline(always)]
-pub(crate) fn dot(a: &Points, b: &Points) -> Quad {
-    lanes(|i| (a[0].0[i] * b[0].0[i] + a[1].0[i] * b[1].0[i]) + (a[2].0[i] * b[2].0[i] + 0.0))
+pub(crate) fn dot(a: &Points, b: &Points) -> Lanes {
+    (a[0] * b[0] + a[1] * b[1]) + (a[2] * b[2] + Lanes::zero())
+}
+
+/// `effective_mass` for each lane.
+#[inline(always)]
+pub(crate) fn effective_masses(inverse: Lanes) -> Lanes {
+    select_less(inverse, Lanes::splat(f32::MIN_POSITIVE), Lanes::zero(), Lanes::splat(1.0) / inverse)
 }
 
 #[inline(always)]
@@ -519,6 +558,21 @@ pub(crate) fn inverse_inertia(body: BodyRef, rotation: &[Vec4; 3], scale: f32, d
     if dofs & 56 == 56 { m } else { lock_inertia_slow(&m.map(quad), dofs).map(|q| v4(&q)) }
 }
 
+/// As [`inverse_inertia`].
+#[inline(always)]
+pub(crate) fn inverse_inertia_columns(body: BodyRef, rotation: &Columns, scale: f32, dofs: u8) -> Columns {
+    let (axes, d) = (body.get_inertia().get_axes(), body.get_inertia().get_inverse_diagonal());
+    let r = rotation.multiply(&Columns([axes[0].into(), axes[1].into(), axes[2].into()]));
+    let s = Columns([d.get_x() * r.0[0], d.get_y() * r.0[1], d.get_z() * r.0[2]]);
+    let m = r.multiply_right_transposed(&s).scaled(scale);
+    if dofs & 56 == 56 {
+        return m;
+    }
+    // One by one, or the compiler has `m` in memory in both cases
+    let [x, y, z] = lock_inertia_slow(&[m.0[0].into(), m.0[1].into(), m.0[2].into()], dofs);
+    Columns([x.into(), y.into(), z.into()])
+}
+
 /// The masks before or after the scale give the same bits, because the scale is not negative.
 #[cold]
 #[inline(never)]
@@ -533,27 +587,21 @@ fn solve_position<const A: u8, const B: u8>(c: &Contact, bodies: Bodies, setting
     let (index1, index2) = (c.body1.get_index(), c.body2.get_index());
     let arrays = bodies.arrays();
     let delta = Vec3::from(arrays.get_center_of_mass_position(index1) - arrays.get_center_of_mass_position(index2));
-    let rotations = [index1, index2].map(|index| columns(Mat44::rotation(arrays.get_rotation(index))));
-    let r = [multiply(&rotations[0], &c.local_points[0]), multiply(&rotations[1], &c.local_points[1])];
-    let axis = |k: usize, i: usize| (r[1][k].0[i] - r[0][k].0[i] - delta[k]) * c.normal.0[k];
+    let rotations = [Columns::rotation(arrays.get_rotation(index1)), Columns::rotation(arrays.get_rotation(index2))];
+    let r = [
+        multiply(&rotations[0], &load_points(&c.local_points[0])),
+        multiply(&rotations[1], &load_points(&c.local_points[1])),
+    ];
+    let (delta, normal) = (normals(delta), c.normal.0);
+    let axis = |k: usize| (r[1][k] - r[0][k] - delta[k]) * normal[k];
     // Negative when the bodies are in each other. A little of that is allowed, or the contact would come and go. The
     // maximum prevents a large impulse.
-    let separations = lanes(|i| {
-        let separation = (axis(0, i) + axis(1, i)) + (axis(2, i) + 0.0) + settings.penetration_slop;
-        std_max(separation, -settings.max_penetration_distance)
-    });
-    let bit = |i: usize| u32::from(separations.0[i] < 0.0) << i;
-    let hits = (bit(0) | bit(1) | bit(2) | bit(3)) & ((1 << c.num_points) - 1);
+    let separations = (axis(0) + axis(1)) + (axis(2) + Lanes::zero()) + Lanes::splat(settings.penetration_slop);
+    let min = Lanes::splat(-settings.max_penetration_distance);
+    let separations = select_less(separations, min, min, separations);
+    let hits = wide(separations).simd_lt(wide(Lanes::zero())).to_bitmask() & ((1 << c.num_points) - 1);
     if hits != 0 {
-        correct_position::<A, B>(
-            c,
-            bodies,
-            settings.baumgarte,
-            &r,
-            &separations,
-            hits,
-            &rotations.map(|r| r.map(quad)),
-        );
+        correct_position::<A, B>(c, bodies, settings.baumgarte, &r, &separations, hits, &rotations);
     }
     hits != 0
 }
@@ -565,9 +613,9 @@ fn correct_position<const A: u8, const B: u8>(
     bodies: Bodies,
     baumgarte: f32,
     [r1, r2]: &[Points; 2],
-    separations: &Quad,
+    separations: &Lanes,
     mut hits: u32,
-    rotations: &[[Quad; 3]; 2],
+    rotations: &[Columns; 2],
 ) {
     let (index1, index2) = (c.body1.get_index(), c.body2.get_index());
     let arrays = bodies.arrays();
@@ -575,37 +623,38 @@ fn correct_position<const A: u8, const B: u8>(
         (arrays.get_center_of_mass_position(index1), arrays.get_center_of_mass_position(index2));
     let (mut rotation1, mut rotation2) = (arrays.get_rotation(index1), arrays.get_rotation(index2));
 
-    let mut inverse = Quad::default();
-    let (mut i1, mut i2) = ([Quad::default(); 3], [Quad::default(); 3]);
+    let mut inverse = Lanes::zero();
+    // The steps of the rotations for an impulse of 1, by point
+    let (mut i1, mut i2) = ([Lanes::zero(); 4], [Lanes::zero(); 4]);
+    let axis = normals(Vec3::from(Lanes::from(c.normal)));
     if A == DYNAMIC {
-        let r1_axis = cross(r1, &c.normal);
-        let inertia = inverse_inertia(bodies.get(index1), &rotations[0].map(|c| v4(&c)), c.inv_inertia_scale1, c.dofs1);
-        i1 = multiply(&inertia, &r1_axis);
-        let d = dot(&i1, &r1_axis);
-        inverse = lanes(|i| c.inv_mass1 + d.0[i]);
+        let r1_axis = cross(r1, &axis);
+        let inertia = inverse_inertia_columns(bodies.get(index1), &rotations[0], c.inv_inertia_scale1, c.dofs1);
+        let [x, y, z] = multiply(&inertia, &r1_axis);
+        inverse = Lanes::splat(c.inv_mass1) + dot(&[x, y, z], &r1_axis);
+        i1 = transpose([x, y, z, Lanes::zero()]);
     }
     if B == DYNAMIC {
-        let r2_axis = cross(r2, &c.normal);
-        let inertia = inverse_inertia(bodies.get(index2), &rotations[1].map(|c| v4(&c)), c.inv_inertia_scale2, c.dofs2);
-        i2 = multiply(&inertia, &r2_axis);
-        let d = dot(&i2, &r2_axis);
-        inverse = lanes(|i| inverse.0[i] + (c.inv_mass2 + d.0[i]));
+        let r2_axis = cross(r2, &axis);
+        let inertia = inverse_inertia_columns(bodies.get(index2), &rotations[1], c.inv_inertia_scale2, c.dofs2);
+        let [x, y, z] = multiply(&inertia, &r2_axis);
+        inverse += Lanes::splat(c.inv_mass2) + dot(&[x, y, z], &r2_axis);
+        i2 = transpose([x, y, z, Lanes::zero()]);
     }
+    let (effective_masses, separations) = (effective_masses(inverse).to_array(), separations.to_array());
 
     let normal = v4(&c.normal);
-    let step = |p: &Points, i: usize, lambda: f32| Vec3::from(lambda * Vec4::new(p[0].0[i], p[1].0[i], p[2].0[i], 0.0));
     while hits != 0 {
         let i = hits.trailing_zeros() as usize & 3;
         hits &= hits - 1;
-        let effective_mass = if inverse.0[i] < f32::MIN_POSITIVE { 0.0 } else { 1.0 / inverse.0[i] };
-        let lambda = -effective_mass * baumgarte * separations.0[i];
+        let lambda = -effective_masses[i] * baumgarte * separations[i];
         if A == DYNAMIC {
             position1 -= Vec3::from(lock_translation((lambda * c.inv_mass1) * normal, c.dofs1));
-            rotation1 = rotation_step(rotation1, step(&i1, i, lambda), -1.0);
+            rotation1 = rotation_step(rotation1, lambda * i1[i], -1.0);
         }
         if B == DYNAMIC {
             position2 += Vec3::from(lock_translation((lambda * c.inv_mass2) * normal, c.dofs2));
-            rotation2 = rotation_step(rotation2, step(&i2, i, lambda), 1.0);
+            rotation2 = rotation_step(rotation2, lambda * i2[i], 1.0);
         }
     }
     if A == DYNAMIC {
@@ -620,9 +669,18 @@ fn correct_position<const A: u8, const B: u8>(
 
 /// [`BodyStep::add_rotation_step`] for a rotation in a register.
 #[inline(always)]
-fn rotation_step(rotation: Quat, step: Vec3, sign: f32) -> Quat {
-    let len = step.length();
-    if len > 1.0e-15 { (Quat::rotation(step / len, sign * len) * rotation).normalized() } else { rotation }
+fn rotation_step(rotation: Quat, step: Lanes, sign: f32) -> Quat {
+    let len = step.dot(step).sqrt();
+    if len > 1.0e-15 {
+        // `Quat::rotation(step / len, sign * len)`
+        let (s, c) = Vec4::replicate(0.5 * (sign * len)).sin_cos();
+        let [x, y, z, _] = (step / Lanes::splat(len) * s.get_x()).to_array();
+        let rotation = Lanes::new(x, y, z, c.get_x()).multiply_quat(rotation.get_xyzw().into());
+        let [x, y, z, w] = rotation.normalized_quat().to_array();
+        Quat::new(x, y, z, w)
+    } else {
+        rotation
+    }
 }
 
 impl Contacts {
@@ -680,6 +738,39 @@ mod tests {
             assert_eq!(zero.to_bits(), (-0.0_f32).to_bits(), "kind {kind}: {zero}");
             assert_eq!((negative.to_bits(), positive), (0, 2.0), "kind {kind}");
             assert!(nan.is_nan(), "kind {kind}: {nan}");
+        }
+    }
+
+    /// The functions for four points give the bits of the math library, also the sign of 0.
+    #[test]
+    fn points_have_the_bits_of_the_math_library() {
+        const VALUES: [f32; 5] = [0.0, -0.0, 0.3, -0.7, 1.9];
+        let vectors: Vec<_> =
+            (0..128).map(|i| Vec3::new(VALUES[i % 5], VALUES[i / 5 % 5], VALUES[i / 25 % 5])).collect();
+        let bits = |v: Vec3| [0, 1, 2].map(|k| v[k].to_bits());
+        for (n, p) in vectors.chunks_exact(4).enumerate() {
+            let [x, y, z, _] = transpose([p[0].into(), p[1].into(), p[2].into(), p[3].into()]);
+            let points = [x, y, z];
+            for &v in &vectors {
+                let q = Quat::new(v[0], v[1], v[2], VALUES[n % 4] + 0.1).normalized();
+                let m = Mat44::rotation(q);
+                let (rotated, crossed) = (multiply(&Columns::rotation(q), &points), cross(&points, &normals(v)));
+                let dots = dot(&points, &normals(v));
+                let steps = [1.0, -1.0].map(|sign| (sign, p[n % 4], rotation_step(q, p[n % 4].into(), sign)));
+                for i in 0..4 {
+                    assert_eq!(bits(point(&points, i)), bits(p[i]));
+                    assert_eq!(bits(point(&rotated, i)), bits(m.multiply_3x3(p[i])), "multiply {q:?} {:?}", p[i]);
+                    assert_eq!(bits(point(&crossed, i)), bits(p[i].cross(v)), "cross {:?} {v:?}", p[i]);
+                    assert_eq!(dots.to_array()[i].to_bits(), p[i].dot(v).to_bits(), "dot {:?} {v:?}", p[i]);
+                }
+                for (sign, step, result) in steps {
+                    let len = step.length();
+                    let expected =
+                        if len > 1.0e-15 { (Quat::rotation(step / len, sign * len) * q).normalized() } else { q };
+                    let bits = |q: Quat| Lanes::from(q.get_xyzw()).to_array().map(f32::to_bits);
+                    assert_eq!(bits(result), bits(expected), "rotation_step {q:?} {step:?} {sign}");
+                }
+            }
         }
     }
 }
