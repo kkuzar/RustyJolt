@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+#include "Oracle.h"
+
+// To read the update groups and to make a stale cache of the closest kinematic vertices
+#define private public
+#include <Jolt/Physics/SoftBody/SoftBodySharedSettings.h>
+#undef private
+
+using Settings = SoftBodySharedSettings;
+
+// The builders of the settings are the same as in `soft_body/optimize_tests.rs`: both draw from one seed in the same
+// order.
+struct Random
+{
+	uint32		operator () (uint32 inCount)		{ return uint32(mRandom()) % inCount; }
+
+	std::mt19937 mRandom;
+};
+
+static float sValue(Random &ioRandom, uint32 inRange)
+{
+	uint32 kind = ioRandom(16);
+	if (kind < 2)
+		return kind == 0? -0.0f : 0.0f;
+	return (float(ioRandom(inRange)) - float(inRange / 2)) * 0.5f;
+}
+
+static void sRandomSettings(Settings &ioSettings, Random &ioRandom)
+{
+	static constexpr uint32 cSizes[] = { 0, 1, 2, 3, 40, 127, 128, 129, 200, 256, 257, 300, 600, 1200 };
+	uint32 n = cSizes[ioRandom(14)];
+	uint32 shape = ioRandom(7), width = 1 + ioRandom(shape == 4? 10 : 40), axis = ioRandom(3);
+	static constexpr uint32 cKinematic[] = { 0, 1, 4, 50 };
+	uint32 kinematic = cKinematic[ioRandom(4)];
+	for (uint32 i = 0; i < n; ++i)
+	{
+		float p[3] = { 0, 0, 0 };
+		switch (shape)
+		{
+		case 0:		for (float &v : p) v = sValue(ioRandom, 40); break;
+		case 1:		p[axis] = float(i % width); p[(axis + 1) % 3] = float(i / width); break;
+		case 2:		p[axis] = float(i); break;
+		case 3:		for (float &v : p) v = 1.0f; break;
+		case 4:		p[0] = float(i % width); p[1] = float(i / width % width); p[2] = float(i / (width * width)); break;
+		case 5:		for (float &v : p) v = sValue(ioRandom, 2); break;
+		default:
+			{
+				static constexpr float cHuge[] = { -3.0e38f, -1.0e30f, 0.0f, 1.0f, 1.0e30f, 3.0e38f };
+				for (float &v : p) v = cHuge[ioRandom(6)];
+				break;
+			}
+		}
+		float inv_mass = kinematic != 0 && ioRandom(kinematic) == 0? 0.0f : 1.0f;
+		ioSettings.mVertices.emplace_back(Float3(p[0], p[1], p[2]), Float3(0, 0, 0), inv_mass);
+	}
+	if (n == 0)
+		return;
+
+	uint32 mask = ioRandom(4) == 0? 127 : (ioRandom(3) == 0? 1 << ioRandom(7) : ioRandom(128));
+	uint32 local = ioRandom(3), window = 1 + ioRandom(8), multiplier = 1 + ioRandom(3);
+	auto count = [&](uint32 inKind) { return mask & (1 << inKind)? ioRandom(multiplier * n + 1) : 0; };
+	auto near = [&](uint32 inBase, uint32 inSize) { return local == 0? ioRandom(inSize) : (inBase + ioRandom(window + 1)) % inSize; };
+
+	for (uint32 i = 0, c = count(0); i < c; ++i)
+	{
+		uint32 a = ioRandom(n), b = near(a, n);
+		Settings::Edge e(a, b);
+		e.mRestLength = float(i);
+		ioSettings.mEdgeConstraints.push_back(e);
+	}
+	for (uint32 i = 0, c = count(1); i < c; ++i)
+	{
+		uint32 a = ioRandom(n), b = near(a, n);
+		static const float cMax[] = { 0.0f, -0.0f, 0.5f, 1.0f, 2.0f, INFINITY, NAN, -1.0f };
+		ioSettings.mLRAConstraints.emplace_back(a, b, cMax[ioRandom(8)]);
+	}
+	for (uint32 i = 0, c = count(2); i < c; ++i)
+	{
+		uint32 a = ioRandom(n), b = near(a, n);
+		ioSettings.mRodStretchShearConstraints.emplace_back(a, b, float(i));
+	}
+	uint32 rods = uint32(ioSettings.mRodStretchShearConstraints.size());
+	for (uint32 i = 0, c = rods == 0? 0 : count(3); i < c; ++i)
+	{
+		uint32 a = ioRandom(rods), b = near(a, rods);
+		ioSettings.mRodBendTwistConstraints.emplace_back(a, b, float(i));
+	}
+	for (uint32 i = 0, c = count(4); i < c; ++i)
+	{
+		uint32 a = ioRandom(n), b = near(a, n), d = near(a, n), e = near(a, n);
+		ioSettings.mDihedralBendConstraints.emplace_back(a, b, d, e, float(i));
+	}
+	for (uint32 i = 0, c = count(5); i < c; ++i)
+	{
+		uint32 a = ioRandom(n), b = near(a, n), d = near(a, n), e = near(a, n);
+		ioSettings.mVolumeConstraints.emplace_back(a, b, d, e, float(i));
+	}
+	for (uint32 i = 0, c = count(6); i < c; ++i)
+		ioSettings.mSkinnedConstraints.emplace_back(ioRandom(n), float(i), 0.0f, 0.0f);
+}
+
+/// Many chains of nearly equal size, so that there are more than 32 parallel groups and many are of equal size
+static void sChains(Settings &ioSettings, Random &ioRandom)
+{
+	uint32 chains = 30 + ioRandom(30);
+	for (uint32 c = 0; c < chains; ++c)
+	{
+		static constexpr uint32 cLengths[] = { 64, 129, 130, 135 };
+		uint32 length = ioRandom(3) == 0? cLengths[ioRandom(4)] : 129;
+		uint32 start = uint32(ioSettings.mVertices.size()), extra = ioRandom(3);
+		for (uint32 j = 0; j < length; ++j)
+		{
+			float inv_mass = j == 0 && ioRandom(2) == 0? 0.0f : 1.0f;
+			ioSettings.mVertices.emplace_back(Float3(10.0f * float(c), 0.5f * float(j), 0), Float3(0, 0, 0), inv_mass);
+		}
+		for (uint32 j = 0; j + 1 < length; ++j)
+		{
+			Settings::Edge e(start + j + 1, start + j);
+			e.mRestLength = float(start + j);
+			ioSettings.mEdgeConstraints.push_back(e);
+		}
+		for (uint32 j = 0; j < extra; ++j)
+			ioSettings.mSkinnedConstraints.emplace_back(start + j, float(start + j), 0.0f, 0.0f);
+	}
+}
+
+template <class T, class F> static void sHashList(Out &o, const T &inList, F inFields)
+{
+	uint64 hash = 0;
+	for (const auto &element : inList)
+		for (uint32 word : inFields(element))
+			HashCombine(hash, word);
+	o(uint32(inList.size()), hash);
+}
+
+static void sOptimize(Settings &ioSettings, Random &ioRandom, Out &o)
+{
+	if (ioRandom(8) == 0)
+	{
+		ioSettings.CalculateClosestKinematic();
+		for (Settings::Vertex &v : ioSettings.mVertices)
+			if (ioRandom(5) == 0)
+				v.mInvMass = v.mInvMass == 0.0f? 1.0f : 0.0f;
+	}
+
+	Settings::OptimizationResults results;
+	ioSettings.Optimize(results);
+	if (ioRandom(4) == 0)
+	{
+		results = Settings::OptimizationResults();
+		ioSettings.Optimize(results);
+	}
+
+	auto index = [](uint32 inV) { return std::array<uint32, 1> { inV }; };
+	for (const Array<uint> *remap : { &results.mEdgeRemap, &results.mLRARemap, &results.mRodStretchShearConstraintRemap, &results.mRodBendTwistConstraintRemap, &results.mDihedralBendRemap, &results.mVolumeRemap, &results.mSkinnedRemap })
+		sHashList(o, *remap, index);
+
+	auto bits = [](float inV) { return BitCast<uint32>(inV); };
+	sHashList(o, ioSettings.mEdgeConstraints, [&](const Settings::Edge &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mRestLength) }; });
+	sHashList(o, ioSettings.mLRAConstraints, [&](const Settings::LRA &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mMaxDistance) }; });
+	sHashList(o, ioSettings.mRodStretchShearConstraints, [&](const Settings::RodStretchShear &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mCompliance) }; });
+	sHashList(o, ioSettings.mRodBendTwistConstraints, [&](const Settings::RodBendTwist &c) { return std::array<uint32, 3> { c.mRod[0], c.mRod[1], bits(c.mCompliance) }; });
+	sHashList(o, ioSettings.mDihedralBendConstraints, [&](const Settings::DihedralBend &c) { return std::array<uint32, 5> { c.mVertex[0], c.mVertex[1], c.mVertex[2], c.mVertex[3], bits(c.mCompliance) }; });
+	sHashList(o, ioSettings.mVolumeConstraints, [&](const Settings::Volume &c) { return std::array<uint32, 5> { c.mVertex[0], c.mVertex[1], c.mVertex[2], c.mVertex[3], bits(c.mCompliance) }; });
+	sHashList(o, ioSettings.mSkinnedConstraints, [&](const Settings::Skinned &c) { return std::array<uint32, 2> { c.mVertex, bits(c.mMaxDistance) }; });
+
+	o(uint32(ioSettings.mUpdateGroups.size()));
+	for (const Settings::UpdateGroup &g : ioSettings.mUpdateGroups)
+		o(g.mEdgeEndIndex, g.mLRAEndIndex, g.mRodStretchShearEndIndex, g.mRodBendTwistEndIndex, g.mDihedralBendEndIndex, g.mVolumeEndIndex, g.mSkinnedEndIndex);
+}
+
+static void sRandom(In &i, Out &o)
+{
+	Random random { std::mt19937(i.Bits()) };
+	Ref<Settings> settings = new Settings;
+	sRandomSettings(*settings, random);
+	sOptimize(*settings, random, o);
+}
+
+static void sManyGroups(In &i, Out &o)
+{
+	Random random { std::mt19937(i.Bits()) };
+	Ref<Settings> settings = new Settings;
+	sChains(*settings, random);
+	sOptimize(*settings, random, o);
+}
+
+static Register sRegister("phys.soft_body_optimize", { { "random", sRandom }, { "many_groups", sManyGroups } });
