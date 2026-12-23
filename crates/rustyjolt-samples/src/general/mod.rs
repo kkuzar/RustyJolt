@@ -7,6 +7,10 @@
 
 mod active_edges;
 mod center_of_mass;
+mod change_motion_quality;
+mod change_motion_type;
+mod change_object_layer;
+mod change_shape;
 mod contact_manifold;
 mod conveyor_belt;
 mod damping;
@@ -147,25 +151,25 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ChangeMotionQualityTest",
         "Change Motion Quality",
-        Port::Missing,
+        Port::Equal(|| Box::<change_motion_quality::ChangeMotionQualityTest>::default()),
         "Switches a body's motion quality from linear to discrete.\nAfter the switch, the high speed body passes through the wall.",
     ),
     Entry::new(
         "ChangeMotionTypeTest",
         "Change Motion Type",
-        Port::Missing,
+        Port::Equal(|| Box::<change_motion_type::ChangeMotionTypeTest>::default()),
         "Switches a body's motion type between static, kinematic and dynamic.",
     ),
     Entry::new(
         "ChangeShapeTest",
         "Change Shape",
-        Port::Missing,
+        Port::Equal(|| Box::<change_shape::ChangeShapeTest>::default()),
         "Demonstrates how to dynamically update the shape of a body.",
     ),
     Entry::new(
         "ChangeObjectLayerTest",
         "Change Object Layer",
-        Port::Missing,
+        Port::Equal(|| Box::<change_object_layer::ChangeObjectLayerTest>::default()),
         "Demonstrates how to use layers to disable collisions with other objects and how to change layers on the fly.\nThe small cubes will switch between the MOVING layer and the DEBRIS layer (debris only collides with the static floor).",
     ),
     Entry::new(
