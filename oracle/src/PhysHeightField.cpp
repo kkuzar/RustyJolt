@@ -190,7 +190,9 @@ void sEdit(In &i, Out &o)
 			int stride = sx + i.Int(0, 2);
 			bool flip = i.Int(0, 1) == 0;
 			Array<float> heights(size_t(stride * sy + 1), 0.0f);
-			float new_range = i.Int(0, 2) == 0? 3.0f * range + 1.0f : range;
+			int grow = i.Int(0, 2);
+			// Far outside of a flat field the cast to int of C++ overflows
+			float new_range = grow == 0 && range > 0.0f? 3.0f * range + 1.0f : range;
 			bool all_holes = i.Int(0, 7) == 0;
 			for (int y = 0; y < sy; ++y)
 				for (int x = 0; x < sx; ++x)
