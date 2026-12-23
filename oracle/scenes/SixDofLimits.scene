@@ -1,0 +1,41 @@
+# Limits of the 6 axes: chains with a cone and a pyramid, single axes from the world and a kinematic body, and changes
+steps 39
+add static box 20 1 20 0.05  0 -5 0
+add dynamic box 0.4 0.2 0.3 0.05  1 0 0  grid 5 1 1 1 0 0
+constraint SixDOF world 1  mPosition1 0.5 0 0 mPosition2 0.5 0 0 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.5 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.3 0.5
+chain SixDOF 1 4  mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.1 -0.2 -0.4 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.3 0.2 0.4
+add kinematic box 0.4 0.2 0.3 0.05  0 0 4  velocity 0 1 2 angular_velocity 2 0 1
+add dynamic box 0.4 0.2 0.3 0.05  1 0 4  velocity 0 0 3 grid 5 1 1 1 0 0
+chain SixDOF 6 5  mSwingType 1 mLimitMin 6 -0.1 3.40282347e+38 0 -0.1 -0.3 -0.1 mLimitMax 6 0.2 -3.40282347e+38 0.1 0.3 0.1 0.4
+# A limit on one axis each, start at a limit, minimum = maximum, all fixed at other values than 0, all free
+add dynamic box 0.4 0.2 0.3 0.05  0 0 8  no_sleep velocity 2 1 -1 angular_velocity 3 -2 1 grid 7 1 1 1.5 0 0
+add dynamic box 0.4 0.2 0.3 0.05  0 0 11  no_sleep dofs 56 velocity 2 1 -1 angular_velocity 3 -2 1 grid 2 1 1 1.5 0 0
+constraint SixDOF world 12  mPosition1 0.0 0 8 mPosition2 0.0 0 8 mLimitMin 6 -0.2 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitMax 6 0.5 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38
+constraint SixDOF 13 world  mPosition1 1.5 0 8 mPosition2 1.5 0 8 mLimitMin 6 -3.40282347e+38 0 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitMax 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38
+constraint SixDOF world 14  mPosition1 3.0 0 8 mPosition2 3.0 0 8 mLimitMin 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 3.40282347e+38 3.40282347e+38 0 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38
+constraint SixDOF 15 world  mPosition1 4.5 0 8 mPosition2 4.5 0 8 mLimitMin 6 3.40282347e+38 -3.40282347e+38 3.40282347e+38 -0.5 -3.40282347e+38 -3.40282347e+38 mLimitMax 6 -3.40282347e+38 3.40282347e+38 -3.40282347e+38 0.2 3.40282347e+38 3.40282347e+38
+constraint SixDOF world 16  mPosition1 6.0 0 8 mPosition2 6.0 0 8 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.4 -0.4 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.4
+constraint SixDOF 17 world  mPosition1 7.5 0 8 mPosition2 7.5 0 8 mLimitMin 6 0.1 0.2 -0.1 0.3 -0.2 0.1 mLimitMax 6 0.1 0.2 -0.1 0.3 -0.2 0.1 mSwingType 1
+constraint SixDOF world 18  mPosition1 9.0 0 8 mPosition2 9.0 0 8 mLimitMin 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitMax 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38
+constraint SixDOF 19 world  mPosition1 0.0 0 11 mPosition2 0.0 0 11 mLimitMin 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -0.2 -0.2 3.40282347e+38 mLimitMax 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 0.2 0.2 -3.40282347e+38
+constraint SixDOF world 20  mPosition1 1.5 0 11 mPosition2 1.5 0 11 mLimitMin 6 3.40282347e+38 -0.1 -3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 -3.40282347e+38 0.1 3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38
+step 9
+constraint_limits 10 0 -0.1 0.1
+constraint_limits 10 1 0.2 0.1
+constraint_limits 16 2 -1 1
+constraint_limits 12 4 0 0.1
+constraint_limits 1 3 0.2 -0.2
+step 18
+save
+constraint_limits 14 3 -4 4
+constraint_limits 14 4 -4 4
+constraint_limits 14 5 -4 4
+constraint_limits 11 2 -0.05 0
+enable 2 0
+step 26
+restore
+enable 13 0
+step 32
+enable 13 1
+remove_constraint 7
+constraint_limits 15 0 -0.1 0.4
