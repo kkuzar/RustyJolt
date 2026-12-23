@@ -80,6 +80,8 @@ pub struct SliderConstraint {
     rotation_constraint_part: RotationEulerConstraintPart,
     position_limits_constraint_part: AxisConstraintPart,
     motor_constraint_part: AxisConstraintPart,
+    /// Set at the start of each step.
+    bodies: SolverBodies,
 }
 
 /// The body that can move, or the point between both that is closer to the lightest.
@@ -158,6 +160,7 @@ impl SliderConstraint {
             rotation_constraint_part: RotationEulerConstraintPart::default(),
             position_limits_constraint_part: AxisConstraintPart::default(),
             motor_constraint_part: AxisConstraintPart::default(),
+            bodies: SolverBodies::default(),
         };
         constraint.set_limits(settings.limits_min, settings.limits_max);
         constraint
@@ -384,7 +387,8 @@ impl Constraint for SliderConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
+        self.bodies = SolverBodies::new(bodies);
         let rotations = bodies.map(|body| Mat44::rotation(body.get_rotation()));
         self.calculate_r1_r2_u(bodies, rotations);
         self.calculate_position_properties(bodies, rotations);
@@ -395,19 +399,17 @@ impl Constraint for SliderConstraint {
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         let axis = self.world_space_slider_axis;
         self.motor_constraint_part.warm_start(velocities, axis, warm_start_impulse_ratio);
         self.position_constraint_part.warm_start(velocities, self.n1, self.n2, warm_start_impulse_ratio);
         self.rotation_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
         self.position_limits_constraint_part.warm_start(velocities, axis, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) -> bool {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         let axis = self.world_space_slider_axis;
         let mut applied = false;
         if self.motor_constraint_part.is_active() {
@@ -433,13 +435,13 @@ impl Constraint for SliderConstraint {
             let part = &mut self.position_limits_constraint_part;
             applied |= part.solve_velocity_constraint(velocities, axis, min_lambda, max_lambda);
         }
-        velocities.store(bodies);
+        velocities.store_all(bodies);
         applied
     }
 
     fn solve_position_constraint(&mut self, bodies: Bodies, delta_time: f32, baumgarte: f32) -> bool {
         // The motor works only on the velocities
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
         let get_rotations = || bodies.map(|body| Mat44::rotation(body.get_rotation()));
         let rotations = get_rotations();
         self.calculate_r1_r2_u(bodies, rotations);
