@@ -14,6 +14,8 @@ use std::sync::Arc;
 /// Links the rotation of body 1 (the pinion) to the translation of body 2 (the rack). They also need a [`HingeConstraint`] and
 /// a [`SliderConstraint`].
 ///
+/// Both bodies must be dynamic: debug builds assert it, and release builds do not change a body that is not dynamic.
+///
 /// [`Constraint::notify_shape_changed`] must also be called for this constraint, because it has a copy of the positions of the
 /// slider. Do not call [`set_constraints`](Self::set_constraints) again for that. In C++ it does nothing.
 #[derive(Clone)]
@@ -60,6 +62,10 @@ impl RackAndPinionConstraint {
     /// numerical drift. `None` removes them.
     ///
     /// The constraint keeps a copy, so they can be removed. Their bodies must exist as long as this constraint is active.
+    ///
+    /// In a large island, the bodies of the hinge and slider other than body 1 and 2 of this constraint should not be dynamic. Another
+    /// thread can move them in the same step, and the result can then change with the number of threads and between runs, as
+    /// in C++.
     pub fn set_constraints(
         &mut self,
         pinion: impl Into<Option<HingeReference>>,

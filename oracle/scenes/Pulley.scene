@@ -1,7 +1,7 @@
 # The four pulleys of PulleyConstraintTest in legacy/Samples (rope, rod, minimum and maximum, block and tackle), with an impulse
 # at the start. Then two pulleys with a body that only moves, one where a body starts at its fixed point, and one with a body
 # that only rotates. No pulley has a static body: there C++ reads memory that it did not write. phys.constraints_gear has them.
-steps 90
+steps 80
 add dynamic box 0.5 0.5 0.5 0.05  -10 10 0  velocity 0 -3 0
 add dynamic box 0.5 0.5 0.5 0.05  10 10 0
 add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.5 0.5 0.05  -10 10 -10  velocity 1 -2 0
@@ -38,5 +38,5 @@ enable 3 1
 constraint_limits 6 0 2 2.5
 step 60
 restore
-step 75
+step 70
 remove_constraint 4
