@@ -30,12 +30,29 @@
 #include <string>
 #include <vector>
 
+class SceneFile;
+
+/// The commands and objects of one kind, in a header of their own, as `SceneGroup` in `tests/common/scene.rs`
+class SceneGroup
+{
+public:
+	virtual				~SceneGroup() = default;
+	/// Executes a command of this group. False for a command of another one, then the line must not be read
+	virtual bool		Execute(const std::string &, SceneFile &, PhysicsSystem &, std::istringstream &)	{ return false; }
+	virtual void		BeforeUpdate(PhysicsSystem &, TempAllocator &, float)		{ }
+	virtual void		AfterUpdate(PhysicsSystem &)								{ }
+	/// Adds the state that is not in SaveState to the hash
+	virtual void		UpdateHash(uint64 &) const									{ }
+};
+
 /// A scene from a file of oracle/scenes, see README.md there. The Rust tests read the same files.
 class SceneFile : public PerformanceTestScene
 {
 	using Line = std::istringstream;
 
 public:
+						SceneFile();
+
 	const char *		GetName() const override									{ return "SceneFile"; }
 	uint				GetMaxBodies() const override								{ return mMaxBodies; }
 	uint				GetMaxBodyPairs() const override							{ return mMaxBodyPairs; }
@@ -95,10 +112,27 @@ public:
 		Execute(inSystem, -1);
 	}
 
-	void				UpdateTest(PhysicsSystem &inSystem, TempAllocator &, float) override
+	void				UpdateTest(PhysicsSystem &inSystem, TempAllocator &inAllocator, float) override
 	{
 		Execute(inSystem, mStep++);
+		for (const auto &group : mGroups)
+			group->BeforeUpdate(inSystem, inAllocator, mDeltaTime);
 	}
+
+	void				AfterUpdate(PhysicsSystem &inSystem)
+	{
+		for (const auto &group : mGroups)
+			group->AfterUpdate(inSystem);
+	}
+
+	void				UpdateHash(uint64 &ioHash) const override
+	{
+		for (const auto &group : mGroups)
+			group->UpdateHash(ioHash);
+	}
+
+	// Before the system goes, which the objects of the groups use
+	void				StopTest(PhysicsSystem &) override							{ mGroups.clear(); }
 
 	int					mSteps = 0;
 	int					mMaxThreads = INT_MAX;
@@ -107,29 +141,8 @@ public:
 	int					mCollisionSteps = 1;
 	uint64				mExpect = 0;												///< Hash of the positions and rotations after the last step, 0 when not known
 
-private:
-	/// Counts the collision steps from 0 and changes a body in some of them
-	class Listener : public PhysicsStepListener
-	{
-	public:
-		explicit		Listener(const BodyID &inID) : mID(inID)					{ }
-
-		void			OnStep(const PhysicsStepListenerContext &inContext) override
-		{
-			BodyInterface &bodies = inContext.mPhysicsSystem->GetBodyInterfaceNoLock();
-			int step = mStep++;
-			if (step % 40 == 10)
-				bodies.ActivateBody(mID);
-			if (step % 40 == 20)
-				bodies.AddTorque(mID, Vec3(100, 200, 300));
-			if (step % 40 == 21)
-				bodies.AddForce(mID, Vec3(1000, 2000, 0));
-		}
-
-	private:
-		BodyID			mID;
-		int				mStep = 0;
-	};
+	// The helpers and bodies are public for the groups
+	std::vector<BodyID>	mBodies;													///< In order of creation; invalid when the system was full
 
 	template <class T>
 	static T			Get(Line &ioLine)
@@ -155,98 +168,6 @@ private:
 	{
 		std::cerr << "Error in line: " << inLine.str() << std::endl;
 		exit(1);
-	}
-
-	void				Execute(PhysicsSystem &inSystem, int inStep)
-	{
-		for (const auto &[step, text] : mCommands)
-			if (step == inStep)
-			{
-				Line line(text);
-				Execute(inSystem, line);
-				End(line);
-			}
-	}
-
-	void				Execute(PhysicsSystem &ioSystem, Line &ioLine)
-	{
-		BodyInterface &ioBodies = ioSystem.GetBodyInterface();
-		std::string command = Get<std::string>(ioLine);
-		if (command == "add")
-			return Add(ioBodies, ioLine);
-		if (command == "time_step")
-		{
-			mDeltaTime = Get<float>(ioLine);
-			mCollisionSteps = Get<int>(ioLine);
-			return;
-		}
-		size_t index = Get<size_t>(ioLine);
-		if (index >= mBodies.size())
-			Fail(ioLine);
-		BodyID id = mBodies[index];
-		if (command == "listener")
-		{
-			mListeners.push_back(std::make_unique<Listener>(id));
-			ioSystem.AddStepListener(mListeners.back().get());
-		}
-		else if (command == "remove")
-			ioBodies.RemoveBody(id);
-		else if (command == "destroy")
-			ioBodies.DestroyBody(id);
-		else if (command == "insert")
-			ioBodies.AddBody(id, EActivation::Activate);
-		else if (command == "activate")
-			ioBodies.ActivateBody(id);
-		else if (command == "deactivate")
-			ioBodies.DeactivateBody(id);
-		else if (command == "velocity")
-			ioBodies.SetLinearVelocity(id, GetVec3(ioLine));
-		else if (command == "force")
-			ioBodies.AddForce(id, GetVec3(ioLine));
-		else if (command == "position")
-			ioBodies.SetPosition(id, GetRVec3(ioLine), EActivation::Activate);
-		else if (command == "move_kinematic")
-		{
-			RVec3 position = GetRVec3(ioLine);
-			Quat rotation = GetQuat(ioLine);
-			ioBodies.MoveKinematic(id, position, rotation, 1.0f / 60.0f);
-		}
-		else if (command.rfind("compound_", 0) == 0)
-			EditCompound(ioBodies, id, command, ioLine);
-		else
-			Fail(ioLine);
-	}
-
-	/// Changes a mutable compound and tells the system
-	void				EditCompound(BodyInterface &ioBodies, BodyID inID, const std::string &inCommand, Line &ioLine)
-	{
-		ShapeRefC shape = ioBodies.GetShape(inID);
-		if (shape->GetSubType() != EShapeSubType::MutableCompound)
-			Fail(ioLine);
-		MutableCompoundShape *compound = static_cast<MutableCompoundShape *>(const_cast<Shape *>(shape.GetPtr()));
-		Vec3 center_of_mass = compound->GetCenterOfMass();
-		if (inCommand == "compound_adjust")
-			compound->AdjustCenterOfMass();
-		else
-		{
-			uint index = Get<uint>(ioLine);
-			if (inCommand == "compound_remove")
-				compound->RemoveShape(index);
-			else
-			{
-				Vec3 position = GetVec3(ioLine);
-				Quat rotation = GetQuat(ioLine);
-				if (inCommand == "compound_add")
-					compound->AddShape(position, rotation, GetShape(ioLine), 0, index);
-				else if (inCommand == "compound_modify")
-					compound->ModifyShape(index, position, rotation);
-				else if (inCommand == "compound_replace")
-					compound->ModifyShape(index, position, rotation, GetShape(ioLine));
-				else
-					Fail(ioLine);
-			}
-		}
-		ioBodies.NotifyShapeChanged(inID, center_of_mass, true, EActivation::Activate);
 	}
 
 	/// The heights of `mesh_grid` and `height_field`: 5 different ones
@@ -380,6 +301,125 @@ private:
 		return result.Get();
 	}
 
+private:
+	/// Counts the collision steps from 0 and changes a body in some of them
+	class Listener : public PhysicsStepListener
+	{
+	public:
+		explicit		Listener(const BodyID &inID) : mID(inID)					{ }
+
+		void			OnStep(const PhysicsStepListenerContext &inContext) override
+		{
+			BodyInterface &bodies = inContext.mPhysicsSystem->GetBodyInterfaceNoLock();
+			int step = mStep++;
+			if (step % 40 == 10)
+				bodies.ActivateBody(mID);
+			if (step % 40 == 20)
+				bodies.AddTorque(mID, Vec3(100, 200, 300));
+			if (step % 40 == 21)
+				bodies.AddForce(mID, Vec3(1000, 2000, 0));
+		}
+
+	private:
+		BodyID			mID;
+		int				mStep = 0;
+	};
+
+	void				Execute(PhysicsSystem &inSystem, int inStep)
+	{
+		for (const auto &[step, text] : mCommands)
+			if (step == inStep)
+			{
+				Line line(text);
+				Execute(inSystem, line);
+				End(line);
+			}
+	}
+
+	void				Execute(PhysicsSystem &ioSystem, Line &ioLine)
+	{
+		BodyInterface &ioBodies = ioSystem.GetBodyInterface();
+		std::string command = Get<std::string>(ioLine);
+		if (command == "add")
+			return Add(ioBodies, ioLine);
+		if (command == "time_step")
+		{
+			mDeltaTime = Get<float>(ioLine);
+			mCollisionSteps = Get<int>(ioLine);
+			return;
+		}
+		for (const auto &group : mGroups)
+			if (group->Execute(command, *this, ioSystem, ioLine))
+				return;
+		size_t index = Get<size_t>(ioLine);
+		if (index >= mBodies.size())
+			Fail(ioLine);
+		BodyID id = mBodies[index];
+		if (command == "listener")
+		{
+			mListeners.push_back(std::make_unique<Listener>(id));
+			ioSystem.AddStepListener(mListeners.back().get());
+		}
+		else if (command == "remove")
+			ioBodies.RemoveBody(id);
+		else if (command == "destroy")
+			ioBodies.DestroyBody(id);
+		else if (command == "insert")
+			ioBodies.AddBody(id, EActivation::Activate);
+		else if (command == "activate")
+			ioBodies.ActivateBody(id);
+		else if (command == "deactivate")
+			ioBodies.DeactivateBody(id);
+		else if (command == "velocity")
+			ioBodies.SetLinearVelocity(id, GetVec3(ioLine));
+		else if (command == "force")
+			ioBodies.AddForce(id, GetVec3(ioLine));
+		else if (command == "position")
+			ioBodies.SetPosition(id, GetRVec3(ioLine), EActivation::Activate);
+		else if (command == "move_kinematic")
+		{
+			RVec3 position = GetRVec3(ioLine);
+			Quat rotation = GetQuat(ioLine);
+			ioBodies.MoveKinematic(id, position, rotation, 1.0f / 60.0f);
+		}
+		else if (command.rfind("compound_", 0) == 0)
+			EditCompound(ioBodies, id, command, ioLine);
+		else
+			Fail(ioLine);
+	}
+
+	/// Changes a mutable compound and tells the system
+	void				EditCompound(BodyInterface &ioBodies, BodyID inID, const std::string &inCommand, Line &ioLine)
+	{
+		ShapeRefC shape = ioBodies.GetShape(inID);
+		if (shape->GetSubType() != EShapeSubType::MutableCompound)
+			Fail(ioLine);
+		MutableCompoundShape *compound = static_cast<MutableCompoundShape *>(const_cast<Shape *>(shape.GetPtr()));
+		Vec3 center_of_mass = compound->GetCenterOfMass();
+		if (inCommand == "compound_adjust")
+			compound->AdjustCenterOfMass();
+		else
+		{
+			uint index = Get<uint>(ioLine);
+			if (inCommand == "compound_remove")
+				compound->RemoveShape(index);
+			else
+			{
+				Vec3 position = GetVec3(ioLine);
+				Quat rotation = GetQuat(ioLine);
+				if (inCommand == "compound_add")
+					compound->AddShape(position, rotation, GetShape(ioLine), 0, index);
+				else if (inCommand == "compound_modify")
+					compound->ModifyShape(index, position, rotation);
+				else if (inCommand == "compound_replace")
+					compound->ModifyShape(index, position, rotation, GetShape(ioLine));
+				else
+					Fail(ioLine);
+			}
+		}
+		ioBodies.NotifyShapeChanged(inID, center_of_mass, true, EActivation::Activate);
+	}
+
 	void				Add(BodyInterface &ioBodies, Line &ioLine)
 	{
 		BodyCreationSettings settings;
@@ -453,5 +493,21 @@ private:
 	int					mStep = 0;
 	std::vector<std::unique_ptr<Listener>> mListeners;
 	std::vector<std::pair<int, std::string>> mCommands;								///< Step before which the command runs (-1 = at the start), text
-	std::vector<BodyID>	mBodies;													///< In order of creation; invalid when the system was full
+	std::vector<std::unique_ptr<SceneGroup>> mGroups;
 };
+
+#include "SceneCharacter.h"
+#include "SceneCharacterVirtual.h"
+#include "SceneRagdoll.h"
+#include "SceneVehicle.h"
+#include "SceneVehicleMotorcycle.h"
+#include "SceneVehicleTracked.h"
+#include "SceneVehicleWheeled.h"
+
+inline SceneFile::SceneFile()
+{
+	mGroups.push_back(std::make_unique<SceneCharacter>());
+	mGroups.push_back(std::make_unique<SceneCharacterVirtual>());
+	mGroups.push_back(std::make_unique<SceneRagdoll>());
+	mGroups.push_back(std::make_unique<SceneVehicle>());
+}
