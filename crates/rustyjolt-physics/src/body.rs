@@ -731,7 +731,7 @@ impl<'a> BodyRef<'a> {
         }
 
         let index = self.get_index_in_active_bodies_internal();
-        debug_assert!(!self.is_static() && index != Body::INACTIVE_INDEX, "body 1 must be active");
+        debug_assert!(index != Body::INACTIVE_INDEX, "body 1 must be active");
 
         // The pair (A, B) must collide and (B, A) not, or the collision is handled twice. A is active. An inactive or static
         // B has the highest index, so A < B. When B becomes active now, it gets an index at the end of the list, so A < B

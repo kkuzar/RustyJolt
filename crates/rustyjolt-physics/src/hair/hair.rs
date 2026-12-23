@@ -253,7 +253,9 @@ impl Hair {
         };
         let settings = &groom.settings;
         let Some(render_positions) = &self.render_positions else { return invalid("There is no render_positions_cb") };
-        if scalp_vertices.is_some() && (self.scalp_triangles.is_none() || groom.skin_points.is_none()) {
+        // Without strands there is no root to skin, and C++ does nothing
+        let skins_roots = scalp_vertices.is_some() && !settings.sim_strands.is_empty();
+        if skins_roots && (self.scalp_triangles.is_none() || groom.skin_points.is_none()) {
             return invalid("The scalp has vertices, but no triangles or no skin points");
         }
 

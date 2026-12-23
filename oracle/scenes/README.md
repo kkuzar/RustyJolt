@@ -33,6 +33,7 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `listener i` | adds a step listener. Of its calls n = 0, 1, 2...: `n % 40 == 10` activates the body, `20` adds torque (100, 200, 300), `21` adds force (1000, 2000, 0) |
 | `velocity i x y z`, `force i x y z` | `SetLinearVelocity`, `AddForce` |
 | `position i x y z` | `SetPosition` (activates) |
+| `motion i motion` | `SetMotionType` (activates) |
 | `move_kinematic i x y z qx qy qz qw` | `MoveKinematic` in one step |
 | `constraint class i j attributes` | creates and adds a constraint between two bodies, or `world`; see below |
 | `chain class i n attributes` | the same for `n` pairs of bodies, `i` and `i + 1` to `i + n - 1` and `i + n`, each in the middle of its bodies |
