@@ -1,0 +1,44 @@
+name: Pool
+
+# Only for development, and only started by hand: runs one command on a branch, so that heavy checks do not need a local
+# machine. Each job sees its number in SHARD and the number of jobs in SHARDS.
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: Bash command
+        required: true
+        default: cargo test --workspace
+      os:
+        description: Runner
+        type: choice
+        options: [ubuntu-24.04-arm, ubuntu-24.04]
+      jobs:
+        description: List of jobs, for example [0, 1, 2]
+        default: '[0]'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  pool:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.jobs) }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    env:
+      CXX: clang++
+      COMMAND: ${{ inputs.command }}
+      SHARD: ${{ strategy.job-index }}
+      SHARDS: ${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Command
+        run: bash -eo pipefail -c "$COMMAND"
