@@ -244,8 +244,9 @@ fn rays(i: &mut In, o: &mut Out) {
     let filter = ShapeFilterArg::new(&Filter);
     for _ in 0..8 {
         let (origin, mut direction) = (recorded(i, vec3), recorded(i, vec3));
-        if i.u32() == 0 {
-            direction = Vec3::new(0.0, -2.0 * origin.get_y(), 0.0);
+        let kind = i.u32();
+        if kind < 2 {
+            direction = Vec3::new(0.0, if kind == 0 { -2.0 } else { -3.0 } * origin.get_y(), 0.0);
         }
         let (ray, id) = (RayCast { origin, direction }, id(i));
         let mut hit = RayCastResult { fraction: recorded(i, In::f32), ..Default::default() };
@@ -362,6 +363,10 @@ fn convex(i: &mut In, is_sphere: bool) -> (Shape, Vec3) {
     let shape = match kind {
         0 => SphereShape::new(recorded(i, In::f32), None).unwrap().into(),
         1 => BoxShape::new(recorded(i, vec3), 0.05, None).unwrap().into(),
+        2 => {
+            let points = (0..6).map(|_| vec3(i)).collect();
+            ConvexHullShapeSettings::new(points, DEFAULT_CONVEX_RADIUS, None).create().unwrap()
+        }
         _ => TriangleShape::new(recorded(i, vec3), recorded(i, vec3), recorded(i, vec3), 0.0, None).unwrap().into(),
     };
     (shape, scale)

@@ -3,12 +3,13 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Settings and saved meshes that are wrong, or that someone made to do harm.
+//! Settings and saved meshes that are wrong, or that someone made to do harm, and cases that random meshes do not reach.
 
-use rustyjolt_geometry::{AABox, IndexedTriangle};
+use rustyjolt_geometry::{AABox, IndexedTriangle, Triangle};
 use rustyjolt_math::{Float3, Mat44, Quat, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
+use std::sync::Arc;
 
 /// A floor of 4 x 4 squares, 3 blocks or more.
 fn settings() -> MeshShapeSettings {
@@ -134,17 +135,90 @@ fn sanitize_does_not_hide_a_wrong_index() {
     assert!(settings.create().unwrap_err().to_string().starts_with("Vertex index 24 is beyond"));
 }
 
-/// The triangle is large enough, but two of its vertices are equal in the quantized space.
+/// Three different points on a line, and a triangle that is large enough but has two equal vertices after the compression.
 #[test]
-fn sanitize_removes_a_triangle_that_the_compression_makes_degenerate() {
+fn degenerate_triangles_are_removed_or_errors() {
+    for triangle in [[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)], [(4000.0, 4000.0), (0.0, 0.0), (0.0, 0.0005)]] {
+        let mut settings = settings();
+        settings.triangle_vertices.extend(triangle.map(|(x, z)| Float3::new(x, 0.0, z)));
+        settings.indexed_triangles.push(IndexedTriangle::new(25, 26, 27, 0, 0));
+        assert_eq!(settings.create().unwrap_err().to_string(), "Triangle 32 is degenerate!");
+        settings.sanitize();
+        assert_eq!(settings.indexed_triangles.len(), 32);
+    }
+}
+
+#[test]
+fn the_defaults_are_those_of_cpp() {
+    assert_eq!(MeshShapeSettings::default().active_edge_cos_threshold_angle, 0.996195);
+    for (distance, num_vertices) in [(0.99e-4, 4), (1.01e-4, 5)] {
+        let v = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (distance, 0.0), (1.0, 0.0)].map(|(x, z)| Float3::new(x, 0.0, z));
+        let triangles =
+            [[0, 1, 2], [3, 2, 4]].map(|t| Triangle { v: t.map(|i| v[i]), material_index: 0, user_data: 0 });
+        assert_eq!(MeshShapeSettings::new(&triangles, Vec::new()).triangle_vertices.len(), num_vertices);
+    }
+}
+
+/// The largest number of materials, one for each triangle. The materials are not in the binary state.
+#[test]
+fn each_triangle_has_its_material_also_after_a_restore() {
     let mut settings = settings();
-    settings
-        .triangle_vertices
-        .extend([(4000.0, 4000.0), (0.0, 0.0), (0.0, 0.0005)].map(|(x, z)| Float3::new(x, 0.0, z)));
-    settings.indexed_triangles.push(IndexedTriangle::new(25, 26, 27, 0, 0));
-    assert_eq!(settings.create().unwrap_err().to_string(), "Triangle 32 is degenerate!");
-    settings.sanitize();
-    assert_eq!(settings.indexed_triangles.len(), 32);
+    settings.materials = (0..32).map(|_| Some(Arc::new(PhysicsMaterialSimple::default()) as _)).collect();
+    settings.indexed_triangles.iter_mut().zip(0..).for_each(|(t, m)| t.material_index = m);
+    let shape = settings.create().unwrap();
+    let mut restored = restore(&save(&settings)).unwrap();
+    restored.restore_material_state(&shape.save_material_state()).unwrap();
+    for (t, material) in settings.materials.iter().enumerate() {
+        let (x, z) = ((t / 2 % 4) as f32, (t / 8) as f32);
+        let (x, z) = if t % 2 == 0 { (x + 0.3, z + 0.6) } else { (x + 0.6, z + 0.3) };
+        let ray = RayCast { origin: Vec3::new(x, 1.0, z), direction: Vec3::new(0.0, -2.0, 0.0) };
+        let mut hit = RayCastResult::default();
+        assert!(restored.cast_ray(&ray, SubShapeIDCreator::default(), &mut hit));
+        for shape in [&shape, &restored] {
+            assert!(Arc::ptr_eq(&shape.get_material(hit.sub_shape_id2), material.as_ref().unwrap()), "{t}");
+        }
+    }
+}
+
+/// Casts a shape from a height above a flat floor, and gives the penetration depth.
+fn cast(shape: &Shape, height: f32, direction: Vec3, extra_convex_radius: f32, early_out_fraction: f32) -> Option<f32> {
+    let mut floor = settings();
+    floor.triangle_vertices.iter_mut().for_each(|v| v.y = 0.0);
+    let (floor, one, start) = (floor.create().unwrap(), Vec3::one(), Mat44::translation(Vec3::new(2.2, height, 2.1)));
+    let mut collector = ClosestHitCollisionCollector::default();
+    collector.reset_early_out_fraction(early_out_fraction);
+    CollisionDispatch::cast_shape_vs_shape_local_space(
+        &ShapeCast::new(shape, one, start, direction),
+        &ShapeCastSettings { extra_convex_radius, return_deepest_point: true, ..Default::default() },
+        &floor,
+        one,
+        ShapeFilterArg::default(),
+        &Mat44::identity(),
+        SubShapeIDCreator::default(),
+        SubShapeIDCreator::default(),
+        &mut collector,
+    );
+    collector.hit.map(|hit: ShapeCastResult| hit.base.penetration_depth)
+}
+
+#[test]
+fn casts_use_the_extra_radius_and_find_deeper_hits_than_the_early_out() {
+    let cube: Shape = BoxShape::new(Vec3::replicate(0.5), 0.05, None).unwrap().into();
+    let sphere: Shape = SphereShape::new(0.5, None).unwrap().into();
+    // The cube is 0.4 above the floor
+    let to_the_side = Vec3::new(0.5, 0.0, 0.0);
+    assert_eq!(cast(&cube, 0.9, to_the_side, 0.3, 2.0), None);
+    assert!(cast(&cube, 0.9, to_the_side, 0.5, 2.0).is_some());
+    // The shapes start 0.3 deep, so they reached the nodes at a fraction of -0.01, which is not less than the early out
+    let down = Vec3::new(0.0, -30.0, 0.0);
+    for shape in [&cube, &sphere] {
+        assert!((cast(shape, 0.2, down, 0.0, -0.1).unwrap() - 0.3).abs() < 1.0e-3);
+        assert_eq!(cast(shape, 0.2, down, 0.0, -0.4), None);
+    }
+    // The bounds are far below the position
+    let [v1, v2, v3] = [(0.0, 0.0), (0.0, 0.3), (0.3, 0.0)].map(|(x, z)| Vec3::new(x, -40.0, z));
+    let triangle = TriangleShape::new(v1, v2, v3, 0.0, None).unwrap().into();
+    assert!(cast(&triangle, 40.5, down, 0.0, 1.0).is_some());
 }
 
 /// The bounds of the nodes have no size on one axis.
@@ -198,9 +272,10 @@ fn a_wrong_length_is_an_error() {
     }
 }
 
-/// An ID of another shape or of an old one. A debug build asserts when bits are left, as C++, so these IDs have none.
+/// An ID of another shape or of an old one: any result, but no panic. A debug build asserts when bits are left, as C++, so
+/// these IDs have none.
 #[test]
-fn a_wrong_id_gives_the_default() {
+fn a_wrong_id_gives_any_result() {
     let shape = settings().create().unwrap();
     let bits = shape.get_sub_shape_id_bits_recursive();
     let id = |value| SubShapeIDCreator::default().push_id(value, bits).get_id();
