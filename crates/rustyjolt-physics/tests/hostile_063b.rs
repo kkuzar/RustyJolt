@@ -150,68 +150,107 @@ fn a_removal_cannot_fail_because_of_the_bits() {
     mutable(&b).remove_shape(0).unwrap();
     add(&a, &row(0)).unwrap();
     add(&b, &row(0)).unwrap();
-    let before = save(&outer);
+    // A restore would refuse it
+    assert!(refused(&outer));
     assert!(add(&outer, &cube()).is_err());
-    assert_eq!(save(&outer), before);
+    assert_eq!(mutable(&outer).get_sub_shapes().len(), 3);
     for left in [2, 1, 0] {
         mutable(&outer).remove_shape(0).unwrap();
         assert_eq!(mutable(&outer).get_sub_shapes().len(), left);
     }
 }
 
-/// Adds mutable compounds one in another, from the outside in. Returns the innermost one and how many were added.
-fn fill(mut inner: Shape) -> (Shape, usize) {
-    for count in 0..20_000 {
+/// Adds `count` mutable compounds one in another, from the outside in. Returns the outermost and the innermost one.
+fn outside_in(count: usize) -> (Shape, Shape) {
+    let root = row(0);
+    let mut inner = root.clone();
+    for _ in 0..count {
         let next = row(0);
-        if add(&inner, &next).is_err() {
-            return (inner, count);
-        }
+        add(&inner, &next).unwrap();
         inner = next;
     }
-    (inner, 20_000)
+    (root, inner)
 }
 
-fn innermost(mut shape: Shape) -> Shape {
-    while let Some(child) = shape.as_mutable_compound().and_then(|c| c.get_sub_shape(0)) {
-        shape = child.get_shape().clone();
-    }
-    shape
+fn refused(shape: &Shape) -> bool {
+    shape.save_with_children(&mut Vec::new(), &mut ShapeToIDMap::new(), &mut MaterialToIDMap::new()).is_err()
 }
 
+fn decorated(shape: &Shape) -> Shape {
+    RotatedTranslatedShape::new(Vec3::zero(), Quat::identity(), shape.clone()).unwrap().into()
+}
+
+/// What is saved can be restored.
 #[test]
-fn shapes_added_from_the_outside_in_have_the_same_limit() {
-    let root = row(0);
-    let (last, count) = fill(root.clone());
-    assert_eq!(count, 99);
-    assert!(add(&last, &cube()).is_err());
-    // A restore knows it again
-    let restored = restore(&save(&root)).unwrap().unwrap();
-    assert!(add(&innermost(restored), &cube()).is_err());
+fn a_save_of_a_too_deep_shape_is_an_error() {
+    let (root, _) = outside_in(99);
+    restore(&save(&root)).unwrap().unwrap();
+    assert!(refused(&outside_in(100).0));
+    assert!(refused(&outside_in(20_000).0));
 
-    // Also through other shapes, settings and a replacement
-    let decorated = |shape: &Shape| {
-        Shape::from(RotatedTranslatedShape::new(Vec3::zero(), Quat::identity(), shape.clone()).unwrap())
+    // Decorators count too
+    let (root, mut inner) = outside_in(0);
+    for _ in 0..98 {
+        let next = row(0);
+        add(&inner, &decorated(&next)).unwrap();
+        inner = next;
+    }
+    assert!(refused(&root));
+
+    // A shared shape that is deeper at its second place: 1 + 50 + 60 levels
+    let mut first = row(1);
+    for _ in 1..60 {
+        let next = row(0);
+        add(&next, &first).unwrap();
+        first = next;
+    }
+    let second = row(1);
+    let outer = row(0);
+    add(&outer, &first).unwrap();
+    add(&outer, &second).unwrap();
+    // It grows after it was added. The only child of each is replaced, so that the paths stay short
+    let replace = |shape: &Shape, child: &Shape| {
+        mutable(shape).modify_shape(0, Vec3::zero(), Quat::identity(), Some(child.clone())).unwrap();
     };
-    let [outer, inner] = [row(0), row(0)];
-    add(&outer, &decorated(&inner)).unwrap();
-    assert_eq!(fill(inner).1, 97);
-    let inner = row(0);
-    let mut settings = MutableCompoundShapeSettings::default();
-    settings.base.add_shape(Vec3::zero(), Quat::identity(), inner.clone(), 0);
-    settings.create().unwrap();
-    assert_eq!(fill(inner).1, 98);
-    let (last, _) = {
-        let mut inner = row(0);
-        for _ in 0..98 {
-            let next = row(0);
-            add(&inner, &next).unwrap();
-            inner = next;
-        }
-        (inner, ())
-    };
-    add(&last, &cube()).unwrap();
-    let compound = mutable(&last);
-    assert!(compound.modify_shape(0, Vec3::zero(), Quat::identity(), Some(row(1))).is_err());
+    let mut last = second;
+    for _ in 1..50 {
+        let next = row(1);
+        replace(&last, &next);
+        last = next;
+    }
+    restore(&save(&outer)).unwrap().unwrap();
+    replace(&last, &first);
+    assert!(refused(&outer));
+    // Also when it was saved before
+    let (mut shapes, mut materials) = (ShapeToIDMap::new(), MaterialToIDMap::new());
+    first.save_with_children(&mut Vec::new(), &mut shapes, &mut materials).unwrap();
+    assert!(outer.save_with_children(&mut Vec::new(), &mut shapes, &mut materials).is_err());
+}
+
+/// C++ accepts this: the depth is never more than 2.
+#[test]
+fn two_shapes_can_take_turns_as_parent() {
+    let (a, b) = (row(1), row(1));
+    for turn in 0..200 {
+        let (parent, child) = if turn % 2 == 0 { (&a, &b) } else { (&b, &a) };
+        add(parent, child).unwrap();
+        mutable(parent).remove_shape(1).unwrap();
+    }
+}
+
+/// 40 shapes that each have the next 2 as children: the ways to the last one are too many to visit each.
+#[test]
+fn children_shared_at_different_depths_take_no_extra_time() {
+    let shapes: Vec<Shape> = (0..40).map(|_| row(1)).collect();
+    for i in 0..38 {
+        add(&shapes[i], &shapes[i + 1]).unwrap();
+        add(&shapes[i], &shapes[i + 2]).unwrap();
+    }
+    // The wrong position stops the edit after the test for cycles. An accepted one calculates bounds along each way, as
+    // in C++
+    let nan = Vec3::replicate(f32::NAN);
+    assert!(mutable(&row(0)).add_shape(nan, Quat::identity(), shapes[0].clone(), 0, 0).is_err());
+    assert!(add(&shapes[39], &shapes[0]).is_err());
 }
 
 /// The bytes of a mutable compound and its children are of one moment.
@@ -312,22 +351,6 @@ fn there_can_be_too_many_empty_leaves() {
     }
     let outer = row(0);
     assert_eq!((0..100).take_while(|_| add(&outer, &shape).is_ok()).count(), (1 << 24) / 1_000_000);
-}
-
-/// 2^22 paths in 23 shapes: a restore adds the children again, and visits each shape once for that.
-#[test]
-fn shared_children_take_no_extra_time_when_added() {
-    let mut shape = row(1);
-    for _ in 0..22 {
-        let outer = row(0);
-        add(&outer, &shape).unwrap();
-        add(&outer, &shape).unwrap();
-        shape = outer;
-    }
-    let data = save(&shape);
-    for _ in 0..200 {
-        restore(&data).unwrap().unwrap();
-    }
 }
 
 /// Shared children count as many times as they are used.
