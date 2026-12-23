@@ -23,7 +23,7 @@ impl ChangeMotionQualityTest {
         qualities[self.time as usize & 1]
     }
 
-    fn update_motion_quality(&self, context: &mut SampleContext) {
+    fn update_motion_quality(&self, context: &SampleContext) {
         let (quality, label) = self.motion_quality();
         context.body_interface().set_motion_quality(self.body, quality);
         context.set_body_label(self.body, label);
@@ -85,7 +85,7 @@ impl Sample for ChangeMotionQualityTest {
 
     fn restore_state(&mut self, context: &SampleContext, stream: &mut StateRecorder) -> std::io::Result<()> {
         self.time.restore_binary_state(&mut StreamIn::without_factory(stream))?;
-        context.body_interface().set_motion_quality(self.body, self.motion_quality().0);
+        self.update_motion_quality(context);
         Ok(())
     }
 }
