@@ -99,7 +99,8 @@ struct Field
 		settings.mActiveEdgeCosThresholdAngle = sOneOf(i, { 0.996195f, 0.996195f, 0.8f, -1.0f });
 		mScale = sRecord(i, [](In &raw) {
 			Vec3 s = raw.Int(0, 1) == 0? Vec3::sOne() : raw.V3(0.5f, 1.5f);
-			return raw.Int(0, 5) == 0? s * Vec3(-1, 1, 1) : s; });
+			int flip = raw.Int(0, 5); // With a negative Y the ranges are inside out and C++ hits nothing
+			return flip == 0? s * Vec3(-1, 1, 1) : flip == 1? s * Vec3(1, -1, 1) : s; });
 		mOffset = sRecord(i, [this](In &raw) { return raw.Int(0, 1) == 0? Vec3::sZero() : raw.V3(-2, 2); }) - mScale * Vec3(0.5f * float(mCount - 1), 0, 0.5f * float(mCount - 1));
 		settings.mOffset = mOffset;
 		settings.mScale = mScale;
@@ -431,6 +432,15 @@ static void sCast(In &i, Out &o, bool inSphere)
 	Vec3 target = scale2 * field.Point(i), from = scale2 * field.Point(i);
 	Vec3 direction = i.Int(0, 1) == 0? 2.0f * (target - from) : Vec3(0, sOneOf(i, { -2.0f, -4.0f, 2.0f }), 0);
 	start.SetTranslation(i.Int(0, 3) == 0? target : target - 0.5f * direction);
+	// Beside the last column or row, where the ranges of a grid end
+	In aside(i.Bits());
+	if (int side = aside.Int(0, 7); side < 2)
+	{
+		float last = float(field.Get()->GetSampleCount() - 1);
+		float out = last + aside.Range(0, 1.5f), height = aside.Range(-1, 1), along = aside.Range(0, last);
+		Vec3 sample = side == 0? Vec3(out, height, along) : Vec3(along, height, out);
+		start.SetTranslation(scale2 * (field.mOffset + field.mScale * sample));
+	}
 	sPush(i.mWords, start);
 	sPush(i.mWords, direction);
 	if (i.Int(0, 3) == 0)
@@ -451,6 +461,21 @@ static void sCast(In &i, Out &o, bool inSphere)
 		CollisionDispatch::sCastShapeVsShapeLocalSpace(cast, settings, shape2, scale2, ShapeFilter(), transform2, id1, id2, ioCollector); });
 }
 
+/// Records of a long run (3000 records, seed 67) in which a walk that visits other nodes than C++ does gives other
+/// results. They are rare, so random records do not find them. One record in 8 replays each.
+static void sReplay(In &i, Out &o, const char *inFunction, std::initializer_list<uint32> inRecords, void (*inRun)(In &, Out &))
+{
+	int choice = i.Int(0, 7);
+	if (choice >= int(inRecords.size()))
+		return;
+	In replay(uint32(HashBytes(inFunction, uint(strlen(inFunction)), 67)) + inRecords.begin()[choice]);
+	inRun(replay, o);
+	i.mWords.insert(i.mWords.end(), replay.mWords.begin(), replay.mWords.end());
+}
+
+static void sCastConvex(In &i, Out &o) { sCast(i, o, false); }
+static void sCastSphere(In &i, Out &o) { sCast(i, o, true); }
+
 }
 
 static Register sHeightFieldQuery("phys.height_field_query", {
@@ -459,6 +484,9 @@ static Register sHeightFieldQuery("phys.height_field_query", {
 	{ "soft_body", sSoftBody },
 	{ "collide_convex", [](In &i, Out &o) { sCollide(i, o, false); } },
 	{ "collide_sphere", [](In &i, Out &o) { sCollide(i, o, true); } },
-	{ "cast_convex", [](In &i, Out &o) { sCast(i, o, false); } },
-	{ "cast_sphere", [](In &i, Out &o) { sCast(i, o, true); } },
+	{ "cast_convex", sCastConvex },
+	{ "cast_sphere", sCastSphere },
+	{ "rays_order", [](In &i, Out &o) { sReplay(i, o, "rays", { 696 }, sRays); } },
+	{ "cast_convex_order", [](In &i, Out &o) { sReplay(i, o, "cast_convex", { 918, 1560 }, sCastConvex); } },
+	{ "cast_sphere_order", [](In &i, Out &o) { sReplay(i, o, "cast_sphere", { 413, 908 }, sCastSphere); } },
 });
