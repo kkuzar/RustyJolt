@@ -6,8 +6,11 @@
 //! `PhysicsTestContext.h`. The files in `tests/cpp` use it.
 #![allow(dead_code)] // It has the functions for all tests of C++
 
-use crate::contact_listener_tests::logging_contact_listener::LoggingContactListener;
+#[path = "logging_contact_listener.rs"]
+pub mod logging_contact_listener;
+
 use crate::test_layers::{broad_phase_layers, layers};
+use logging_contact_listener::LoggingContactListener;
 use rustyjolt_core::{JobSystem, JobSystemThreadPool};
 use rustyjolt_math::{Quat, RVec3, Vec3};
 use rustyjolt_physics::*;
@@ -185,6 +188,17 @@ impl PhysicsTestContext {
     ) -> BodyID {
         let (shape, rotation) = (SphereShape::new(radius, None).unwrap(), Quat::identity());
         self.create_body_with_shape(shape, position, rotation, motion_type, motion_quality, layer, activation)
+    }
+
+    /// `BodyID::INVALID` is `Body::sFixedToWorld`. Change the constraint with `PhysicsSystem::with_constraint_as`.
+    pub fn create_constraint(
+        &self,
+        body1: BodyID,
+        body2: BodyID,
+        settings: &dyn TwoBodyConstraintSettings,
+    ) -> ConstraintId {
+        let constraint = self.system.get_body_interface().create_constraint(settings, body1, body2).unwrap();
+        self.system.add_constraint(constraint)
     }
 
     pub fn simulate_no_delta_time(&self) -> EPhysicsUpdateError {

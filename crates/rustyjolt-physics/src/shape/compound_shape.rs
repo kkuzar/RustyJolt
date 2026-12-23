@@ -67,20 +67,39 @@ pub struct SubShape {
 impl SubShape {
     fn from_settings(settings: &SubShapeSettings, tolerance: f32) -> std::result::Result<Self, ShapeError> {
         let shape = settings.shape.get().ok_or(ShapeError("Sub shape is null!".into()))??;
-        // C++ only asserts
-        if !settings.rotation.is_normalized(tolerance) {
+        // The center of mass is not known yet
+        Self::new(shape, settings.position, settings.rotation, settings.user_data, Vec3::zero(), tolerance)
+    }
+
+    /// A child at this place, see [`Self::check_transform`].
+    pub(super) fn new(
+        shape: Shape,
+        position: Vec3,
+        rotation: Quat,
+        user_data: u32,
+        center_of_mass: Vec3,
+        tolerance: f32,
+    ) -> std::result::Result<Self, ShapeError> {
+        let (position_com, is_rotation_identity) = (Float3::default(), true);
+        let mut sub_shape = Self { shape, position_com, rotation: Float3::default(), user_data, is_rotation_identity };
+        Self::check_transform(position, rotation, center_of_mass, tolerance)?;
+        sub_shape.set_transform(position, rotation, center_of_mass);
+        Ok(sub_shape)
+    }
+
+    /// C++ only asserts that the rotation is normalized. The position is relative to `center_of_mass`.
+    pub(super) fn check_transform(
+        position: Vec3,
+        rotation: Quat,
+        center_of_mass: Vec3,
+        tolerance: f32,
+    ) -> std::result::Result<(), ShapeError> {
+        if !rotation.is_normalized(tolerance) {
             return Err(ShapeError("Rotation needs to be normalized!".into()));
         }
-        let mut sub_shape = Self {
-            shape,
-            position_com: Float3::default(),
-            rotation: Float3::default(),
-            user_data: settings.user_data,
-            is_rotation_identity: true,
-        };
-        // The center of mass is not known yet
-        sub_shape.set_transform(settings.position, settings.rotation, Vec3::zero());
-        Ok(sub_shape)
+        // The square of a position, because the inertia needs it
+        let valid = (position - center_of_mass).length_sq().is_finite();
+        if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
     }
 
     /// Moves the child. `center_of_mass` is that of the compound.
@@ -105,6 +124,11 @@ impl SubShape {
     #[inline(always)]
     pub fn get_position_com(&self) -> Vec3 {
         self.position_com.into()
+    }
+
+    #[inline(always)]
+    pub(super) fn set_position_com(&mut self, position_com: Vec3) {
+        self.position_com = position_com.store_float3();
     }
 
     /// The rotation.
@@ -152,9 +176,23 @@ impl Totals {
     const MAX_LEAVES: u64 = 1 << 24;
 
     fn new<'a>(sub_shapes: impl ExactSizeIterator<Item = &'a Shape>) -> std::result::Result<Self, ShapeError> {
+        let totals = Self::sum(sub_shapes);
+        if totals.depth > StreamIn::MAX_DEPTH || totals.num_leaves > Self::MAX_LEAVES {
+            return Err(ShapeError(TOO_DEEP.into()));
+        }
+        if totals.sub_shape_id_bits > SubShapeID::MAX_BITS {
+            return Err(ShapeError(TOO_MANY_BITS.into()));
+        }
+        Ok(totals)
+    }
+
+    /// [`Self::new`] without the limits.
+    fn sum<'a>(sub_shapes: impl ExactSizeIterator<Item = &'a Shape>) -> Self {
         fn count(shape: &Shape) -> u64 {
             match shape {
                 Shape::StaticCompound(shape) => shape.data().totals.num_leaves,
+                // Empty ones count too, else shared ones have no limit
+                Shape::MutableCompound(shape) => shape.data().totals.num_leaves.max(1),
                 Shape::Custom(_) => 1,
                 _ => shape.save_sub_shape_state().iter().flatten().map(count).sum::<u64>().max(1),
             }
@@ -163,17 +201,16 @@ impl Totals {
         let own_bits = get_sub_shape_id_bits(sub_shapes.len());
         let mut totals = Self { depth: 1, sub_shape_id_bits: own_bits, num_leaves: 0 };
         for shape in sub_shapes {
+            // Most children: no more calls
+            if shape.get_type() == EShapeType::Convex {
+                (totals.depth, totals.num_leaves) = (totals.depth.max(2), totals.num_leaves + 1);
+                continue;
+            }
             totals.depth = totals.depth.max(shape.get_depth() + 1);
             totals.sub_shape_id_bits = totals.sub_shape_id_bits.max(own_bits + shape.get_sub_shape_id_bits_recursive());
             totals.num_leaves += count(shape);
         }
-        if totals.depth > StreamIn::MAX_DEPTH || totals.num_leaves > Self::MAX_LEAVES {
-            return Err(ShapeError(TOO_DEEP.into()));
-        }
-        if totals.sub_shape_id_bits > SubShapeID::MAX_BITS {
-            return Err(ShapeError(TOO_MANY_BITS.into()));
-        }
-        Ok(totals)
+        totals
     }
 }
 
@@ -247,6 +284,17 @@ impl CompoundData {
             && self.inner_radius.is_finite()
             && self.sub_shapes.iter().all(|s| s.get_position_com().length_sq().is_finite());
         if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
+    }
+
+    /// [`Self::update_totals`] without the limits, for a removal, which C++ cannot refuse.
+    pub(super) fn sum_totals(&mut self) {
+        self.totals = Totals::sum(self.sub_shapes.iter().map(|s| &s.shape));
+    }
+
+    /// Calculates the [`Totals`] again, after the children changed. After an error they are the old ones.
+    pub(super) fn update_totals(&mut self) -> std::result::Result<(), ShapeError> {
+        self.totals = Totals::new(self.sub_shapes.iter().map(|s| &s.shape))?;
+        Ok(())
     }
 
     pub(super) fn get_sub_shape_id_bits(&self) -> u32 {
@@ -436,7 +484,7 @@ impl CompoundData {
         Ok(())
     }
 
-    /// Restores the children as empty shapes until [`Self::restore_sub_shape_state`].
+    /// Restores the children as empty shapes until [`Self::restore_sub_shape_state`]. The caller can [`Self::validate`].
     pub(super) fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.center_of_mass.restore_binary_state(stream)?;
         self.local_bounds.min.restore_binary_state(stream)?;
@@ -467,7 +515,7 @@ impl CompoundData {
             });
         }
         self.totals = Totals::new(self.sub_shapes.iter().map(|s| &s.shape)).map_err(invalid)?;
-        self.validate().map_err(invalid)
+        Ok(())
     }
 
     pub(super) fn save_sub_shape_state(&self) -> Vec<Option<Shape>> {
@@ -484,6 +532,43 @@ impl CompoundData {
             sub_shape.shape = shape.clone();
         }
         Ok(())
+    }
+}
+
+/// What a restore computes for a shape, from the children of one save. [`Totals`] can be older: a child can change later.
+#[derive(Clone, Copy)]
+pub(super) struct Restored {
+    depth: u32,
+    sub_shape_id_bits: u32,
+    num_leaves: u64,
+}
+
+impl Restored {
+    /// An error when a restore refuses the shape.
+    pub(super) fn new(shape: &Shape, children: &[Self]) -> std::result::Result<Self, ShapeError> {
+        let compound = shape.get_type() == EShapeType::Compound;
+        let mut restored = match shape {
+            Shape::Custom(_) => Self { depth: shape.get_depth(), sub_shape_id_bits: 0, num_leaves: 1 },
+            _ => Self { depth: 1, sub_shape_id_bits: 0, num_leaves: 0 },
+        };
+        for child in children {
+            restored.depth = restored.depth.max(child.depth + 1);
+            restored.sub_shape_id_bits = restored.sub_shape_id_bits.max(child.sub_shape_id_bits);
+            restored.num_leaves = restored.num_leaves.saturating_add(child.num_leaves);
+        }
+        restored.num_leaves = restored.num_leaves.max(1);
+        if compound {
+            restored.sub_shape_id_bits += get_sub_shape_id_bits(children.len());
+        } else if children.is_empty() {
+            restored.sub_shape_id_bits = shape.get_sub_shape_id_bits_recursive();
+        }
+        if restored.depth > StreamIn::MAX_DEPTH || compound && restored.num_leaves > Totals::MAX_LEAVES {
+            return Err(ShapeError(TOO_DEEP.into()));
+        }
+        if compound && restored.sub_shape_id_bits > SubShapeID::MAX_BITS {
+            return Err(ShapeError(TOO_MANY_BITS.into()));
+        }
+        Ok(restored)
     }
 }
 
@@ -654,8 +739,15 @@ impl CompoundShape {
         id2: SubShapeIDCreator,
         collector: &mut CastShapeCollector,
     ) {
-        let Shape::StaticCompound(compound) = cast.shape else { return };
-        let data = compound.data();
+        let snapshot;
+        let data: &CompoundData = match cast.shape {
+            Shape::StaticCompound(compound) => compound.data(),
+            Shape::MutableCompound(compound) => {
+                snapshot = compound.data();
+                &snapshot
+            }
+            _ => return,
+        };
         let bits = data.get_sub_shape_id_bits();
         for (index, s) in data.sub_shapes.iter().enumerate() {
             let start = cast.center_of_mass_start * s.get_local_transform_no_scale(cast.scale);
