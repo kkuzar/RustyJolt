@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// At least so many samples have code, so that a merge that loses a port fails. Do not change it in a port, because two equal
 /// changes merge without a conflict: only the coordinator raises it, after the merge.
-const NUM_PORTED: usize = 6;
+const NUM_PORTED: usize = 142;
 /// How many samples run at once.
 const MAX_PROCESSES: usize = 4;
 
