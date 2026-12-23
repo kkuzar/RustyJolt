@@ -64,6 +64,8 @@ fn tetrahedron_volume1(p1: &Point, p2: &Point, p3: &Point, p4: &Point) -> (f32, 
     let v2 = get_plane_intersection(p1, p2);
     let v3 = get_plane_intersection(p1, p3);
     let v4 = get_plane_intersection(p1, p4);
+    #[cfg(feature = "debug-renderer")]
+    crate::draw::submerged_cut(&[[v4, v3, v2]]);
     tetrahedron_volume4(p1.position, v2, v3, v4)
 }
 
@@ -76,6 +78,8 @@ fn tetrahedron_volume2(p1: &Point, p2: &Point, p3: &Point, p4: &Point) -> (f32, 
     let e = get_plane_intersection(p2, p4);
     let f = get_plane_intersection(p2, p3);
 
+    #[cfg(feature = "debug-renderer")]
+    crate::draw::submerged_cut(&[[c, e, d], [c, f, e]]);
     // With c as reference 3 tetrahedrons are left, the faces in the same plane as c have no volume
     let (volume1, center1) = tetrahedron_volume4(e, f, p2.position, c);
     let (volume2, center2) = tetrahedron_volume4(e, p1.position, d, c);
@@ -95,6 +99,8 @@ fn tetrahedron_volume3(p1: &Point, p2: &Point, p3: &Point, p4: &Point) -> (f32, 
     let v2 = get_plane_intersection(p2, p4);
     let v3 = get_plane_intersection(p3, p4);
 
+    #[cfg(feature = "debug-renderer")]
+    crate::draw::submerged_cut(&[[v3, v2, v1]]);
     // The submerged part is the total without the dry part
     let (dry_volume, dry_center) = tetrahedron_volume4(v1, v2, v3, p4.position);
     let (total_volume, total_center) = tetrahedron_volume4(p1.position, p2.position, p3.position, p4.position);

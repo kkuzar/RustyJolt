@@ -65,6 +65,19 @@ fn position(x: f32, y: f32, z: f32) -> RVec3 {
     RVec3::from(Vec3::new(x, y, z))
 }
 
+fn system(max_bodies: u32) -> PhysicsSystem {
+    PhysicsSystem::new(PhysicsSystemSettings {
+        max_bodies,
+        num_body_mutexes: 0,
+        max_body_pairs: 64,
+        max_contact_constraints: 1024,
+        broad_phase_layer_interface: Arc::new(Layers),
+        object_vs_broad_phase_layer_filter: Arc::new(()),
+        object_layer_pair_filter: Arc::new(()),
+    })
+    .unwrap()
+}
+
 fn step(i: &mut In, o: &mut Out) {
     let renderer = Arc::new(Logger::new());
     let bits = i.i32();
@@ -102,16 +115,7 @@ fn step(i: &mut In, o: &mut Out) {
         ..BodyDrawSettings::default()
     };
 
-    let system = PhysicsSystem::new(PhysicsSystemSettings {
-        max_bodies: 32,
-        num_body_mutexes: 0,
-        max_body_pairs: 64,
-        max_contact_constraints: 1024,
-        broad_phase_layer_interface: Arc::new(Layers),
-        object_vs_broad_phase_layer_filter: Arc::new(()),
-        object_layer_pair_filter: Arc::new(()),
-    })
-    .unwrap();
+    let system = system(32);
     let mut physics = system.get_physics_settings();
     physics.use_manifold_reduction = i.i32() != 0;
     physics.time_before_sleep = i.f32();
@@ -160,7 +164,32 @@ fn step(i: &mut In, o: &mut Out) {
     }
 }
 
+fn submerged(i: &mut In, o: &mut Out) {
+    let renderer = Arc::new(Logger::new());
+    let system = system(8);
+    let mut shape = body_shape(i);
+    if i.i32() == 0 {
+        shape = ScaledShape::new(shape, Vec3::new(-1.0, 1.0, 1.0)).unwrap().into();
+    }
+    let [x, y, z] = i.f32s();
+    let body = BodyCreationSettings::new(shape, position(x, y, z), quat(i), EMotionType::Dynamic, ObjectLayer(1));
+    let bodies = system.get_body_interface();
+    let id = bodies.create_body(&body).unwrap();
+    for _ in 0..4 {
+        let height = i.f32();
+        let normal = if i.i32() == 0 { Vec3::axis_y() } else { vec3(i) };
+        draw_submerged_volumes(renderer.clone(), RVec3::zero(), || {
+            let surface = bodies.get_center_of_mass_position(id) + height * normal;
+            let gravity = Vec3::new(0.0, -9.81, 0.0);
+            bodies.apply_buoyancy_impulse(id, surface, normal, 1.1, 0.3, 0.05, Vec3::zero(), gravity, 1.0 / 60.0);
+        });
+        renderer.result(o);
+    }
+}
+
 #[test]
 fn draw_step() {
-    Golden::load("phys.draw_step").check("step", step);
+    let golden = Golden::load("phys.draw_step");
+    golden.check("step", step);
+    golden.check("submerged", submerged);
 }

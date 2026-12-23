@@ -136,6 +136,6 @@ pub use {
 
 // Empty until its package is merged
 #[cfg(feature = "debug-renderer")]
-pub use draw::{BodyDrawFilter, BodyDrawSettings, EShapeColor};
+pub use draw::{BodyDrawFilter, BodyDrawSettings, EShapeColor, draw_submerged_volumes};
 #[allow(unused_imports)]
 pub use physics_scene::*;
