@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 // CPP: TransformedShapeTests::TestTransformedShape
 #[test]
+#[cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `f32` to `Real`
 fn transformed_shape() {
     let half_extents = Vec3::new(0.5, 1.0, 1.5);
     let scale = Vec3::new(-2.0, 3.0, 4.0);
