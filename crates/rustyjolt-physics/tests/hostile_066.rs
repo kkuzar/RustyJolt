@@ -136,6 +136,13 @@ fn bad_settings() {
     // A flat field has no error at 1 bit
     let flat = HeightFieldShapeSettings { height_samples: vec![0.0; 100], ..settings() };
     assert_eq!(flat.calculate_bits_per_sample_for_error(0.0), 1);
+    // Two flat halves: the range of the blocks in the middle includes the first sample of the next block
+    let step = HeightFieldShapeSettings {
+        height_samples: (0..64).map(|i| if i % 8 < 4 { 0.0 } else { 100.0 }).collect(),
+        sample_count: 8,
+        ..settings()
+    };
+    assert_eq!(step.calculate_bits_per_sample_for_error(1.0), 6);
     // C++ calculates the size of 32768 * 32768 samples of 16 bits in 32 bits
     let error = HeightFieldShape::from_settings(&HeightFieldShapeSettings {
         sample_count: 32768,
