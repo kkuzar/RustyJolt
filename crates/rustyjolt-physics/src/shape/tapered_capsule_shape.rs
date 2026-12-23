@@ -175,7 +175,7 @@ impl TaperedCapsuleShape {
     /// The centers and the radii of the top and the bottom with a scale, without the convex radius. The sign of Y is
     /// important as it flips the tapered capsule.
     fn get_scaled(&self, scale: Vec3) -> TaperedCapsuleSupport {
-        debug_assert!(self.is_valid_scale(scale));
+        // No assert: a compound gets the bounds of an invalid scale, before `scale_shape` can fix it
         let (scale_xz, scale_y) = (scale.abs().get_x(), scale.get_y());
         TaperedCapsuleSupport {
             top_center: Vec3::new(0.0, scale_y * self.top_center, 0.0),

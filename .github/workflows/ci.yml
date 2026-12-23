@@ -76,6 +76,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
+        features: ['', double-precision]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -85,11 +86,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: The committed golden files are up to date
-        if: matrix.os == 'ubuntu-24.04-arm'
+        if: matrix.os == 'ubuntu-24.04-arm' && matrix.features == ''
         run: rm -r golden && oracle/golden.sh && git add -A golden && git diff --cached --exit-code --stat
       - name: Rust equals C++ on new inputs
         run: |
           oracle/golden.sh "$RUNNER_TEMP/golden" 5000 2
           export RUSTYJOLT_GOLDEN="$RUNNER_TEMP/golden"
-          cargo test --release --workspace --tests
-          cargo test --release --workspace --tests --features double-precision
+          cargo test --release --workspace --tests --features "${{ matrix.features }}"
