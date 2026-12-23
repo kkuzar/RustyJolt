@@ -1,0 +1,54 @@
+# Characters walk over a floor, a terrain of triangles and a moving platform, push boxes and each other, and change
+# their shape. Sensors must not count as ground
+steps 360
+hashes
+add static box 20 0.5 20 0.05  0 -0.5 0
+# 1: terrain. 2: platform that moves along x. 3: sensor. 4: low ceiling
+add static mesh_grid 12 1 0.5  0 0 10
+add kinematic box 2 0.25 2 0.05  -10 0.25 0  velocity 0.8 0 0
+add static box 1 1 1 0.05  3 0.5 -3  sensor
+add static box 1.5 0.2 1.5 0.05  8 1.7 0
+add dynamic box 0.3 0.3 0.3 0.05  1.5 0.3 0  grid 1 3 3 1 0.6 0.65
+add dynamic sphere 0.3  -3 0.3 -3
+add dynamic box 0.5 0.2 0.5 0.05  5 0.3 5  friction 1
+# Characters 0 to 6: capsule that stands on its position, sphere, box, hull, on the mesh with and without the removal
+# of ghost contacts, on the platform, under the ceiling
+character rotated_translated 0 0.9 0  0 0 0 1 capsule 0.6 0.3  -1 0.02 0.6
+character sphere 0.4  -3 0.45 0  supporting 0 1 0 -0.2
+character box 0.3 0.6 0.3 0.05  0 0.65 -3  mass 40 friction 0.5
+character hull 0.02 6 -0.3 -0.5 -0.3 0.3 -0.5 -0.3 0 -0.5 0.3 0 0.5 0 -0.2 0.3 0.2 0.2 0.3 0.2  5 0.55 4.2  gravity_factor 2
+character capsule 0.4 0.3  -4 1.4 8  separation 0.1
+character capsule 0.4 0.3  -4 1.4 12  enhanced
+character capsule 0.4 0.3  -10 1.25 0.5
+character capsule 0.2 0.3  8 0.55 0
+character_walk 0 2 0
+character_walk 1 2 1.5
+character_walk 2 0 2
+character_walk 3 -0.5 2
+character_walk 4 2 0.2
+character_walk 5 2 -0.2
+character_walk 6 0 0
+character_walk 7 0 0
+step 30
+# Stand up under the ceiling: refused, then allowed because the depth does not count
+character_shape 7 0.02 capsule 0.7 0.3
+step 40
+character_shape 7 3.4e38 capsule 0.45 0.3
+step 60
+character_velocity 0 2 5 0
+character_velocity 6 0 4 0.5
+step 90
+character_shape 0 0.05 rotated_translated 0 0.6 0  0 0 0 1 capsule 0.3 0.3
+step 120
+character_shape 0 0.05 rotated_translated 0 0.9 0  0 0 0 1 capsule 0.6 0.3
+character_shape 2 0 sphere 0.8
+character_walk 2 3 0
+step 150
+character_walk 1 -3 -1.5
+character_walk 4 -1 0
+remove 2
+step 170
+insert 2
+step 240
+character_walk 0 -2 1
+character_walk 5 0 -2
