@@ -3,8 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#[path = "../common/logging_contact_listener.rs"]
-pub mod logging_contact_listener;
+pub use crate::physics_step_listener_tests::physics_test_context::logging_contact_listener;
 
 use crate::common::{Approx, assert_approx};
 use crate::physics_step_listener_tests::physics_test_context::PhysicsTestContext;
