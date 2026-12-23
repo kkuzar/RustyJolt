@@ -5,10 +5,10 @@
 
 //! The shaders of the tests of all backends: `TestCompute.hlsl` and `TestCompute2.hlsl`.
 
-#![expect(unused_variables)]
-
 use crate::cpu::Threads;
-use crate::hlsl::{Float3, Float4, Mat44};
+use crate::hlsl::{
+    Float3, Float4, Mat44, mat44_mul_3x3_vec3, mat44_mul_3x4_vec3, quat_decompress, vec3_decompress_unit,
+};
 use crate::{cpu_shader, shader_struct};
 
 /// The number of threads of a group of [`TestCompute`].
@@ -64,9 +64,33 @@ cpu_shader! {
 }
 
 fn test_compute(s: &mut TestCompute, threads: Threads) {
-    todo!()
+    let c = s.context;
+    for i in threads.x() {
+        // Ensure that we do not write out of bounds
+        if i >= c.num_elements {
+            continue;
+        }
+        let value = if c.uint_value2 == 0 {
+            // First write, uses optional data and tests that the packing of float3/uint3's works
+            let offset = c.float3_value2.y as i32 as u32;
+            s.optional_data.get(i).wrapping_add(offset).wrapping_add(s.upload_data.get(0))
+        } else {
+            // Read-modify-write gData
+            s.data.get(i).wrapping_add(c.uint_value).wrapping_mul(c.uint_value2)
+        };
+        s.data.set(i, value);
+    }
 }
 
 fn test_compute2(s: &mut TestCompute2, threads: Threads) {
-    todo!()
+    for i in threads.x() {
+        let input = s.input.get(i);
+        let output = TestCompute2Output {
+            mul_3x4_output: mat44_mul_3x4_vec3(&input.mat44_value, input.mat44_mul_value),
+            mul_3x3_output: mat44_mul_3x3_vec3(&input.mat44_value, input.mat44_mul_value),
+            decompressed_vec3: vec3_decompress_unit(input.compressed_vec3),
+            decompressed_quat: quat_decompress(input.compressed_quat),
+        };
+        s.output.set(i, output);
+    }
 }

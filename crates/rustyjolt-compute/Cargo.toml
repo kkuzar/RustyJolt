@@ -13,7 +13,12 @@ publish.workspace = true
 double-precision = ["rustyjolt-math/double-precision", "rustyjolt-testkit/double-precision"]
 
 [dependencies]
+rustyjolt-core.workspace = true
 rustyjolt-math.workspace = true
+
+# The model checks in `tests/loom.rs`
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7.3"
 
 [dev-dependencies]
 rustyjolt-testkit.workspace = true
