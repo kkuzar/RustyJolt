@@ -7,8 +7,9 @@
 
 use crate::hair::shaders::common::{
     apply_global_pose, get_strand_material_index, get_vertex_strand_fraction, gradient_sampler_sample, is_vertex_fixed,
+    load_materials,
 };
-use crate::hair::shaders::integrate::{apply_grid, integrate_vertex, load_materials};
+use crate::hair::shaders::integrate::{apply_grid, integrate_vertex};
 use crate::hair::shaders::{HairUpdateVelocity, HairUpdateVelocityIntegrate};
 use crate::hair::structs::{
     HairCollisionPlane, HairCollisionShape, HairIterationContext, HairMaterial, HairPosition, HairUpdateContext,

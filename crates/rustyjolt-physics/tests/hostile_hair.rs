@@ -53,9 +53,12 @@ type Change = fn(&mut HairSettings);
 
 #[test]
 fn validate_refuses_what_the_shaders_cannot_use() {
-    let refused: [Change; 34] = [
+    let refused: [Change; 35] = [
         |s| s.materials.clear(),
-        |s| s.materials = vec![Material::default(); 257],
+        |s| {
+            s.materials = vec![Material::default(); 257];
+            s.sim_strands[0].material_index = 256;
+        },
         |s| s.sim_strands.clear(),
         |s| s.sim_strands[0].end_vtx = 4,
         |s| s.sim_strands[0].start_vtx = 4,
@@ -87,6 +90,7 @@ fn validate_refuses_what_the_shaders_cannot_use() {
         |s| s.max_vertices_per_strand = 2,
         |s| s.max_vertices_per_strand = 256,
         |s| s.max_delta_time = -1.0,
+        |s| s.max_delta_time = -0.51 / 360.0,
         |s| s.sim_vertices[0].bishop.w = f32::NAN,
         |s| s.sim_vertices[2].omega0.x = f32::INFINITY,
         |s| s.sim_vertices[1].strand_fraction = -0.01,
@@ -144,8 +148,11 @@ fn validate_refuses_what_the_shaders_cannot_use() {
 
 #[test]
 fn validate_accepts_the_limits() {
-    let accepted: [Change; 14] = [
-        |s| s.materials = vec![Material::default(); 256],
+    let accepted: [Change; 17] = [
+        |s| {
+            s.materials = vec![Material::default(); 257];
+            s.sim_strands[0].material_index = 255;
+        },
         |s| {
             s.sim_vertices = (0..255).map(|i| SVertex::new(Float3::new(i as f32, 0.0, 0.0), 0.0)).collect();
             s.sim_strands = vec![SStrand::new(0, 255, 0)];
@@ -162,9 +169,16 @@ fn validate_accepts_the_limits() {
         },
         |s| s.neutral_density.push(0.0),
         |s| s.max_delta_time = f32::NAN,
+        // Rounds to no iteration
+        |s| s.max_delta_time = -0.49 / 360.0,
+        |s| {
+            s.max_delta_time = -1.0;
+            s.num_iterations_per_second = 0;
+        },
         |s| s.sim_vertices[1].strand_fraction = -0.003,
         |s| s.sim_vertices[1].inv_mass = f32::NAN,
         |s| s.scalp_skin_weights[2] = HairSkinWeight { joint_idx: 7, weight: -1.0 },
+        |s| s.scalp_skin_weights[2] = HairSkinWeight { joint_idx: 7, weight: f32::NAN },
         |s| s.render_strands.push(RStrand::new(2, 2)),
         // As C++: a long axis, a weight that no vertex has, and weights without joints
         |s| {

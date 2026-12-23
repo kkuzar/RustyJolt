@@ -10,6 +10,13 @@ use rustyjolt_compute::View;
 use rustyjolt_compute::hlsl::{Float3, Float4, UInt3, quat_mul_quat, quat_mul_vec3};
 use rustyjolt_math::{std_max, std_min};
 
+/// All materials, so that a dispatch reads each of them only once. A strand has one byte for its material.
+pub(super) fn load_materials(materials: View<HairMaterial>) -> Vec<HairMaterial> {
+    let mut materials: Vec<_> = materials.iter().take(256).collect();
+    materials.resize(256, HairMaterial::default());
+    materials
+}
+
 /// The grid has fixed point numbers while vertices are added. This converts to them.
 pub const FLOAT_TO_FIXED: i32 = 1 << 10;
 /// The inverse of [`FLOAT_TO_FIXED`].

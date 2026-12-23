@@ -12,9 +12,9 @@ use rustyjolt_math::{Float3, Float4, Vec3};
 
 /// The count of a strand and the index of its material are one byte.
 const MAX_VERTICES_PER_STRAND: u32 = 255;
-const MAX_MATERIALS: usize = 256;
+const MAX_MATERIAL_INDEX: u32 = 255;
 
-fn check(ok: bool, message: &'static str) -> Result<(), HairError> {
+pub(super) fn check(ok: bool, message: &'static str) -> Result<(), HairError> {
     if ok { Ok(()) } else { Err(HairError::Invalid(message.into())) }
 }
 
@@ -73,7 +73,16 @@ impl HairSettings {
             self.render_vertices.len() as u64,
             if skinned { self.scalp_vertices.len() as u64 } else { 0 },
         )?;
-        check(self.max_delta_time >= 0.0 || self.max_delta_time.is_nan(), "max_delta_time is negative")?;
+        check(
+            self.sim_strands.iter().all(|s| s.material_index <= MAX_MATERIAL_INDEX),
+            "A strand can only have one of the first 256 materials",
+        )?;
+        // C++ converts the number of iterations to an unsigned number. That is defined for one that rounds to 0.
+        let iterations = (self.max_delta_time * self.num_iterations_per_second as f32).round();
+        check(
+            self.max_delta_time >= 0.0 || self.max_delta_time.is_nan() || iterations == 0.0,
+            "max_delta_time is negative",
+        )?;
 
         // Vertices of strands, which have computed values and can move render vertices
         let mut in_strand = vec![false; self.sim_vertices.len()];
@@ -125,7 +134,6 @@ impl HairSettings {
 
     /// The part of [`validate`](Self::validate) for the members that `init` reads.
     pub(crate) fn validate_inputs(&self) -> Result<(), HairError> {
-        check((1..=MAX_MATERIALS).contains(&self.materials.len()), "There must be 1 to 256 materials")?;
         check(!self.sim_strands.is_empty(), "There are no strands")?;
         let positions = self.sim_vertices.iter().map(|v| &v.position);
         let positions = positions.chain(self.render_vertices.iter().map(|v| &v.position));

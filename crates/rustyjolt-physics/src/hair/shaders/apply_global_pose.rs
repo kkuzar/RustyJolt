@@ -4,13 +4,15 @@
 // SPDX-License-Identifier: MIT
 
 use crate::hair::shaders::HairApplyGlobalPose;
-use crate::hair::shaders::common::{self, get_strand_material_index, get_vertex_strand_fraction, is_vertex_fixed};
-use crate::hair::structs::{HairMaterial, HairPosition};
+use crate::hair::shaders::common::{
+    self, get_strand_material_index, get_vertex_strand_fraction, is_vertex_fixed, load_materials,
+};
+use crate::hair::structs::HairPosition;
 use rustyjolt_compute::cpu::Threads;
 use rustyjolt_compute::hlsl::quat_decompress;
 
 pub(super) fn apply_global_pose(s: &mut HairApplyGlobalPose, threads: Threads) {
-    let materials: Vec<HairMaterial> = s.materials.iter().collect();
+    let materials = load_materials(s.materials);
     let context = s.context;
     for tid in threads.x() {
         let vtx = tid.wrapping_add(context.num_strands); // Skip the root of each strand, it's fixed
@@ -20,8 +22,7 @@ pub(super) fn apply_global_pose(s: &mut HairApplyGlobalPose, threads: Threads) {
 
         // Load the material
         let strand_idx = vtx.checked_rem(context.num_strands).unwrap_or_default();
-        let material_idx = get_strand_material_index(s.strand_material_index, strand_idx);
-        let material = materials.get(material_idx as usize).copied().unwrap_or_default();
+        let material = &materials[get_strand_material_index(s.strand_material_index, strand_idx) as usize];
 
         // Load the vertex
         let strand_fraction = get_vertex_strand_fraction(s.strand_fractions, vtx);
@@ -36,7 +37,7 @@ pub(super) fn apply_global_pose(s: &mut HairApplyGlobalPose, threads: Threads) {
             initial_pos,
             initial_bishop,
             &global_pose_transform,
-            &material,
+            material,
             strand_fraction,
         );
 

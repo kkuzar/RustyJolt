@@ -8,19 +8,12 @@
 use crate::hair::shaders::HairIntegrate;
 use crate::hair::shaders::common::{
     get_strand_material_index, get_vertex_strand_fraction, gradient_sampler_sample, grid_index_to_buffer_index,
-    grid_position_to_index_and_fraction, is_vertex_fixed,
+    grid_position_to_index_and_fraction, is_vertex_fixed, load_materials,
 };
 use crate::hair::structs::{HairMaterial, HairPosition, HairUpdateContext, HairVelocity};
 use rustyjolt_compute::View;
 use rustyjolt_compute::cpu::Threads;
 use rustyjolt_compute::hlsl::{Float3, Float4, quat_imaginary_mul_quat};
-
-/// All materials, so that a dispatch reads each of them only once. A strand has one byte for its material.
-pub(super) fn load_materials(materials: View<HairMaterial>) -> Vec<HairMaterial> {
-    let mut materials: Vec<_> = materials.iter().take(256).collect();
-    materials.resize(256, HairMaterial::default());
-    materials
-}
 
 /// Pulls a vertex to the average velocity of the grid and to the neutral density. C++: `ApplyGrid`
 pub(super) fn apply_grid(

@@ -235,7 +235,7 @@ impl Hair {
     /// [`PhysicsSystem::update`] in another thread it waits for the end of that update. In a callback of the physics
     /// system, and in a thread that has a body locked, it panics, because it would wait forever. Hair without collisions can
     /// be updated there.
-    #[expect(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)] // The arguments of C++
     pub fn update(
         &mut self,
         delta_time: f32,
