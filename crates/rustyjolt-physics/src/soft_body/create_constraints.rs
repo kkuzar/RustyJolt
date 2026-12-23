@@ -57,9 +57,12 @@ impl SoftBodySharedSettings {
             }
         }
 
+        let mut last_closest = 0.0;
         while !to_visit.is_empty() {
             binary_heap_pop(&mut to_visit, less);
             let Some((current, distance)) = to_visit.pop() else { break };
+            debug_assert!(distance >= last_closest);
+            last_closest = distance;
             for &v in &connectivity[current as usize] {
                 let new_distance =
                     distance + (position(&self.vertices, v) - position(&self.vertices, current)).length();
