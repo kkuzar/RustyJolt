@@ -7,10 +7,10 @@
 
 //! Continuous collision detection: bodies that move far in a step are cast, and stop at their first hit.
 
-use super::step_world::{CCDBody, Step, StepWorld, lock};
+use super::step_world::{CCDBody, Step, StepWorld};
 use crate::soft_body::{SoftBodyContactSettings, SoftBodyValidateResult};
 use crate::*;
-use rustyjolt_core::sync::{Mutex, Ordering::Relaxed};
+use rustyjolt_core::sync::{Mutex, Ordering::Relaxed, lock};
 use rustyjolt_core::{JobScope, quick_sort};
 use rustyjolt_geometry::closest_point::get_bary_centric_coordinates_triangle;
 use rustyjolt_geometry::{Plane, RayInvDirection, ray_aabox};

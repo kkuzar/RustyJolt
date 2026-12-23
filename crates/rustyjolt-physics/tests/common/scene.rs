@@ -5,6 +5,8 @@
 
 //! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
 
+mod scene_constraints;
+
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{HASH_SEED, JobSystem, JobSystemThreadPool, quick_sort};
 use rustyjolt_geometry::{IndexedTriangle, Plane};
@@ -312,7 +314,7 @@ pub struct SceneFile {
     commands: Vec<(Option<usize>, Vec<String>)>,
     bodies: Vec<BodyID>,
     soft: scene_soft_body::SoftScene,
-    saved: StateRecorder,
+    constraints: scene_constraints::SceneConstraints,
     groups: Vec<Box<dyn SceneGroup>>,
 }
 
@@ -347,7 +349,7 @@ impl SceneFile {
             commands,
             bodies: Vec::new(),
             soft: Default::default(),
-            saved: StateRecorder::default(),
+            constraints: Default::default(),
             groups: vec![
                 Box::<scene_character::Group>::default(),
                 Box::<scene_character_virtual::Group>::default(),
@@ -366,16 +368,6 @@ impl SceneFile {
                     line.word();
                     (self.delta_time, self.collision_steps) = (line.get(), line.get());
                 }
-                "save_state" => {
-                    line.word();
-                    self.saved = StateRecorder::default();
-                    self.system.save_state(&mut self.saved, EStateRecorderState::ALL, None).unwrap();
-                }
-                "restore_state" => {
-                    line.word();
-                    self.saved.rewind();
-                    self.system.restore_state(&mut self.saved, None).unwrap();
-                }
                 "listener" => {
                     line.word();
                     let body = self.bodies[line.get::<usize>()];
@@ -383,6 +375,7 @@ impl SceneFile {
                 }
                 "soft_attributes" | "soft_body" | "soft_listener" | "custom_update" | "skin" | "vertex_velocity"
                 | "vertex_inv_mass" => self.soft.execute(&self.system, &mut self.bodies, &mut line),
+                _ if self.constraints.execute(&self.system, &self.bodies, &mut line) => {}
                 command => {
                     let mut rest = Line(words[1..].iter());
                     let (system, bodies) = (&self.system, &mut self.bodies);

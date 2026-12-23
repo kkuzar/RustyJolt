@@ -1,0 +1,36 @@
+# Point constraints: a chain on a kinematic body that turns, pendulums on the world and on a static body, and a pair that
+# sleeps until the constraint is enabled. The boxes of the chain are apart.
+steps 80
+add kinematic box 0.5 0.5 0.5 0.05  0 10 0  angular_velocity 0 1 0.5
+add dynamic box 0.5 0.1 0.2 0.05  1.2 10 0
+add dynamic box 0.5 0.1 0.2 0.05  2.4 10 0  dofs 59
+add dynamic box 0.5 0.1 0.2 0.05  3.6 10 0
+add dynamic sphere 0.4  10 5 0  velocity 0 0 2
+add static box 0.5 0.5 0.5 0.05  20 5 0
+add dynamic box 0.4 0.2 0.3 0.05  21 4 0  rotation 0 0.6 0 0.8
+add dynamic box 0.4 0.2 0.3 0.05  30 5 0  asleep gravity_factor 0
+add dynamic box 0.4 0.2 0.3 0.05  31 5 0  asleep gravity_factor 0
+chain Point 0 0 mConstraintPriority 1
+chain Point 0 3
+constraint Point world 4 mPoint1 9 6 0 mPoint2 9 6 0
+constraint Point 6 5 mPoint1 20.5 4.5 0 mPoint2 20.4 4.6 0.1 mNumVelocityStepsOverride 15 mNumPositionStepsOverride 5
+constraint Point 7 8 mSpace 0 mPoint1 0.5 0 0 mPoint2 -0.6 0.1 0 mEnabled false mConstraintPriority 3
+chain Point 7 0
+step 10
+enable 5 1
+activate 7
+step 25
+save
+step 35
+enable 1 0
+velocity 4 0 6 0
+position 6 21.2 4.4 0.3
+step 45
+restore
+step 55
+remove_constraint 0
+time_step 0.0333333 2
+step 65
+remove_constraint 3
+remove 4
+destroy 4

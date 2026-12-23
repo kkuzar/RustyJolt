@@ -44,7 +44,6 @@ mod contact_solver;
 mod estimate_collision_response;
 mod internal_edge_removing_collector;
 mod island_builder;
-#[allow(dead_code)] // The constraints use the rest
 mod lanes;
 mod large_island_splitter;
 mod manifold_between_two_faces;
@@ -94,8 +93,8 @@ pub use collision_collector::*;
 pub use collision_dispatch::{CastShape, CollideShape, CollisionDispatch};
 pub use collision_group::{CollisionGroup, GroupFilter, GroupFilterTable};
 pub use constraint::*;
-pub use constraint_manager::{ConstraintId, ConstraintList, ConstraintManager};
-pub use constraints::contact::*;
+pub use constraint_manager::{BatchConstraints, ConstraintGuard, ConstraintId, ConstraintList, ConstraintManager};
+pub use constraints::*;
 pub use contact_constraint::*;
 pub use contact_constraint_manager::*;
 pub use contact_listener::*;

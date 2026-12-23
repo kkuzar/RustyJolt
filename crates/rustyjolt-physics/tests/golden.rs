@@ -16,6 +16,24 @@ mod body_interface;
 mod body_manager;
 #[path = "golden/broad_phase.rs"]
 mod broad_phase;
+#[path = "golden/constraint_parts.rs"]
+mod constraint_parts;
+#[path = "golden/constraint_settings.rs"]
+mod constraint_settings;
+#[path = "golden/constraints_basic.rs"]
+mod constraints_basic;
+#[path = "golden/constraints_gear.rs"]
+mod constraints_gear;
+#[path = "golden/constraints_hinge.rs"]
+mod constraints_hinge;
+#[path = "golden/constraints_path.rs"]
+mod constraints_path;
+#[path = "golden/constraints_six_dof.rs"]
+mod constraints_six_dof;
+#[path = "golden/constraints_slider.rs"]
+mod constraints_slider;
+#[path = "golden/constraints_swing_twist.rs"]
+mod constraints_swing_twist;
 #[path = "golden/contact_solver.rs"]
 mod contact_solver;
 #[path = "golden/islands.rs"]
