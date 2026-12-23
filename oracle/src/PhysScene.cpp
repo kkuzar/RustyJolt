@@ -12,7 +12,6 @@
 #include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
@@ -248,21 +247,17 @@ void sSimulate(In &i, Out &o)
 	}
 }
 
-/// `legacy/Assets/terrain1.bof` as the object stream gives it, without its height field, which is not ported yet
+/// The scenes of `legacy/Assets` as the object stream gives them
 void sTerrain(In &i, Out &o)
 {
-	static Words result;
-	i.Bits();
-	if (result.empty())
+	static Words results[2];
+	int file = i.Int(0, 1);
+	if (results[file].empty())
 	{
-		std::ifstream stream(std::filesystem::path(__FILE__).parent_path() / "../../legacy/Assets/terrain1.bof", std::ios::binary);
+		std::ifstream stream(std::filesystem::path(__FILE__).parent_path() / "../../legacy/Assets" / (file == 0? "terrain1.bof" : "terrain2.bof"), std::ios::binary);
 		Ref<PhysicsScene> scene;
 		if (!ObjectStreamIn::sReadObject(stream, scene))
 			abort();
-		Array<BodyCreationSettings> &bodies = scene->GetBodies();
-		for (size_t n = bodies.size(); n-- > 0; )
-			if (bodies[n].GetShapeSettings()->GetRTTI() == JPH_RTTI(HeightFieldShapeSettings))
-				bodies.erase(bodies.begin() + n);
 		Out out;
 		out(uint32(scene->GetNumBodies()));
 		sHash(out, sSave(*scene));
@@ -275,9 +270,9 @@ void sTerrain(In &i, Out &o)
 		Ref<PhysicsScene> copy = new PhysicsScene;
 		copy->FromPhysicsSystem(&system.mSystem);
 		sHash(out, sSave(*copy));
-		result = out.mWords;
+		results[file] = out.mWords;
 	}
-	for (uint32 word : result)
+	for (uint32 word : results[file])
 		o(word);
 }
 

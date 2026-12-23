@@ -290,8 +290,7 @@ fn member_order() {
     assert!(at("mSettings") < at("mBody1") && at("mBody1") < at("mBody2"));
 }
 
-/// It loads, but its height field is not ported yet, so its bodies cannot be created. The golden file of `golden/scene.rs`
-/// has terrain1.bof without its height field, and needs both files complete when this test fails.
+/// It has a height field, and all its bodies are created. `golden/scene.rs` compares both terrains with C++.
 #[test]
 fn terrain2() {
     let mut factory = factory();
@@ -305,6 +304,6 @@ fn terrain2() {
     let scene: Arc<PhysicsScene> = read_object_complete(&std::fs::read(path).unwrap(), &factory).unwrap();
     assert!(!scene.bodies.is_empty());
     let system = system(scene.bodies.len() as u32);
-    let error = scene.create_bodies(&system).unwrap_err();
-    assert_eq!(error, PhysicsSceneError::Body(CreateBodyError::Shape(ShapeError("not ported yet".into()))));
+    scene.create_bodies(&system).unwrap();
+    assert_eq!(system.get_num_bodies() as usize, scene.bodies.len());
 }
