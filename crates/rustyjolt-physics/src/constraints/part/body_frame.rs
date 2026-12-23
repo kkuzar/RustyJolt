@@ -4,31 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::*;
-use rustyjolt_math::Mat44;
-
-/// [`BodyRef::get_inverse_inertia_for_rotation`]
-#[inline(always)]
-fn get_inverse_inertia(body: BodyStep, rotation: &Columns) -> Columns {
-    let (axes, d) = (body.get_inertia().get_axes(), body.get_inertia().get_inverse_diagonal());
-    let r = rotation.multiply(&Columns([axes[0].into(), axes[1].into(), axes[2].into()]));
-    let scaled = Columns([d.get_x() * r.0[0], d.get_y() * r.0[1], d.get_z() * r.0[2]]);
-    let m = r.multiply_right_transposed(&scaled);
-    let dofs = body.get_allowed_dofs_unchecked().0;
-    if dofs & 56 == 56 {
-        return m;
-    }
-    // One by one, or the compiler has `m` in memory in both cases
-    let Columns([x, y, z]) = lock_inertia(&m, dofs);
-    Columns([x, y, z])
-}
-
-/// Clears the rows and columns of the locked axes. Few bodies have some.
-#[cold]
-#[inline(never)]
-fn lock_inertia(m: &Columns, dofs: u8) -> Columns {
-    let m = m.0.map(|column| Quad(column.to_array()));
-    Columns(contact_solver::lock_inertia_slow(&m, dofs).map(|Quad([x, y, z, w])| Lanes::new(x, y, z, w)))
-}
+use rustyjolt_math::{Mat44, Vec3};
 
 /// A body during the calculation of the properties.
 #[derive(Clone, Copy)]
@@ -42,10 +18,11 @@ pub(crate) struct BodyFrame {
 }
 
 impl BodyFrame {
-    /// The present rotation of a body.
+    /// Two bodies with their present rotations.
     #[inline(always)]
-    pub(crate) fn new(body: BodyStep) -> Self {
-        Self::with_rotation(body, Columns::rotation(body.get_rotation()))
+    pub(crate) fn present([body1, body2]: &[BodyStep; 2]) -> [Self; 2] {
+        let frame = |body: BodyStep| Self::with_rotation(body, Columns::rotation(body.get_rotation_lanes()));
+        [frame(*body1), frame(*body2)]
     }
 
     #[inline(always)]
@@ -53,10 +30,17 @@ impl BodyFrame {
         let is_dynamic = body.is_dynamic();
         let (mut inverse_inertia, mut inverse_mass) = (Columns::default(), 0.0);
         if is_dynamic {
-            inverse_inertia = get_inverse_inertia(body, &rotation);
+            let dofs = body.get_allowed_dofs_unchecked().0;
+            inverse_inertia = contact_solver::inverse_inertia(*body, &rotation, 1.0, dofs);
             inverse_mass = body.get_inverse_mass_unchecked();
         }
         Self { is_dynamic, rotation, inverse_inertia, inverse_mass }
+    }
+
+    /// A vector from the space of the body to world space.
+    #[inline(always)]
+    pub(crate) fn rotate(&self, v: Vec3) -> Vec3 {
+        self.rotation.transform(v.into()).into()
     }
 
     /// Two bodies with the rotations of the caller.

@@ -45,6 +45,8 @@ pub struct SwingTwistConstraint {
     swing_twist_part: SwingTwistConstraintPart,
     /// The motors or the friction.
     motor_parts: [AngleConstraintPart; 3],
+    /// For the velocity phase.
+    bodies: SolverBodies,
 }
 
 impl SwingTwistConstraint {
@@ -86,6 +88,7 @@ impl SwingTwistConstraint {
             point_part: Default::default(),
             swing_twist_part: Default::default(),
             motor_parts: Default::default(),
+            bodies: SolverBodies::default(),
         };
         constraint.swing_twist_part.set_swing_type(settings.swing_type);
         constraint.update_limits();
@@ -318,9 +321,9 @@ impl Constraint for SwingTwistConstraint {
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
         let b = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let [rotation1, rotation2] = b.map(|body| Mat44::rotation(body.get_rotation()));
-        let (r1, r2) = (self.local_space_position1, self.local_space_position2);
-        self.point_part.calculate_constraint_properties(b, rotation1, r1, rotation2, r2);
+        self.bodies = SolverBodies::new(b);
+        let points = [self.local_space_position1, self.local_space_position2];
+        self.point_part.calculate(&BodyFrame::present(b), points);
 
         let [body1_to_world, body2_to_world] = self.constraint_to_world(*b[0], *b[1]);
         let q = body1_to_world.conjugated() * body2_to_world;
@@ -367,17 +370,15 @@ impl Constraint for SwingTwistConstraint {
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let b = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let v = &mut VelocityPair::load(b);
+        let v = &mut self.bodies.load(bodies);
         self.motor_parts.iter_mut().for_each(|part| part.warm_start(v, warm_start_impulse_ratio));
         self.swing_twist_part.warm_start(v, warm_start_impulse_ratio);
         self.point_part.warm_start(v, warm_start_impulse_ratio);
-        v.store(b);
+        v.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) -> bool {
-        let b = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let v = &mut VelocityPair::load(b);
+        let v = &mut self.bodies.load(bodies);
         let mut impulse = false;
 
         let limits = |state, settings: &MotorSettings| {
@@ -402,7 +403,7 @@ impl Constraint for SwingTwistConstraint {
 
         impulse |= self.swing_twist_part.solve_velocity_constraint(v);
         impulse |= self.point_part.solve_velocity_constraint(v);
-        v.store(b);
+        v.store_all(bodies);
         impulse
     }
 
@@ -412,9 +413,8 @@ impl Constraint for SwingTwistConstraint {
         let (c1, c2) = (self.constraint_to_body1, self.constraint_to_body2);
         let rotated = self.swing_twist_part.solve_position_constraint(b, q, c1, c2, baumgarte);
 
-        let [rotation1, rotation2] = b.map(|body| Mat44::rotation(body.get_rotation()));
-        let (r1, r2) = (self.local_space_position1, self.local_space_position2);
-        self.point_part.calculate_constraint_properties(b, rotation1, r1, rotation2, r2);
+        let points = [self.local_space_position1, self.local_space_position2];
+        self.point_part.calculate(&BodyFrame::present(b), points);
         self.point_part.solve_position_constraint(b, baumgarte) | rotated
     }
 

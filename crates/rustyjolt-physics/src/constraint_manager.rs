@@ -7,7 +7,7 @@ use crate::physics_lock::{EPhysicsLockTypes, LockScope, PhysicsLockContext};
 use crate::*;
 use rustyjolt_core::{
     quick_sort,
-    sync::{AtomicU32, AtomicU64, Mutex, MutexGuard, Ordering::Relaxed},
+    sync::{AtomicU32, AtomicU64, Mutex, MutexGuard, Ordering::Relaxed, lock},
 };
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::collections::BTreeMap;
@@ -26,6 +26,8 @@ struct Entry {
     /// Step listeners and jobs change the constraint through `&self`. Two jobs never wait for one. `None` while a batch of
     /// a large island has it.
     constraint: Mutex<Option<Box<dyn Constraint>>>,
+    /// [`ConstraintBase::constraint_priority`] at the last setup, so that the sort does not lock the constraint.
+    priority: AtomicU32,
 }
 
 /// A locked constraint.
@@ -88,7 +90,12 @@ impl ConstraintList {
 
     /// One constraint, for a job.
     pub fn lock(&self, index: u32) -> ConstraintGuard<'_> {
-        ConstraintGuard(self.constraints[index as usize].constraint.lock().unwrap_or_else(PoisonError::into_inner))
+        ConstraintGuard(lock(&self.constraints[index as usize].constraint))
+    }
+
+    /// For [`sort_constraints`](Self::sort_constraints). The caller has the lock of the constraint.
+    fn store_priority(&self, index: u32, constraint: &dyn Constraint) {
+        self.constraints[index as usize].priority.store(constraint.base().constraint_priority, Relaxed);
     }
 
     /// Moves constraints into a batch.
@@ -113,18 +120,25 @@ impl ConstraintList {
         context.check("with_constraint for a constraint that this thread uses");
         let _constraint_scope = context.enter_step();
         let _system_scope = self.context.map(PhysicsLockContext::enter_step);
-        Some(f(&mut *self.lock(index)))
+        let mut constraint = self.lock(index);
+        let result = f(&mut *constraint);
+        self.store_priority(index, &*constraint);
+        Some(result)
     }
 
     /// Locks the constraints of an island that is not split, for all its iterations. No other job waits for them,
-    /// because a constraint is in one island. Drop them before a callback of the user runs.
-    pub fn lock_island(&self, constraints: &[AtomicU32]) -> Vec<ConstraintGuard<'_>> {
-        constraints.iter().map(|c| self.lock(c.load(Relaxed))).collect()
+    /// because a constraint is in one island. Clear `locked` before a callback of the user runs. A job uses one `Vec` for
+    /// all its islands.
+    pub fn lock_island<'a>(&'a self, constraints: &[AtomicU32], locked: &mut Vec<ConstraintGuard<'a>>) {
+        debug_assert!(locked.is_empty());
+        locked.extend(constraints.iter().map(|c| self.lock(c.load(Relaxed))));
     }
 
     /// The active constraints of a part of the list.
     pub fn get_active_constraints(&self, range: std::ops::Range<u32>, bodies: Bodies) -> Vec<u32> {
-        range.filter(|&i| self.lock(i).is_active(bodies)).collect()
+        let mut active = Vec::with_capacity(range.len());
+        active.extend(range.filter(|&i| self.lock(i).is_active(bodies)));
+        active
     }
 
     /// The links for [`IslandBuilder::finalize`], in the order of `active`. The step waits for it before it solves.
@@ -144,7 +158,7 @@ impl ConstraintList {
         let mut sorted: Vec<(u32, u32)> = constraints
             .iter()
             .map(|c| active[c.load(Relaxed) as usize])
-            .map(|index| (self.lock(index).base().constraint_priority, index))
+            .map(|index| (self.constraints[index as usize].priority.load(Relaxed), index))
             .collect();
         quick_sort(&mut sorted, |a, b| a < b);
         constraints.iter().zip(sorted).for_each(|(c, (_, index))| c.store(index, Relaxed));
@@ -152,7 +166,11 @@ impl ConstraintList {
 
     /// See [`Constraint::setup_velocity_constraint`].
     pub fn setup_velocity_constraints(&self, active: &[u32], bodies: Bodies, delta_time: f32) {
-        active.iter().for_each(|&i| self.lock(i).setup_velocity_constraint(bodies, delta_time));
+        for &i in active {
+            let mut constraint = self.lock(i);
+            constraint.setup_velocity_constraint(bodies, delta_time);
+            self.store_priority(i, &*constraint);
+        }
     }
 
     /// See [`Constraint::build_island_splits`].
@@ -183,7 +201,7 @@ impl ConstraintManager {
     fn lock(&self, function: &str) -> (MutexGuard<'_, ConstraintList>, LockScope) {
         self.context.check(function);
         let scope = self.context.lock(EPhysicsLockTypes::ConstraintsList);
-        (self.list.lock().unwrap_or_else(PoisonError::into_inner), scope)
+        (lock(&self.list), scope)
     }
 
     /// Adds constraints at the end of the list. Panics when one has the same body twice.
@@ -193,12 +211,13 @@ impl ConstraintManager {
             assert!(id.is_invalid() || id != constraint.get_body2(), "a constraint has body {id:?} twice");
         }
         let (mut list, _scope) = self.lock("PhysicsSystem::add_constraints");
-        let add = |constraint| {
+        let add = |constraint: Box<dyn Constraint>| {
             let id = ConstraintId(self.next_id.fetch_add(1, Relaxed));
             let place = list.len();
             list.places.insert(id, place);
             let context = PhysicsLockContext::unique();
-            list.constraints.push(Entry { id, context, constraint: Mutex::new(Some(constraint)) });
+            let priority = AtomicU32::new(constraint.base().constraint_priority);
+            list.constraints.push(Entry { id, context, constraint: Mutex::new(Some(constraint)), priority });
             id
         };
         constraints.into_iter().map(add).collect()

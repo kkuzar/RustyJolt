@@ -34,7 +34,7 @@ impl CharacterID {
         self.0 == u32::MAX
     }
 
-    /// The next free ID, which [`CharacterVirtualSettings::default`](crate::CharacterVirtualSettings) takes.
+    /// The next free ID, which `CharacterVirtualSettings::default` takes.
     pub fn next_character_id() -> Self {
         loop {
             let next = Self(NEXT.fetch_add(1, Relaxed));
