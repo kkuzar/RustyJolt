@@ -185,7 +185,6 @@ impl CylinderSupport {
     }
 }
 
-// A `SubShapeID` that is not empty is an old one. C++ asserts; here it gets the same answer.
 impl CustomShape for CylinderShape {
     fn get_type(&self) -> EShapeType {
         EShapeType::Convex
@@ -211,7 +210,8 @@ impl CustomShape for CylinderShape {
         Stats { size_bytes: size_of::<Self>(), num_triangles: 0 }
     }
 
-    fn get_material(&self, _id: SubShapeID) -> PhysicsMaterialRef {
+    fn get_material(&self, id: SubShapeID) -> PhysicsMaterialRef {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         self.base.get_material().clone()
     }
 
@@ -264,7 +264,8 @@ impl CustomShape for CylinderShape {
         MassProperties { mass, inertia: Mat44::scale(Vec3::new(inertia_xz, inertia_y, inertia_xz)) }
     }
 
-    fn get_surface_normal(&self, _id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+    fn get_surface_normal(&self, id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         let p = local_surface_position;
 
         // Calculate distance to infinite cylinder surface
@@ -287,12 +288,13 @@ impl CustomShape for CylinderShape {
 
     fn get_supporting_face(
         &self,
-        _id: SubShapeID,
+        id: SubShapeID,
         direction: Vec3,
         scale: Vec3,
         center_of_mass_transform: Mat44,
         vertices: &mut Face,
     ) {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         let (half_height, radius) = self.get_scaled(scale);
         let (x, y, z) = (direction.get_x(), direction.get_y(), direction.get_z());
         let xz_sq = square(x) + square(z);

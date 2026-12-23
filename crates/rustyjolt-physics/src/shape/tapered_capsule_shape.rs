@@ -121,7 +121,7 @@ impl TaperedCapsuleShape {
         let (top_radius, bottom_radius) = (settings.top_radius, settings.bottom_radius);
         validate_radii(top_radius, bottom_radius)?;
         check(half_height > 0.0, "Invalid height")?;
-        check(!settings.is_sphere(), EMBEDDED)?;
+        check(!settings.is_sphere(), "One sphere embedded in other sphere, please use sphere shape instead")?;
 
         // Approximation: The center of mass is exactly half way between the top and bottom cap of the tapered capsule
         let top_center = half_height + 0.5 * (bottom_radius - top_radius);
@@ -149,8 +149,10 @@ impl TaperedCapsuleShape {
         validate_radii(self.top_radius, self.bottom_radius)?;
         check(self.top_center > self.bottom_center, "Invalid height")?;
         check(self.convex_radius == self.get_inner_radius(), "Invalid convex radius")?;
-        // C++ asserts: by round off the sine can be 1
-        check(self.sin_alpha.abs() < 1.0 && self.tan_alpha.is_finite(), EMBEDDED)?;
+        // C++ asserts that the sine is less than 1. But when one sphere is almost in the other, it can be 1 or a little more
+        // by round off. This is not an error of the user, and then only the tangent is infinite or NaN.
+        let is_steep = self.sin_alpha.abs() >= 1.0;
+        check(self.sin_alpha.is_finite() && (is_steep || self.tan_alpha.is_finite()), "Invalid size or density")?;
         validate_size(self)
     }
 
@@ -183,8 +185,6 @@ impl TaperedCapsuleShape {
         }
     }
 }
-
-const EMBEDDED: &str = "One sphere embedded in other sphere, please use sphere shape instead";
 
 fn validate_radii(top_radius: f32, bottom_radius: f32) -> std::result::Result<(), ShapeError> {
     check(top_radius > 0.0, "Invalid top radius")?;
@@ -221,7 +221,6 @@ impl TaperedCapsuleSupport {
     }
 }
 
-// A `SubShapeID` that is not empty is an old one. C++ asserts; here it gets the same answer.
 impl CustomShape for TaperedCapsuleShape {
     fn get_type(&self) -> EShapeType {
         EShapeType::Convex
@@ -247,7 +246,8 @@ impl CustomShape for TaperedCapsuleShape {
         Stats { size_bytes: size_of::<Self>(), num_triangles: 0 }
     }
 
-    fn get_material(&self, _id: SubShapeID) -> PhysicsMaterialRef {
+    fn get_material(&self, id: SubShapeID) -> PhysicsMaterialRef {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         self.base.get_material().clone()
     }
 
@@ -335,7 +335,8 @@ impl CustomShape for TaperedCapsuleShape {
         p
     }
 
-    fn get_surface_normal(&self, _id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+    fn get_surface_normal(&self, id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         // The side touches the spheres at sin(alpha) * radius above their centers
         let p = local_surface_position;
         if p.get_y() > self.top_center + self.sin_alpha * self.top_radius {
@@ -353,12 +354,13 @@ impl CustomShape for TaperedCapsuleShape {
 
     fn get_supporting_face(
         &self,
-        _id: SubShapeID,
+        id: SubShapeID,
         direction: Vec3,
         scale: Vec3,
         center_of_mass_transform: Mat44,
         vertices: &mut Face,
     ) {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         debug_assert!(self.is_valid_scale(scale));
 
         // Check zero vector

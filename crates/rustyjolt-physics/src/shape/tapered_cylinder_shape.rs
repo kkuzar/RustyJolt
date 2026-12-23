@@ -212,7 +212,6 @@ fn get_side_normal_xz(position: Vec3) -> Vec3 {
     (Vec3::new(1.0, 0.0, 1.0) * position).normalized_or(Vec3::axis_x())
 }
 
-// A `SubShapeID` that is not empty is an old one. C++ asserts; here it gets the same answer.
 impl CustomShape for TaperedCylinderShape {
     fn get_type(&self) -> EShapeType {
         EShapeType::Convex
@@ -238,7 +237,8 @@ impl CustomShape for TaperedCylinderShape {
         Stats { size_bytes: size_of::<Self>(), num_triangles: 0 }
     }
 
-    fn get_material(&self, _id: SubShapeID) -> PhysicsMaterialRef {
+    fn get_material(&self, id: SubShapeID) -> PhysicsMaterialRef {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         self.base.get_material().clone()
     }
 
@@ -324,7 +324,8 @@ impl CustomShape for TaperedCylinderShape {
         }
     }
 
-    fn get_surface_normal(&self, _id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+    fn get_surface_normal(&self, id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         const EPSILON: f32 = 1.0e-5;
         let y = local_surface_position.get_y();
         if y > self.top - EPSILON {
@@ -338,12 +339,13 @@ impl CustomShape for TaperedCylinderShape {
 
     fn get_supporting_face(
         &self,
-        _id: SubShapeID,
+        id: SubShapeID,
         direction: Vec3,
         scale: Vec3,
         center_of_mass_transform: Mat44,
         vertices: &mut Face,
     ) {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         let s = self.get_scaled(scale);
 
         // Get the normal of the side of the cylinder

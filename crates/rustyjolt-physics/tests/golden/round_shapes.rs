@@ -94,25 +94,27 @@ fn save(shape: &Shape) -> Vec<u8> {
     bytes
 }
 
+/// The error, or the bytes of the shape. A restored shape has the same.
+fn put_shape(o: &mut Out, result: ShapeResult) {
+    o.bool(result.is_ok());
+    let mut bytes = result.map_or_else(
+        |e| e.0.as_bytes().to_vec(),
+        |shape| {
+            let bytes = save(&shape);
+            let mut data = &bytes[..];
+            let mut stream = StreamIn::without_factory(&mut data);
+            let restored = Shape::restore_with_children(&mut stream, &mut Vec::new(), &mut Vec::new());
+            assert_eq!(save(&restored.unwrap().unwrap()), bytes);
+            bytes
+        },
+    );
+    o.u32(bytes.len() as u32);
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes.as_chunks().0.iter().for_each(|&word| o.u32(u32::from_le_bytes(word)));
+}
+
 fn create(i: &mut In, o: &mut Out) {
-    for kind in 0..4 {
-        let result = create_shape(i, kind, None);
-        o.bool(result.is_ok());
-        let mut bytes = result.map_or_else(
-            |e| e.0.as_bytes().to_vec(),
-            |shape| {
-                let bytes = save(&shape);
-                let mut data = &bytes[..];
-                let mut stream = StreamIn::without_factory(&mut data);
-                let restored = Shape::restore_with_children(&mut stream, &mut Vec::new(), &mut Vec::new());
-                assert_eq!(save(&restored.unwrap().unwrap()), bytes);
-                bytes
-            },
-        );
-        o.u32(bytes.len() as u32);
-        bytes.resize(bytes.len().next_multiple_of(4), 0);
-        bytes.as_chunks().0.iter().for_each(|&word| o.u32(u32::from_le_bytes(word)));
-    }
+    (0..4).for_each(|kind| put_shape(o, create_shape(i, kind, None)));
 }
 
 fn queries(i: &mut In, o: &mut Out) {
@@ -237,9 +239,22 @@ fn triangles(i: &mut In, o: &mut Out) {
 }
 
 fn edges(i: &mut In, o: &mut Out) {
-    i.u32();
+    if i.u32() == 0 {
+        return;
+    }
     let kind = i.u32();
-    let (shape, id) = (shape(i, kind), SubShapeID::default());
+    let (shape, id) = (create_shape(i, kind, None).unwrap(), SubShapeID::default());
+    put_shape(o, Ok(shape.clone()));
+    for _ in 0..2 {
+        let scale = vec3(i);
+        o.bool(shape.is_valid_scale(scale));
+        put(o, shape.make_scale_valid(scale));
+        if shape.is_valid_scale(scale) {
+            let bounds = shape.get_world_space_bounds(Mat44::identity(), scale);
+            put(o, bounds.min);
+            put(o, bounds.max);
+        }
+    }
     for _ in 0..10 {
         let direction = vec3(i);
         let mut face = Face::default();
@@ -251,7 +266,7 @@ fn edges(i: &mut In, o: &mut Out) {
             put(o, shape.get_support_function(mode, &mut buffer, Vec3::one()).unwrap().get_support(direction));
         }
     }
-    for _ in 0..8 {
+    for _ in 0..12 {
         let mut v = CollideSoftBodyVertex { position: vec3(i), inv_mass: 1.0, ..Default::default() };
         v.largest_penetration = -10.0;
         v.collision_plane = Plane::new(Vec3::axis_x(), 0.0);
