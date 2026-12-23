@@ -1,0 +1,22 @@
+[package]
+name = "rustyjolt-compute"
+description = "RustyJolt: compute shaders and the backend that runs them on the CPU"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Only the tests look at the test kit; it has to read the golden files of the same precision.
+double-precision = ["rustyjolt-math/double-precision", "rustyjolt-testkit/double-precision"]
+
+[dependencies]
+rustyjolt-math.workspace = true
+
+[dev-dependencies]
+rustyjolt-testkit.workspace = true
+
+[lints]
+workspace = true

@@ -19,6 +19,7 @@ mod convex_hull_shape_tests;
 mod convex_vs_triangles_test;
 mod estimate_collision_response_test;
 mod gjk_shape_tests;
+mod hair_tests;
 mod height_field_shape_tests;
 mod logging_character_contact_listener;
 mod motion_quality_linear_cast_tests;

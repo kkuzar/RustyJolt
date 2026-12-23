@@ -42,6 +42,7 @@ mod contact_listener;
 mod contact_setup;
 mod contact_solver;
 mod estimate_collision_response;
+pub mod hair;
 mod internal_edge_removing_collector;
 mod island_builder;
 #[allow(dead_code)] // The constraints use the rest
