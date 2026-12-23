@@ -505,8 +505,8 @@ impl World {
                 c.is_sensor_b = false;
             }
             let mut velocity = self.s.v(5.0);
-            // Not pushed at all
-            if self.s.next(8) == 0 {
+            // Not pushed at all. C++ divides 0 by 0 when such a body has no translation.
+            if self.s.next(8) == 0 && c.key.body_b != self.bodies[5] {
                 velocity = c.linear_velocity;
             }
             let delta_time = self.delta_time(0.1);
