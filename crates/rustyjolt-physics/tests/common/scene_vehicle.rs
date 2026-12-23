@@ -21,7 +21,6 @@ use super::{Line, SceneGroup};
 use super::{
     scene_vehicle_motorcycle as motorcycle, scene_vehicle_tracked as tracked, scene_vehicle_wheeled as wheeled,
 };
-use rustyjolt_math::{Vec3, Vec4};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -66,7 +65,7 @@ impl SceneGroup for Group {
                 if rest.word() == "reset" {
                     line.word();
                     let body = system.with_constraint_as(id, |v: &mut VehicleConstraint| v.get_vehicle_body()).unwrap();
-                    let lock = system.get_body_lock_interface().write(body).unwrap();
+                    let mut lock = system.get_body_lock_interface().write(body).unwrap();
                     system.with_constraint_as(id, |v: &mut VehicleConstraint| {
                         v.reset_gravity_override(lock.body().as_step());
                     });
