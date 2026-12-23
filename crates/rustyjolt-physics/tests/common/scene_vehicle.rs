@@ -39,8 +39,8 @@ pub struct Group {
     wheels: Vec<SceneWheel>,
     anti_roll_bars: VehicleAntiRollBars,
     lines: Vec<Vec<String>>,
-    /// The constraint, its listener and the class of its controller.
-    vehicles: Vec<(ConstraintId, Arc<dyn PhysicsStepListener>, String)>,
+    /// The constraint, its listener, the class of its controller and the body.
+    vehicles: Vec<(ConstraintId, Arc<dyn PhysicsStepListener>, String, BodyID)>,
 }
 
 impl SceneGroup for Group {
@@ -55,31 +55,38 @@ impl SceneGroup for Group {
             "controller" => self.lines.push(line.0.by_ref().cloned().collect()),
             "vehicle" => self.add_vehicle(system, bodies, line),
             "vehicle_input" => {
-                let (id, _, kind) = &self.vehicles[line.get::<usize>()];
-                system.with_constraint_as(*id, |vehicle: &mut VehicleConstraint| match kind.as_str() {
+                let (id, _, kind, _) = &self.vehicles[line.get::<usize>()];
+                let found = system.with_constraint_as(*id, |vehicle: &mut VehicleConstraint| match kind.as_str() {
                     "wheeled" => wheeled::input(vehicle, line),
                     "motorcycle" => motorcycle::input(vehicle, line),
                     "tracked" => tracked::input(vehicle, line),
                     _ => free_input(vehicle, line),
                 });
+                // C++ changes a removed vehicle too, which has no effect
+                if found.is_none() {
+                    line.0.by_ref().for_each(drop);
+                }
             }
             "vehicle_gravity" => {
-                let id = self.vehicles[line.get::<usize>()].0;
+                let (id, .., body) = self.vehicles[line.get::<usize>()];
                 let mut rest = Line(line.0.clone());
                 if rest.word() == "reset" {
                     line.word();
-                    let body = system.with_constraint_as(id, |v: &mut VehicleConstraint| v.get_vehicle_body()).unwrap();
                     let mut lock = system.get_body_lock_interface().write(body).unwrap();
-                    system.with_constraint_as(id, |v: &mut VehicleConstraint| {
+                    let found = system.with_constraint_as(id, |v: &mut VehicleConstraint| {
                         v.reset_gravity_override(lock.body().as_step());
                     });
+                    // C++ resets the factor of the body of a removed vehicle too
+                    if found.is_none() {
+                        lock.body().as_step().set_gravity_factor(1.0);
+                    }
                 } else {
                     let gravity = line.vec3();
                     system.with_constraint_as(id, |v: &mut VehicleConstraint| v.override_gravity(gravity));
                 }
             }
             "remove_vehicle" => {
-                let (id, listener, _) = &self.vehicles[line.get::<usize>()];
+                let (id, listener, ..) = &self.vehicles[line.get::<usize>()];
                 system.remove_step_listener(listener);
                 system.remove_constraint(*id);
             }
@@ -164,7 +171,7 @@ impl Group {
         let id = system.add_constraint(Box::new(vehicle));
         let listener: Arc<dyn PhysicsStepListener> = Arc::new(VehicleStepListener(id));
         system.add_step_listener(listener.clone());
-        self.vehicles.push((id, listener, kind));
+        self.vehicles.push((id, listener, kind, body));
     }
 }
 

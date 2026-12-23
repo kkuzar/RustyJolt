@@ -17,7 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 #[derive(Default)]
-struct NoSettings;
+struct NoSettings {
+    no_sleep: bool,
+}
 
 rtti!(NoSettings, "TestVehicleControllerSettings": dyn VehicleControllerSettings);
 
@@ -26,7 +28,7 @@ impl VehicleControllerSettings for NoSettings {
         &self,
         _wheels: &[Arc<dyn WheelSettings>],
     ) -> Result<Box<dyn VehicleController>, VehicleError> {
-        Ok(Box::new(NoController))
+        Ok(Box::new(NoController(self.no_sleep)))
     }
 
     fn save_binary_state(&self, stream: &mut dyn std::io::Write) -> std::io::Result<()> {
@@ -38,15 +40,15 @@ impl VehicleControllerSettings for NoSettings {
     }
 }
 
-struct NoController;
+struct NoController(bool);
 
 impl VehicleController for NoController {
     fn get_settings(&self, _: &Vehicle) -> Arc<dyn VehicleControllerSettings> {
-        Arc::new(NoSettings)
+        Arc::new(NoSettings { no_sleep: self.0 })
     }
 
     fn allow_sleep(&self) -> bool {
-        true
+        !self.0
     }
 
     fn pre_collide(&mut self, _: &mut Vehicle, _: &StepListenerContext, _: f32) {}
@@ -80,7 +82,7 @@ fn settings() -> VehicleConstraintSettings {
     VehicleConstraintSettings {
         wheels: wheels.into(),
         anti_roll_bars: vec![VehicleAntiRollBar::default()],
-        controller: Some(Arc::new(NoSettings)),
+        controller: Some(Arc::new(NoSettings::default())),
         ..Default::default()
     }
 }
@@ -180,6 +182,11 @@ fn settings_that_cpp_cannot_save_or_restore_are_errors() {
 
     let empty = save(&VehicleConstraintSettings { wheels: Vec::new(), ..settings() }).unwrap();
     assert_eq!(save_any(&*restore(&empty).unwrap()), empty);
+    // One wheel, which C++ cannot restore either, although the bytes after the number are those of the controller
+    let mut wheel = empty.clone();
+    let number = wheel.len() - 8;
+    wheel[number] = 1;
+    assert!(restore(&wheel).is_err());
     (0..empty.len()).for_each(|end| assert!(restore(&empty[..end]).is_err(), "{end}"));
     // Another class of controller
     let mut unknown = empty.clone();
@@ -325,4 +332,75 @@ fn removing_in_a_callback_panics() {
         assert_eq!(system.update(1.0 / 60.0, 1, &world.jobs), EPhysicsUpdateError::NONE);
         assert_eq!(caught.load(Relaxed), 1);
     }
+}
+
+#[test]
+fn a_disabled_vehicle_does_not_hold() {
+    let world = World::new(EMotionType::Static, EMotionType::Dynamic);
+    world.vehicle(|v| v.base_mut().enabled = false);
+    world.step(120);
+    assert!(world.height() < 0.3, "{}", world.height());
+}
+
+#[test]
+fn a_controller_can_refuse_sleep() {
+    for no_sleep in [false, true] {
+        let world = World::new(EMotionType::Static, EMotionType::Dynamic);
+        let lock = world.system.get_body_lock_interface().read(world.car).unwrap();
+        let controller = Some(Arc::new(NoSettings { no_sleep }) as Arc<dyn VehicleControllerSettings>);
+        let mut vehicle =
+            VehicleConstraint::new(lock.body(), &VehicleConstraintSettings { controller, ..settings() }).unwrap();
+        drop(lock);
+        vehicle.set_vehicle_collision_tester(world.vehicle(|v| v.get_vehicle_collision_tester().cloned()).unwrap());
+        world.system.remove_constraint(world.id);
+        let id = world.system.add_constraint(Box::new(vehicle));
+        world.system.add_step_listener(Arc::new(VehicleStepListener(id)));
+        world.step(300);
+        assert_eq!(world.system.get_body_interface().is_active(world.car), no_sleep);
+    }
+}
+
+#[test]
+fn the_wheels_know_the_velocity_of_the_ground() {
+    let world = World::new(EMotionType::Kinematic, EMotionType::Dynamic);
+    world.system.get_body_interface().set_linear_velocity(world.floor, Vec3::new(1.0, 0.0, 0.0));
+    world.step(10);
+    world.vehicle(|v| {
+        assert!(v.get_wheels().iter().all(|wheel| wheel.get_contact_point_velocity() == Vec3::new(1.0, 0.0, 0.0)));
+    });
+}
+
+/// A tester that finds the body of the vehicle: C++ accepts it, and then the vehicle pushes itself.
+struct OwnBody(BodyID);
+
+impl VehicleCollisionTester for OwnBody {
+    fn collide(&self, _: &StepListenerContext, _: &Vehicle, _: u32, origin: RVec3, _: Vec3) -> Option<WheelHit> {
+        Some(WheelHit {
+            body: self.0,
+            sub_shape: SubShapeID::default(),
+            position: origin,
+            normal: Vec3::axis_y(),
+            suspension_length: 0.1,
+        })
+    }
+
+    fn predict_contact_properties(
+        &self,
+        _: &StepListenerContext,
+        _: &Vehicle,
+        _: u32,
+        _: RVec3,
+        _: Vec3,
+        _: &mut WheelHit,
+    ) {
+    }
+}
+
+#[test]
+fn a_tester_cannot_find_the_own_body() {
+    let world = World::new(EMotionType::Static, EMotionType::Dynamic);
+    let car = world.car;
+    world.vehicle(|v| v.set_vehicle_collision_tester(Arc::new(OwnBody(car))));
+    world.step(2);
+    assert_eq!(world.contacts(), 0);
 }
