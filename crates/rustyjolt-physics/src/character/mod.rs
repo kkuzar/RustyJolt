@@ -12,11 +12,8 @@ mod character_id;
 mod character_virtual;
 mod character_vs_character;
 
+pub use character::*;
 pub use character_base::*;
 pub use character_id::*;
 pub use character_virtual::*;
 pub use character_vs_character::*;
-
-// Empty until its package is merged. Remove the attribute then
-#[allow(unused_imports)]
-pub use character::*;
