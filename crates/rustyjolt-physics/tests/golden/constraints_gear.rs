@@ -322,7 +322,22 @@ fn independent_axis_part(c: &mut Case, type1: EMotionType, type2: EMotionType) -
     let limit = c.s.f(0.0, 5.0);
     let (min, max) = [(0.0, f32::MAX), (-limit, limit), (-f32::MAX, 0.0), (-f32::MAX, f32::MAX)][kind as usize];
     let part = IndependentAxisConstraintPart::default();
-    part!(c, ids, part, true, (r1, n1, r2, n2, ratio), (n1, n2, ratio), (n1, n2, ratio, min, max), (n1, n2, ratio))
+    // Each setup has other points, so that an old value is seen
+    let setup = Cell::new(0.0);
+    let scale = || {
+        setup.set(setup.get() + 1.0);
+        setup.get()
+    };
+    part!(
+        c,
+        ids,
+        part,
+        true,
+        (scale() * r1, n1, setup.get() * r2, n2, ratio),
+        (n1, n2, ratio),
+        (n1, n2, ratio, min, max),
+        (n1, n2, ratio)
+    )
 }
 
 fn gear_part(c: &mut Case) -> f32 {

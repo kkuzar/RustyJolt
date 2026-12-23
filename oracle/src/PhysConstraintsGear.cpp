@@ -310,8 +310,9 @@ float sIndependentAxisPart(Case &c, EMotionType inType1, EMotionType inType2)
 	float min_lambda = kind == 0? 0.0f : kind == 1? -limit : -FLT_MAX;
 	float max_lambda = kind == 2? 0.0f : kind == 1? limit : FLT_MAX;
 	IndependentAxisConstraintPart part = IndependentAxisConstraintPart(); // Sets the memory to 0, see sPulley
+	float setup = 0; // Each setup has other points, so that an old value is seen
 	return sPart(c, part,
-		[&] { part.CalculateConstraintProperties(b1, b2, r1, n1, r2, n2, ratio); },
+		[&] { setup += 1; part.CalculateConstraintProperties(b1, b2, setup * r1, n1, setup * r2, n2, ratio); },
 		[&](float inRatio) { part.WarmStart(b1, b2, n1, n2, ratio, inRatio); },
 		[&] { return part.SolveVelocityConstraint(b1, b2, n1, n2, ratio, min_lambda, max_lambda); },
 		[&](float inC) { return part.SolvePositionConstraint(b1, b2, n1, n2, ratio, inC, 0.2f); });
