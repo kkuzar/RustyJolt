@@ -6,7 +6,7 @@
 //! Compares the selection and the resampling of strands with C++. See `oracle/src/PhysHairStrands.cpp`.
 
 use rustyjolt_math::Float3;
-use rustyjolt_physics::hair::{HairSettings, Material, SStrand, SVertex};
+use rustyjolt_physics::hair::{HairSettings, Material, NO_INFLUENCE, SStrand, SVertex};
 use rustyjolt_testkit::{Golden, In, Out};
 
 fn write_strand(o: &mut Out, s: &SStrand) {
@@ -110,4 +110,22 @@ fn hair_strands() {
             write_strand(o, s);
         }
     });
+}
+
+/// The last vertex of a simulated strand without vertices is number -1 in C++, which wraps, so the search for the closest
+/// strand reads the vertices of the next strands and selects the empty one.
+#[test]
+fn an_empty_strand_is_the_closest() {
+    let vertices = [0.0, 1.0, 0.0, 1.0, 4.0, 5.0].map(|y| SVertex::new(Float3::new(0.0, y, 0.0), 1.0));
+    let strands = [SStrand::new(0, 0, 0), SStrand::new(0, 2, 0), SStrand::new(2, 4, 0), SStrand::new(4, 6, 0)];
+    let mut settings = HairSettings {
+        materials: vec![Material { simulation_strands_fraction: 0.75, ..Default::default() }],
+        ..Default::default()
+    };
+    settings.init_render_and_simulation_strands(&vertices, &strands).unwrap();
+    let simulated: Vec<_> = settings.sim_strands.iter().map(|s| (s.start_vtx, s.end_vtx)).collect();
+    assert_eq!(simulated, [(0, 0), (0, 2), (2, 4)]);
+    // The second strand is attached to the empty one, which has no vertex for it
+    let influences: Vec<_> = settings.render_vertices.iter().map(|v| v.influences[0].vertex_index).collect();
+    assert_eq!(influences, [NO_INFLUENCE, NO_INFLUENCE, 0, 1, 2, 3]);
 }

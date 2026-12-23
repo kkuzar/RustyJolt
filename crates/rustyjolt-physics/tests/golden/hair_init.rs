@@ -209,11 +209,49 @@ fn init(system: &dyn ComputeSystem, i: &mut In, o: &mut Out) {
     }
 }
 
+/// Influences of vertices that are in no strand. Their frames are no rotations, and often a second `init` follows.
+fn influences(system: &dyn ComputeSystem, i: &mut In, o: &mut Out) {
+    let mut sim_vertices = vec![SVertex::new(Float3::default(), 0.0), SVertex::new(Float3::new(0.0, 1.0, 0.0), 1.0)];
+    for _ in 0..4 {
+        let position = f3(i);
+        let [x, y, z, w] = i.f32s();
+        sim_vertices.push(SVertex { bishop: Float4::new(x, y, z, w), ..SVertex::new(position, 1.0) });
+    }
+    let render_vertices = (0..6)
+        .map(|_| RVertex {
+            position: f3(i),
+            influences: std::array::from_fn(|_| SVertexInfluence { vertex_index: i.u32(), ..Default::default() }),
+        })
+        .collect();
+    let mut s = HairSettings {
+        materials: vec![Material::default()],
+        sim_vertices,
+        sim_strands: vec![SStrand::new(0, 2, 0)],
+        grid_size: UVec4::new(2, 2, 2, 0),
+        simulation_bounds_padding: Vec3::replicate(0.1),
+        render_vertices,
+        ..Default::default()
+    };
+    for _ in 0..i.u32() {
+        s.init().unwrap();
+    }
+    let mut influences = s.render_vertices.iter().flat_map(|v| &v.influences);
+    for inf in influences.clone() {
+        o.u32(inf.vertex_index);
+        put3(o, inf.relative_position);
+        o.f32(inf.weight);
+    }
+    // Here C++ reads out of range
+    let without_strand = influences.any(|inf| inf.vertex_index != NO_INFLUENCE && inf.vertex_index >= 2);
+    assert_eq!(Arc::new(s).init_compute(system).is_err(), without_strand);
+}
+
 #[test]
 fn golden_hair_init() {
     let system = ComputeSystemCPU::default();
     let golden = Golden::load("phys.hair_init");
     golden.check("init", |i, o| init(&system, i, o));
+    golden.check("influences", |i, o| influences(&system, i, o));
 }
 
 /// What only `init` can see in the inputs is an error too. C++ calculates NaN, or reads out of range.
@@ -234,12 +272,18 @@ fn init_rejects_what_has_no_frame() {
     assert!(groom([p(0.0, 0.0), p(1.0, 0.0), p(2.0, 0.0)], p(0.0, 2.0)).init().is_err());
     assert!(groom(scalp, p(0.0, 0.0)).init().is_err());
 
-    // An influence of a vertex that is in no strand, with a frame that is no rotation
+    // A gravity preload that takes the whole length of the rod away
     let mut s = groom(scalp, p(0.0, 2.0));
-    s.sim_vertices.push(SVertex { bishop: Float4::new(0.0, 0.0, 0.0, 0.0), ..Default::default() });
-    let mut influences = [SVertexInfluence::default(); 3];
-    influences[0].vertex_index = 2;
-    s.render_vertices = vec![RVertex { position: p(0.0, 1.0), influences }];
+    s.scalp_triangles.clear();
+    s.materials[0] = Material {
+        gravity_factor: Gradient::new(1.0, 1.0),
+        gravity_preload_factor: 1.0,
+        stretch_compliance: 1.0,
+        ..Default::default()
+    };
+    s.initial_gravity = Vec3::new(0.0, 0.5, 0.0);
+    assert!(s.init().is_ok());
+    s.initial_gravity = Vec3::new(0.0, 1.0, 0.0);
     assert!(s.init().is_err());
 }
 
@@ -323,4 +367,53 @@ fn init_takes_the_triangle_of_the_tree_order() {
     };
     s.init().unwrap();
     assert_eq!(s.skin_points[0].triangle_index, 6);
+}
+
+/// C++ visits also the first child of a node only when it is strictly closer than the closest triangle. Here a visit at the
+/// same distance finds triangle 18, closer by rounding only.
+#[test]
+fn init_skips_a_first_child_at_the_same_distance() {
+    let points = [
+        (0.75, 0.0, 0.75),
+        (0.25, 0.125, 0.125),
+        (0.0, 0.25, 0.875),
+        (1.125, 0.25, 1.625),
+        (0.25, 0.25, 1.5),
+        (1.125, 0.25, 1.625),
+    ];
+    let triangles = [
+        [3, 1, 0],
+        [2, 3, 1],
+        [0, 4, 1],
+        [4, 0, 1],
+        [5, 2, 0],
+        [2, 3, 0],
+        [5, 2, 0],
+        [4, 2, 3],
+        [1, 2, 3],
+        [3, 4, 5],
+        [0, 4, 5],
+        [4, 2, 1],
+        [4, 3, 1],
+        [5, 4, 1],
+        [4, 0, 3],
+        [4, 3, 5],
+        [1, 5, 0],
+        [0, 4, 5],
+        [2, 5, 3],
+        [0, 5, 2],
+        [5, 0, 4],
+        [0, 4, 3],
+    ];
+    let root = Float3::new(-0.4, 0.70000005, 0.79999995);
+    let mut s = HairSettings {
+        materials: vec![Material::default()],
+        sim_vertices: vec![SVertex::new(root, 0.0), SVertex::new(Float3::new(root.x, root.y + 3.0, root.z), 1.0)],
+        sim_strands: vec![SStrand::new(0, 2, 0)],
+        scalp_vertices: points.map(|(x, y, z)| Float3::new(x, y, z)).to_vec(),
+        scalp_triangles: triangles.map(|[a, b, c]| IndexedTriangleNoMaterial::new(a, b, c)).to_vec(),
+        ..Default::default()
+    };
+    s.init().unwrap();
+    assert_eq!(s.skin_points[0].triangle_index, 11);
 }

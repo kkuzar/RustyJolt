@@ -381,8 +381,65 @@ static void Run(In &i, Out &o)
 	}
 }
 
+// Influences of vertices that are in no strand: Init uses the frame that they have, also one that is no rotation. InitCompute
+// reads out of range for them. Often a second Init follows, which sums the weights in the order of the first one.
+static void Influences(In &i, Out &o)
+{
+	Ref<HairSettings> s = new HairSettings;
+	s->mMaterials.resize(1);
+	s->mGridSize = UVec4(2, 2, 2, 0);
+	s->mSimulationBoundsPadding = Vec3::sReplicate(0.1f);
+	s->mSimVertices.push_back(HairSettings::SVertex(Float3(0, 0, 0), 0.0f));
+	s->mSimVertices.push_back(HairSettings::SVertex(Float3(0, 1, 0), 1.0f));
+	s->mSimStrands.push_back(HairSettings::SStrand(0, 2, 0));
+	for (int v = 0; v < 4; ++v)
+	{
+		HairSettings::SVertex vertex(Range3(i, -0.5f, 1.5f), 1.0f);
+		float scale = Pick(i, { 0.0f, 1.0f, 1.0f, 2.0f, 1000.0f });
+		float x = Range(i, -scale, scale), y = Range(i, -scale, scale), z = Range(i, -scale, scale), w = Range(i, -scale, scale);
+		vertex.mBishop = Float4(x, y, z, w);
+		s->mSimVertices.push_back(vertex);
+	}
+	for (int r = 0; r < 6; ++r)
+	{
+		HairSettings::RVertex v;
+		v.mPosition = Range3(i, -0.5f, 1.5f);
+		for (HairSettings::SVertexInfluence &inf : v.mInfluences)
+			if (Draw(i, 8) != 0)
+				inf.mVertexIndex = Draw(i, 6);
+		s->mRenderVertices.push_back(v);
+	}
+	uint32 num_inits = 1 + Draw(i, 2);
+
+	i.mWords.clear();
+	for (size_t v = 2; v < s->mSimVertices.size(); ++v)
+	{
+		Put(i.mWords, s->mSimVertices[v].mPosition);
+		Put(i.mWords, s->mSimVertices[v].mBishop);
+	}
+	for (const HairSettings::RVertex &v : s->mRenderVertices)
+	{
+		Put(i.mWords, v.mPosition);
+		for (const HairSettings::SVertexInfluence &inf : v.mInfluences)
+			i.mWords.push_back(inf.mVertexIndex);
+	}
+	i.mWords.push_back(num_inits);
+
+	float max_dist_sq;
+	for (uint32 n = 0; n < num_inits; ++n)
+		s->Init(max_dist_sq);
+	for (const HairSettings::RVertex &v : s->mRenderVertices)
+		for (const HairSettings::SVertexInfluence &inf : v.mInfluences)
+		{
+			o(uint32(inf.mVertexIndex));
+			Put(o.mWords, inf.mRelativePosition);
+			o(inf.mWeight);
+		}
+}
+
 static Register sHairInit("phys.hair_init", {
 	{ "init", Run },
+	{ "influences", Influences },
 });
 
 } // HairInitOracle
