@@ -44,7 +44,6 @@ mod contact_solver;
 mod estimate_collision_response;
 mod internal_edge_removing_collector;
 mod island_builder;
-#[allow(dead_code)] // The constraints use the rest
 mod lanes;
 mod large_island_splitter;
 mod manifold_between_two_faces;
@@ -59,6 +58,7 @@ mod physics_settings;
 mod physics_step_listener;
 mod physics_system;
 mod physics_update_error;
+mod ragdoll;
 mod ray_cast;
 mod shape;
 mod shape_cast;
@@ -94,8 +94,8 @@ pub use collision_collector::*;
 pub use collision_dispatch::{CastShape, CollideShape, CollisionDispatch};
 pub use collision_group::{CollisionGroup, GroupFilter, GroupFilterTable};
 pub use constraint::*;
-pub use constraint_manager::{ConstraintId, ConstraintList, ConstraintManager};
-pub use constraints::contact::*;
+pub use constraint_manager::{BatchConstraints, ConstraintGuard, ConstraintId, ConstraintList, ConstraintManager};
+pub use constraints::*;
 pub use contact_constraint::*;
 pub use contact_constraint_manager::*;
 pub use contact_listener::*;
@@ -126,7 +126,7 @@ pub use two_body_constraint::*;
 
 // Empty until their packages are merged. Remove the attribute after stage 6
 #[allow(unused_imports)]
-pub use {skeleton::*, vehicle::*};
+pub use {ragdoll::*, skeleton::*, vehicle::*};
 
 // Empty until their packages are merged. Remove the attribute after stage 4
 #[allow(unused_imports)]

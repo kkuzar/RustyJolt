@@ -1,0 +1,26 @@
+# The motors, the kinematic drive and the teleport of ragdolls, changed between the steps
+steps 100
+hashes
+limits 1024 4096 4096
+add static box 20 1 20 0  0 -1 0
+ragdoll 0 1 0  0 0 0 1
+ragdoll 3 1 0  0 0.70710677 0 0.70710677
+ragdoll 6 3 0  0.70710677 0 0 0.70710677
+step 10
+ragdoll_motors 0 position dead_pose2 0
+ragdoll_motors 1 velocity walk 0.5 0.48
+ragdoll_motors 2 position dead_pose3 0
+step 11
+ragdoll_motors 1 velocity walk 0.5166667 0.5
+step 12
+ragdoll_motors 1 velocity walk 0.5333333 0.5166667
+step 30
+save
+ragdoll_pose 0 set neutral 0  0 1.5 0
+ragdoll_pose 1 kinematic walk 0.2  3 1.5 0
+step 40
+ragdoll_motors 0 velocity sprint 0.1 0.0833333
+step 60
+restore
+ragdoll_pose 2 kinematic dead_pose4 0  6 2 0
+ragdoll_motors 2 position dead_pose4 0

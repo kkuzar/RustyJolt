@@ -7,7 +7,7 @@
 
 use super::{Options, SystemShared};
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard};
+use rustyjolt_core::sync::{AtomicU32, Mutex, Ordering::Relaxed, RwLock, RwLockReadGuard, lock};
 use rustyjolt_core::{JobHandle, JobScope};
 use rustyjolt_math::{RVec3, Vec3};
 use std::ops::Range;
@@ -96,9 +96,11 @@ impl Padded {
     }
 }
 
-/// Locks, also after a panic in a job.
-pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// The memory of a batch of a large island.
+#[derive(Default)]
+pub struct BatchMemory {
+    pub solver: ContactSolver,
+    pub constraints: BatchConstraints,
 }
 
 /// One collision step.
@@ -140,7 +142,7 @@ pub struct Step {
     /// Not set when the settings do not want it.
     pub splitter: OnceLock<LargeIslandSplitter>,
     /// By batch of the splitter: the memory of the batch between two iterations.
-    batches: OnceLock<Box<[Mutex<ContactSolver>]>>,
+    batches: OnceLock<Box<[Mutex<BatchMemory>]>>,
 
     /// The bodies for continuous collision detection, found by the jobs that integrate.
     pub found_ccd_bodies: Mutex<Vec<CCDBody>>,
@@ -196,8 +198,13 @@ impl Step {
         std::mem::take(&mut self.contacts.write().unwrap_or_else(PoisonError::into_inner))
     }
 
-    pub fn batches(&self, splitter: &LargeIslandSplitter) -> &[Mutex<ContactSolver>] {
+    pub fn batches(&self, splitter: &LargeIslandSplitter) -> &[Mutex<BatchMemory>] {
         self.batches.get_or_init(|| (0..splitter.max_batches()).map(|_| Mutex::default()).collect())
+    }
+
+    /// Gives the constraints back that the batches still have after a panic.
+    pub fn put_constraints(&self, constraints: &ConstraintList) {
+        self.batches.get().into_iter().flatten().for_each(|batch| constraints.put_batch(&mut lock(batch).constraints));
     }
 }
 

@@ -1,0 +1,13 @@
+# Ragdolls of the samples fall on each other on a mesh, with motors to the pose of dead_pose1
+steps 120
+hashes
+limits 1024 4096 4096
+add static mesh_grid 16 1 0.5  0 0 0
+ragdoll 0 1 0  0 0 0 1
+ragdoll 0 1.6 0  0 0.38268343 0 0.92387953
+ragdoll 0 2.2 0  0 0.70710677 0 0.70710677
+ragdoll 0 2.8 0  0 0.92387953 0 0.38268343
+ragdoll 0 3.4 0  0 1 0 0
+ragdoll 0 4 0  0 0.92387953 0 -0.38268343
+ragdoll 0 4.6 0  0 0.70710677 0 -0.70710677
+ragdoll 0 5.2 0  0 0.38268343 0 -0.92387953

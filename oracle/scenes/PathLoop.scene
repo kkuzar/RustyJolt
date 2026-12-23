@@ -1,0 +1,43 @@
+# Path constraints on closed paths: each rotation constraint type, each state of the motor and friction, around the end of
+# the path and back to a saved state. Body 1 is the world or a kinematic body, and one pair is dynamic. Boxes are apart.
+steps 90
+add kinematic box 0.5 0.5 0.5 0.05  0 20 0  angular_velocity 0 0.7 0
+add dynamic box 0.4 0.2 0.3 0.05  4 30 0  velocity 0 0 3 angular_velocity 0.3 0.5 -0.2
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.4 0.2 0.3 0.05  4 40 0  velocity 0 0 4 angular_velocity 0.3 0.5 -0.2
+add dynamic box 0.4 0.2 0.3 0.05  4 50 0  velocity 0 0 5 angular_velocity 0.3 0.5 -0.2
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.4 0.2 0.3 0.05  4 60 0  velocity 0 0 6 angular_velocity 0.3 0.5 -0.2
+add dynamic box 0.4 0.2 0.3 0.05  4 70 0  velocity 0 0 7 angular_velocity 0.3 0.5 -0.2
+add dynamic box 0.4 0.2 0.3 0.05  4 20 0  velocity 0 1 -4
+add dynamic box 1 0.2 1 0.05  20 5 0  angular_velocity 0 1 0.5
+add dynamic sphere 0.4  24 5 0  velocity 0 0 6
+add dynamic box 0.4 0.2 0.3 0.05  44 5 0  gravity_factor 0 dofs 59 velocity 0 0 2
+constraint Path world 1 1 8 4 0 0 0 0 3.14159265 0 1 0 2.82842712 0 2.82842712 -2.22144147 0 2.22144147 0 1 0 0 0 4 -3.14159265 0 0 0 1 0 -2.82842712 0 2.82842712 -2.22144147 0 -2.22144147 0 1 0 -4 0 0 0 0 -3.14159265 0 1 0 -2.82842712 0 -2.82842712 2.22144147 0 -2.22144147 0 1 0 0 0 -4 3.14159265 0 0 0 1 0 2.82842712 0 -2.82842712 2.22144147 0 2.22144147 0 1 0 mPathPosition 0 30 0 mRotationConstraintType 0
+constraint Path world 2 1 8 4 0 0 0 0 3.14159265 0 1 0 2.82842712 0 2.82842712 -2.22144147 0 2.22144147 0 1 0 0 0 4 -3.14159265 0 0 0 1 0 -2.82842712 0 2.82842712 -2.22144147 0 -2.22144147 0 1 0 -4 0 0 0 0 -3.14159265 0 1 0 -2.82842712 0 -2.82842712 2.22144147 0 -2.22144147 0 1 0 0 0 -4 3.14159265 0 0 0 1 0 2.82842712 0 -2.82842712 2.22144147 0 2.22144147 0 1 0 mPathPosition 0 40 0 mRotationConstraintType 1
+constraint Path world 3 1 8 4 0 0 0 0 3.14159265 0 1 0 2.82842712 0 2.82842712 -2.22144147 0 2.22144147 0 1 0 0 0 4 -3.14159265 0 0 0 1 0 -2.82842712 0 2.82842712 -2.22144147 0 -2.22144147 0 1 0 -4 0 0 0 0 -3.14159265 0 1 0 -2.82842712 0 -2.82842712 2.22144147 0 -2.22144147 0 1 0 0 0 -4 3.14159265 0 0 0 1 0 2.82842712 0 -2.82842712 2.22144147 0 2.22144147 0 1 0 mPathPosition 0 50 0 mRotationConstraintType 2
+constraint Path world 4 1 8 4 0 0 0 0 3.14159265 0 1 0 2.82842712 0 2.82842712 -2.22144147 0 2.22144147 0 1 0 0 0 4 -3.14159265 0 0 0 1 0 -2.82842712 0 2.82842712 -2.22144147 0 -2.22144147 0 1 0 -4 0 0 0 0 -3.14159265 0 1 0 -2.82842712 0 -2.82842712 2.22144147 0 -2.22144147 0 1 0 0 0 -4 3.14159265 0 0 0 1 0 2.82842712 0 -2.82842712 2.22144147 0 2.22144147 0 1 0 mPathPosition 0 60 0 mRotationConstraintType 3
+constraint Path world 5 1 8 4 0 0 0 0 3.14159265 0 1 0 2.82842712 0 2.82842712 -2.22144147 0 2.22144147 0 1 0 0 0 4 -3.14159265 0 0 0 1 0 -2.82842712 0 2.82842712 -2.22144147 0 -2.22144147 0 1 0 -4 0 0 0 0 -3.14159265 0 1 0 -2.82842712 0 -2.82842712 2.22144147 0 -2.22144147 0 1 0 0 0 -4 3.14159265 0 0 0 1 0 2.82842712 0 -2.82842712 2.22144147 0 2.22144147 0 1 0 mPathPosition 0 70 0 mRotationConstraintType 4
+constraint Path 0 6 1 8 4 0 0 0 0 3.14159265 0 1 0 2.82842712 0 2.82842712 -2.22144147 0 2.22144147 0 1 0 0 0 4 -3.14159265 0 0 0 1 0 -2.82842712 0 2.82842712 -2.22144147 0 -2.22144147 0 1 0 -4 0 0 0 0 -3.14159265 0 1 0 -2.82842712 0 -2.82842712 2.22144147 0 -2.22144147 0 1 0 0 0 -4 3.14159265 0 0 0 1 0 2.82842712 0 -2.82842712 2.22144147 0 2.22144147 0 1 0 mPathPosition 0 0 0 mRotationConstraintType 5 mMaxFrictionForce 3000
+constraint Path 7 8 1 8 4 0 0 0 0 3.14159265 0 1 0 2.82842712 0 2.82842712 -2.22144147 0 2.22144147 0 1 0 0 0 4 -3.14159265 0 0 0 1 0 -2.82842712 0 2.82842712 -2.22144147 0 -2.22144147 0 1 0 -4 0 0 0 0 -3.14159265 0 1 0 -2.82842712 0 -2.82842712 2.22144147 0 -2.22144147 0 1 0 0 0 -4 3.14159265 0 0 0 1 0 2.82842712 0 -2.82842712 2.22144147 0 2.22144147 0 1 0 mPathPosition 0 0 0 mRotationConstraintType 4 mPositionMotorSettings 0 2 1 -20000 20000 -10 10
+constraint Path world 9 1 1 40 5 0 0 0 9 0 1 0 mPathRotation 0 0 0 1 mRotationConstraintType 1
+motor 0 0 1 5 0
+motor 1 0 2 0 7.5
+motor 6 0 3 -2 1
+step 20
+motor 2 0 3 4 7.9
+motor 3 0 1 -6 0
+friction 4 0 500
+motor 6 0 2 0 0.25
+step 30
+save
+step 45
+motor 0 0 2 0 0.5
+motor 1 0 0 0 0
+motor 2 0 2 0 -3
+step 55
+enable 3 0
+friction 5 0 0
+step 65
+restore
+step 75
+remove_constraint 4
+enable 3 1

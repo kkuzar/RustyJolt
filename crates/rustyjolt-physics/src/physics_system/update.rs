@@ -5,10 +5,10 @@
 
 //! `PhysicsSystem::update`: the locks, the graph of the jobs, and what happens after a panic.
 
-use super::step_world::{MAX_CONCURRENCY, Step, StepJobs, StepWorld, lock};
+use super::step_world::{MAX_CONCURRENCY, Step, StepJobs, StepWorld};
 use super::{SystemShared, body_pair_queue::BodyPairQueues, ccd, find_collisions, gravity, integrate, solve};
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, MutexGuard, Ordering::Relaxed};
+use rustyjolt_core::sync::{AtomicU32, MutexGuard, Ordering::Relaxed, lock};
 use rustyjolt_core::{Barrier, JobHandle, JobScope, JobSystem};
 use rustyjolt_math::std_min;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -163,6 +163,7 @@ impl Drop for StepLocks<'_> {
             self.bodies.put_cold(world.cold);
             *self.constraints = world.constraints;
             if !self.is_done {
+                world.steps.iter().for_each(|step| step.put_constraints(&self.constraints));
                 self.clean_up(&world.steps);
             }
         }
@@ -473,6 +474,7 @@ fn step_listeners(world: &StepWorld, step: &Step) {
         (step.is_first, step.is_last),
         world.active_bodies(),
         &world.constraints,
+        (&*world.shared.object_vs_broad_phase_layer_filter, &*world.shared.object_layer_pair_filter),
     );
     let (batch_size, end) = (step_listeners_batch_size(&world.options.settings), world.step_listeners.len() as u32);
     while let Some(batch) = step.step_listener_read.take(batch_size, end) {

@@ -7,12 +7,16 @@ use crate::*;
 use rustyjolt_core::StaticArray;
 use rustyjolt_math::Mat44;
 use rustyjolt_stream::rtti;
+use std::sync::Arc;
 
 /// The settings of a constraint between two bodies.
 pub trait TwoBodyConstraintSettings: ConstraintSettings {
     /// Creates the constraint. Use [`Body::fixed_to_world`] for the world, and [`BodyInterface::create_constraint`] for
     /// IDs.
     fn create(&self, body1: BodyRef, body2: BodyRef) -> Box<dyn TwoBodyConstraint>;
+
+    /// A copy of these settings, to change settings that are shared.
+    fn clone_settings(&self) -> Arc<dyn TwoBodyConstraintSettings>;
 }
 
 /// The attributes of [`TwoBodyConstraintSettings`]: only those of the base class. C++ has it as abstract class.
@@ -40,16 +44,26 @@ pub trait TwoBodyConstraint: Constraint {
     fn get_constraint_to_body2_matrix(&self) -> Mat44;
 }
 
+/// The two bodies of a constraint.
+#[inline(always)]
+pub(crate) fn two_bodies(ids: [BodyID; 2], bodies: Bodies<'_>) -> [BodyStep<'_>; 2] {
+    [bodies.get_or_fixed_to_world(ids[0]), bodies.get_or_fixed_to_world(ids[1])]
+}
+
 /// The functions of [`Constraint`] that are the same for all constraints between two bodies. In C++ these are the
 /// functions of the class `TwoBodyConstraint`.
 impl dyn TwoBodyConstraint {
-    fn bodies<'a>(&self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
-        [self.get_body1(), self.get_body2()].map(|id| bodies.get_or_fixed_to_world(id))
+    /// The two bodies. The functions of a constraint call it once.
+    #[inline(always)]
+    pub(crate) fn bodies<'a>(&self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
+        two_bodies([self.get_body1(), self.get_body2()], bodies)
     }
 
     /// The places in the list of active bodies.
-    fn dynamic_bodies(&self, bodies: Bodies) -> [Option<u32>; 2] {
-        self.bodies(bodies).map(|b| (b.is_dynamic() && b.is_active()).then(|| b.get_index_in_active_bodies_internal()))
+    #[inline(always)]
+    fn dynamic_bodies([a, b]: [BodyStep; 2]) -> [Option<u32>; 2] {
+        let index = |b: BodyStep| (b.is_dynamic() && b.is_active()).then(|| b.get_index_in_active_bodies_internal());
+        [index(a), index(b)]
     }
 
     /// For [`Constraint::is_active`].
@@ -79,7 +93,7 @@ impl dyn TwoBodyConstraint {
         }
 
         // Only two dynamic bodies must be in one island: a constraint cannot change the velocity of a kinematic body
-        let [body1, body2] = self.dynamic_bodies(bodies);
+        let [body1, body2] = Self::dynamic_bodies(pair);
         if let (Some(body1), Some(body2)) = (body1, body2) {
             builder.link_bodies(body1, body2);
         }
@@ -88,7 +102,7 @@ impl dyn TwoBodyConstraint {
 
     /// For [`Constraint::build_island_splits`].
     pub fn build_island_splits_two_bodies(&self, bodies: Bodies, masks: &SplitMasks) -> u32 {
-        let [body1, body2] = self.dynamic_bodies(bodies);
+        let [body1, body2] = Self::dynamic_bodies(self.bodies(bodies));
         masks.assign_split(body1, body2)
     }
 }
