@@ -107,7 +107,8 @@ struct Listener final : ContactListener
 
 struct World
 {
-	explicit	World(uint32 inSeed) : mScript { inSeed }
+	/// With a scale the impulses overflow
+	explicit	World(uint32 inSeed, float inVelocityScale = 1.0f) : mScript { inSeed }
 	{
 		// Sometimes too few
 		uint32 max_pairs = mScript(4) == 0? 1 + mScript(12) : 128;
@@ -156,6 +157,17 @@ struct World
 				// Only the rotation makes the pair in the cache too old
 				s.mLinearVelocity = Vec3::sZero();
 				s.mAngularVelocity = mScript.V(3);
+			}
+			if (inVelocityScale != 1.0f)
+			{
+				s.mLinearVelocity *= inVelocityScale;
+				s.mAngularVelocity *= inVelocityScale;
+				s.mMaxLinearVelocity = s.mMaxAngularVelocity = 1.0e19f;
+				s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+				s.mMassPropertiesOverride.mMass = 1.0e22f;
+				// Friction and a second iteration would make NaN of each infinite velocity
+				s.mFriction = 0.0f;
+				s.mNumVelocityStepsOverride = 1;
 			}
 			Vec3 force = mScript.V(100.0f);
 			Body *body = bi.CreateBody(s);
@@ -309,6 +321,14 @@ struct World
 			mLog(mBodies[b]->GetLinearVelocity(), mBodies[b]->GetAngularVelocity(), mBodies[b]->IsActive());
 		Hash(o, mLog);
 
+		if (mResetVelocities)
+			for (uint32 b = 0; b < mNumBodies; ++b)
+				if (!mBodies[b]->IsStatic())
+				{
+					mBodies[b]->SetLinearVelocity(Vec3::sZero());
+					mBodies[b]->SetAngularVelocity(Vec3::sZero());
+				}
+
 		Manager::ContactAllocator ccd = mManager.GetContactAllocator();
 		Ccd(ccd);
 		Hash(o, mLog);
@@ -351,6 +371,9 @@ struct World
 		StateRecorderImpl recorder;
 		mManager.SaveState(recorder, nullptr);
 		std::string data = recorder.GetData();
+		// The sign of a NaN differs per CPU and compiler. The floats are not aligned
+		for (size_t at = 0; (at = data.find(std::string("\0\0\xc0\xff", 4), at)) != std::string::npos; at += 4)
+			data[at + 3] = 0x7f;
 		mLog(uint32(data.size()), HashBytes(data.data(), uint(data.size())));
 		Hash(o, mLog);
 
@@ -371,6 +394,7 @@ struct World
 	PhysicsUpdateContext mContext { mTemp };
 	Out			mLog;
 	float		mDepth;
+	bool		mResetVelocities = false; ///< After the solver, because the asserts of Jolt forbid velocities that are not finite
 	uint32		mNumBodies;
 	Body *		mBodies[8];
 	uint32		mChanges[8][8] = {};
@@ -397,6 +421,47 @@ static void sSteps(In &i, Out &o)
 	}
 }
 
+/// A world whose velocities grow to NaN in the third step, also with the sign bit. This is too rare for random worlds
+static void sNotANumber(In &i, Out &o)
+{
+	uint32 seed = 0x8108556f;
+	sPush(i.mWords, seed);
+	World world(seed);
+	Out log;
+	for (int n = 0; n < 3; ++n)
+	{
+		log.mWords.clear();
+		world.mResetVelocities = n == 2;
+		world.Step(log);
+	}
+	o(HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
+}
+
+/// Impulses that become infinite
+static void sOverflow(In &i, Out &o)
+{
+	uint32 seed = i.Bits();
+	float scale = i.Range(1.0e16f, 1.0e18f);
+	auto run = [&o](uint32 inSeed, float inScale) {
+		World world(inSeed, inScale);
+		world.mResetVelocities = true;
+		Out log;
+		world.Step(log);
+		o(HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
+	};
+	for (uint32 w = 0; w < 8; ++w)
+		run(seed + w * 0x9e3779b9, scale);
+
+	// Friction with mass in one direction only: the impulse of the other direction is 0 * infinity. This is rare
+	uint32 rare_seed = 0xf9b66cfb;
+	float rare_scale = BitCast<float>(uint32(1561512153));
+	sPush(i.mWords, rare_seed);
+	sPush(i.mWords, rare_scale);
+	run(rare_seed, rare_scale);
+}
+
 static Register sContactSolver("physics.contact_solver", {
 	{ "steps", sSteps },
+	{ "not_a_number", sNotANumber },
+	{ "overflow", sOverflow },
 });

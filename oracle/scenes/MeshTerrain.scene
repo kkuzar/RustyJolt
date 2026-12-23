@@ -1,0 +1,11 @@
+# Boxes and spheres fall on a mesh and stay awake, some with a cast. The scene for the speed of meshes. Also a mirrored mesh.
+steps 120
+hashes
+limits 2048 16384 8192
+add static mesh_grid 60 1.5 1.5  0 0 0
+add static scaled -1 1.5 2 mesh_grid 8 1 1  60 0 0  rotation 0 0.6 0 0.8
+add dynamic box 0.5 0.3 0.4 0.05  -30 2.5 -30  no_sleep grid 20 2 14 3 1.5 3
+add dynamic sphere 0.4  -28.5 2.5 -28.5  no_sleep friction 0.5 grid 16 2 12 3.2 1.5 3.4
+add dynamic sphere 0.15  -35 4 -20  velocity 80 -20 0  no_sleep linear_cast grid 2 2 8 1 1 4
+add dynamic box 0.2 0.1 0.3 0.02  35 4 -20  velocity -70 -25 3  angular_velocity 3 5 2  no_sleep linear_cast restitution 0.3 grid 2 2 8 1 1 4
+add dynamic box 0.3 0.3 0.3 0.05  57 3 -4  no_sleep grid 3 2 3 2 1 3
