@@ -117,6 +117,17 @@ fn skin(i: &mut In, body: &mut Body, hard: bool) {
     body.as_mut().get_soft_body_mut().unwrap().skin_vertices(com, &joints, hard).unwrap();
 }
 
+/// Gives a rod a new rotation and angular velocity.
+fn set_rod(i: &mut In, body: &mut Body) {
+    let mut body_mut = body.as_mut();
+    let mut motion = body_mut.get_soft_body_mut().unwrap();
+    if !motion.get_settings().rod_stretch_shear_constraints.is_empty() {
+        let rod = i.u32();
+        motion.set_rod_rotation(rod, quat(i));
+        motion.set_rod_angular_velocity(rod, vec3(i));
+    }
+}
+
 /// Gives a vertex a new position and velocity.
 fn set_vertex(i: &mut In, body: &mut Body) -> u32 {
     let mut motion = body.as_mut();
@@ -145,6 +156,7 @@ fn data() {
                 3 => {
                     let enable = i.u32() != 0;
                     body.as_mut().get_soft_body_mut().unwrap().set_enable_skin_constraints(enable);
+                    skin(i, &mut body, false);
                 }
                 4 => {
                     let index = set_vertex(i, &mut body);
@@ -154,22 +166,22 @@ fn data() {
                     body_mut.get_soft_body_mut().unwrap().get_vertex_mut(index).inv_mass = inv_mass;
                     body_mut.calculate_soft_body_mass_and_inertia();
                 }
-                5 => {
-                    let mut body_mut = body.as_mut();
-                    let mut motion = body_mut.get_soft_body_mut().unwrap();
-                    if !motion.get_settings().rod_stretch_shear_constraints.is_empty() {
-                        let rod = i.u32();
-                        motion.set_rod_rotation(rod, quat(i));
-                        motion.set_rod_angular_velocity(rod, vec3(i));
-                    }
-                }
+                5 => set_rod(i, &mut body),
                 6 => {
                     let settings = creation(i);
                     body.as_mut().apply_soft_body_creation_settings(&settings, &Layers).unwrap();
                 }
                 _ => {
-                    let mut state = save(&body);
+                    // Other predicted bounds, the last 6 numbers
+                    let mut bytes = save(&body).get_data().to_vec();
+                    bytes.truncate(bytes.len() - 24);
+                    for _ in 0..6 {
+                        bytes.extend(i.f32().to_le_bytes());
+                    }
+                    let mut state = StateRecorder::default();
+                    state.write_all(&bytes).unwrap();
                     set_vertex(i, &mut body);
+                    set_rod(i, &mut body);
                     skin(i, &mut body, true);
                     body.as_mut().restore_state(&mut state).unwrap();
                 }
