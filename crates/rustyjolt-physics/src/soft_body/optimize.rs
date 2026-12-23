@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use super::shared_settings::{ClosestKinematic, UpdateGroup};
+use super::shared_settings::UpdateGroup;
 use crate::soft_body::{OptimizationResults, SoftBodyError, SoftBodySharedSettings};
-use rustyjolt_core::{binary_heap_pop, binary_heap_push, quick_sort};
+use rustyjolt_core::quick_sort;
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Vec3, std_min};
 
@@ -191,46 +191,7 @@ fn reorder<T: Copy>(constraints: &mut Vec<T>, groups: &[Group], kind: usize) -> 
     remap
 }
 
-// TEMPORARY until S1 is merged: `calculate_closest_kinematic` belongs to `create_constraints.rs`.
 impl SoftBodySharedSettings {
-    pub(super) fn calculate_closest_kinematic(&mut self) {
-        if !self.closest_kinematic.is_empty() {
-            return;
-        }
-        self.closest_kinematic.resize(self.vertices.len(), ClosestKinematic::default());
-        let mut connectivity = vec![Vec::new(); self.vertices.len()];
-        let edges = self.edge_constraints.iter().map(|c| c.vertex);
-        for [a, b] in edges.chain(self.rod_stretch_shear_constraints.iter().map(|c| c.vertex)) {
-            connectivity[a as usize].push(b);
-            connectivity[b as usize].push(a);
-        }
-        // Dijkstra, starting at all kinematic vertices
-        let farther = |a: &(u32, f32), b: &(u32, f32)| a.1 > b.1;
-        let mut to_visit = Vec::new();
-        for (v, vertex) in self.vertices.iter().enumerate() {
-            if vertex.inv_mass == 0.0 {
-                self.closest_kinematic[v] = ClosestKinematic { vertex: v as u32, hops: 0, distance: 0.0 };
-                to_visit.push((v as u32, 0.0));
-                binary_heap_push(&mut to_visit, farther);
-            }
-        }
-        while !to_visit.is_empty() {
-            binary_heap_pop(&mut to_visit, farther);
-            let Some((current, distance)) = to_visit.pop() else { break };
-            let from = self.closest_kinematic[current as usize];
-            let position = Vec3::from(self.vertices[current as usize].position);
-            for &v in &connectivity[current as usize] {
-                let new_distance = distance + (Vec3::from(self.vertices[v as usize].position) - position).length();
-                let closest = &mut self.closest_kinematic[v as usize];
-                if new_distance < closest.distance {
-                    *closest = ClosestKinematic { vertex: from.vertex, hops: from.hops + 1, distance: new_distance };
-                    to_visit.push((v, new_distance));
-                    binary_heap_push(&mut to_visit, farther);
-                }
-            }
-        }
-    }
-
     /// Puts the constraints into groups that can run in parallel. The indices of the constraints change.
     ///
     /// The last group does not run in parallel with the others. Positions that are not finite and indices out of range
@@ -267,7 +228,7 @@ impl SoftBodySharedSettings {
         let size = |g: &Group| g.iter().map(|list| list.len() as u32).sum::<u32>();
         quick_sort(&mut groups[..num_parallel], |a, b| size(a) > size(b));
 
-        self.calculate_closest_kinematic();
+        self.calculate_closest_kinematic()?;
         let closest = &self.closest_kinematic;
         let distance = |vertices: &[u32]| {
             vertices.iter().map(|&v| closest[v as usize].distance).reduce(std_min).unwrap_or(f32::MAX)

@@ -30,7 +30,7 @@ struct EdgeHelper {
 
 impl SoftBodySharedSettings {
     /// Finds for each vertex the closest kinematic vertex along the edges and rods, once (Dijkstra).
-    fn calculate_closest_kinematic(&mut self) -> Result<(), SoftBodyError> {
+    pub(super) fn calculate_closest_kinematic(&mut self) -> Result<(), SoftBodyError> {
         if !self.closest_kinematic.is_empty() {
             return Ok(());
         }

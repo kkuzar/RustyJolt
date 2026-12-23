@@ -180,7 +180,7 @@ fn check(i: &mut In, o: &mut Out, build: fn(&mut Random) -> SoftBodySharedSettin
     let mut random = Random::new(i.u32());
     let mut s = build(&mut random);
     if below(&mut random, 8) == 0 {
-        s.calculate_closest_kinematic();
+        s.calculate_closest_kinematic().unwrap();
         for v in &mut s.vertices {
             if below(&mut random, 5) == 0 {
                 v.inv_mass = if v.inv_mass == 0.0 { 1.0 } else { 0.0 };
@@ -199,6 +199,21 @@ fn golden() {
     let g = Golden::load("phys.soft_body_optimize");
     g.check("random", |i, o| check(i, o, random_settings));
     g.check("many_groups", |i, o| check(i, o, chains));
+    g.check("cube", cube);
+}
+
+/// `create_cube`, which optimizes, and then a second `optimize`.
+fn cube(i: &mut In, o: &mut Out) {
+    let mut random = Random::new(i.u32());
+    let size = 2 + below(&mut random, 5);
+    let spacing = 0.25 * (1 + below(&mut random, 8)) as f32;
+    let mut s = SoftBodySharedSettings::create_cube(size, spacing).unwrap();
+    s.vertices.iter().for_each(|v| o.f32s(&[v.position.x, v.position.y, v.position.z]));
+    hash_list(o, &s.faces, |f| f.vertex);
+    hash_list(o, &s.volume_constraints, |c| [c.six_rest_volume.to_bits()]);
+    put_settings(o, &s, &OptimizationResults::default());
+    let results = s.optimize().unwrap();
+    put_settings(o, &s, &results);
 }
 
 /// The constraint lists of each group, as the vertices and the rods that each constraint uses.
@@ -310,7 +325,7 @@ fn input_that_cpp_cannot_handle_is_an_error() {
     refused(&|s| s.volume_constraints.push(Volume::new(0, 1, 3, 2, 0.0)));
     refused(&|s| s.skinned_constraints.push(Skinned::new(3, 1.0, 0.0, 0.0)));
     refused(&|s| {
-        s.calculate_closest_kinematic();
+        s.calculate_closest_kinematic().unwrap();
         s.vertices.push(vertex([0.0; 3], 1.0));
     });
 }
