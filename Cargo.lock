@@ -209,6 +209,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustyjolt-samples"
+version = "0.0.0"
+dependencies = [
+ "rustyjolt-core",
+ "rustyjolt-debug",
+ "rustyjolt-geometry",
+ "rustyjolt-math",
+ "rustyjolt-physics",
+ "rustyjolt-stream",
+ "rustyjolt-testkit",
+]
+
+[[package]]
 name = "rustyjolt-stream"
 version = "0.0.0"
 dependencies = [

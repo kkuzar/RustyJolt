@@ -23,3 +23,5 @@ target_link_libraries(jolt-oracle PRIVATE Jolt)
 # Without RTTI as Jolt, so that a class here can derive from any class of Jolt.
 target_compile_options(jolt-oracle PRIVATE -ffp-contract=off -fno-rtti)
 target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
+# Only for Samples.cpp
+set_source_files_properties(src/Samples.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/samples/include;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/Samples;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/TestFramework")
