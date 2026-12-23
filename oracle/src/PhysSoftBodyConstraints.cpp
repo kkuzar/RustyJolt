@@ -267,6 +267,7 @@ void sBoundary(In &i, Out &o)
 {
 	Random r(i);
 	Settings settings;
+	r.Put(0.0f); // The tolerance, see below
 	bool fold = r.OneIn(2);
 	float angle = r.Range(0.05f, 0.7f);
 	Quat rotation = r.Rotation();
@@ -280,14 +281,6 @@ void sBoundary(In &i, Out &o)
 	p[1] = p[2] + p[3];
 	for (Vec3 &v : p)
 		v = rotation * v;
-
-	Vec3 n0 = (p[2] - p[0]).Cross(p[1] - p[0]), n1 = (p[1] - p[0]).Cross(p[3] - p[0]);
-	Vec3 e0 = p[2] - p[0], e1 = p[3] - p[0];
-	float tolerance = fold? ACos(n0.Dot(n1) / sqrt(n0.LengthSq() * n1.LengthSq()))
-		: ASin(abs(e0.Dot(e1)) / sqrt(e0.LengthSq() * e1.LengthSq()));
-	for (int ulps = r.Int(-4, 4); ulps != 0; ulps += ulps < 0? 1 : -1)
-		tolerance = nextafter(tolerance, ulps < 0? 0.0f : 2.0f);
-	r.Put(tolerance);
 
 	r.Put(4);
 	for (Vec3 v : p)
@@ -304,6 +297,22 @@ void sBoundary(In &i, Out &o)
 		settings.mFaces.push_back(Settings::Face(f[0], f[1], f[2]));
 	}
 	r.Put(0); // No rods
+
+	// The first tolerance that gives the shear edge, or the last one before it
+	uint32 low = 0, high = BitCast<uint32>(1.5f);
+	while (high - low > 1)
+	{
+		uint32 middle = (low + high) / 2;
+		Settings copy;
+		copy.mVertices = settings.mVertices;
+		copy.mFaces = settings.mFaces;
+		Settings::VertexAttributes attributes;
+		copy.CreateConstraints(&attributes, 1, Settings::EBendType::Distance, BitCast<float>(middle));
+		(copy.mEdgeConstraints.size() > 5? high : low) = middle;
+	}
+	float tolerance = BitCast<float>(high - uint32(r.Int(0, 1)));
+	// The tolerance is the first input, but it is known only now
+	i.mWords[1] = BitCast<uint32>(tolerance);
 	sRun(r, o, settings, { Settings::VertexAttributes() }, tolerance, 1, 1.0f);
 }
 
