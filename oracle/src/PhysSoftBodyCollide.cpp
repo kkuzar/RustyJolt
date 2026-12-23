@@ -16,6 +16,8 @@
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/TriangleShape.h>
@@ -186,6 +188,42 @@ RefConst<Shape> sCompound(In &i, bool &outStaticOnly)
 	return shape;
 }
 
+/// A height field with holes, or a compound that changed after it was made
+RefConst<Shape> sHeightFieldOrMutable(In &i, bool &outStaticOnly)
+{
+	outStaticOnly = i.Int(0, 1) == 0;
+	Ref<Shape> shape;
+	if (outStaticOnly)
+	{
+		uint32 n = uint32(i.Int(4, 7));
+		Array<float> samples;
+		for (uint32 s = 0; s < n * n; ++s)
+			samples.push_back(i.Int(0, 11) == 0? HeightFieldShapeConstants::cNoCollisionValue : i.Range(-1, 1));
+		Vec3 scale = i.V3(0.5f, 1.5f);
+		HeightFieldShapeSettings settings(samples.data(), Vec3(-0.5f * float(n - 1), 0, -0.5f * float(n - 1)) * scale, scale, n);
+		settings.mBlockSize = 2;
+		shape = settings.Create().Get();
+	}
+	else
+	{
+		MutableCompoundShapeSettings settings;
+		for (int c = 0; c < 4; ++c)
+		{
+			Vec3 p = i.V3(-2, 2), half_extent = i.V3(0.2f, 1);
+			Quat q = i.Rot();
+			settings.AddShape(p, q, new BoxShape(half_extent, 0.05f));
+		}
+		Ref<MutableCompoundShape> compound = StaticCast<MutableCompoundShape>(settings.Create().Get());
+		Vec3 p = i.V3(-3, 3);
+		Quat q = i.Rot();
+		compound->ModifyShape(1, p, q);
+		compound->RemoveShape(0);
+		shape = compound;
+	}
+	shape->SetUserData(uint64(i.Int(0, 7)));
+	return shape;
+}
+
 void sLeaves(Out &o, const Array<SoftBodyMotionProperties::LeafShape> &inShapes)
 {
 	o(uint32(inShapes.size()));
@@ -194,7 +232,7 @@ void sLeaves(Out &o, const Array<SoftBodyMotionProperties::LeafShape> &inShapes)
 }
 
 /// Bodies around one soft body: the found shapes and sensors, the calls, the planes of the vertices and the sensors
-void sCollide(In &i, Out &o, bool inDense, bool inCompounds = false)
+void sCollide(In &i, Out &o, bool inDense, bool inCompounds = false, RefConst<Shape> (*inShape)(In &, bool &) = sShape)
 {
 	Layers layers;
 	layers.mLayerVsBroadPhase = i.Int(0, 3) == 0? i.Int(0, 63) : 63;
@@ -269,7 +307,7 @@ void sCollide(In &i, Out &o, bool inDense, bool inCompounds = false)
 	for (int b = 0; b < num_bodies; ++b)
 	{
 		bool static_only;
-		RefConst<Shape> shape = inCompounds? sCompound(i, static_only) : sShape(i, static_only);
+		RefConst<Shape> shape = inShape(i, static_only);
 		Vec3 p = inDense? i.V3(-2, 2) : i.V3(-4, 4);
 		Quat q = i.Rot();
 		EMotionType motion = EMotionType(i.Int(0, 2));
@@ -377,6 +415,10 @@ Register sSoftBodyCollide("phys.soft_body_collide", {
 	{ "collide", [](In &i, Out &o) { sCollide(i, o, false); } },
 	// Many bodies close to a soft body with few vertices, or with contacts only after the first batch
 	{ "dense", [](In &i, Out &o) { sCollide(i, o, true); } },
-	{ "compounds", [](In &i, Out &o) { sCollide(i, o, false, true); } } });
+	{ "compounds", [](In &i, Out &o) { sCollide(i, o, false, true, sCompound); } } });
+
+// In a second file, or the first would be too large
+Register sSoftBodyCollideShapes("phys.soft_body_collide_shapes", {
+	{ "height_fields_and_mutable_compounds", [](In &i, Out &o) { sCollide(i, o, false, false, sHeightFieldOrMutable); } } });
 
 } // namespace
