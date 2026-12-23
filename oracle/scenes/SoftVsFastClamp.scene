@@ -1,0 +1,6 @@
+# The impulse of the soft body pushes a body over its maximum linear velocity, which is clamped
+steps 3
+time_step 0.00960794 2
+add dynamic sphere 0.160511  0.126923 12.0059 -0.5931 rotation 0.297410115 0.0794053051 0.676048189 -0.669478056 velocity 13.0418 -264.135 15.4773 angular_velocity -15.838 -3.59353 14.8767 linear_cast restitution 0.506205 friction 0.600986
+add dynamic capsule 0.381775 0.360743  -0.723159 14.6983 -0.643606 rotation -0.102144183 0.420400002 -0.495840727 -0.752975682 velocity 17.321 -289.103 -2.5931 angular_velocity -6.86598 19.1918 -12.8815 linear_cast restitution 0.0177207 friction 0.00225372
+soft_body cloth 6 5 0.840668 first_row 0.915537 8.04898 0.205608 iterations 3 restitution 0.956669 friction 0.246548
