@@ -27,7 +27,10 @@ fn run(entry: &Entry) -> Result<String, String> {
         Port::State(_, reason) => format!("state equal, drawing not compared: {reason}"),
         Port::Equal(_) => "equal".into(),
     };
-    let output = Command::new(env!("CARGO_BIN_EXE_samples")).args(["check", entry.class]).output();
+    let output = Command::new(env!("CARGO_BIN_EXE_samples"))
+        .args(["check", entry.class])
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .output();
     let output = output.map_err(|e| e.to_string())?;
     if output.status.success() {
         return Ok(format!("{text}, world picture not compared"));

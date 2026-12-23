@@ -116,7 +116,8 @@ impl Sample for PathConstraintTest {
             };
             self.constraints.push((add_constraint(context, &settings, body1, body2), body2));
         }
-        self.settings_changed(context);
+        // C++ keeps these in the constraints, so a restart resets them
+        (self.motor_state, self.target_velocity, self.target_path_fraction) = (0, 0.0, 0.0);
         Ok(())
     }
 

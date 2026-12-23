@@ -260,3 +260,28 @@ fn skin_vertices_makes_the_previous_positions_valid() {
     assert!(motion.skin_state_previous_position_valid);
     assert!(!motion.get_vertex(0).has_contact());
 }
+
+/// C++ `SoftBodyShape::Draw`: the faces in the color of the call, without the scale.
+#[cfg(feature = "debug-renderer")]
+#[test]
+fn draw_shape() {
+    use rustyjolt_debug::{Command, DebugRendererRecorder};
+    use rustyjolt_math::Color;
+
+    let system = system();
+    let id = system.get_body_interface().create_and_add_soft_body(&creation(), EActivation::Activate).unwrap();
+    let shape = system.get_body_interface().get_shape(id).unwrap();
+    let recorder = DebugRendererRecorder::default();
+    let com = RMat44::translation(RVec3::new(1.0, 2.0, 3.0));
+    let switches = rustyjolt_debug::DrawSwitches::default();
+    let settings = ShapeDrawSettings { color: Color::RED, use_material_colors: true, wireframe: true, switches };
+    shape.draw(&recorder, com, Vec3::replicate(2.0), &settings);
+    recorder.end_frame();
+    let bytes = recorder.take_bytes();
+    let Some(Command::EndFrame(frame)) = Command::read(&mut bytes.as_slice()).unwrap() else { panic!("one frame") };
+    let soft_body = shape.as_soft_body().unwrap().snapshot();
+    let expected = [0, 1, 2].map(|i| com * soft_body.get_vertices()[i].position);
+    assert_eq!(frame.triangles.len(), 1);
+    assert_eq!(frame.triangles[0].vertices, expected);
+    assert_eq!(frame.triangles[0].color, Color::RED);
+}

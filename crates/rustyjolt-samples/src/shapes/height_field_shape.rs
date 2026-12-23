@@ -147,6 +147,9 @@ impl Sample for HeightFieldShapeTest {
         let settings = BodyCreationSettings::new(height_field, RVec3::zero(), rotation, motion, layer);
         context.body_interface().create_and_add_body(&settings, EActivation::DontActivate)?;
 
+        // C++ compares the compressed shape with the samples here and stops on an error. It only checks the engine, which
+        // the ported tests of the height field do.
+
         // Determine terrain height
         let ray = RRayCast { origin: RVec3::new(0.0, 1000.0, 0.0), direction: Vec3::new(0.0, -2000.0, 0.0) };
         let broad_phase_filter = SpecifiedBroadPhaseLayerFilter(layers::broad_phase_layers::NON_MOVING);
