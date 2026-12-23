@@ -1,0 +1,87 @@
+# The rare parts of a vehicle: the pitch and roll limit, collision tests in only some steps, contact bodies that are
+# removed or destroyed between two tests, gravity of the vehicle, saving and restoring, and sleeping.
+steps 260
+hashes
+add static box 60 1 60 0.05  0 -1 0
+add static box 2 0.1 4 0.05  8 0.05 0
+add dynamic box 2 0.1 4 0.05  16 0.1 0
+add kinematic box 2 0.1 4 0.05  24 0.1 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  0 1.5 0  angular_velocity 0 0 6
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  8 1.2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  16 1.2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  24 1.2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  32 1.0 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  40 1.0 0
+wheel 0.9 -0.18 1.5
+wheel -0.9 -0.18 1.5
+wheel 0.9 -0.18 -1.5
+wheel -0.9 -0.18 -1.5
+vehicle 4 free ray 1 max_pitch_roll 0.3
+wheel 0.9 -0.18 1.5
+wheel -0.9 -0.18 1.5
+wheel 0.9 -0.18 -1.5
+wheel -0.9 -0.18 -1.5
+vehicle 5 free ray 1 every 7 3
+wheel 0.9 -0.18 1.5
+wheel -0.9 -0.18 1.5
+wheel 0.9 -0.18 -1.5
+wheel -0.9 -0.18 -1.5
+vehicle 6 free ray 1 every 5 0 max_pitch_roll 1.2
+wheel 0.9 -0.18 1.5
+wheel -0.9 -0.18 1.5
+wheel 0.9 -0.18 -1.5
+wheel -0.9 -0.18 -1.5
+anti_roll 0 1 2000
+vehicle 7 free ray 1 every 4 4
+wheel 0.9 -0.18 1.5
+wheel -0.9 -0.18 1.5
+wheel 0.9 -0.18 -1.5
+wheel -0.9 -0.18 -1.5
+vehicle 8 free ray 1 every 0 0
+wheel 0.9 -0.18 1.5
+wheel -0.9 -0.18 1.5
+wheel 0.9 -0.18 -1.5
+wheel -0.9 -0.18 -1.5
+vehicle 9 free ray 1 every 2 2 max_pitch_roll 0
+step 30
+save
+vehicle_input 0 2 0 0
+velocity 9 0 0 2
+step 45
+restore
+step 50
+remove 1
+remove 2
+destroy 2
+velocity 3 1 0 0
+step 70
+insert 1
+vehicle_gravity 0 0 9.81 0
+vehicle_gravity 5 3 -9.81 0
+step 90
+vehicle_gravity 0 reset
+remove 3
+step 110
+vehicle_gravity 5 reset
+remove 8
+deactivate 7
+step 130
+insert 8
+insert 3
+step 150
+deactivate 4
+deactivate 5
+deactivate 6
+deactivate 7
+deactivate 9
+step 160
+add dynamic sphere 0.3  0.9 3 1.5
+add dynamic box 0.3 0.3 0.3 0.05  40.9 0.3 1.5
+step 200
+remove_vehicle 4
+remove 8
+destroy 8
+velocity 9 0 0 3
+step 220
+vehicle_gravity 2 0 -20 0
+activate 6
