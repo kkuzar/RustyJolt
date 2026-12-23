@@ -26,19 +26,19 @@ fn quat(i: &mut In) -> Quat {
     Quat::new(x, y, z, w)
 }
 
-fn transform(i: &mut In) -> Mat44 {
+pub(super) fn transform(i: &mut In) -> Mat44 {
     let rotation = quat(i);
     Mat44::rotation_translation(rotation, vec3(i))
 }
 
 /// `sScale` and `sPosition` of the oracle.
-fn raw_vec3(i: &mut In) -> Vec3 {
+pub(super) fn raw_vec3(i: &mut In) -> Vec3 {
     i.u32();
     vec3(i)
 }
 
 /// `sRotation` of the oracle.
-fn rotation(i: &mut In) -> Quat {
+pub(super) fn rotation(i: &mut In) -> Quat {
     i.u32();
     quat(i)
 }
@@ -88,17 +88,17 @@ fn as_compound(shape: &Shape) -> &StaticCompoundShape {
     compound
 }
 
-fn id(i: &mut In) -> SubShapeIDCreator {
+pub(super) fn id(i: &mut In) -> SubShapeIDCreator {
     SubShapeIDCreator::default().push_id(i.u32(), 4)
 }
 
-fn back_face_mode(i: &mut In) -> EBackFaceMode {
+pub(super) fn back_face_mode(i: &mut In) -> EBackFaceMode {
     [EBackFaceMode::IgnoreBackFaces, EBackFaceMode::CollideWithBackFaces][i.u32() as usize]
 }
 
 /// Remembers for which shapes it was called.
 #[derive(Default)]
-struct Filter(RefCell<Vec<u32>>);
+pub(super) struct Filter(pub(super) RefCell<Vec<u32>>);
 
 impl ShapeFilter for Filter {
     fn should_collide(&self, shape2: &Shape, id2: SubShapeID, _: BodyID) -> bool {
@@ -148,7 +148,7 @@ fn leaf(i: &mut In, shape: &Shape) -> SubShapeID {
     index.map_or(SubShapeID::default(), |index| all.hits[index].sub_shape_id_creator.get_id())
 }
 
-fn put_indices(o: &mut Out, indices: &[u32]) {
+pub(super) fn put_indices(o: &mut Out, indices: &[u32]) {
     o.u32(indices.len() as u32);
     o.u32s(indices);
 }
@@ -283,7 +283,7 @@ fn volumes(i: &mut In, o: &mut Out) {
     }
 }
 
-fn save(shape: &Shape) -> Vec<u8> {
+pub(super) fn save(shape: &Shape) -> Vec<u8> {
     let mut bytes = Vec::new();
     shape.save_with_children(&mut bytes, &mut ShapeToIDMap::new(), &mut MaterialToIDMap::new()).unwrap();
     bytes
@@ -382,7 +382,7 @@ fn pair(i: &mut In) -> [Shape; 2] {
     [shape1, shape2]
 }
 
-fn collect_faces_mode(i: &mut In) -> ECollectFacesMode {
+pub(super) fn collect_faces_mode(i: &mut In) -> ECollectFacesMode {
     if i.u32() == 0 { ECollectFacesMode::NoFaces } else { ECollectFacesMode::CollectFaces }
 }
 

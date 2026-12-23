@@ -211,8 +211,42 @@ private:
 			Quat rotation = GetQuat(ioLine);
 			ioBodies.MoveKinematic(id, position, rotation, 1.0f / 60.0f);
 		}
+		else if (command.rfind("compound_", 0) == 0)
+			EditCompound(ioBodies, id, command, ioLine);
 		else
 			Fail(ioLine);
+	}
+
+	/// Changes a mutable compound and tells the system
+	void				EditCompound(BodyInterface &ioBodies, BodyID inID, const std::string &inCommand, Line &ioLine)
+	{
+		ShapeRefC shape = ioBodies.GetShape(inID);
+		if (shape->GetSubType() != EShapeSubType::MutableCompound)
+			Fail(ioLine);
+		MutableCompoundShape *compound = static_cast<MutableCompoundShape *>(const_cast<Shape *>(shape.GetPtr()));
+		Vec3 center_of_mass = compound->GetCenterOfMass();
+		if (inCommand == "compound_adjust")
+			compound->AdjustCenterOfMass();
+		else
+		{
+			uint index = Get<uint>(ioLine);
+			if (inCommand == "compound_remove")
+				compound->RemoveShape(index);
+			else
+			{
+				Vec3 position = GetVec3(ioLine);
+				Quat rotation = GetQuat(ioLine);
+				if (inCommand == "compound_add")
+					compound->AddShape(position, rotation, GetShape(ioLine), 0, index);
+				else if (inCommand == "compound_modify")
+					compound->ModifyShape(index, position, rotation);
+				else if (inCommand == "compound_replace")
+					compound->ModifyShape(index, position, rotation, GetShape(ioLine));
+				else
+					Fail(ioLine);
+			}
+		}
+		ioBodies.NotifyShapeChanged(inID, center_of_mass, true, EActivation::Activate);
 	}
 
 	/// The heights of `mesh_grid` and `height_field`: 5 different ones
