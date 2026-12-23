@@ -138,7 +138,7 @@ impl StepDraw {
     }
 
     /// Where a linear cast hit.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "as the function of C++")]
     pub fn linear_cast_hit(
         &self,
         body: BodyRef,
@@ -160,5 +160,47 @@ impl StepDraw {
         let from = collision.get_translation();
         renderer.draw_arrow(from, from + linear_velocity, Color::ORANGE, 0.1);
         renderer.draw_arrow(from, from + angular_velocity, Color::PURPLE, 0.1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustyjolt_debug::{Command, DebugRendererRecorder};
+
+    /// The size of the marker of a contact point shows if the last step pushed there. C++ takes the friction into
+    /// account only when the contact has friction, and around the normal only with more than one point.
+    #[test]
+    fn the_marker_of_a_contact_point_follows_the_impulses() {
+        let radius = |num_points, friction_lambdas, combined_friction| {
+            let renderer = Arc::new(DebugRendererRecorder::new());
+            let switches = DrawSwitches { contact_manifolds: true, ..DrawSwitches::default() };
+            let draw = StepDraw { renderer: renderer.clone(), switches };
+            let local = [Points::default(), Points::default()];
+            let contact = DrawnContact {
+                local: &local,
+                num_points,
+                lambdas: [0.0; 4],
+                friction_lambdas,
+                combined_friction,
+                normal: Vec3::axis_y(),
+            };
+            let body = Body::fixed_to_world();
+            draw.contact(body, body, &contact, Color::WHITE);
+            renderer.end_frame();
+            let bytes = renderer.take_bytes();
+            let mut rest = bytes.as_slice();
+            let commands: Vec<Command> = std::iter::from_fn(|| Command::read(&mut rest).unwrap()).collect();
+            let Some(Command::EndFrame(frame)) = commands.last() else { panic!("one frame") };
+            // The first line is of the marker of the first point
+            let line = &frame.lines[0];
+            ((line.to - line.from).length() / 2.0 * 10.0).round() as u32
+        };
+        assert_eq!(radius(1, [0.0; 3], 0.5), 1);
+        assert_eq!(radius(1, [1.0, 0.0, 0.0], 0.5), 2);
+        assert_eq!(radius(1, [0.0, 1.0, 0.0], 0.5), 2);
+        assert_eq!(radius(1, [1.0, 0.0, 0.0], 0.0), 1);
+        assert_eq!(radius(1, [0.0, 0.0, 1.0], 0.5), 1);
+        assert_eq!(radius(2, [0.0, 0.0, 1.0], 0.5), 2);
     }
 }
