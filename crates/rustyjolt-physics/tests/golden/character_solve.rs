@@ -505,14 +505,44 @@ impl World {
                 c.is_sensor_b = false;
             }
             let mut velocity = self.s.v(5.0);
-            // Not pushed at all. C++ divides 0 by 0 when such a body has no translation.
-            if self.s.next(8) == 0 && c.key.body_b != self.bodies[5] {
+            // Not pushed at all
+            if self.s.next(8) == 0 {
                 velocity = c.linear_velocity;
             }
             let delta_time = self.delta_time(0.1);
             log.u(self.character.handle_contact(&self.system, velocity, &mut c, delta_time).into());
             Self::flags(log, std::slice::from_ref(&c));
             self.body_states(log);
+        }
+    }
+
+    /// A body that only turns: the effective mass at its center is 0, so a push that is 0 divides 0 by 0.
+    fn no_mass(&mut self, log: &mut Log) {
+        let interface = self.system.get_body_interface();
+        let shape: Shape = BoxShape::new(Vec3::replicate(0.5), 0.05, None).unwrap().into();
+        let (zero, identity) = (RVec3::zero(), Quat::identity());
+        let mut settings =
+            BodyCreationSettings::new(shape, zero, identity, EMotionType::Dynamic, ObjectLayer::default());
+        settings.allowed_dofs = EAllowedDOFs(8 * (1 + self.s.next(7) as u8));
+        let body = interface.create_body(&settings).unwrap();
+        interface.add_body(body, EActivation::DontActivate).unwrap();
+        self.character.start_tracking_contact_changes();
+        // Pushed, separating, and not pushed
+        for speed in [-1.0, 1.0, 0.0] {
+            let mut c = CharacterContact {
+                key: ContactKey::body(body, SubShapeID::default()),
+                position: RVec3::new(0.0, -0.5, 0.0),
+                contact_normal: Vec3::axis_y(),
+                surface_normal: Vec3::axis_y(),
+                motion_type_b: EMotionType::Dynamic,
+                ..Default::default()
+            };
+            let velocity = Vec3::new(0.0, speed, 0.0);
+            log.u(self.character.handle_contact(&self.system, velocity, &mut c, 1.0 / 60.0).into());
+            let interface = self.system.get_body_interface();
+            log.v(interface.get_linear_velocity(body));
+            log.v(interface.get_angular_velocity(body));
+            log.u(interface.is_active(body).into());
         }
     }
 
@@ -712,6 +742,7 @@ fn character_solve_matches_cpp() {
     let golden = Golden::load("phys.character_solve");
     check(&golden, "determine", World::determine);
     check(&golden, "handle", World::handle);
+    check(&golden, "no_mass", World::no_mass);
     check(&golden, "solve", World::solve);
     check(&golden, "update", World::update);
 }

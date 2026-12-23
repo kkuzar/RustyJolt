@@ -128,12 +128,7 @@ impl CharacterVirtual {
         let inverse_effective_mass =
             body.get_inverse_inertia().multiply_3x3(jacobian).dot(jacobian) + body.get_inverse_mass();
 
-        // C++ divides 0 by 0 for a body without translation that is not pushed, and gives it a NaN velocity
-        if delta_velocity == 0.0 && inverse_effective_mass == 0.0 {
-            return true;
-        }
-
-        // The strength is a force: P = F dt
+        // The strength is a force: P = F dt. A body without translation that is not pushed gets NaN here (0 / 0), as in C++.
         let impulse = std_min(delta_velocity / inverse_effective_mass, self.max_strength * delta_time);
         let mut world_impulse = -impulse * contact.contact_normal;
 
@@ -345,8 +340,8 @@ mod tests {
     use rustyjolt_math::{Quat, RVec3};
     use std::sync::Arc;
 
-    /// What no golden has, because C++ fails there: a body without translation that is not pushed, and contacts
-    /// without a distance.
+    /// A body without translation that is not pushed gets a NaN velocity, as in C++, and the steps go on. Contacts
+    /// without a distance have no golden, because C++ reads a null pointer there.
     #[test]
     fn faults_of_cpp() {
         let system = PhysicsSystem::new(PhysicsSystemSettings {
@@ -380,7 +375,15 @@ mod tests {
             ..Default::default()
         };
         assert!(character.handle_contact(&system, Vec3::zero(), &mut contact, 1.0 / 60.0));
-        assert_eq!(bodies.get_angular_velocity(body), Vec3::zero());
+        assert!(bodies.get_angular_velocity(body).get_x().is_nan());
+        let pool = rustyjolt_core::JobSystemThreadPool::new(Some(1)).unwrap();
+        let jobs = pool.job_system();
+        for _ in 0..30 {
+            assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
+        }
+        // Also the character goes on
+        character.refresh_contacts(&system, &CharacterFilters::default());
+        character.update(&system, 1.0 / 60.0, Vec3::new(0.0, -9.81, 0.0), &CharacterFilters::default());
 
         // Only a steep contact without a distance: C++ reads a null pointer
         contact.distance = f32::NAN;
