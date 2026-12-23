@@ -29,7 +29,7 @@ fn draw(i: &mut In, o: &mut Out, compute_system: &ComputeSystemCPU, shaders: &Ha
         ERenderStrandColor::GlobalPose,
         ERenderStrandColor::SkinGlobalPose,
     ];
-    let color = colors[i.i32() as usize];
+    let color = colors[i.i32() as usize % 7];
     let steps = i.i32();
 
     let features = SKIN | MOVES | if bits & 2048 != 0 { GRID } else { 0 };
