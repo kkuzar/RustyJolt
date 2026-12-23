@@ -79,6 +79,8 @@ mod shape_zoo;
 mod soft_body_constraints;
 #[path = "golden/soft_body_optimize.rs"]
 mod soft_body_optimize;
+#[path = "golden/soft_body_shape.rs"]
+mod soft_body_shape;
 #[path = "golden/soft_body_stream.rs"]
 mod soft_body_stream;
 #[path = "golden/static_compound.rs"]

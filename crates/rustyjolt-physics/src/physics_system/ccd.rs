@@ -8,10 +8,12 @@
 //! Continuous collision detection: bodies that move far in a step are cast, and stop at their first hit.
 
 use super::step_world::{CCDBody, Step, StepWorld};
+use crate::soft_body::{SoftBodyContactSettings, SoftBodyValidateResult};
 use crate::*;
 use rustyjolt_core::sync::{Mutex, Ordering::Relaxed, lock};
 use rustyjolt_core::{JobScope, quick_sort};
-use rustyjolt_geometry::{RayInvDirection, ray_aabox};
+use rustyjolt_geometry::closest_point::get_bary_centric_coordinates_triangle;
+use rustyjolt_geometry::{Plane, RayInvDirection, ray_aabox};
 use rustyjolt_math::{Mat44, RMat44, RVec3, Vec3, Vec4, clamp};
 use std::sync::Arc;
 
@@ -124,7 +126,27 @@ impl CollisionCollector<ShapeCastResult, CollisionCollectorTraitsCastShape> for 
 
         let bodies = self.world.bodies();
         let body2 = bodies.get(id2.get_index());
-        if self.validate_body_pair {
+        if self.validate_body_pair && body2.is_soft_body() {
+            let body1 = bodies.get(ccd_body.body_id1.get_index());
+            let mut soft = SoftBodyContactSettings::default();
+            // The soft body is the first one
+            let accept = self.world.options.soft_body_contact_listener.as_deref().is_none_or(|listener| {
+                let context = Some(self.world.context());
+                listener.on_soft_body_contact_validate(context, body2, body1, &mut soft)
+                    == SoftBodyValidateResult::AcceptContact
+            });
+            // A sensor does not stop the body
+            if !accept || soft.is_sensor {
+                self.reject_all = true;
+                self.force_early_out();
+                return;
+            }
+            // As in C++ the scale of the inverse inertia of the soft body, which is body 2 here, is not set
+            let settings = &mut ccd_body.contact_settings;
+            (settings.inv_mass_scale1, settings.inv_mass_scale2) = (soft.inv_mass_scale2, soft.inv_mass_scale1);
+            settings.inv_inertia_scale1 = soft.inv_inertia_scale2;
+            self.validate_body_pair = false;
+        } else if self.validate_body_pair {
             let body1 = bodies.get(ccd_body.body_id1.get_index());
             // The base offset is the start of the cast
             let base_offset = body1.get_center_of_mass_position();
@@ -347,7 +369,16 @@ fn add_contact(
         &mut manifold.relative_contact_points_on1,
         &mut manifold.relative_contact_points_on2,
     );
-    ccd_body.contact_settings = contacts.on_ccd_contact_added(body1, body2, &manifold);
+    if body2.is_soft_body() {
+        // The scales are those of the validation
+        let settings = &mut ccd_body.contact_settings;
+        settings.combined_friction = 0.0;
+        let combine = world.callbacks.combine_restitution;
+        settings.combined_restitution = combine(body1, SubShapeID::default(), body2, SubShapeID::default());
+        settings.is_sensor = false;
+    } else {
+        contacts.on_ccd_contact_added(body1, body2, &manifold, &mut ccd_body.contact_settings);
+    }
     if ccd_body.contact_settings.is_sensor {
         // The listener made it a sensor, so the body does not stop
         ccd_body.fraction_plus_slop = 1.0;
@@ -398,7 +429,11 @@ pub fn resolve_ccd_contacts(world: &StepWorld, step: &Step) {
                 is_hit = ccd_body2.fraction >= ccd_body.fraction;
             }
             if is_hit {
-                solve_contact(world, &ccd_body, body1, body2);
+                if body2.is_soft_body() {
+                    solve_soft_contact(world, &ccd_body, body1, body2);
+                } else {
+                    solve_contact(world, &ccd_body, body1, body2);
+                }
                 if body2.is_dynamic() && !body2.is_active() {
                     bodies_to_activate.push(ccd_body.body_id2);
                     if bodies_to_activate.len() == ACTIVATION_BATCH_SIZE {
@@ -494,6 +529,61 @@ fn solve_contact(world: &StepWorld, ccd_body: &CCDBody, body1: BodyStep, body2: 
     }
     if settings.report_contact_solved {
         report_contact_solved(world, ccd_body, *body1, *body2, normal_impulse, friction_impulse);
+    }
+}
+
+/// As [`solve_contact`] for a soft body 2, of which the face that was hit is a point mass without friction. The job is
+/// the only one that uses the soft bodies at this time, so the hits change them in their order.
+fn solve_soft_contact(world: &StepWorld, ccd_body: &CCDBody, body1: BodyStep, body2: BodyStep) {
+    let (settings, normal) = (&ccd_body.contact_settings, ccd_body.contact_normal);
+    let [r1, _] = contact_offsets(ccd_body, *body1, *body2);
+    let v1 = body1.get_point_velocity_com(r1);
+    let inv_m1 = settings.inv_mass_scale1 * body1.get_inverse_mass();
+    let inv_i1 = settings.inv_inertia_scale1 * body1.get_inverse_inertia();
+
+    let shape = body2.get_shape().as_soft_body().expect("a soft body has its shape");
+    let face = shape.get_face_index(ccd_body.sub_shape_id2);
+    let inverse_transform = body2.get_inverse_center_of_mass_transform();
+    let local_contact = Vec3::from(inverse_transform * ccd_body.contact_point_on2);
+
+    // No code of the user runs while this exists
+    let mut motion = body2.get_soft_body_mut().expect("body 2 is a soft body");
+    let vertices = motion.get_face(face).vertex;
+    let [vtx0, vtx1, vtx2] = vertices.map(|v| *motion.get_vertex(v));
+    let [mass0, mass1, mass2] = [vtx0, vtx1, vtx2].map(|v| if v.inv_mass > 0.0 { 1.0 / v.inv_mass } else { 1.0e10 });
+    let inv_m2 = 1.0 / (mass0 + mass1 + mass2);
+    let (_, u, v, w) = get_bary_centric_coordinates_triangle(
+        vtx0.position - local_contact,
+        vtx1.position - local_contact,
+        vtx2.position - local_contact,
+    );
+    let v2 = inverse_transform.multiply_3x3_transposed(u * vtx0.velocity + v * vtx1.velocity + w * vtx2.velocity);
+    let normal_velocity = (v2 - v1).dot(normal);
+    let has_restitution =
+        settings.combined_restitution > 0.0 && normal_velocity < -world.options.settings.min_velocity_for_restitution;
+    let bias = if has_restitution { settings.combined_restitution * normal_velocity } else { 0.0 };
+
+    let r1_x_n = r1.cross(normal);
+    let i1 = inv_i1.multiply_3x3(r1_x_n);
+    let jv = r1_x_n.dot(body1.get_angular_velocity()) - normal_velocity - bias;
+    let lambda = jv / (inv_m1 + inv_m2 + i1.dot(r1_x_n));
+    body1.sub_linear_velocity_step((lambda * inv_m1) * normal);
+    body1.clamp_linear_velocity();
+    body1.sub_angular_velocity_step(lambda * i1);
+    body1.clamp_angular_velocity();
+    let delta_v2 = inverse_transform.multiply_3x3(lambda * normal);
+    for index in vertices {
+        let vertex = motion.get_vertex_mut(index);
+        vertex.velocity += delta_v2 * vertex.inv_mass;
+    }
+
+    // For the listener. The collisions of the update that follows often overwrite this.
+    if world.options.soft_body_contact_listener.is_some() {
+        let plane = Plane::from_point_and_normal(local_contact, inverse_transform.multiply_3x3(normal));
+        for index in vertices {
+            motion.get_vertex_mut(index).mark_ccd_contact(ccd_body.body_id1, plane);
+        }
+        motion.request_contact_callback();
     }
 }
 

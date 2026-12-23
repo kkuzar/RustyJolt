@@ -1,0 +1,6 @@
+# Cloths with a vertex radius on a static sphere and a floor
+steps 110
+add static sphere 2  0 0 0
+add static box 30 1 30 0.05  0 -2 0
+soft_body cloth 7 7 0.6 none 0.1 3 0.05 rotation 0 0.38268343 0 0.92387953 vertex_radius 0.1
+soft_body cloth 4 4 0.5 none 5 0 0 vertex_radius 0.3 iterations 3
