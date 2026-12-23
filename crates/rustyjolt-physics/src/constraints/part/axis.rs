@@ -11,9 +11,11 @@ use std::io::{Result, Write};
 /// Limits the movement along one axis.
 #[derive(Clone, Debug, Default)]
 pub struct AxisConstraintPart {
-    /// `(r1 + u) x axis` and `r2 x axis`, 0 for a static body.
+    /// `(r1 + u) x axis` and `r2 x axis`, not changed for a static body. A six DOF constraint can use the motor of an axis
+    /// without a new setup, after its spring is off and all axes are fixed. If the body was not dynamic in the last setup, it
+    /// gets the old values, as in C++. Without an old value this has 0; C++ reads memory that is not initialized.
     r_x_axis: [Lanes; 2],
-    /// The same multiplied with the inverse inertia, only for a dynamic body.
+    /// The same multiplied with the inverse inertia, changed only for a dynamic body.
     inv_i_r_x_axis: [Lanes; 2],
     effective_mass: f32,
     spring_part: SpringPart,
@@ -36,7 +38,9 @@ impl AxisConstraintPart {
         // K = J M^-1 J^T
         let mut inv_effective_mass = 0.0;
         for (i, body) in bodies.iter().enumerate() {
-            self.r_x_axis[i] = if body.is_static() { Lanes::zero() } else { Lanes::from(r[i].cross(axis)) };
+            if !body.is_static() {
+                self.r_x_axis[i] = Lanes::from(r[i].cross(axis));
+            }
             if body.is_dynamic() {
                 let r_x_axis = self.r_x_axis[i];
                 let inv_i_r_x_axis = Lanes::from(
