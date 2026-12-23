@@ -21,6 +21,7 @@
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <PerformanceTest/Layers.h>
 #include <PerformanceTest/PerformanceTestScene.h>
 #include "SceneSoftBody.h"
@@ -352,6 +353,18 @@ private:
 			mCollisionSteps = Get<int>(ioLine);
 			return;
 		}
+		if (command == "save_state")
+		{
+			mSaved.Clear();
+			return ioSystem.SaveState(mSaved);
+		}
+		if (command == "restore_state")
+		{
+			mSaved.Rewind();
+			if (!ioSystem.RestoreState(mSaved))
+				Fail(ioLine);
+			return;
+		}
 		if (mSoft.Execute(ioSystem, mBodies, command, ioLine))
 			return;
 		for (const auto &group : mGroups)
@@ -463,6 +476,7 @@ private:
 	uint				mPositionSteps = PhysicsSettings().mNumPositionSteps;
 	int					mMaxInFlightBodyPairs = PhysicsSettings().mMaxInFlightBodyPairs;
 	int					mStep = 0;
+	StateRecorderImpl	mSaved;
 	std::vector<std::unique_ptr<Listener>> mListeners;
 	std::vector<std::pair<int, std::string>> mCommands;								///< Step before which the command runs (-1 = at the start), text
 	std::vector<std::unique_ptr<SceneGroup>> mGroups;

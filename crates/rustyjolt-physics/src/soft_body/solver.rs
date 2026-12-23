@@ -10,7 +10,7 @@ use crate::soft_body::positions::Positions;
 use crate::soft_body::shared_settings::UpdateGroup;
 use crate::soft_body::{DihedralBend, Edge, LRA, RodBendTwist, SoftBodyMotionProperties, SoftBodyVertex, Volume};
 use crate::soft_body::{RodStretchShear, Skinned};
-use rustyjolt_math::{Quat, Vec3, Vec4, acos_approximate, mul_rsqrt_approximate, sign, square, std_max};
+use rustyjolt_math::{Quat, Vec3, Vec4, acos_approximate, sign, square, std_max};
 use std::f32::consts::PI;
 use std::ops::Range;
 
@@ -184,7 +184,7 @@ fn apply_dihedral_bend_constraints<P: Positions>(
         // As "Strain Based Dynamics" Appendix A the gradients would be negated when (n1 x n2) . e > 0, instead the sign
         // of the constraint equation is made correct
         let sign = sign(n2.cross(n1).dot(e));
-        let d = mul_rsqrt_approximate(n1.dot(n2), n1_len_sq_n2_len_sq);
+        let d = mul_rsqrt(n1.dot(n2), n1_len_sq_n2_len_sq);
         let mut c = sign * acos_approximate(d) - b.initial_angle;
         if c > PI {
             c -= 2.0 * PI;
@@ -389,6 +389,11 @@ fn apply_rod_bend_twist_constraints<P: Positions>(
     }
 }
 
+/// `MulRSqrtApproximate` without its assertion: tiny constraints and bodies that explode are valid.
+fn mul_rsqrt(a: f32, b: f32) -> f32 {
+    a / b.sqrt()
+}
+
 fn apply_lra_constraints<P: Positions>(context: &ConstraintContext, constraints: &[LRA], positions: &mut P) {
     let table = &context.motion.layout.address[..];
     for lra in constraints {
@@ -398,7 +403,7 @@ fn apply_lra_constraints<P: Positions>(context: &ConstraintContext, constraints:
         let delta = x1 - x0;
         let delta_len_sq = delta.length_sq();
         if delta_len_sq > square(lra.max_distance) {
-            store(positions, at1, x0 + delta * mul_rsqrt_approximate(lra.max_distance, delta_len_sq), w1);
+            store(positions, at1, x0 + delta * mul_rsqrt(lra.max_distance, delta_len_sq), w1);
         }
     }
 }

@@ -1,0 +1,34 @@
+# Cloths and cubes fall on static and moving bodies of each kind of shape
+steps 150
+hashes
+add static box 20 0.5 20 0.05  0 -0.5 0
+add static sphere 0.6  -8 0.6 -4
+add static box 0.6 0.5 0.4 0.05  -5 0.6 -4  rotation 0.28 0 0 0.96
+add static hull 0.05 6 -0.6 0 0 0.6 0 0 0 -0.6 0 0 0.7 0 0 0 -0.6 0 0 0.6  -2 0.7 -4
+add static capsule 0.5 0.4  1 0.6 -4  rotation 0 0 0.6 0.8
+add static tapered_capsule 0.5 0.5 0.3  4 0.9 -4
+add static cylinder 0.5 0.5 0.05  7 0.6 -4  rotation 0.28 0 0 0.96
+add static tapered_cylinder 0.5 0.3 0.6 0.05  -8 0.6 0
+add static scaled 1 -0.5 1.5 box 0.5 0.8 0.4 0.05  -5 0.5 0
+add static scaled -1.2 1.2 1.2 hull 0.05 5 -0.5 0 -0.4 0.5 0 -0.3 0 0 0.6 0 0.7 0 0.1 -0.2 0  -2 0.4 0
+add static rotated_translated 0.1 0.2 0 0 0 0.6 0.8 capsule 0.4 0.3  1 0.5 0
+add static compound static 3  -0.4 0 0 0 0 0 1 sphere 0.4  0.4 0.1 0 0 0 0.28 0.96 box 0.4 0.3 0.3 0.05  0 0.4 0.4 0 0 0 1 capsule 0.2 0.2  4 0.5 0
+add static cylinder 0.4 0.4 0.05  7 0.5 0
+add static mesh_grid 6 0.7 0.5  -6 0.2 5
+soft_attributes 1e-5 1e-5 1e-3 none 1 distance
+soft_body cloth 6 6 0.32 none -8.00 1.60 -3.95  vertex_radius 0
+soft_body cloth 6 6 0.32 none -4.93 1.63 -3.95  vertex_radius 0.02
+soft_body cloth 6 6 0.32 none -1.86 1.66 -3.95  vertex_radius 0
+soft_body cloth 6 6 0.32 none 1.21 1.69 -3.95  vertex_radius 0.02
+soft_body cloth 6 6 0.32 none 4.28 1.72 -3.95  vertex_radius 0
+soft_body cloth 6 6 0.32 none 7.35 1.75 -3.95  vertex_radius 0.02
+soft_body cloth 6 6 0.32 none -7.58 1.78 0.05  vertex_radius 0
+soft_body cloth 6 6 0.32 none -4.51 1.81 0.05  vertex_radius 0.02
+soft_body cloth 6 6 0.32 none -1.44 1.84 0.05  vertex_radius 0
+soft_body cloth 6 6 0.32 none 1.63 1.87 0.05  vertex_radius 0.02
+soft_body cloth 6 6 0.32 none 4.70 1.90 0.05  vertex_radius 0
+soft_body cloth 6 6 0.32 none 7.77 1.93 0.05  vertex_radius 0.02
+soft_body cube 4 0.25  -6.1 2 5.2
+soft_body cube 4 0.25  3.7 2 4.9
+add dynamic compound static 2  0 0 0 0 0 0 1 box 0.3 0.2 0.3 0.05  0.4 0.2 0 0 0 0 1 sphere 0.25  1.1 3 -4.1
+add dynamic cylinder 0.3 0.3 0.05  -5 3 0.1  rotation 0.6 0 0 0.8

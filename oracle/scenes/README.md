@@ -30,6 +30,7 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `remove i`, `insert i`, `destroy i` | `RemoveBody`, `AddBody` (activates), `DestroyBody` |
 | `activate i`, `deactivate i` | |
 | `time_step t n` | from now on each update has `t` seconds and `n` collision steps |
+| `save_state`, `restore_state` | `SaveState` of everything, and back to the last one |
 | `listener i` | adds a step listener. Of its calls n = 0, 1, 2...: `n % 40 == 10` activates the body, `20` adds torque (100, 200, 300), `21` adds force (1000, 2000, 0) |
 | `velocity i x y z`, `force i x y z` | `SetLinearVelocity`, `AddForce` |
 | `position i x y z` | `SetPosition` (activates) |
