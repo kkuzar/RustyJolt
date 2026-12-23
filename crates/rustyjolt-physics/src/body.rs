@@ -160,8 +160,7 @@ impl Body {
     /// The static body for constraints to the world. C++ calls it `sFixedToWorld`.
     pub fn fixed_to_world() -> BodyRef<'static> {
         static BODY: OnceLock<Body> = OnceLock::new();
-        // The PR of `EmptyShape` changes the shape
-        BODY.get_or_init(|| Self::with_shape(SphereShape::empty().into())).as_ref()
+        BODY.get_or_init(|| Self::with_shape(EmptyShape::empty().into())).as_ref()
     }
 
     /// Reads the body.
@@ -337,6 +336,17 @@ impl<'a> BodyRef<'a> {
     /// The restitution: 0 is inelastic and 1 is elastic.
     pub fn get_restitution(self) -> f32 {
         self.arrays.get_restitution(self.index)
+    }
+
+    /// The arrays with the hot and warm data of this body.
+    pub(crate) fn arrays(self) -> &'a BodyArrays {
+        self.arrays
+    }
+
+    /// As [`get_allowed_dofs`](Self::get_allowed_dofs), also for a static body.
+    #[inline]
+    pub(crate) fn get_allowed_dofs_unchecked(self) -> EAllowedDOFs {
+        self.cold.allowed_dofs
     }
 
     /// The velocity of the center of mass (unit: m/s).
@@ -589,18 +599,12 @@ impl<'a> BodyRef<'a> {
     }
 
     /// The inverse inertia for another rotation of the body.
+    #[inline]
     pub fn get_inverse_inertia_for_rotation(self, rotation: Mat44) -> Mat44 {
         debug_assert!(self.is_dynamic());
-        let inertia = &self.cold.inertia;
-        let rotation = rotation.multiply_3x3_mat(inertia.get_rotation_matrix());
-        let mut inverse_inertia = rotated_inertia(rotation, inertia.get_inverse_diagonal());
-
-        // Clear the rows and columns of the axes that are locked
-        let mask = self.get_angular_dofs_mask().reinterpret_as_float();
-        for (i, row) in [mask.splat_x(), mask.splat_y(), mask.splat_z()].into_iter().enumerate() {
-            inverse_inertia.set_column4(i, Vec4::and(inverse_inertia.get_column4(i), Vec4::and(mask, row)));
-        }
-        inverse_inertia
+        let rotation = contact_solver::columns(rotation);
+        let [x, y, z] = contact_solver::inverse_inertia(self, &rotation, 1.0, self.cold.allowed_dofs.0);
+        Mat44::new(x, y, z, Vec4::new(0.0, 0.0, 0.0, 1.0))
     }
 
     /// Multiplies `v` with the inverse inertia in world space.
@@ -770,6 +774,7 @@ impl<'a> BodyStep<'a> {
     }
 
     /// Rotates by the angle `sign * |step|` around `step`.
+    #[inline(always)]
     fn rotation_step(self, step: Vec3, sign: f32) {
         self.assert_can_move();
         debug_assert!(self.is_rigid_body());
@@ -778,7 +783,12 @@ impl<'a> BodyStep<'a> {
         // above that, components whose square is denormal do not matter for the length of the axis.
         let len = step.length();
         if len > 1.0e-15 {
-            let rotation = (Quat::rotation(step / len, sign * len) * self.get_rotation()).normalized();
+            // `Quat::rotation(step / len, sign * len)`
+            let (s, c) = Vec4::replicate(0.5 * (sign * len)).sin_cos();
+            let [x, y, z, _] = (Lanes::from(step) / Lanes::splat(len) * s.get_x()).to_array();
+            let rotation = Lanes::new(x, y, z, c.get_x()).multiply_quat(self.get_rotation().get_xyzw().into());
+            let [x, y, z, w] = rotation.normalized_quat().to_array();
+            let rotation = Quat::new(x, y, z, w);
             debug_assert!(!rotation.is_nan());
             self.arrays.set_rotation(self.index, rotation);
         }
@@ -1206,7 +1216,10 @@ impl<'a> BodyStep<'a> {
         #[cfg(feature = "double-precision")]
         self.arrays.set_sleep_offset(index, offset);
         for (i, &point) in points.iter().enumerate() {
-            self.arrays.set_sleep_sphere(index, i, &Sphere::new(Vec3::from(point - offset), 0.0));
+            // `point - offset` is NaN when the first point is infinite
+            let is_offset = cfg!(feature = "double-precision") && i == 0;
+            let center = if is_offset { Vec3::zero() } else { Vec3::from(point - offset) };
+            self.arrays.set_sleep_sphere(index, i, &Sphere::new(center, 0.0));
         }
         self.arrays.set_sleep_timer(index, 0.0);
     }
@@ -1525,6 +1538,16 @@ mod tests {
         let inertia = body.as_ref().get_inertia();
         let matrix = Mat44::rotation(inertia.get_rotation());
         assert_eq!(*inertia.get_axes(), [0, 1, 2].map(|i| matrix.get_column4(i)));
+    }
+
+    /// Also when a body has flown to infinity, C++ keeps the first sphere finite in double precision.
+    #[test]
+    fn first_sleep_sphere_is_the_origin_of_the_others() {
+        let mut body = create(&settings(EMotionType::Dynamic)).unwrap();
+        let points = [Real::INFINITY, 1.0, 2.0].map(RVec3::replicate);
+        body.as_mut().as_step().reset_sleep_test_spheres(&points);
+        let first = if cfg!(feature = "double-precision") { 0.0 } else { f32::INFINITY };
+        assert_eq!(body.as_ref().arrays.get_sleep_sphere(0, 0).get_center(), Vec3::replicate(first));
     }
 
     /// The broad phase only looks at the flag.

@@ -1,0 +1,42 @@
+# Sliders with friction and each state of the motor: on the world, on a kinematic body and between two dynamic bodies. All
+# commands that change a slider, and back to a saved state.
+steps 90
+add kinematic box 0.5 0.5 0.5 0.05  0 10 0  velocity 0.5 0 0 angular_velocity 0 0 0.3
+add dynamic box 0.5 0.1 0.2 0.05  1.5 10 0
+add dynamic box 0.5 0.1 0.2 0.05  2.7 10 2
+add dynamic box 0.5 0.1 0.2 0.05  3.9 10 4
+add dynamic box 0.4 0.2 0.3 0.05  10 5 0  rotation 0 0.6 0 0.8
+add dynamic box 0.4 0.2 0.3 0.05  20 5 0  angular_velocity 0 0 5
+add dynamic box 0.4 0.2 0.3 0.05  30 5 0  gravity_factor 0
+add dynamic box 0.8 0.2 0.3 0.05  32 5 0  gravity_factor 0 dofs 59
+constraint Slider 0 1 mAutoDetectPoint true mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0 mMotorSettings 0 2 1 -3000 3000 -1 1
+constraint Slider 1 2 mAutoDetectPoint true mMaxFrictionForce 200
+constraint Slider 2 3 mPoint1 3.3 10 0 mPoint2 3.3 10 0 mSliderAxis1 0 0 1 mSliderAxis2 0 0 1
+constraint Slider world 4 mAutoDetectPoint true mSliderAxis1 0.6 0.8 0 mNormalAxis1 0 0 1 mSliderAxis2 0.6 0.8 0 mNormalAxis2 0 0 1 mMaxFrictionForce 900
+constraint Slider 5 world mAutoDetectPoint true mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0
+constraint Slider 6 7 mAutoDetectPoint true mMotorSettings 1 5000 200 -4000 6000 -1 1
+motor 0 0 1 1 0
+motor 2 0 3 1 0.5
+motor 5 0 2 0 0.8
+step 20
+motor 0 0 3 -1 0.7
+motor 4 0 2 0 -1.5
+friction 3 0 100
+friction 2 0 500
+step 30
+save
+step 40
+motor 0 0 0 0 0
+motor 2 0 0 0 0
+motor 4 0 1 4 0
+motor 5 0 1 -1 0
+step 50
+constraint_limits 0 0 -0.3 0.4
+constraint_limits 5 0 -0.1 0.1
+spring 5 0 0 3 0.5
+enable 1 0
+step 60
+restore
+step 75
+motor 5 0 2 0 -3
+remove_constraint 4
