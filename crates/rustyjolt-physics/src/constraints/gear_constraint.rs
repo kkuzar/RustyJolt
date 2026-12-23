@@ -24,6 +24,8 @@ pub struct GearConstraint {
     world_space_hinge_axis1: Vec3,
     world_space_hinge_axis2: Vec3,
     part: GearConstraintPart,
+    /// Set at the start of each step.
+    bodies: SolverBodies,
 }
 
 /// From the space of the constraint, which has `axis` as X axis, to that of the center of mass of the body.
@@ -52,6 +54,7 @@ impl GearConstraint {
             world_space_hinge_axis1: Vec3::zero(),
             world_space_hinge_axis2: Vec3::zero(),
             part: GearConstraintPart::default(),
+            bodies: SolverBodies::default(),
         }
     }
 
@@ -91,7 +94,9 @@ impl Constraint for GearConstraint {
     fn notify_shape_changed(&mut self, _: BodyID, _: Vec3) {}
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, _: f32) {
-        self.calculate_properties(&(self as &dyn TwoBodyConstraint).bodies(bodies));
+        let bodies = &two_bodies([self.body1, self.body2], bodies);
+        self.bodies = SolverBodies::new(bodies);
+        self.calculate_properties(bodies);
     }
 
     fn reset_warm_start(&mut self) {
@@ -99,22 +104,20 @@ impl Constraint for GearConstraint {
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         self.part.warm_start(velocities, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, _: f32) -> bool {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         let applied = self.part.solve_velocity_constraint(
             velocities,
             self.world_space_hinge_axis1,
             self.world_space_hinge_axis2,
             self.ratio,
         );
-        velocities.store(bodies);
+        velocities.store_all(bodies);
         applied
     }
 
@@ -128,7 +131,7 @@ impl Constraint for GearConstraint {
         if error == 0.0 {
             return false;
         }
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &two_bodies([self.body1, self.body2], bodies);
         self.calculate_properties(bodies);
         self.part.solve_position_constraint(bodies, error, baumgarte)
     }

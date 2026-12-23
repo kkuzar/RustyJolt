@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use super::independent_axis::multiply_inverse_inertia;
 use crate::*;
 use rustyjolt_math::Vec3;
 use rustyjolt_stream::{BinaryState, StreamIn};
@@ -14,9 +15,9 @@ use std::io::{Result, Write};
 #[derive(Clone, Debug, Default)]
 pub struct RackAndPinionConstraintPart {
     /// The inverse inertia of body 1 multiplied with its axis.
-    inv_i1_a: Vec3,
+    inv_i1_a: Lanes,
     /// The inverse mass of body 2 multiplied with the ratio and its axis.
-    ratio_inv_m2_b: Vec3,
+    ratio_inv_m2_b: Lanes,
     effective_mass: f32,
     total_lambda: f32,
 }
@@ -43,15 +44,12 @@ impl RackAndPinionConstraintPart {
     ) {
         debug_assert!(hinge_axis.is_normalized(1.0e-4) && slider_axis.is_normalized(1.0e-4));
         debug_assert!(bodies.iter().all(|body| body.is_dynamic()));
-        self.inv_i1_a = if bodies[0].is_dynamic() {
-            bodies[0].multiply_world_space_inverse_inertia_by_vector(bodies[0].get_rotation(), hinge_axis)
-        } else {
-            Vec3::zero()
-        };
+        self.inv_i1_a =
+            if bodies[0].is_dynamic() { multiply_inverse_inertia(bodies[0], hinge_axis.into()) } else { Lanes::zero() };
         let ratio_inv_m2 = if bodies[1].is_dynamic() { ratio * bodies[1].get_inverse_mass() } else { 0.0 };
-        self.ratio_inv_m2_b = ratio_inv_m2 * slider_axis;
+        self.ratio_inv_m2_b = ratio_inv_m2 * Lanes::from(slider_axis);
         // K = J M^-1 J^T
-        let inv_effective_mass = hinge_axis.dot(self.inv_i1_a) + ratio_inv_m2 * ratio;
+        let inv_effective_mass = Lanes::from(hinge_axis).dot(self.inv_i1_a) + ratio_inv_m2 * ratio;
         if inv_effective_mass < f32::MIN_POSITIVE {
             self.deactivate();
         } else {
@@ -89,7 +87,8 @@ impl RackAndPinionConstraintPart {
         ratio: f32,
     ) -> bool {
         let (w1, v2) = (velocities.angular[0], velocities.linear[1]);
-        let lambda = self.effective_mass * (ratio * slider_axis.dot(v2) - hinge_axis.dot(w1));
+        let jv = ratio * Lanes::from(slider_axis).dot(v2) - Lanes::from(hinge_axis).dot(w1);
+        let lambda = self.effective_mass * jv;
         self.total_lambda += lambda;
         self.apply_velocity_step(velocities, lambda)
     }
@@ -102,10 +101,10 @@ impl RackAndPinionConstraintPart {
         }
         let lambda = -self.effective_mass * baumgarte * c;
         if bodies[0].is_dynamic() {
-            bodies[0].add_rotation_step(lambda * self.inv_i1_a);
+            bodies[0].add_rotation_step((lambda * self.inv_i1_a).into());
         }
         if bodies[1].is_dynamic() {
-            bodies[1].sub_position_step(lambda * self.ratio_inv_m2_b);
+            bodies[1].sub_position_step((lambda * self.ratio_inv_m2_b).into());
         }
         true
     }
