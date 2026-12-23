@@ -37,7 +37,7 @@ impl HeightFieldShape {
     /// The active edges of a triangle. Only those of the lower triangles are stored, the upper ones are those of their
     /// neighbours. C++ calls it `GetEdgeFlags`.
     #[inline(always)]
-    fn edge_flags(&self, x: u32, y: u32, triangle: u32) -> u8 {
+    pub(super) fn edge_flags(&self, x: u32, y: u32, triangle: u32) -> u8 {
         let squares = self.sample_count as usize - 1;
         let (x, y) = (x as usize, y as usize);
         let stored = |x: usize, y: usize| self.data.get(self.data.edges + 3 * (x + y * squares)) as u8 & 0b111;

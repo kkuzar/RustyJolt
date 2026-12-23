@@ -62,6 +62,9 @@ mod draw_constraints;
 #[path = "golden/draw_logger.rs"]
 mod draw_logger;
 #[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_shapes.rs"]
+mod draw_shapes;
+#[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_skeleton.rs"]
 mod draw_skeleton;
 #[cfg(feature = "debug-renderer")]

@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: MIT
 
 use super::point_constraint_test::{add_constraint, group};
-use super::powered_hinge_constraint_test::{MOTOR_NAMES, MOTOR_STATES, SPRING_MODES, SPRING_NAMES, choice, slider};
+use super::powered_hinge_constraint_test::{
+    MOTOR_NAMES, MOTOR_STATES, SPRING_MODES, SPRING_NAMES, choice, copy_damping_ratio, slider,
+};
 use crate::{Error, PreUpdateParams, Sample, SampleContext, Setting, layers};
 use rustyjolt_math::{Color, Quat, RVec3, Vec3};
 use rustyjolt_physics::*;
@@ -19,7 +21,8 @@ pub struct PoweredSliderConstraintTest {
     max_friction_acceleration: f32,
     spring_mode: usize,
     frequency: f32,
-    damping_ratio: f32,
+    /// The value of the slider "Damping Ratio" and the one that was last seen, see [`copy_damping_ratio`].
+    damping_ratio: [f32; 2],
     stiffness: f32,
     damping: f32,
     body2: BodyID,
@@ -36,7 +39,7 @@ impl Default for PoweredSliderConstraintTest {
             max_friction_acceleration: 0.0,
             spring_mode: 0,
             frequency: 2.0,
-            damping_ratio: 1.0,
+            damping_ratio: [1.0; 2],
             stiffness: 150.0,
             damping: 25.0,
             body2: BodyID::default(),
@@ -47,6 +50,8 @@ impl Default for PoweredSliderConstraintTest {
 
 impl Sample for PoweredSliderConstraintTest {
     fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
+        self.damping_ratio = [1.0; 2]; // The menu of C++ starts from a value that never changes
+
         // Floor
         context.create_floor(200.0)?;
         let bodies = context.body_interface();
@@ -98,7 +103,7 @@ impl Sample for PoweredSliderConstraintTest {
             let spring = &mut constraint.get_motor_settings_mut().spring_settings;
             spring.mode = mode;
             (spring.frequency, spring.damping) = match mode {
-                ESpringMode::FrequencyAndDamping => (self.frequency, self.damping_ratio),
+                ESpringMode::FrequencyAndDamping => (self.frequency, 1.0),
                 // Make the stiffness mass independent to avoid having to work with really large numbers
                 ESpringMode::StiffnessAndDamping => (self.stiffness / inverse_mass, self.damping / inverse_mass),
                 ESpringMode::MassNormalizedStiffnessAndDamping => (self.stiffness, self.damping),
@@ -120,6 +125,10 @@ impl Sample for PoweredSliderConstraintTest {
         context.renderer.draw_text_3d(body.get_position(), &text, Color::WHITE, 1.0);
     }
 
+    fn settings_changed(&mut self, _context: &mut SampleContext) {
+        copy_damping_ratio(&mut self.damping_ratio, &mut self.damping);
+    }
+
     fn settings(&mut self) -> Vec<Setting<'_>> {
         vec![
             choice("Motor", &mut self.motor_state, &MOTOR_NAMES),
@@ -128,7 +137,7 @@ impl Sample for PoweredSliderConstraintTest {
             slider("Max Acceleration (m/s^2)", &mut self.max_motor_acceleration, 0.0, 250.0, 1.0),
             choice("SpringMode", &mut self.spring_mode, &SPRING_NAMES),
             slider("Frequency (Hz)", &mut self.frequency, 0.0, 20.0, 0.1),
-            slider("Damping Ratio", &mut self.damping_ratio, 0.0, 2.0, 0.01),
+            slider("Damping Ratio", &mut self.damping_ratio[0], 0.0, 2.0, 0.01),
             slider("Stiffness", &mut self.stiffness, 0.0, 200.0, 0.1),
             slider("Damping", &mut self.damping, 0.0, 100.0, 0.1),
             slider("Max Friction Acceleration (m/s^2)", &mut self.max_friction_acceleration, 0.0, 10.0, 0.1),

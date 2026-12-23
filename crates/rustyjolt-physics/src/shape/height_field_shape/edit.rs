@@ -249,6 +249,10 @@ impl HeightFieldShape {
 
         let (min, max) = min_max(self.data.range_block(0));
         self.min_max_sample.store(u32::from(min) | u32::from(max) << 16, Relaxed);
+        // Draw the new heights. The batches are dropped after the lock, because that is code of the renderer
+        drop(_editor);
+        #[cfg(feature = "debug-renderer")]
+        self.draw_cache.clear();
         Ok(())
     }
 
