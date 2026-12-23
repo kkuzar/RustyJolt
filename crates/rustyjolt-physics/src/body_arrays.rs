@@ -11,7 +11,7 @@
 //! All accesses are relaxed: the edges between the jobs publish the data. A value of several words can be torn when
 //! another thread writes it at that moment, but each word is one that was written.
 
-use crate::{BroadPhaseLayer, EBodyType, EMotionQuality, EMotionType, ObjectLayer};
+use crate::{BroadPhaseLayer, EBodyType, EMotionQuality, EMotionType, ObjectLayer, lanes::Lanes};
 use rustyjolt_core::sync::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use rustyjolt_geometry::{AABox, Sphere};
 use rustyjolt_math::{Quat, RVec3, Vec3};
@@ -279,6 +279,21 @@ impl BodyArrays {
         store2(&words[1], [l[2], l[3]]);
         store2(&words[2], [a[0], a[1]]);
         store2(&words[3], [a[2], a[3]]);
+    }
+
+    /// As [`get_velocities`](Self::get_velocities).
+    #[inline(always)]
+    pub(crate) fn get_velocity_lanes(&self, index: u32) -> [Lanes; 2] {
+        let [a, b, c, d] = &self.velocity[index as usize].0;
+        [Lanes::from([a.load(Relaxed), b.load(Relaxed)]), Lanes::from([c.load(Relaxed), d.load(Relaxed)])]
+    }
+
+    /// As [`set_velocities`](Self::set_velocities).
+    #[inline(always)]
+    pub(crate) fn set_velocity_lanes(&self, index: u32, [l, a]: [Lanes; 2]) {
+        debug_assert!(l.to_array()[3].to_bits() == 0 && a.to_array()[3].to_bits() == 0);
+        let (words, [xy, zw], [ab, cd]) = (&self.velocity[index as usize].0, l.into(), a.into());
+        words.iter().zip([xy, zw, ab, cd]).for_each(|(word, v): (&AtomicU64, u64)| word.store(v, Relaxed));
     }
 
     fn velocity(&self, index: u32, at: usize) -> Vec3 {

@@ -19,6 +19,7 @@ rustyjolt-core.workspace = true
 rustyjolt-geometry.workspace = true
 rustyjolt-math.workspace = true
 rustyjolt-stream.workspace = true
+wide.workspace = true
 
 [dev-dependencies]
 rustyjolt-testkit.workspace = true
