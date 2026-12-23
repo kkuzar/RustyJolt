@@ -11,6 +11,7 @@ use crate::soft_body::{Face, SoftBodyCreationSettings, SoftBodySharedSettings, S
 use crate::*;
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Mat44, Quat, RMat44, Vec3, square};
+use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::Result;
 use std::sync::Arc;
 
@@ -107,13 +108,16 @@ impl SoftBodyMotionProperties {
             self.local_bounds.encapsulate(position);
         }
 
-        // C++ keeps the old states when the new settings have no rods or no skinned vertices
-        let rotation = rotation.get_quaternion();
-        let angular_velocity = Vec3::zero();
-        let rods = settings.rod_stretch_shear_constraints.iter();
-        self.rod_states = rods.map(|r| RodState { rotation: rotation * r.bishop, angular_velocity }).collect();
-        let num_skin_states = if settings.skinned_constraints.is_empty() { 0 } else { settings.vertices.len() };
-        self.skin_state.resize(num_skin_states, SkinState::default());
+        // As C++, new settings without rods or without skinned vertices keep the old states
+        if !settings.rod_stretch_shear_constraints.is_empty() {
+            let rotation = rotation.get_quaternion();
+            let rods = settings.rod_stretch_shear_constraints.iter();
+            let angular_velocity = Vec3::zero();
+            self.rod_states = rods.map(|r| RodState { rotation: rotation * r.bishop, angular_velocity }).collect();
+        }
+        if !settings.skinned_constraints.is_empty() {
+            self.skin_state.resize(settings.vertices.len(), SkinState::default());
+        }
 
         self.local_predicted_bounds = self.local_bounds;
         self.settings = settings;
@@ -123,18 +127,20 @@ impl SoftBodyMotionProperties {
     pub(crate) fn calculate_mass_properties(&self) -> Option<MassProperties> {
         let mut mp = MassProperties::default();
         for v in &self.vertices {
-            if v.inv_mass <= 0.0 {
-                return None;
-            }
-            let (pos, mass) = (v.position, 1.0 / v.inv_mass);
-            mp.mass += mass;
-            for i in 0..3 {
-                mp.inertia[(i, i)] += mass * (square(pos[(i + 1) % 3]) + square(pos[(i + 2) % 3]));
-            }
-            for i in 0..3 {
-                for j in (0..3).filter(|&j| j != i) {
-                    mp.inertia[(i, j)] -= mass * pos[i] * pos[j];
+            // As C++, also an inverse mass that is not a number is kinematic
+            if v.inv_mass > 0.0 {
+                let (pos, mass) = (v.position, 1.0 / v.inv_mass);
+                mp.mass += mass;
+                for i in 0..3 {
+                    mp.inertia[(i, i)] += mass * (square(pos[(i + 1) % 3]) + square(pos[(i + 2) % 3]));
                 }
+                for i in 0..3 {
+                    for j in (0..3).filter(|&j| j != i) {
+                        mp.inertia[(i, j)] -= mass * pos[i] * pos[j];
+                    }
+                }
+            } else {
+                return None;
             }
         }
         Some(mp)
@@ -318,15 +324,50 @@ impl SoftBodyMotionProperties {
         self.need_contact_callback = true;
     }
 
-    /// The part of the state of a body after that of a rigid body. S5.
-    #[expect(unused_variables)]
+    /// The part of the state of a body after that of a rigid body. The inverse masses, the pressure, the number of
+    /// iterations and the transform of the skinned positions are not in it.
     pub(crate) fn save_state(&self, stream: &mut StateRecorder) -> Result<()> {
-        todo!()
+        for v in &self.vertices {
+            v.position.save_binary_state(stream)?;
+            v.velocity.save_binary_state(stream)?;
+        }
+        for r in &self.rod_states {
+            r.rotation.save_binary_state(stream)?;
+            r.angular_velocity.save_binary_state(stream)?;
+        }
+        for s in &self.skin_state {
+            s.previous_position.save_binary_state(stream)?;
+            s.position.save_binary_state(stream)?;
+            s.normal.save_binary_state(stream)?;
+        }
+        for bounds in [self.local_bounds, self.local_predicted_bounds] {
+            bounds.min.save_binary_state(stream)?;
+            bounds.max.save_binary_state(stream)?;
+        }
+        Ok(())
     }
 
-    /// Restores what [`Self::save_state`] saved. S5.
-    #[expect(unused_variables)]
+    /// Restores what [`Self::save_state`] saved. The stream has no counts: the body must have the same settings. After
+    /// an error the part before it is restored.
     pub(crate) fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
-        todo!()
+        let stream = &mut StreamIn::without_factory(stream);
+        for v in &mut self.vertices {
+            v.position.restore_binary_state(stream)?;
+            v.velocity.restore_binary_state(stream)?;
+        }
+        for r in &mut self.rod_states {
+            r.rotation.restore_binary_state(stream)?;
+            r.angular_velocity.restore_binary_state(stream)?;
+        }
+        for s in &mut self.skin_state {
+            s.previous_position.restore_binary_state(stream)?;
+            s.position.restore_binary_state(stream)?;
+            s.normal.restore_binary_state(stream)?;
+        }
+        for bounds in [&mut self.local_bounds, &mut self.local_predicted_bounds] {
+            bounds.min.restore_binary_state(stream)?;
+            bounds.max.restore_binary_state(stream)?;
+        }
+        Ok(())
     }
 }
