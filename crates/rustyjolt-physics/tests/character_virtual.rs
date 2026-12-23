@@ -359,3 +359,124 @@ fn state_of_a_character() {
     }
     assert!(errors > 0);
 }
+
+/// A sphere of radius 0.3 that walks along x into what is there.
+fn walk_into_it(system: &PhysicsSystem) -> CharacterVirtual {
+    add_floor(system);
+    let mut settings = CharacterVirtualSettings::default();
+    settings.base.shape = Some(sphere(0.3));
+    let position = RVec3::new(0.0, 0.3, 0.0);
+    let mut c = CharacterVirtual::new(&settings, position, Quat::identity(), 0, system).unwrap();
+    for _ in 0..60 {
+        c.set_linear_velocity(Vec3::new(1.0, 0.0, 0.0) + GRAVITY * DT);
+        c.update(system, DT, GRAVITY, &CharacterFilters::default());
+    }
+    c
+}
+
+/// Walks into a box from x = 1 on.
+fn at_a_box(system: &PhysicsSystem, height: f32, sensor: bool) -> CharacterVirtual {
+    add_box(system, RVec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, height, 5.0), sensor);
+    walk_into_it(system)
+}
+
+/// Walks into a log of radius 0.5 whose top is at 0.4.
+fn at_a_log(system: &PhysicsSystem) -> CharacterVirtual {
+    let shape = CylinderShape::new(5.0, 0.5, 0.0, None).unwrap();
+    let mut settings = BodyCreationSettings::new(
+        shape,
+        RVec3::new(1.5, -0.1, 0.0),
+        Quat::rotation(Vec3::axis_x(), std::f32::consts::FRAC_PI_2),
+        EMotionType::Static,
+        ObjectLayer(0),
+    );
+    settings.is_sensor = false;
+    system.get_body_interface().create_and_add_body(&settings, EActivation::DontActivate).unwrap();
+    walk_into_it(system)
+}
+
+#[test]
+fn can_walk_stairs_needs_support_and_a_push_into_a_steep_contact() {
+    let push = Vec3::new(0.01, 0.0, 0.0);
+    let mut c = at_a_box(&world(), 1.0, false);
+    assert!(c.can_walk_stairs(push));
+    assert!(!c.can_walk_stairs(-push) && !c.can_walk_stairs(Vec3::new(0.0, 1.0, 0.0)));
+
+    // A sensor is no wall
+    assert!(!at_a_box(&world(), 1.0, true).can_walk_stairs(push));
+
+    // In the air, with the wall above the supporting volume
+    let system = world();
+    add_box(&system, RVec3::new(2.0, 5.0, 0.0), Vec3::new(1.0, 2.0, 5.0), false);
+    c = character(&system, 1, 0.0);
+    c.set_position(&system, RVec3::new(0.49, 5.0, 0.0));
+    c.set_supporting_volume(rustyjolt_geometry::Plane::new(Vec3::axis_y(), 0.1));
+    c.set_linear_velocity(push);
+    c.update(&system, DT, GRAVITY, &CharacterFilters::default());
+    assert_eq!(c.get_ground_state(), EGroundState::NotSupported);
+    assert!(!c.can_walk_stairs(push));
+}
+
+#[test]
+fn walk_stairs_at_an_angle_and_onto_an_edge() {
+    let up = Vec3::new(0.0, 0.5, 0.0);
+    let walk = |log: bool, forward: Vec3, forward_test: Vec3| {
+        let system = world();
+        let mut c = if log { at_a_log(&system) } else { at_a_box(&system, 0.35, false) };
+        let filters = CharacterFilters::default();
+        c.walk_stairs(&system, DT, up, forward, forward_test, Vec3::zero(), &filters)
+    };
+    // 37 degrees from the normal of the step: less than 45, so it is progress
+    assert!(walk(false, Vec3::new(0.4, 0.0, 0.3), Vec3::zero()));
+    // 53 degrees: the character only slid along the step
+    assert!(!walk(false, Vec3::new(0.3, 0.0, 0.4), Vec3::zero()));
+
+    // Only just onto the log it is too steep: the test further on decides, and it must go further
+    let small = Vec3::new(0.03, 0.0, 0.0);
+    assert!(!walk(true, small, Vec3::zero()));
+    assert!(walk(true, small, Vec3::new(0.3, 0.0, 0.0)));
+    assert!(!walk(true, small, Vec3::new(1.0e-5, 0.0, 0.0)));
+}
+
+/// A collector of the application sees the ID of the other character, and 0 after the last one.
+#[test]
+fn check_collision_gives_the_other_character() {
+    #[derive(Default)]
+    struct UserData(Vec<u64>);
+
+    impl CollisionCollector<CollideShapeResult, CollisionCollectorTraitsCollideShape> for UserData {
+        fn get_early_out_fraction(&self) -> f32 {
+            f32::MAX
+        }
+
+        fn reset_early_out_fraction(&mut self, _: f32) {}
+
+        fn set_context(&mut self, _: Option<&TransformedShape>) {}
+
+        fn get_context(&self) -> Option<&TransformedShape> {
+            None
+        }
+
+        fn add_hit(&mut self, _: &CollideShapeResult) {}
+
+        fn set_user_data(&mut self, user_data: u64) {
+            self.0.push(user_data);
+        }
+    }
+
+    let system = world();
+    let (a, _b, _list) = pair(&system);
+    let mut collector = UserData::default();
+    a.check_collision(
+        &system,
+        a.get_position(),
+        a.get_rotation(),
+        Vec3::zero(),
+        0.1,
+        a.get_shape(),
+        a.get_position(),
+        &mut collector,
+        &CharacterFilters::default(),
+    );
+    assert_eq!(collector.0, [2, 0]);
+}
