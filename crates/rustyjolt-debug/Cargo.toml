@@ -1,0 +1,28 @@
+[package]
+name = "rustyjolt-debug"
+description = "RustyJolt: the debug renderer interface and the shapes that it draws"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+double-precision = [
+    "rustyjolt-geometry/double-precision",
+    "rustyjolt-math/double-precision",
+    "rustyjolt-testkit/double-precision",
+]
+
+[dependencies]
+rustyjolt-core.workspace = true
+rustyjolt-geometry.workspace = true
+rustyjolt-math.workspace = true
+rustyjolt-stream.workspace = true
+
+[dev-dependencies]
+rustyjolt-testkit.workspace = true
+
+[lints]
+workspace = true
