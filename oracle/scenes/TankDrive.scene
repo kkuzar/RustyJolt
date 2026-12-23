@@ -181,6 +181,8 @@ vehicle_input 1 gear 1 0.0005
 vehicle_input 3 drive 0 1 1 0
 step 90
 vehicle_input 1 gear 1 0.001
+step 95
+vehicle_input 1 gear 1 0.0015
 step 100
 vehicle_input 3 drive 1 1 1 1
 vehicle_input 1 gear 2 0.5

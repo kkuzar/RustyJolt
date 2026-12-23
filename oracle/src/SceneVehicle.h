@@ -131,6 +131,18 @@ inline VehicleController *FreeVehicleControllerSettings::ConstructController(Veh
 	return new FreeVehicleController(inConstraint);
 }
 
+/// C++ saves the contact position, normal and lateral axis of a wheel that never had a contact and does not set them, so
+/// that the hashes of the state would be of any memory. Rust has zero there
+struct WheelAccess : Wheel
+{
+	static void			sZero(Wheel &ioWheel)
+	{
+		ioWheel.*&WheelAccess::mContactPosition = RVec3::sZero();
+		ioWheel.*&WheelAccess::mContactNormal = Vec3::sZero();
+		ioWheel.*&WheelAccess::mContactLateral = Vec3::sZero();
+	}
+};
+
 /// The scene commands of vehicles, as `tests/common/scene_vehicle.rs`, which describes them. SceneFile.h includes it
 class SceneVehicle : public SceneGroup
 {
@@ -264,6 +276,8 @@ private:
 			BodyLockWrite lock(ioSystem.GetBodyLockInterface(), ioScene.mBodies.at(body));
 			vehicle = new VehicleConstraint(lock.GetBody(), settings);
 		}
+		for (Wheel *wheel : vehicle->GetWheels())
+			WheelAccess::sZero(*wheel);
 		vehicle->SetVehicleCollisionTester(tester);
 		vehicle->SetNumStepsBetweenCollisionTestActive(every_active);
 		vehicle->SetNumStepsBetweenCollisionTestInactive(every_inactive);

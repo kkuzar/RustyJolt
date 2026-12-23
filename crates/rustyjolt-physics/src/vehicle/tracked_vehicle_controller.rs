@@ -124,7 +124,9 @@ impl VehicleControllerSettings for TrackedVehicleControllerSettings {
             })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (i, track) in (0..).zip(&self.tracks) {
-            if track.wheels.iter().chain([&track.driven_wheel]).any(|&wheel| wheel as usize >= wheels.len()) {
+            // C++ reads the driven wheel only for the wheels of the track
+            let driven = track.wheels.first().map(|_| &track.driven_wheel);
+            if track.wheels.iter().chain(driven).any(|&wheel| wheel as usize >= wheels.len()) {
                 return Err(VehicleError::Track(i));
             }
         }
