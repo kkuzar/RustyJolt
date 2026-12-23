@@ -57,6 +57,12 @@ mod scene;
 mod shape_settings;
 #[path = "golden/shape_zoo.rs"]
 mod shape_zoo;
+#[path = "golden/soft_body_constraints.rs"]
+mod soft_body_constraints;
+#[path = "golden/soft_body_optimize.rs"]
+mod soft_body_optimize;
+#[path = "golden/soft_body_stream.rs"]
+mod soft_body_stream;
 #[path = "golden/static_compound.rs"]
 mod static_compound;
 #[path = "golden/triangles.rs"]
