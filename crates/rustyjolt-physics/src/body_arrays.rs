@@ -11,7 +11,7 @@
 //! All accesses are relaxed: the edges between the jobs publish the data. A value of several words can be torn when
 //! another thread writes it at that moment, but each word is one that was written.
 
-use crate::{BroadPhaseLayer, EBodyType, EMotionQuality, EMotionType, ObjectLayer};
+use crate::{BroadPhaseLayer, EBodyType, EMotionQuality, EMotionType, ObjectLayer, lanes::Lanes};
 use rustyjolt_core::sync::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use rustyjolt_geometry::{AABox, Sphere};
 use rustyjolt_math::{Quat, RVec3, Vec3};
@@ -67,15 +67,15 @@ impl Mix4 {
     }
 }
 
-/// The center of mass, with W = +0, and the rotation.
+/// The center of mass, with W = +0, and the rotation as XY and ZW.
 #[cfg(not(feature = "double-precision"))]
 #[repr(C, align(32))]
-struct Pose(Mix4, Mix4);
+struct Pose(Mix4, [AtomicU64; 2]);
 
 #[cfg(not(feature = "double-precision"))]
 impl Pose {
     fn new() -> Self {
-        Self(Mix4::new(), Mix4::new())
+        Self(Mix4::new(), zeros())
     }
 
     fn position(&self) -> RVec3 {
@@ -85,14 +85,6 @@ impl Pose {
 
     fn set_position(&self, v: RVec3) {
         self.0.store([v[0], v[1], v[2], 0.0]);
-    }
-
-    fn rotation(&self) -> [f32; 4] {
-        self.1.load()
-    }
-
-    fn set_rotation(&self, v: [f32; 4]) {
-        self.1.store(v);
     }
 }
 
@@ -114,16 +106,6 @@ impl Pose {
 
     fn set_position(&self, v: RVec3) {
         (0..3).for_each(|i| self.0[i].store(v[i].to_bits(), Relaxed));
-    }
-
-    fn rotation(&self) -> [f32; 4] {
-        let ([x, y], [z, w]) = (load2(&self.1[0]), load2(&self.1[1]));
-        [x, y, z, w]
-    }
-
-    fn set_rotation(&self, [x, y, z, w]: [f32; 4]) {
-        store2(&self.1[0], [x, y]);
-        store2(&self.1[1], [z, w]);
     }
 }
 
@@ -280,6 +262,21 @@ impl BodyArrays {
         store2(&words[3], [a[2], 0.0]);
     }
 
+    /// As [`get_velocities`](Self::get_velocities).
+    #[inline(always)]
+    pub(crate) fn get_velocity_lanes(&self, index: u32) -> [Lanes; 2] {
+        let [a, b, c, d] = &self.velocity[index as usize].0;
+        [Lanes::from([a.load(Relaxed), b.load(Relaxed)]), Lanes::from([c.load(Relaxed), d.load(Relaxed)])]
+    }
+
+    /// As [`set_velocities`](Self::set_velocities).
+    #[inline(always)]
+    pub(crate) fn set_velocity_lanes(&self, index: u32, [l, a]: [Lanes; 2]) {
+        debug_assert!(l.to_array()[3].to_bits() == 0 && a.to_array()[3].to_bits() == 0);
+        let (words, [xy, zw], [ab, cd]) = (&self.velocity[index as usize].0, l.into(), a.into());
+        words.iter().zip([xy, zw, ab, cd]).for_each(|(word, v): (&AtomicU64, u64)| word.store(v, Relaxed));
+    }
+
     fn velocity(&self, index: u32, at: usize) -> Vec3 {
         let words = &self.velocity[index as usize].0;
         let ([x, y], [z, _]) = (load2(&words[at]), load2(&words[at + 1]));
@@ -324,13 +321,28 @@ impl BodyArrays {
 
     /// The rotation.
     pub fn get_rotation(&self, index: u32) -> Quat {
-        let [x, y, z, w] = self.pose[index as usize].rotation();
+        let [x, y, z, w] = self.get_rotation_lanes(index).to_array();
         Quat::new(x, y, z, w)
+    }
+
+    /// The rotation in a register.
+    #[inline(always)]
+    pub(crate) fn get_rotation_lanes(&self, index: u32) -> Lanes {
+        let [xy, zw] = &self.pose[index as usize].1;
+        Lanes::from([xy.load(Relaxed), zw.load(Relaxed)])
     }
 
     /// See [`get_rotation`](Self::get_rotation).
     pub fn set_rotation(&self, index: u32, v: Quat) {
-        self.pose[index as usize].set_rotation([v.get_x(), v.get_y(), v.get_z(), v.get_w()]);
+        self.set_rotation_lanes(index, v.into());
+    }
+
+    /// See [`get_rotation`](Self::get_rotation).
+    #[inline(always)]
+    pub(crate) fn set_rotation_lanes(&self, index: u32, v: Lanes) {
+        let (words, [xy, zw]) = (&self.pose[index as usize].1, v.into());
+        words[0].store(xy, Relaxed);
+        words[1].store(zw, Relaxed);
     }
 
     /// The bounding box in world space.

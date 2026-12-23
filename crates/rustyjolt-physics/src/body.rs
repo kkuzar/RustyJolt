@@ -85,7 +85,9 @@ fn dofs_mask(allowed_dofs: EAllowedDOFs, axes: UVec4) -> UVec4 {
 /// Lowers the length to `max`.
 fn clamped(v: Vec3, max: f32) -> Vec3 {
     let len_sq = v.length_sq();
-    debug_assert!(len_sq.is_finite());
+    // NaN passes: C++ computes it for valid input, for example the push of a `CharacterVirtual` on a body without
+    // translation
+    debug_assert!(!len_sq.is_infinite());
     if len_sq > square(max) { v * (max / len_sq.sqrt()) } else { v }
 }
 
@@ -338,6 +340,17 @@ impl<'a> BodyRef<'a> {
         self.arrays.get_restitution(self.index)
     }
 
+    /// The arrays with the hot and warm data of this body.
+    pub(crate) fn arrays(self) -> &'a BodyArrays {
+        self.arrays
+    }
+
+    /// As [`get_allowed_dofs`](Self::get_allowed_dofs), also for a static body.
+    #[inline]
+    pub(crate) fn get_allowed_dofs_unchecked(self) -> EAllowedDOFs {
+        self.cold.allowed_dofs
+    }
+
     /// The velocity of the center of mass (unit: m/s).
     pub fn get_linear_velocity(self) -> Vec3 {
         if self.is_static() { Vec3::zero() } else { self.arrays.get_linear_velocity(self.motion_index()) }
@@ -410,6 +423,12 @@ impl<'a> BodyRef<'a> {
     /// The rotation.
     pub fn get_rotation(self) -> Quat {
         self.arrays.get_rotation(self.index)
+    }
+
+    /// The rotation in a register.
+    #[inline(always)]
+    pub(crate) fn get_rotation_lanes(self) -> Lanes {
+        self.arrays.get_rotation_lanes(self.index)
     }
 
     /// The transform of the origin of the shape.
@@ -588,18 +607,15 @@ impl<'a> BodyRef<'a> {
     }
 
     /// The inverse inertia for another rotation of the body.
+    #[inline]
     pub fn get_inverse_inertia_for_rotation(self, rotation: Mat44) -> Mat44 {
         debug_assert!(self.is_dynamic());
-        let inertia = &self.cold.inertia;
-        let rotation = rotation.multiply_3x3_mat(inertia.get_rotation_matrix());
-        let mut inverse_inertia = rotated_inertia(rotation, inertia.get_inverse_diagonal());
-
-        // Clear the rows and columns of the axes that are locked
-        let mask = self.get_angular_dofs_mask().reinterpret_as_float();
-        for (i, row) in [mask.splat_x(), mask.splat_y(), mask.splat_z()].into_iter().enumerate() {
-            inverse_inertia.set_column4(i, Vec4::and(inverse_inertia.get_column4(i), Vec4::and(mask, row)));
-        }
-        inverse_inertia
+        let m = contact_solver::inverse_inertia(self, &rotation.into(), 1.0, self.cold.allowed_dofs.0);
+        let [x, y, z] = m.0.map(|column| {
+            let [x, y, z, w] = column.to_array();
+            Vec4::new(x, y, z, w)
+        });
+        Mat44::new(x, y, z, Vec4::new(0.0, 0.0, 0.0, 1.0))
     }
 
     /// Multiplies `v` with the inverse inertia in world space.
@@ -762,6 +778,13 @@ impl<'a> BodyStep<'a> {
         assert!(self.can_move, "a step listener cannot move a body");
     }
 
+    /// [`BodyRef::lock_translation`], faster when no axis is locked.
+    #[inline(always)]
+    fn lock_step(self, v: Vec3) -> Vec3 {
+        contact_solver::lock_translation(v.into(), self.cold.allowed_dofs.0).into()
+    }
+
+    #[inline(always)]
     fn set_position_step(self, position: RVec3) {
         self.assert_can_move();
         debug_assert!(self.is_rigid_body() && !position.is_nan());
@@ -769,18 +792,13 @@ impl<'a> BodyStep<'a> {
     }
 
     /// Rotates by the angle `sign * |step|` around `step`.
+    #[inline(always)]
     fn rotation_step(self, step: Vec3, sign: f32) {
         self.assert_can_move();
         debug_assert!(self.is_rigid_body());
-        // The first order approximation R(t + dt) = R(t) + 1/2 * w(t) * R(t) * dt is not good enough for kinematic bodies
-        // that go to a new pose, so make a quaternion from the axis and the angle. Shorter steps than 1.0e-15 are skipped:
-        // above that, components whose square is denormal do not matter for the length of the axis.
-        let len = step.length();
-        if len > 1.0e-15 {
-            let rotation = (Quat::rotation(step / len, sign * len) * self.get_rotation()).normalized();
-            debug_assert!(!rotation.is_nan());
-            self.arrays.set_rotation(self.index, rotation);
-        }
+        let rotation = contact_solver::rotation_step(self.get_rotation_lanes(), step.into(), sign);
+        debug_assert!(!rotation.is_nan());
+        self.arrays.set_rotation_lanes(self.index, rotation);
     }
 
     /// See [`BodyRef::get_allow_sleeping`]. True also resets the sleep timer.
@@ -1085,25 +1103,25 @@ impl<'a> BodyStep<'a> {
     }
 
     /// For the simulation: moves the body along the axes that are not locked.
+    #[inline(always)]
     pub fn add_position_step(self, linear_velocity_times_delta_time: Vec3) {
-        self.set_position_step(
-            self.get_center_of_mass_position() + self.lock_translation(linear_velocity_times_delta_time),
-        );
+        self.set_position_step(self.get_center_of_mass_position() + self.lock_step(linear_velocity_times_delta_time));
     }
 
     /// For the simulation: the opposite of [`add_position_step`](Self::add_position_step).
+    #[inline(always)]
     pub fn sub_position_step(self, linear_velocity_times_delta_time: Vec3) {
-        self.set_position_step(
-            self.get_center_of_mass_position() - self.lock_translation(linear_velocity_times_delta_time),
-        );
+        self.set_position_step(self.get_center_of_mass_position() - self.lock_step(linear_velocity_times_delta_time));
     }
 
     /// For the simulation: rotates the body.
+    #[inline(always)]
     pub fn add_rotation_step(self, angular_velocity_times_delta_time: Vec3) {
         self.rotation_step(angular_velocity_times_delta_time, 1.0);
     }
 
     /// For the simulation: the opposite of [`add_rotation_step`](Self::add_rotation_step).
+    #[inline(always)]
     pub fn sub_rotation_step(self, angular_velocity_times_delta_time: Vec3) {
         self.rotation_step(angular_velocity_times_delta_time, -1.0);
     }

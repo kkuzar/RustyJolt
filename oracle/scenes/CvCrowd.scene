@@ -1,0 +1,37 @@
+# 8 characters with inner bodies in one list walk through one point, with listeners that reject and limit contacts.
+steps 150
+hashes
+add static box 40 1 40 0.05  0 -1 0
+add static box 0.2 0.5 0.2 0.05  0.3 0.5 0.3
+add dynamic sphere 0.25  -1 0.3 -1
+character_virtual 1  3 0 0  rotated_translated 0 0.8 0  0 0 0 1  capsule 0.5 0.3  inner
+character_virtual 2  -3 0 0.05  rotated_translated 0 0.8 0  0 0 0 1  capsule 0.5 0.3  inner  padding 0.05
+character_virtual 3  0 0 3  rotated_translated 0 0.8 0  0 0 0 1  capsule 0.5 0.3  inner
+character_virtual 4  0.05 0 -3  rotated_translated 0 0.6 0  0 0 0 1  capsule 0.3 0.25  inner
+character_virtual 5  2 0 2  rotated_translated 0 0.8 0  0 0 0 1  box 0.3 0.8 0.3 0.05  inner
+character_virtual 6  -2 0 -2  rotated_translated 0 0.5 0  0 0 0 1  sphere 0.5  inner
+character_virtual 7  2 0 -2  rotated_translated 0 0.8 0  0 0 0 1  capsule 0.5 0.3  inner  max_hits 3
+character_virtual 8  -2 0 2  rotated_translated 0 0.8 0  0 0 0 1  capsule 0.5 0.3  inner
+cv_velocity 0 -2 0 0
+cv_velocity 1 2 0 0
+cv_velocity 2 0 0 -2
+cv_velocity 3 0 0 2
+cv_velocity 4 -1.5 0 -1.5
+cv_velocity 5 1.5 0 1.5
+cv_velocity 6 -1.5 0 1.5
+cv_velocity 7 1.5 0 -1.5
+cv_listener 2 2
+cv_listener 4 4
+cv_listener 5 8
+step 60
+cv_save 0
+cv_jump 0 3
+cv_jump 2 6
+step 80
+cv_remove 1
+cv_shape 0 0.1  rotated_translated 0 0.5 0  0 0 0 1  capsule 0.2 0.3
+step 100
+cv_restore 0
+cv_velocity 0 2 0 0
+cv_velocity 2 0 0 2
+cv_position 3 0 2 0

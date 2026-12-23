@@ -1,0 +1,21 @@
+# Ragdolls leave the world and come back, new ones are created between the steps
+steps 90
+hashes
+limits 1024 4096 4096
+add static box 20 1 20 0  0 -1 0
+ragdoll 0 1 0  0 0 0 1
+ragdoll 0 1.7 0.1  0 0.70710677 0 0.70710677
+step 15
+ragdoll 0.1 2.5 0  0 1 0 0
+step 30
+ragdoll_remove 0
+step 40
+ragdoll 1 2 0  0 0.38268343 0 0.92387953
+ragdoll_remove 1
+step 45
+ragdoll_add 0
+step 55
+ragdoll_add 1
+ragdoll_remove 2
+step 70
+ragdoll_add 2

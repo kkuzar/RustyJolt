@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "SceneConstraints.h"
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -348,6 +349,8 @@ private:
 			mCollisionSteps = Get<int>(ioLine);
 			return;
 		}
+		if (mConstraints.Execute(ioSystem, mBodies, command, ioLine))
+			return;
 		for (const auto &group : mGroups)
 			if (group->Execute(command, *this, ioSystem, ioLine))
 				return;
@@ -459,6 +462,7 @@ private:
 	int					mStep = 0;
 	std::vector<std::unique_ptr<Listener>> mListeners;
 	std::vector<std::pair<int, std::string>> mCommands;								///< Step before which the command runs (-1 = at the start), text
+	SceneConstraints	mConstraints;
 	std::vector<std::unique_ptr<SceneGroup>> mGroups;
 };
 

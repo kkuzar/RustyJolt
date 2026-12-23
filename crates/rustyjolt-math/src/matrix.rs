@@ -21,6 +21,12 @@ pub trait AnyMatrix: IndexMut<(usize, usize), Output = f32> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Matrix<const ROWS: usize, const COLS: usize>(pub [Vector<ROWS>; COLS]);
 
+impl<const ROWS: usize, const COLS: usize> Default for Matrix<ROWS, COLS> {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
 impl<const ROWS: usize, const COLS: usize> Matrix<ROWS, COLS> {
     /// All zeros.
     #[inline(always)]

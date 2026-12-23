@@ -423,6 +423,12 @@ pub trait CustomShape: Any + Send + Sync {
         if materials.is_empty() { Ok(()) } else { Err(invalid("The shape has no materials")) }
     }
 
+    /// The children of a compound, with their transforms. In C++ `CompoundShape::GetSubShapes`.
+    #[doc(hidden)]
+    fn compound_sub_shapes(&self) -> Cow<'_, [SubShape]> {
+        Cow::Borrowed(&[])
+    }
+
     /// The children, for the application to save.
     fn save_sub_shape_state(&self) -> Vec<Option<Shape>> {
         Vec::new()
@@ -625,6 +631,7 @@ impl Shape {
         save_binary_state(stream: &mut dyn Write) -> Result<()>;
         save_material_state() -> Vec<Option<PhysicsMaterialRef>>;
         save_sub_shape_state() -> Vec<Option<Shape>>;
+        compound_sub_shapes() -> Cow<'_, [SubShape]>;
     }
 
     forward! {

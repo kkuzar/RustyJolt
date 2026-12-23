@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::bits::binary_enum32;
 use crate::*;
 use rustyjolt_math::Vec3;
 use rustyjolt_stream::{BinaryState, SerializableObject, StreamIn, binary_state, dynamic_cast, enum_attribute, rtti};
@@ -51,6 +52,7 @@ pub enum EConstraintSpace {
     WorldSpace,
 }
 
+binary_enum32!(EConstraintSpace { LocalToBodyCOM, WorldSpace });
 enum_attribute!(EConstraintSpace { LocalToBodyCOM, WorldSpace });
 
 /// The description of a constraint, which can be saved with the ObjectStream.
@@ -256,6 +258,7 @@ pub trait Constraint: Any + Send {
     /// Restores what [`save_state`](Self::save_state) saved.
     fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()>;
 
-    /// The settings that create this constraint again, relative to the centers of mass.
-    fn get_constraint_settings(&self) -> Arc<dyn ConstraintSettings>;
+    /// The settings that create this constraint again, relative to the centers of mass. `None` when the class does not
+    /// support it, as a path constraint.
+    fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>>;
 }

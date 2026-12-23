@@ -5,6 +5,8 @@
 
 //! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
 
+mod scene_constraints;
+
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{HASH_SEED, JobSystem, JobSystemThreadPool, quick_sort};
 use rustyjolt_geometry::{IndexedTriangle, Plane};
@@ -306,6 +308,7 @@ pub struct SceneFile {
     collision_steps: u32,
     commands: Vec<(Option<usize>, Vec<String>)>,
     bodies: Vec<BodyID>,
+    constraints: scene_constraints::SceneConstraints,
     groups: Vec<Box<dyn SceneGroup>>,
 }
 
@@ -339,6 +342,7 @@ impl SceneFile {
             collision_steps: 1,
             commands,
             bodies: Vec::new(),
+            constraints: Default::default(),
             groups: vec![
                 Box::<scene_character::Group>::default(),
                 Box::<scene_character_virtual::Group>::default(),
@@ -362,6 +366,7 @@ impl SceneFile {
                     let body = self.bodies[line.get::<usize>()];
                     self.system.add_step_listener(Arc::new(Listener(body, AtomicU32::new(0))));
                 }
+                _ if self.constraints.execute(&self.system, &self.bodies, &mut line) => {}
                 command => {
                     let mut rest = Line(words[1..].iter());
                     let (system, bodies) = (&self.system, &mut self.bodies);
