@@ -99,11 +99,44 @@ impl Data {
         words[1].store((new >> 32) as u32, Relaxed);
     }
 
+    /// Calls `f` with the bits of `count` fields of `bits` bits each, from `bit` on; the caller masks them. Loads each
+    /// word once.
+    #[inline(always)]
+    pub(super) fn for_each_field(&self, bit: usize, bits: u32, count: usize, mut f: impl FnMut(usize, u32)) {
+        let mut word = bit >> 5;
+        let mut buffer = u64::from(self.words[word].load(Relaxed)) >> (bit & 31);
+        let mut available = 32 - (bit & 31) as u32;
+        for i in 0..count {
+            if available < bits {
+                word += 1;
+                buffer |= u64::from(self.words[word].load(Relaxed)) << available;
+                available += 32;
+            }
+            f(i, buffer as u32);
+            buffer >>= bits;
+            available -= bits;
+        }
+    }
+
+    /// The 4 words of a range block: 2 with the minima and 2 with the maxima.
+    #[inline(always)]
+    pub(super) fn range_words(&self, index: usize) -> [u32; 4] {
+        let words: &[AtomicU32] = &self.words[4 * index..4 * index + 4];
+        std::array::from_fn(|i| words[i].load(Relaxed))
+    }
+
+    /// One of the 4 ranges of a range block.
+    #[inline(always)]
+    pub(super) fn range(&self, index: usize, entry: usize) -> (u16, u16) {
+        let words: &[AtomicU32] = &self.words[4 * index..4 * index + 4];
+        let value = |i: usize| (words[i].load(Relaxed) >> (16 * (entry & 1))) as u16;
+        (value(entry >> 1), value(2 + (entry >> 1)))
+    }
+
     /// The 4 minima and then the 4 maxima of a range block.
     #[inline(always)]
     pub(super) fn range_block(&self, index: usize) -> [u16; 8] {
-        let words: &[AtomicU32] = &self.words[4 * index..4 * index + 4];
-        let words: [u32; 4] = std::array::from_fn(|i| words[i].load(Relaxed));
+        let words = self.range_words(index);
         std::array::from_fn(|i| (words[i >> 1] >> (16 * (i & 1))) as u16)
     }
 
