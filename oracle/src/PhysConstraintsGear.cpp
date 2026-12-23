@@ -5,17 +5,19 @@
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Constraints/ConstraintPart/GearConstraintPart.h>
-#include <Jolt/Physics/Constraints/ConstraintPart/IndependentAxisConstraintPart.h>
-#include <Jolt/Physics/Constraints/ConstraintPart/RackAndPinionConstraintPart.h>
-#include <Jolt/Physics/Constraints/GearConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
-#include <Jolt/Physics/Constraints/PulleyConstraint.h>
-#include <Jolt/Physics/Constraints/RackAndPinionConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 #include <sstream>
+#define private public // For sAngle
+#include <Jolt/Physics/Constraints/ConstraintPart/GearConstraintPart.h>
+#include <Jolt/Physics/Constraints/ConstraintPart/IndependentAxisConstraintPart.h>
+#include <Jolt/Physics/Constraints/ConstraintPart/RackAndPinionConstraintPart.h>
+#include <Jolt/Physics/Constraints/GearConstraint.h>
+#include <Jolt/Physics/Constraints/PulleyConstraint.h>
+#include <Jolt/Physics/Constraints/RackAndPinionConstraint.h>
+#undef private
 
 namespace {
 
@@ -67,6 +69,20 @@ struct Layers final : BroadPhaseLayerInterface
 #endif
 };
 
+/// The most that a position step with this error can rotate a body
+float sAngle(const GearConstraintPart &inPart, float inError)				{ return inPart.mEffectiveMass * inError * max(inPart.mInvI1_A.Length(), inPart.mRatio_InvI2_B.Length()); }
+float sAngle(const RackAndPinionConstraintPart &inPart, float inError)		{ return inPart.mEffectiveMass * inError * inPart.mInvI1_A.Length(); }
+float sAngle(const IndependentAxisConstraintPart &inPart, float inError)	{ return inPart.mEffectiveMass * inError * max(inPart.mInvI1_R1xN1.Length(), inPart.mInvI2_RatioR2xN2.Length()); }
+float sAngle(const GearConstraint &inConstraint)							{ return sAngle(inConstraint.mGearConstraintPart, 2.0f * JPH_PI); }
+float sAngle(const RackAndPinionConstraint &inConstraint)					{ return sAngle(inConstraint.mRackAndPinionConstraintPart, 2.0f * JPH_PI); }
+/// The part asserts that the normals have length 1, but a length of infinity gives a normal of 0
+float sAngle(const PulleyConstraint &inConstraint)
+{
+	if (!inConstraint.mWorldSpaceNormal1.IsNormalized(1.0e-4f) || !inConstraint.mWorldSpaceNormal2.IsNormalized(1.0e-4f))
+		return FLT_MAX;
+	return sAngle(inConstraint.mIndependentAxisConstraintPart, abs(inConstraint.GetCurrentLength()) + inConstraint.mMaxLength);
+}
+
 /// The bodies of a case and what is hashed
 struct Case
 {
@@ -80,7 +96,7 @@ struct Case
 		mBodies.clear();
 		s = { inSeed };
 		mLog.mWords.clear();
-		mFinite = true;
+		mValid = true;
 		mPlain = s(8) == 0;
 		mOffset = s(3) == 0? 1000.0f : 0.0f;
 	}
@@ -126,14 +142,15 @@ struct Case
 		for (const Body *b : mBodies)
 		{
 			mLog(b->GetCenterOfMassPosition(), b->GetRotation());
-			mFinite &= isfinite(b->GetLinearVelocity().LengthSq() + b->GetAngularVelocity().LengthSq() + Vec3(b->GetCenterOfMassPosition()).LengthSq() + b->GetRotation().LengthSq());
+			mValid &= isfinite(b->GetLinearVelocity().LengthSq() + b->GetAngularVelocity().LengthSq() + Vec3(b->GetCenterOfMassPosition()).LengthSq() + b->GetRotation().LengthSq());
 		}
 	}
 
 	void		Bytes(const std::string &inBytes)							{ mLog(uint32(inBytes.size()), HashBytes(inBytes.data(), uint(inBytes.size()))); }
 
 	/// Setup, warm start, velocities and positions of a constraint
-	void		Step(Constraint &ioConstraint)
+	template <class T>
+	void		Step(T &ioConstraint)
 	{
 		uint32 ratio = s(4);
 		ioConstraint.SetupVelocityConstraint(1.0f / 60.0f);
@@ -147,6 +164,7 @@ struct Case
 		for (int k = 0; k < 2; ++k)
 		{
 			bool applied = ioConstraint.SolvePositionConstraint(1.0f / 60.0f, 0.2f);
+			mValid &= cAngle(sAngle(ioConstraint));
 			Poses(applied);
 		}
 		StateRecorderImpl state;
@@ -172,7 +190,7 @@ struct Case
 	}
 
 	Script		s { 0 };
-	bool		mPlain, mFinite;
+	bool		mPlain, mValid;
 	float		mOffset;
 	Out			mLog;
 	std::vector<Body *> mBodies;
@@ -182,8 +200,8 @@ struct Case
 	PhysicsSystem mSystem;
 };
 
-/// Writes a hash and the impulse of n cases. A case with a value that is not finite is drawn again: debug builds of Rust assert
-/// that a velocity is not NaN.
+/// Writes a hash and the impulse of n cases. A case that cannot be compared (mValid) is drawn again: debug builds of Rust
+/// assert that a velocity is not NaN, and the sine of a very large angle on NEON differs from SSE4.1.
 void sRun(In &i, Out &o, int inCount, const std::function<float(Case &, int)> &inF)
 {
 	Case c;
@@ -192,7 +210,7 @@ void sRun(In &i, Out &o, int inCount, const std::function<float(Case &, int)> &i
 		{
 			c.Start(i.Bits());
 			float lambda = inF(c, n);
-			if (c.mFinite && isfinite(lambda))
+			if (c.mValid && isfinite(lambda))
 			{
 				o(uint32(c.mLog.mWords.size()), HashBytes(c.mLog.mWords.data(), uint(c.mLog.mWords.size() * sizeof(uint32))), lambda);
 				break;
@@ -228,6 +246,7 @@ float sPart(Case &c, P &ioPart, F1 inSetup, F2 inWarm, F3 inSolve, F4 inPosition
 		for (int k = 0; k < 2; ++k)
 		{
 			float error = s(4) == 0? 0.0f : s.F(-0.3f, 0.3f);
+			c.mValid &= cAngle(sAngle(ioPart, error));
 			bool applied = inPosition(error);
 			c.Poses(applied);
 			inSetup();
@@ -392,7 +411,9 @@ float sPulley(Case &c, EMotionType inType1, EMotionType inType2, bool inWorld1, 
 		return Ref<PulleyConstraint>(new (block) PulleyConstraint(*bodies[0], *bodies[1], settings));
 	};
 	Ref<PulleyConstraint> constraint = create();
-	auto result = [&] { c.mLog(constraint->GetCurrentLength(), constraint->GetMinLength(), constraint->GetMaxLength(), constraint->GetTotalLambdaPosition()); };
+	auto result = [&] {
+		c.mLog(constraint->GetCurrentLength(), constraint->GetMinLength(), constraint->GetMaxLength(), constraint->GetTotalLambdaPosition());
+	};
 	result();
 	for (int step = 0; step < 3; ++step)
 	{
