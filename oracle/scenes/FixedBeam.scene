@@ -1,0 +1,31 @@
+# Fixed constraints: a beam on a static wall that bends, two bodies with given frames that differ, one that a kinematic body
+# carries, one with locked axes on the world, and one without an inverse mass.
+steps 80
+add static box 0.5 1 0.5 0.05  0 5 0
+add dynamic box 0.45 0.1 0.2 0.05  1 5 0
+add dynamic box 0.45 0.1 0.2 0.05  2 5 0
+add dynamic box 0.45 0.1 0.2 0.05  3 5 0
+add kinematic box 0.5 0.5 0.5 0.05  10 5 0  velocity 0.5 0 0  angular_velocity 0 2 0
+add dynamic box 0.3 0.2 0.4 0.05  11.5 5 0  rotation 0.6 0 0 0.8
+add dynamic box 0.4 0.2 0.3 0.05  20 5 0  angular_velocity 1 2 3  dofs 59
+add dynamic box 0.4 0.2 0.3 0.05  30 5 0  angular_velocity 3 0 0  dofs 56
+add dynamic box 0.4 0.4 0.4 0.05  31.2 5 0  asleep
+chain Fixed 0 3 mAxisX1 1 0 0
+constraint Fixed 5 4 mAutoDetectPoint true
+constraint Fixed 6 world mPoint1 20.5 5 0 mPoint2 20.4 5.1 0 mAxisX1 0 1 0 mAxisY1 0 0 1 mAxisX2 0 0.8 0.6 mAxisY2 0 -0.6 0.8
+constraint Fixed 7 8 mAutoDetectPoint true
+step 20
+save
+force 3 0 -3000 2000
+step 30
+enable 3 0
+velocity 6 0 0 3
+step 40
+restore
+step 50
+enable 0 0
+step 60
+enable 0 1
+time_step 0.0333333 2
+step 70
+remove_constraint 5

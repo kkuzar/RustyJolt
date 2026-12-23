@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `Vec3` to `RVec3`
 
+use crate::constraints_basic::offset_shape;
 use crate::{put, vec3};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
@@ -98,9 +99,9 @@ fn quat(i: &mut In) -> Quat {
 }
 
 fn body(i: &mut In, offset: f32, motion_type: EMotionType) -> Body {
-    let shape = BoxShape::new(vec3(i), DEFAULT_CONVEX_RADIUS, None).unwrap();
-    let position = Vec3::replicate(offset) + vec3(i);
-    let mut b = BodyCreationSettings::new(shape, position.into(), quat(i), motion_type, ObjectLayer(0));
+    let (half_extent, position, rotation) = (vec3(i), Vec3::replicate(offset) + vec3(i), quat(i));
+    let shape = offset_shape(i.u32(), half_extent);
+    let mut b = BodyCreationSettings::new(shape, position.into(), rotation, motion_type, ObjectLayer(0));
     if i.u32() == 0 {
         b.allowed_dofs = EAllowedDOFs(i.u32() as u8);
     }
