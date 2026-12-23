@@ -54,11 +54,14 @@ fn is_loom(source: &str) -> bool {
 /// CI runs only these files with loom, so a loom file in another place would never run.
 fn check_loom_path(path: &Path) -> Result<(), String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let folders = ["crates/rustyjolt-core/tests", "crates/rustyjolt-physics/tests"];
+    let folders = ["crates/rustyjolt-compute/tests", "crates/rustyjolt-core/tests", "crates/rustyjolt-physics/tests"];
     if folders.iter().any(|f| path.parent() == Some(Path::new(f))) && name.starts_with("loom") {
         return Ok(());
     }
-    Err(format!("{}: only tests/loom*.rs of rustyjolt-core and -physics may have #![cfg(loom)]", path.display()))
+    Err(format!(
+        "{}: only tests/loom*.rs of rustyjolt-compute, -core and -physics may have #![cfg(loom)]",
+        path.display()
+    ))
 }
 
 /// The keys that the `// CPP:` comments of one Rust source claim.

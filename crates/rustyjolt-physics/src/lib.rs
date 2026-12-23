@@ -44,6 +44,7 @@ mod contact_solver;
 #[cfg(feature = "debug-renderer")]
 mod draw;
 mod estimate_collision_response;
+pub mod hair;
 mod internal_edge_removing_collector;
 mod island_builder;
 mod lanes;
