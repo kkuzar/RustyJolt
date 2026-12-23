@@ -26,6 +26,7 @@ mod triangle_codec;
 mod triangle_splitter;
 mod triangle_tree;
 
+pub use builder::{AABBTreeBuilder, Content, Node};
 pub use node_codec::{ChildrenToVisit, DistanceStack, TreeVisitor, TreeWalk};
 pub use triangle_codec::{TriangleBlock, ValidationContext};
 pub use triangle_splitter::TriangleSplitter;

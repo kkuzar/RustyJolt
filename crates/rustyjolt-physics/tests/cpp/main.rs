@@ -20,6 +20,7 @@ mod convex_vs_triangles_test;
 mod distance_constraint_tests;
 mod estimate_collision_response_test;
 mod gjk_shape_tests;
+mod hair_tests;
 mod height_field_shape_tests;
 mod hinge_constraint_tests;
 mod logging_character_contact_listener;

@@ -1,0 +1,27 @@
+[package]
+name = "rustyjolt-compute"
+description = "RustyJolt: compute shaders and the backend that runs them on the CPU"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Only the tests look at the test kit; it has to read the golden files of the same precision.
+double-precision = ["rustyjolt-math/double-precision", "rustyjolt-testkit/double-precision"]
+
+[dependencies]
+rustyjolt-core.workspace = true
+rustyjolt-math.workspace = true
+
+# The model checks in `tests/loom.rs`
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7.3"
+
+[dev-dependencies]
+rustyjolt-testkit.workspace = true
+
+[lints]
+workspace = true

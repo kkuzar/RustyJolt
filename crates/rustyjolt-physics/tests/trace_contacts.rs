@@ -77,6 +77,11 @@ fn locked_dofs() {
 }
 
 #[test]
+fn motion_type() {
+    check("MotionType");
+}
+
+#[test]
 fn pair_queue_limit() {
     check("PairQueueLimit");
 }

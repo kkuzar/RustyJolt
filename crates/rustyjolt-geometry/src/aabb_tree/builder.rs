@@ -11,25 +11,30 @@ use rustyjolt_math::Float3;
 /// A quad node takes the place of at most 3 levels of nodes with 2 children, and a walk has room for 42 levels.
 const MAX_LEVELS: usize = 3 * super::node_codec::MAX_LEVELS;
 
-/// A node with 2 children or with triangles.
-pub(super) struct Node {
+/// A node with 2 children or with triangles. C++: `AABBTreeBuilder::Node`
+pub struct Node {
+    /// The bounds of all triangles under the node.
     pub bounds: AABox,
+    /// What is in the node.
     pub content: Content,
 }
 
-pub(super) enum Content {
+/// The children or the triangles of a [`Node`].
+pub enum Content {
     /// Indices of the children in `AABBTreeBuilder::nodes`.
     Children([usize; 2]),
     /// First index in `AABBTreeBuilder::triangles`, and the number of triangles.
     Triangles(usize, usize),
 }
 
-/// Builds a tree in which each node has 2 children.
-pub(super) struct AABBTreeBuilder<'a> {
+/// Builds a tree in which each node has 2 children. [`TriangleTree`](crate::TriangleTree) is the compressed form.
+pub struct AABBTreeBuilder<'a> {
     splitter: TriangleSplitter,
     state: SplitterState<'a>,
     max_triangles_per_leaf: usize,
+    /// All nodes. The root is the first one.
     pub nodes: Vec<Node>,
+    /// The triangles in the order of the leaves.
     pub triangles: Vec<IndexedTriangle>,
 }
 
