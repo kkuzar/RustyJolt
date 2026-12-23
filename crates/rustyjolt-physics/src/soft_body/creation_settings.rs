@@ -3,12 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)]
-
 use crate::soft_body::{IDToSharedSettingsMap, SharedSettingsToIDMap, SoftBodySharedSettings};
 use crate::{CollisionGroup, GroupFilterToIDMap, IDToGroupFilterMap, IDToMaterialMap, MaterialToIDMap, ObjectLayer};
 use rustyjolt_math::{Quat, RVec3};
-use rustyjolt_stream::{StreamIn, binary_state, rtti};
+use rustyjolt_stream::{BinaryState, StreamIn, binary_state, restore_object_reference, rtti, save_object_reference};
 use std::io::{Result, Write};
 use std::sync::Arc;
 
@@ -98,7 +96,15 @@ impl SoftBodyCreationSettings {
         materials: Option<&mut MaterialToIDMap>,
         group_filters: Option<&mut GroupFilterToIDMap>,
     ) -> Result<()> {
-        todo!()
+        self.save_binary_state(stream)?;
+        match (&self.settings, shared_settings, materials) {
+            // C++ reads a null pointer when there are maps and no settings
+            (Some(settings), Some(shared_settings), Some(materials)) => {
+                settings.save_with_materials(stream, shared_settings, materials)?;
+            }
+            _ => (!0_u32).save_binary_state(stream)?,
+        }
+        save_object_reference(self.collision_group.group_filter.as_ref(), group_filters, stream)
     }
 
     /// Restores what [`save_with_children`](Self::save_with_children) saved.
@@ -108,7 +114,11 @@ impl SoftBodyCreationSettings {
         materials: &mut IDToMaterialMap,
         group_filters: &mut IDToGroupFilterMap,
     ) -> Result<Self> {
-        todo!()
+        let mut settings = Self::default();
+        settings.restore_binary_state(stream)?;
+        settings.settings = SoftBodySharedSettings::restore_with_materials(stream, shared_settings, materials)?;
+        settings.collision_group.group_filter = restore_object_reference(group_filters, stream)?;
+        Ok(settings)
     }
 }
 
