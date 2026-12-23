@@ -5,7 +5,6 @@
 
 use super::base::{TOO_DEEP, invalid};
 use super::decorated_shape::is_finite;
-use super::rotated_translated_shape::ROTATION_TOLERANCE;
 use crate::shape::scale_helpers::*;
 use crate::*;
 use rustyjolt_geometry::{AABox, Plane};
@@ -454,7 +453,8 @@ impl CompoundData {
             user_data.restore_binary_state(stream)?;
             transform.restore_binary_state(stream)?;
             let [position_com, rotation] = transform;
-            if !Quat::load_float3(rotation).is_normalized(ROTATION_TOLERANCE) {
+            // Only a test for finite values: as in C++, it can be inexact, because `Shape::scale_shape` makes such shapes
+            if !Quat::load_float3(rotation).is_normalized(f32::MAX) {
                 return Err(invalid("Rotation needs to be normalized!"));
             }
             let is_rotation_identity = rotation == Float3::default();
