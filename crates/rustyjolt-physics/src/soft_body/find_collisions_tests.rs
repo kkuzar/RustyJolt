@@ -153,7 +153,7 @@ fn quat(i: &mut In) -> Quat {
 /// The shape, and if only a static body can have it.
 fn shape(i: &mut In) -> (Shape, bool) {
     let mut static_only = false;
-    let kind = int(i, 0, 14);
+    let kind = int(i, 0, 13);
     let shape = match kind {
         0 => SphereShapeSettings::new(i.f32(), None).create(),
         1 => BoxShapeSettings::new(vec3(i), 0.05, None).create(),
@@ -216,15 +216,6 @@ fn shape(i: &mut In) -> (Shape, bool) {
             let inner = SphereShapeSettings::new(i.f32(), None).create().unwrap();
             OffsetCenterOfMassShapeSettings::new(offset, inner).create()
         }
-        13 => {
-            let mut compound = StaticCompoundShapeSettings::default();
-            for _ in 0..int(i, 2, 4) {
-                let position = vec3(i);
-                let sphere = SphereShapeSettings::new(i.f32(), None).create().unwrap();
-                compound.base.add_shape(position, Quat::identity(), sphere, 0);
-            }
-            compound.create()
-        }
         _ => {
             static_only = true;
             EmptyShapeSettings::new(Vec3::zero()).create()
@@ -234,6 +225,19 @@ fn shape(i: &mut In) -> (Shape, bool) {
     let shape = shape.unwrap();
     shape.set_user_data(int(i, 0, 7) as u64);
     (shape, static_only)
+}
+
+/// `sCompound` of the oracle.
+fn compound(i: &mut In) -> (Shape, bool) {
+    let mut compound = StaticCompoundShapeSettings::default();
+    for _ in 0..int(i, 2, 6) {
+        let position = vec3(i);
+        let sphere = SphereShapeSettings::new(i.f32(), None).create().unwrap();
+        compound.base.add_shape(position, Quat::identity(), sphere, 0);
+    }
+    let shape = compound.create().unwrap();
+    shape.set_user_data(int(i, 0, 7) as u64);
+    (shape, false)
 }
 
 fn mat44(o: &mut Out, m: Mat44) {
@@ -254,7 +258,7 @@ fn leaves(o: &mut Out, shapes: &[LeafShape]) {
     }
 }
 
-fn collide(i: &mut In, o: &mut Out, dense: bool) {
+fn collide(i: &mut In, o: &mut Out, dense: bool, in_compounds: bool) {
     let vs_broad_phase = if int(i, 0, 3) == 0 { int(i, 0, 63) } else { 63 } as u32;
     let pairs = if int(i, 0, 3) == 0 { int(i, 0, 511) } else { 511 } as u32;
     let layers = Arc::new(Layers { vs_broad_phase, pairs });
@@ -321,7 +325,7 @@ fn collide(i: &mut In, o: &mut Out, dense: bool) {
     let layer = ObjectLayer(int(i, 0, 2) as _);
     let mut settings = SoftBodyCreationSettings::new(shared.clone(), base + position, rotation, layer);
     settings.make_rotation_identity = int(i, 0, 1) != 0;
-    settings.vertex_radius = if int(i, 0, 1) != 0 { i.f32() } else { 0.0 };
+    settings.vertex_radius = if in_compounds || int(i, 0, 1) != 0 { i.f32() } else { 0.0 };
     settings.friction = i.f32();
     settings.restitution = i.f32();
     group(i, &mut settings.collision_group);
@@ -344,7 +348,7 @@ fn collide(i: &mut In, o: &mut Out, dense: bool) {
         () => int(i, 0, 6),
     };
     for b in 0..num_bodies as usize {
-        let (shape, static_only) = shape(i);
+        let (shape, static_only) = if in_compounds { compound(i) } else { shape(i) };
         let p = vec3(i);
         let q = quat(i);
         let mut motion = [EMotionType::Static, EMotionType::Kinematic, EMotionType::Dynamic][int(i, 0, 2) as usize];
@@ -478,6 +482,7 @@ fn collide(i: &mut In, o: &mut Out, dense: bool) {
 #[test]
 fn golden_soft_body_collide() {
     let golden = Golden::load("phys.soft_body_collide");
-    golden.check("collide", |i, o| collide(i, o, false));
-    golden.check("dense", |i, o| collide(i, o, true));
+    golden.check("collide", |i, o| collide(i, o, false, false));
+    golden.check("dense", |i, o| collide(i, o, true, false));
+    golden.check("compounds", |i, o| collide(i, o, false, true));
 }
