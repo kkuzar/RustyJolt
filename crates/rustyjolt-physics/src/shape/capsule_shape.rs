@@ -175,7 +175,6 @@ impl CapsuleWithConvex {
     }
 }
 
-// A `SubShapeID` that is not empty is an old one. C++ asserts; here it gets the same answer.
 impl CustomShape for CapsuleShape {
     fn get_type(&self) -> EShapeType {
         EShapeType::Convex
@@ -201,7 +200,8 @@ impl CustomShape for CapsuleShape {
         Stats { size_bytes: size_of::<Self>(), num_triangles: 0 }
     }
 
-    fn get_material(&self, _id: SubShapeID) -> PhysicsMaterialRef {
+    fn get_material(&self, id: SubShapeID) -> PhysicsMaterialRef {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         self.base.get_material().clone()
     }
 
@@ -277,7 +277,8 @@ impl CustomShape for CapsuleShape {
         }
     }
 
-    fn get_surface_normal(&self, _id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+    fn get_surface_normal(&self, id: SubShapeID, local_surface_position: Vec3) -> Vec3 {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         let (p, half_height) = (local_surface_position, self.half_height_of_cylinder);
         if p.get_y() > half_height {
             (p - Vec3::new(0.0, half_height, 0.0)).normalized()
@@ -290,12 +291,13 @@ impl CustomShape for CapsuleShape {
 
     fn get_supporting_face(
         &self,
-        _id: SubShapeID,
+        id: SubShapeID,
         direction: Vec3,
         scale: Vec3,
         center_of_mass_transform: Mat44,
         vertices: &mut Face,
     ) {
+        debug_assert!(id.is_empty(), "Invalid subshape ID");
         debug_assert!(self.is_valid_scale(scale));
 
         // Without a horizontal direction we're hitting from top/bottom so there's no supporting face

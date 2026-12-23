@@ -43,7 +43,7 @@ fn shapes() -> [Shape; 4] {
         .map(|shape| shape.unwrap())
 }
 
-/// All queries end without a panic, also with a `SubShapeID` that does not exist.
+/// All queries end without a panic.
 fn query(shape: &Shape) {
     let (transform, id, filter) = (Mat44::identity(), SubShapeIDCreator::default(), ShapeFilterArg::default());
     let (bounds, mass) = (shape.get_local_bounds(), shape.get_mass_properties());
@@ -56,9 +56,9 @@ fn query(shape: &Shape) {
         assert!(shape.is_valid_scale(scale));
         shape.is_valid_scale(v);
         shape.get_world_space_bounds(transform, scale);
-        shape.get_surface_normal(SubShapeID::from_value(5), v);
-        shape.get_supporting_face(SubShapeID::from_value(5), v, scale, transform, &mut Face::default());
-        shape.get_material(SubShapeID::from_value(5));
+        shape.get_surface_normal(SubShapeID::default(), v);
+        shape.get_supporting_face(SubShapeID::default(), v, scale, transform, &mut Face::default());
+        shape.get_material(SubShapeID::default());
         for mode in [ESupportMode::ExcludeConvexRadius, ESupportMode::IncludeConvexRadius, ESupportMode::Default] {
             let mut buffer = SupportBuffer::default();
             shape.get_support_function(mode, &mut buffer, scale).unwrap().get_support(v);
@@ -189,12 +189,23 @@ fn sizes_that_are_too_large_or_too_small_are_errors() {
         .into_iter()
         .for_each(|shape| query(&shape.unwrap()));
     query(&tapered_cylinder(1.0e7, 1.0e7, 2.0e7, 0.0).unwrap());
-    // By round off the angle of the side is 90 degrees, for which C++ has an assert
-    for steps in 1..200 {
-        let radius = f32::from_bits(1.0_f32.to_bits() + steps);
-        let settings = TaperedCapsuleShapeSettings::new(0.5 * (radius - 1.0e-7), 1.0e-7, radius, None);
-        if let Ok(shape) = TaperedCapsuleShape::from_settings(&settings) {
-            query(&shape.into());
-        }
+}
+
+/// One sphere is almost in the other: by round off the sine of the side is 1 or more. C++ asserts, but accepts it.
+#[test]
+fn a_tapered_capsule_with_a_flat_side_is_valid() {
+    let test = |half_height, top_radius, bottom_radius| {
+        let shape = tapered_capsule(half_height, top_radius, bottom_radius).unwrap();
+        query(&shape);
+        let restored = restore(&save(&shape)).unwrap();
+        assert_eq!(save(&restored), save(&shape));
+        assert_eq!(restored.get_sub_type(), EShapeSubType::TaperedCapsule);
+    };
+    test(0.54138297, 1.6389498, 0.556184);
+    let mut random = Random::new(1);
+    for _ in 0..2_000 {
+        let (top_radius, bottom_radius) = (random.range(0.2, 2.0), random.range(0.2, 2.0));
+        let half_height = 0.5 * (top_radius - bottom_radius).abs();
+        test(half_height.next_up(), top_radius, bottom_radius);
     }
 }

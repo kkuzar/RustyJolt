@@ -190,30 +190,32 @@ void sWrite(Out &o, const CollideShapeResult &inHit)
 }
 
 /// The error of the settings, or the bytes of the shape with its children
+void sWrite(Out &o, const ShapeSettings::ShapeResult &inResult)
+{
+	std::string text = inResult.HasError()? std::string(inResult.GetError().c_str()) : std::string();
+	if (inResult.IsValid())
+	{
+		std::ostringstream stream;
+		StreamOutWrapper wrapper(stream);
+		Shape::ShapeToIDMap shapes;
+		Shape::MaterialToIDMap materials;
+		inResult.Get()->SaveWithChildren(wrapper, shapes, materials);
+		text = stream.str();
+	}
+	o(inResult.IsValid(), uint32(text.size()));
+	text.resize((text.size() + 3) / 4 * 4);
+	for (size_t c = 0; c < text.size(); c += 4)
+	{
+		uint32 word;
+		memcpy(&word, text.data() + c, 4);
+		o(word);
+	}
+}
+
 void sCreate(In &i, Out &o)
 {
 	for (int type = 0; type < 4; ++type)
-	{
-		ShapeSettings::ShapeResult result = sSettings(i, type, sSizes(i, true))->Create();
-		std::string text = result.HasError()? std::string(result.GetError().c_str()) : std::string();
-		if (result.IsValid())
-		{
-			std::ostringstream stream;
-			StreamOutWrapper wrapper(stream);
-			Shape::ShapeToIDMap shapes;
-			Shape::MaterialToIDMap materials;
-			result.Get()->SaveWithChildren(wrapper, shapes, materials);
-			text = stream.str();
-		}
-		o(result.IsValid(), uint32(text.size()));
-		text.resize((text.size() + 3) / 4 * 4);
-		for (size_t c = 0; c < text.size(); c += 4)
-		{
-			uint32 word;
-			memcpy(&word, text.data() + c, 4);
-			o(word);
-		}
-	}
+		sWrite(o, sSettings(i, type, sSizes(i, true))->Create());
 }
 
 void sQueries(In &i, Out &o)
@@ -346,20 +348,61 @@ void sTriangles(In &i, Out &o)
 	}
 }
 
-/// Directions and positions for which two parts of the shape are equally close. Random ones seldom are.
+/// Directions and positions for which two parts of the shape are equally close. Random ones seldom are. There is one record
+/// per case, the others are empty.
 void sEdges(In &i, Out &o)
 {
-	// The side of these tapered capsules has the direction (3, 4) or (3, -4)
-	static const Vec4 cSizes[] = { Vec4(0.625f, 1, 0, 0), Vec4(0.005f, 1, 0, 0), Vec4(0.625f, 1, 0.25f, 0), Vec4(0.625f, 0.25f, 1, 0), Vec4(1, 1, 0, 0.125f), Vec4(1, 0.5f, 1, 0.125f), Vec4(1, 1, 0, 0.125f), Vec4(1, 1.0e-3f, 0.5f, 0), Vec4(1, 0.5f, 1.0e-3f, 0) };
-	static const int cType[] = { 0, 0, 1, 1, 2, 3, 3, 3, 3 };
-	static int sNext = 0; // All cases one after the other
-	int n = sNext++ % int(std::size(cType));
-	sPush(i.mWords, n);
-	sPush(i.mWords, cType[n]);
+	auto bits = [](uint32 inX, uint32 inY, uint32 inZ) { return Vec3(BitCast<float>(inX), BitCast<float>(inY), BitCast<float>(inZ)); };
+	struct Case
+	{
+		int				mType;
+		Vec4			mSizes;
+		Vec3			mPosition = Vec3::sZero();
+	};
+	static const Case cCases[] = {
+		{ 0, Vec4(0.625f, 1, 0, 0) },
+		{ 0, Vec4(0.005f, 1, 0, 0) },
+		// The side has the direction (3, 4) or (3, -4)
+		{ 1, Vec4(0.625f, 1, 0.25f, 0) },
+		{ 1, Vec4(0.625f, 0.25f, 1, 0) },
+		// The sine of the side is 1 by round off
+		{ 1, Vec4(0.54138297f, 1.6389498f, 0.556184f, 0) },
+		{ 2, Vec4(1, 1, 0, 0.125f) },
+		{ 3, Vec4(1, 0.5f, 1, 0.125f) },
+		{ 3, Vec4(1, 1, 0, 0.125f) },
+		{ 3, Vec4(1, 1.0e-3f, 0.5f, 0) },
+		{ 3, Vec4(1, 0.5f, 1.0e-3f, 0) },
+		// The position is on a line between two regions, and round off makes the results of both different
+		{ 3, Vec4(0.0625f, 1.625f, 0.5f, 0), bits(0x3f79999a, 0x3d2d5dfa, 0x3fa66667) },
+		{ 3, Vec4(1.0625f, 0.875f, 0.1875f, 0), bits(0x3e3b6a03, 0xbfbb7b56, 0x3d26d9cc) },
+		{ 3, Vec4(0.0625f, 1.9375f, 0.6875f, 0), bits(0x3f94cccd, 0x3d3470fa, 0x3fc66667) },
+		{ 3, Vec4(0.125f, 1.25f, 0.6875f, 0), bits(0x3ed33334, 0xbe1818e0, 0x3f0ccccd) },
+	};
+	static size_t sNext = 0;
+	if (sNext == std::size(cCases))
+	{
+		sPush(i.mWords, false);
+		return;
+	}
+	const Case &c = cCases[sNext++];
+	sPush(i.mWords, true);
+	sPush(i.mWords, c.mType);
 	sPush(i.mWords, 0);
-	sPush(i.mWords, cSizes[n]);
-	ShapeSettings::ShapeResult result = sSettings(i, cType[n], cSizes[n])->Create();
+	sPush(i.mWords, c.mSizes);
+	ShapeSettings::ShapeResult result = sSettings(i, c.mType, c.mSizes)->Create();
+	sWrite(o, result);
 	const ConvexShape *shape = static_cast<const ConvexShape *>(result.Get().GetPtr());
+
+	for (Vec3 scale : { Vec3(1, 1.00005f, 1), Vec3::sZero() })
+	{
+		sPush(i.mWords, scale);
+		o(shape->IsValidScale(scale), shape->MakeScaleValid(scale));
+		if (shape->IsValidScale(scale))
+		{
+			AABox bounds = shape->GetWorldSpaceBounds(Mat44::sIdentity(), scale);
+			o(bounds.mMin, bounds.mMax);
+		}
+	}
 
 	for (Vec3 direction : { Vec3::sZero(), Vec3(0, 1, 0), Vec3(0, -1, 0), Vec3(4, 3, 0), Vec3(4, -3, 0), Vec3(0.8f, 0.6f, 0), Vec3(0.8f, -0.6f, 0), Vec3(1, 1, 0), Vec3(1, -1, 0), Vec3(2, -1, 0) })
 	{
@@ -374,7 +417,9 @@ void sEdges(In &i, Out &o)
 		}
 	}
 
-	for (Vec3 position : { Vec3::sZero(), Vec3(0, 1, 0), Vec3(0, 0.25f, 0), Vec3(0, -0.25f, 0), Vec3(0, -1, 0), Vec3(1, 0.5f, 0), Vec3(1, -0.5f, 0), Vec3(0.5f, 0, 0) })
+	// The top and the bottom begin 1e-5 inside
+	float top = shape->GetLocalBounds().mMax.GetY(), bottom = shape->GetLocalBounds().mMin.GetY();
+	for (Vec3 position : { c.mPosition, Vec3(0, 1, 0), Vec3(0, 0.25f, 0), Vec3(0, -0.25f, 0), Vec3(0, -1, 0), Vec3(1, 0.5f, 0), Vec3(1, -0.5f, 0), Vec3(0.5f, 0, 0), Vec3(0.3f, top - 0.9e-5f, 0), Vec3(0.3f, top - 1.1e-5f, 0), Vec3(0.3f, bottom + 0.9e-5f, 0), Vec3(0.3f, bottom + 1.1e-5f, 0) })
 	{
 		sPush(i.mWords, position);
 		float inv_mass = 1, penetration = -10;
