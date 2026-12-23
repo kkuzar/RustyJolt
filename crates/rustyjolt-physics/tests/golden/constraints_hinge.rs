@@ -12,7 +12,7 @@ use crate::{put, vec3};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
-use rustyjolt_testkit::{Golden, In, Out};
+use rustyjolt_testkit::{Canonical, Golden, In, Out, canonical_state};
 use std::sync::Arc;
 
 pub trait Case: TwoBodyConstraint + Sized {
@@ -116,7 +116,7 @@ struct Log(Vec<u8>);
 
 impl Log {
     fn f32s(&mut self, values: impl IntoIterator<Item = f32>) {
-        self.0.extend(values.into_iter().flat_map(f32::to_le_bytes));
+        self.0.extend(values.into_iter().flat_map(|v| v.canonical().to_le_bytes()));
     }
 
     fn velocities(&mut self, applied: bool, bodies: &[BodyStep; 2]) {
@@ -130,7 +130,7 @@ impl Log {
         self.0.extend(u32::from(applied).to_le_bytes());
         for b in bodies {
             let (position, rotation) = (b.get_center_of_mass_position(), b.get_rotation());
-            (0..3).for_each(|i| self.0.extend(position[i].to_le_bytes()));
+            (0..3).for_each(|i| self.0.extend(position[i].canonical().to_le_bytes()));
             self.f32s([rotation.get_x(), rotation.get_y(), rotation.get_z(), rotation.get_w()]);
         }
     }
@@ -187,7 +187,7 @@ fn case<C: Case>(i: &mut In, o: &mut Out, all: Bodies, ids: [BodyID; 2], offset:
         let mut state = StateRecorder::default();
         c.save_state(&mut state).unwrap();
         log.0.extend((state.get_data().len() as u32).to_le_bytes());
-        log.0.extend(hash_bytes(state.get_data(), HASH_SEED).to_le_bytes());
+        log.0.extend(hash_bytes(&canonical_state(state.get_data()), HASH_SEED).to_le_bytes());
     }
     o.u32(log.0.len() as u32 / 4);
     o.u64(hash_bytes(&log.0, HASH_SEED));

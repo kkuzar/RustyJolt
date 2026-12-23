@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds the oracle and writes the golden files: oracle/golden.sh [output root = golden] [records = 32] [seed = 1]
+# Builds the oracle and writes the golden files: oracle/golden.sh [output root = golden] [records = 32] [seed = 1] [byte]
+# byte: fills new memory. Files of 0 and of 255 that differ show that C++ reads memory that it did not write.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:-golden}
@@ -13,7 +14,7 @@ for P in f:OFF d:ON; do
 	cmake -S oracle -B "$DIR" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DDOUBLE_PRECISION=${P#*:} ${FLAGS[@]+"${FLAGS[@]}"} > /dev/null
 	cmake --build "$DIR"
 	mkdir -p "$OUT/${P%:*}"
-	"$DIR/jolt-oracle" "$OUT/${P%:*}" "${2:-32}" "${3:-1}" & # It uses one thread
+	"$DIR/jolt-oracle" "$OUT/${P%:*}" "${2:-32}" "${3:-1}" ${4+"$4"} & # It uses one thread
 	JOBS+=($!)
 	# What is drawn needs a library with the debug renderer
 	cmake -S oracle -B "$DIR-draw" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DDOUBLE_PRECISION=${P#*:} -DORACLE_DRAW=ON ${FLAGS[@]+"${FLAGS[@]}"} > /dev/null
