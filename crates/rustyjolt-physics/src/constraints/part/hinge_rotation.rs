@@ -11,13 +11,13 @@ use std::io::{Result, Write};
 /// Removes 2 degrees of freedom of the rotation, so that only a rotation around the hinge axis is possible.
 #[derive(Clone, Debug, Default)]
 pub struct HingeRotationConstraintPart {
-    a1: Vec3,
-    b2: Vec3,
-    c2: Vec3,
+    a1: Lanes,
+    b2: Lanes,
+    c2: Lanes,
     /// The inverse inertia in world space, 0 for a body that is not dynamic.
     inv_i: [Columns; 2],
-    b2_x_a1: Vec3,
-    c2_x_a1: Vec3,
+    b2_x_a1: Lanes,
+    c2_x_a1: Lanes,
     effective_mass: Matrix<2, 2>,
     total_lambda: Vector<2>,
 }
@@ -44,6 +44,11 @@ impl HingeRotationConstraintPart {
         rotation2: Mat44,
         hinge_axis2: Vec3,
     ) {
+        self.calculate(&BodyFrame::pair(bodies, rotation1, rotation2), hinge_axis1, hinge_axis2);
+    }
+
+    #[inline(always)]
+    pub(crate) fn calculate(&mut self, bodies: &[BodyFrame; 2], hinge_axis1: Vec3, hinge_axis2: Vec3) {
         debug_assert!(hinge_axis1.is_normalized(1.0e-5) && hinge_axis2.is_normalized(1.0e-5));
         let (a1, mut a2) = (hinge_axis1, hinge_axis2);
         let dot = a1.dot(a2);
@@ -55,18 +60,17 @@ impl HingeRotationConstraintPart {
             }
             a2 = (0.99 * perp.normalized() + 0.01 * a1).normalized();
         }
-        self.a1 = a1;
-        self.b2 = a2.get_normalized_perpendicular();
-        self.c2 = a2.cross(self.b2);
-        self.b2_x_a1 = self.b2.cross(a1);
-        self.c2_x_a1 = self.c2.cross(a1);
-        let inv_i = [inverse_inertia_or_zero(bodies[0], rotation1), inverse_inertia_or_zero(bodies[1], rotation2)];
-        self.inv_i = inv_i.map(Columns::from);
+        self.a1 = Lanes::from(a1);
+        self.b2 = Lanes::from(a2.get_normalized_perpendicular());
+        self.c2 = Lanes::from(a2).cross(self.b2);
+        self.b2_x_a1 = self.b2.cross(self.a1);
+        self.c2_x_a1 = self.c2.cross(self.a1);
+        self.inv_i = [bodies[0].inverse_inertia, bodies[1].inverse_inertia];
         // K = J M^-1 J^T
-        let summed_inv_inertia = inv_i[0] + inv_i[1];
+        let summed_inv_inertia = self.inv_i[0].plus(&self.inv_i[1]);
         let b = summed_inv_inertia.multiply_3x3(self.b2_x_a1);
         let c = summed_inv_inertia.multiply_3x3(self.c2_x_a1);
-        let column = |v: Vec3| Vector([self.b2_x_a1.dot(v), self.c2_x_a1.dot(v)]);
+        let column = |v: Lanes| Vector([self.b2_x_a1.dot(v), self.c2_x_a1.dot(v)]);
         let inv_effective_mass = Matrix([column(b), column(c)]);
         if !self.effective_mass.set_inversed(&inv_effective_mass) {
             self.deactivate();
@@ -107,10 +111,10 @@ impl HingeRotationConstraintPart {
         let Vector([l1, l2]) = -baumgarte * (self.effective_mass * c);
         let impulse = self.b2_x_a1 * l1 + self.c2_x_a1 * l2;
         if bodies[0].is_dynamic() {
-            bodies[0].sub_rotation_step(self.inv_i[0].multiply_3x3(impulse));
+            bodies[0].sub_rotation_step(self.inv_i[0].multiply_3x3(impulse).into());
         }
         if bodies[1].is_dynamic() {
-            bodies[1].add_rotation_step(self.inv_i[1].multiply_3x3(impulse));
+            bodies[1].add_rotation_step(self.inv_i[1].multiply_3x3(impulse).into());
         }
         true
     }

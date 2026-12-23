@@ -12,6 +12,7 @@ use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
 use rustyjolt_testkit::{Golden, In, Out};
+use std::io::Write;
 use std::sync::Arc;
 
 struct Layers;
@@ -282,4 +283,73 @@ fn swing_twist_constraint() {
         });
         assert!(done.is_some());
     });
+}
+
+/// NEON gives NaN in C++ for half a turn, so the golden file does not have it. The results are those of x86.
+#[test]
+fn pyramid_clamps_half_a_turn_to_the_minimum() {
+    let mut part = SwingTwistConstraintPart::default();
+    part.set_swing_type(ESwingType::Pyramid);
+    part.set_limits(-1.0, 1.0, -0.5, 0.75, -0.25, 1.0);
+    for (y, z, expected) in
+        [(0.0, 1.0, [0, 0xbe5fe8ab, 0x3eef869d, 0x3f5b397b]), (1.0, 0.0, [0, 0x3eba433e, 0xbdedd693, 0x3f6c9922])]
+    {
+        let (mut swing, mut twist) = (Quat::new(0.0, y, z, 0.0), Quat::identity());
+        assert_eq!(part.clamp_swing_twist(&mut swing, &mut twist), 60);
+        assert_eq!(quat_words(swing).map(f32::to_bits), expected);
+    }
+}
+
+#[test]
+fn an_axis_with_one_free_side_has_a_limit() {
+    for (min, max, angle, bit) in [
+        (-JPH_PI, 1.0, 1.5, SwingTwistConstraintPart::CLAMPED_TWIST_MAX),
+        (-1.0, JPH_PI, -1.5, SwingTwistConstraintPart::CLAMPED_TWIST_MIN),
+    ] {
+        let mut part = SwingTwistConstraintPart::default();
+        part.set_limits(min, max, 0.0, 0.0, 0.0, 0.0);
+        let (mut swing, mut twist) = (Quat::identity(), Quat::rotation(Vec3::axis_x(), angle));
+        assert_eq!(part.clamp_swing_twist(&mut swing, &mut twist), bit);
+    }
+}
+
+#[test]
+fn impulses_of_the_state_and_their_reset() {
+    let settings = SwingTwistConstraintSettings::default();
+    let mut c = SwingTwistConstraint::new(Body::fixed_to_world(), Body::fixed_to_world(), &settings);
+    let mut state = StateRecorder::default();
+    c.save_state(&mut state).unwrap();
+    let mut bytes = state.get_data().to_vec();
+    // After the flag: point, swing Y, swing Z, twist, motors for twist, swing Y and swing Z
+    (0..9).for_each(|i| bytes[1 + 4 * i..][..4].copy_from_slice(&(i as f32 + 1.0).to_le_bytes()));
+    state.clear();
+    state.write_all(&bytes).unwrap();
+    c.restore_state(&mut state).unwrap();
+    let impulses = |c: &SwingTwistConstraint| {
+        let limits = Vec3::new(c.get_total_lambda_swing_y(), c.get_total_lambda_swing_z(), c.get_total_lambda_twist());
+        [c.get_total_lambda_position(), limits, c.get_total_lambda_motor()]
+    };
+    assert_eq!(impulses(&c), [Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0), Vec3::new(7.0, 8.0, 9.0)]);
+    c.reset_warm_start();
+    assert_eq!(impulses(&c), [Vec3::zero(); 3]);
+}
+
+/// The points are equal, so only the limits move a body.
+#[test]
+fn position_iteration_tells_that_only_the_rotation_changed() {
+    let manager = BodyManager::new(2, 0, Arc::new(Layers));
+    let ids = [0.0, 1.0].map(|angle| {
+        let (shape, rotation) = (SphereShape::new(1.0, None).unwrap(), Quat::rotation(Vec3::axis_x(), angle));
+        let settings = BodyCreationSettings::new(shape, RVec3::zero(), rotation, EMotionType::Dynamic, ObjectLayer(0));
+        manager.add_body(Body::new(&settings, &Layers).unwrap()).ok().unwrap()
+    });
+    let lock = manager.lock_all_bodies();
+    let bodies = lock.bodies();
+    let [b1, b2] = ids.map(|id| bodies.get(id.get_index()));
+    for (twist_max_angle, moved) in [(2.0, false), (0.5, true)] {
+        let space = EConstraintSpace::LocalToBodyCOM;
+        let settings = SwingTwistConstraintSettings { space, twist_max_angle, ..Default::default() };
+        let mut c = SwingTwistConstraint::new(b1, b2, &settings);
+        assert_eq!(c.solve_position_constraint(bodies, 1.0 / 60.0, 0.2), moved);
+    }
 }

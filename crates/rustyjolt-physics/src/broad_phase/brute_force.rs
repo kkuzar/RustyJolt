@@ -32,11 +32,16 @@ impl BroadPhaseBruteForce {
         self.ids.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Calls `test` for each body in the layers of the filter, until it returns true.
+    /// Calls `test` for each body in the layers of the filter, until it returns true. The filter and the collector can add
+    /// and remove bodies, so it goes through a copy without the lock.
     fn find(&self, filter: &dyn ObjectLayerFilter, mut test: impl FnMut(BodyID, &AABox) -> bool) {
-        for &id in &*self.read() {
+        let ids = self.read().clone();
+        for id in ids {
             let index = id.get_index();
-            if filter.should_collide(self.arrays.get_object_layer(index)) && test(id, &self.arrays.get_bounds(index)) {
+            if self.arrays.get_flag(index, body_flags::IS_IN_BROAD_PHASE)
+                && filter.should_collide(self.arrays.get_object_layer(index))
+                && test(id, &self.arrays.get_bounds(index))
+            {
                 break;
             }
         }

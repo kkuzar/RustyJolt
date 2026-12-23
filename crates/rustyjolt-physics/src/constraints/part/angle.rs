@@ -12,7 +12,7 @@ use std::io::{Result, Write};
 #[derive(Clone, Debug, Default)]
 pub struct AngleConstraintPart {
     /// The inverse inertia multiplied with the axis, 0 for a body that is not dynamic.
-    inv_i_axis: [Vec3; 2],
+    inv_i_axis: [Lanes; 2],
     effective_mass: f32,
     spring_part: SpringPart,
     total_lambda: f32,
@@ -32,13 +32,13 @@ impl AngleConstraintPart {
         debug_assert!(axis.is_normalized(1.0e-4));
         self.inv_i_axis = bodies.map(|body| {
             if body.is_dynamic() {
-                body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), axis)
+                Lanes::from(body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), axis))
             } else {
-                Vec3::zero()
+                Lanes::zero()
             }
         });
         // K = J M^-1 J^T
-        let inv_effective_mass = axis.dot(self.inv_i_axis[0] + self.inv_i_axis[1]);
+        let inv_effective_mass = Lanes::from(axis).dot(self.inv_i_axis[0] + self.inv_i_axis[1]);
         match self.spring_part.calculate_effective_mass(delta_time, inv_effective_mass, bias, c, spring_settings) {
             Some(effective_mass) => self.effective_mass = effective_mass,
             None => self.deactivate(),
@@ -155,7 +155,7 @@ impl AngleConstraintPart {
         min_lambda: f32,
         max_lambda: f32,
     ) -> bool {
-        let jv = axis.dot(velocities.angular[0] - velocities.angular[1]);
+        let jv = Lanes::from(axis).dot(velocities.angular[0] - velocities.angular[1]);
         let lambda = self.effective_mass * (jv - self.spring_part.get_bias(self.total_lambda));
         let new_lambda = clamp(self.total_lambda + lambda, min_lambda, max_lambda);
         let lambda = new_lambda - self.total_lambda;
@@ -172,10 +172,10 @@ impl AngleConstraintPart {
         }
         let lambda = -self.effective_mass * baumgarte * c;
         if bodies[0].is_dynamic() {
-            bodies[0].sub_rotation_step(lambda * self.inv_i_axis[0]);
+            bodies[0].sub_rotation_step((lambda * self.inv_i_axis[0]).into());
         }
         if bodies[1].is_dynamic() {
-            bodies[1].add_rotation_step(lambda * self.inv_i_axis[1]);
+            bodies[1].add_rotation_step((lambda * self.inv_i_axis[1]).into());
         }
         true
     }
