@@ -172,7 +172,7 @@ private:
 /// - EPhysicsUpdateError as u32
 /// - number of bodies in the broad phase; per body, by index: ID, 1 if it has motion properties, bounds (min, max)
 /// - number of callbacks since the last step; per callback, sorted: number of words, words (see CallbackLog)
-/// - 8 byte hash of the state that the scene itself keeps (characters are not in SaveState)
+/// - 8 byte hash of the state that the scene itself keeps (characters are not in SaveState), see SceneGroup
 /// - the bytes of PhysicsSystem::SaveState
 /// All numbers are little endian, and u32 where nothing else is said. A file with the extension "jgh" starts with "JGH2"
 /// and has instead of each step only the 8 byte HashBytes of what follows the size.
@@ -243,6 +243,8 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 		float delta_time = scene_file != nullptr? scene_file->mDeltaTime : 1.0f / 60.0f;
 		int collision_steps = scene_file != nullptr? scene_file->mCollisionSteps : 1;
 		EPhysicsUpdateError error = system.Update(delta_time, collision_steps, &temp_allocator, &jobs);
+		if (scene_file != nullptr)
+			scene_file->AfterUpdate(system);
 
 		Out o;
 		uint32 num_bodies = 0;
