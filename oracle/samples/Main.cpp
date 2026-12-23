@@ -14,6 +14,10 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Compute/CPU/ComputeSystemCPU.h>
+#include <Jolt/Physics/Hair/Hair.h>
+#include <Jolt/Physics/Hair/HairShaders.h>
+#include <Jolt/Shaders/HairWrapper.h>
 #include <Jolt/Physics/PhysicsScene.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
@@ -22,6 +26,9 @@
 #undef final
 #define private public
 #include <Jolt/Physics/Constraints/PathConstraint.h>
+#include <Tests/Hair/HairTest.h>
+#include <Tests/Hair/HairCollisionTest.h>
+#include <Tests/Hair/HairGravityPreloadTest.h>
 #undef private
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -49,15 +56,73 @@ void FatalError(const char *inFormat, ...)
 
 void Alert(const char *inFormat, ...) { }
 
+/// The grooms of HairTest are the test files in the current folder, never the models in the assets, see TestGroom
+static String sAssetPath(const String &inFileName)
+{
+	bool is_groom = inFileName.size() > 5 && inFileName.compare(inFileName.size() - 5, 5, ".hair") == 0;
+	return is_groom? inFileName : AssetStream::sGetAssetsBasePath() + inFileName;
+}
+
 AssetStream::AssetStream(const char *inFileName, std::ios_base::openmode inOpenMode) :
-	mStream((sGetAssetsBasePath() + inFileName).c_str(), inOpenMode)
+	mStream(sAssetPath(inFileName).c_str(), inOpenMode)
 {
 	if (!mStream.is_open())
 		FatalError("Cannot open asset %s", inFileName);
 }
 
 String AssetStream::sGetAssetsBasePath() { return REPOSITORY "legacy/Assets/"; }
-bool AssetStream::sExists(const String &inFileName) { return std::filesystem::exists((sGetAssetsBasePath() + inFileName).c_str()); }
+bool AssetStream::sExists(const String &inFileName) { return std::filesystem::exists(sAssetPath(inFileName).c_str()); }
+
+/// A small groom for HairTest, `test_groom` of `hair/groom_file.rs` makes the same bytes
+static std::string TestGroom(int inGroom)
+{
+	static const int cRoots[8][3] = { { -22, -27, 37 }, { -1, -20, 53 }, { 17, -13, 48 }, { -40, -4, 41 }, { -19, 4, 59 }, { 23, 13, 39 }, { -24, 19, 52 }, { -22, 26, 37 } };
+	static const int cWave[4] = { 0, 1, 0, -1 };
+	constexpr int cNumStrands = 40;
+	auto segments = [inGroom](int inStrand) { return inGroom == 0? 5 + inStrand % 4 : inGroom == 1? 12 : 4 + inStrand % 3; };
+	uint32 num_points = 0;
+	for (int strand = 0; strand < cNumStrands; ++strand)
+		num_points += segments(strand) + 1;
+	// Curly has the same number of segments for all strands, in the header
+	uint32 features = inGroom == 1? 2 : 3;
+	std::string data = "HAIR";
+	auto append = [&data](const auto &inValue) { data.append(reinterpret_cast<const char *>(&inValue), sizeof(inValue)); };
+	for (uint32 value : { uint32(cNumStrands), num_points, features, uint32(segments(0)) })
+		append(value);
+	data.resize(128, 0);
+	if (features & 1)
+		for (int strand = 0; strand < cNumStrands; ++strand)
+			append(uint16(segments(strand)));
+	for (int strand = 0; strand < cNumStrands; ++strand)
+	{
+		const int *root = cRoots[strand % 8];
+		int ring = strand / 8;
+		int x = root[0] + ring, y = root[1] - ring, z = root[2];
+		int sign_x = x >= -8? 1 : -1, sign_y = y >= 0? 1 : -1;
+		for (int point = 0; point <= segments(strand); ++point)
+		{
+			auto wave = [point, inGroom](int inPhase) { return cWave[(point + inPhase) % 4] * inGroom * 2; };
+			append(float(x + sign_x * 3 * point + wave(0)));
+			append(float(y + sign_y * 2 * point + wave(1)));
+			append(float(z - 6 * point));
+		}
+	}
+	return data;
+}
+
+static void WriteTestGrooms()
+{
+	const char *names[] = { "wStraight.hair", "wCurly.hair", "wWavy.hair" };
+	for (int i = 0; i < 3; ++i)
+	{
+		std::ofstream file(names[i], std::ios::binary);
+		std::string data = TestGroom(i);
+		file.write(data.data(), std::streamsize(data.size()));
+		file.close();
+		if (file.fail())
+			FatalError("Cannot write %s", names[i]);
+	}
+}
 
 // Nobody opens the menus
 UIElement *DebugUI::CreateMenu() { return nullptr; }
@@ -230,6 +295,41 @@ struct RunSettings
 	bool				mSnapshot = false;
 };
 
+/// The strands of a hair sample, because the state of the world says little about them. `Simulation::record` in Rust
+static void HairState(const Test &inTest, StateRecorder &inStream)
+{
+	Hair *hair = nullptr;
+	const char *name = inTest.GetRTTI()->GetName();
+	if (strcmp(name, "HairTest") == 0)
+		hair = static_cast<const HairTest &>(inTest).mHair;
+	else if (strcmp(name, "HairCollisionTest") == 0)
+		hair = static_cast<const HairCollisionTest &>(inTest).mHair;
+	else if (strcmp(name, "HairGravityPreloadTest") == 0)
+		hair = static_cast<const HairGravityPreloadTest &>(inTest).mHair;
+	if (hair == nullptr)
+		return;
+
+	const HairSettings &settings = *hair->GetHairSettings();
+	size_t num_vertices = settings.mSimVertices.size();
+	hair->LockReadBackBuffers();
+	inStream.WriteBytes(hair->GetPositions(), num_vertices * sizeof(Float3));
+	inStream.WriteBytes(hair->GetRotations(), num_vertices * sizeof(Quat));
+	for (size_t i = 0; i < num_vertices; ++i)
+	{
+		inStream.WriteBytes(&hair->GetVelocities()[int(i)], sizeof(Float3));
+		inStream.WriteBytes(&hair->GetAngularVelocities()[int(i)], sizeof(Float3));
+	}
+	inStream.WriteBytes(hair->GetRenderPositions(), settings.mRenderVertices.size() * sizeof(Float3));
+	inStream.WriteBytes(hair->GetScalpVertices(), settings.mScalpVertices.size() * sizeof(Float3));
+	// Without a grid its buffer is never written, and it has no defined content
+	bool needs_grid = false;
+	for (const HairSettings::Material &material : settings.mMaterials)
+		needs_grid |= material.NeedsGrid();
+	if (needs_grid)
+		inStream.WriteBytes(hair->GetGridVelocityAndDensity(), settings.mNeutralDensity.size() * sizeof(Float4));
+	hair->UnlockReadBackBuffers();
+}
+
 /// The same bytes as a step of `jolt-oracle trace` without callbacks, then what the sample itself saves
 static std::string GetState(const Test &inTest, const PhysicsSystem &inSystem, EPhysicsUpdateError inError)
 {
@@ -259,6 +359,7 @@ static std::string GetState(const Test &inTest, const PhysicsSystem &inSystem, E
 	inSystem.SaveState(recorder);
 	inTest.SaveInputState(recorder);
 	inTest.SaveState(recorder);
+	HairState(inTest, recorder);
 	return recorder.GetData();
 }
 
@@ -297,6 +398,10 @@ static void Run(const RunSettings &inSettings, Record &outRecord)
 	if (inSettings.mDrawPath != nullptr)
 		stream.mFile.open(inSettings.mDrawPath, std::ios::binary);
 	Recorder renderer(stream);
+	// The application gives the samples of the menu "Hair" the CPU backend, as here
+	Ref<ComputeSystem> compute_system = CreateComputeSystemCPU().Get();
+	HairRegisterShaders(static_cast<ComputeSystemCPU *>(compute_system.GetPtr()));
+	ComputeQueueResult compute_queue = compute_system->CreateComputeQueue();
 	PhysicsSystem *system = new PhysicsSystem;
 	system->Init(10240, 0, 65536, 20480, broad_phase_layers, object_vs_broad_phase, object_vs_object);
 	Test *test = static_cast<Test *>(rtti->CreateObject());
@@ -304,6 +409,7 @@ static void Run(const RunSettings &inSettings, Record &outRecord)
 	test->SetJobSystem(&jobs);
 	test->SetDebugRenderer(&renderer);
 	test->SetTempAllocator(&temp_allocator);
+	test->SetComputeSystem(compute_system, compute_queue.Get());
 	system->SetContactListener(test->GetContactListener());
 	test->Initialize();
 	system->OptimizeBroadPhase();
@@ -395,6 +501,8 @@ static void Run(const RunSettings &inSettings, Record &outRecord)
 /// Runs in a child process, so that each run starts with new static variables
 static const Record &RunInChild(const RunSettings &inSettings)
 {
+	if (strcmp(inSettings.mName, "HairTest") == 0)
+		WriteTestGrooms();
 	void *memory = mmap(nullptr, sizeof(Record), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
 	if (memory == MAP_FAILED)
 		FatalError("No memory");
