@@ -354,7 +354,13 @@ impl Sample for VehicleConstraintTest {
 
     fn settings(&mut self) -> Vec<Setting<'_>> {
         let mut settings = vec![self.base.setting()];
-        let mut add = |name: &str, value| settings.push(Setting { name: name.into(), value, restart: true });
+        // C++ reads the settings without a restart in each step. The others need its button "Accept", here they restart
+        // the sample at once
+        let mut add = |name: &str, value| {
+            let live = ["Collision Mode", "Limited Slip Differentials", "Override Gravity", "Max Engine Torque"];
+            let restart = !live.contains(&name) && name != "Clutch Strength";
+            settings.push(Setting { name: name.into(), value, restart });
+        };
         let slider = |value, min, max, step| Value::Float { value, min, max, step };
         add("Initial Roll Angle", slider(&mut self.initial_roll_angle, 0.0, 90.0, 1.0));
         add("Max Roll Angle", slider(&mut self.max_roll_angle, 0.0, 90.0, 1.0));

@@ -164,6 +164,7 @@ impl Sample for TankTest {
         self.vehicle = Some(add_vehicle(context, self.tank_body, &vehicle, |vehicle| {
             vehicle.set_vehicle_collision_tester(tester);
         })?);
+        // C++ also places the RPM meter of the debug drawing, which the engine does not have
 
         // Create turret
         let turret_position = body_position + Vec3::new(0.0, HALF_VEHICLE_HEIGHT + HALF_TURRET_HEIGHT, 0.0);
