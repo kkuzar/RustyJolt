@@ -46,7 +46,7 @@ binary_state!(RodStretchShear { vertex, length, inv_mass, compliance, bishop });
 binary_state!(RodBendTwist { rod, compliance, omega0 });
 binary_state!(InvBind { joint_index, inv_bind });
 
-/// Without the materials. Restoring does not check the values: [`SoftBodySharedSettings::validate`] does, and it must pass
+/// Without the materials. Restoring does not check anything: [`SoftBodySharedSettings::validate`] does, and it must pass
 /// before a body uses the settings.
 impl BinaryState for SoftBodySharedSettings {
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
@@ -102,7 +102,8 @@ impl SoftBodySharedSettings {
     }
 
     /// Restores settings of [`Self::save_with_materials`]. `None` is a null reference. C++ calls it
-    /// `sRestoreWithMaterials`. Unlike C++ it is an error when [`Self::validate`] refuses the settings.
+    /// `sRestoreWithMaterials`. Unlike C++ it is an error when an index is out of range. The settings can still be ones
+    /// that [`Self::validate`] refuses, for example before `optimize`.
     pub fn restore_with_materials(
         stream: &mut StreamIn,
         settings: &mut IDToSharedSettingsMap,
@@ -122,7 +123,7 @@ impl SoftBodySharedSettings {
         let mut new = Self::default();
         new.restore_binary_state(stream)?;
         new.materials = restore_object_array(materials, stream)?;
-        new.validate().map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+        new.validate_indices().map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
         let new = Arc::new(new);
         settings.push(new.clone());
         Ok(Some(new))

@@ -202,9 +202,14 @@ impl SoftBodySharedSettings {
         if self.vertices.iter().any(|v| ![v.position.x, v.position.y, v.position.z].into_iter().all(f32::is_finite)) {
             return Err(error("A position is not finite"));
         }
-        // C++ reads past the end of its cache when vertices were added after `create_constraints`
-        if !self.closest_kinematic.is_empty() && self.closest_kinematic.len() < self.vertices.len() {
-            return Err(error("Vertices were added after create_constraints"));
+        // C++ reads past the end of its cache to sort a constraint of a vertex that was added after `create_constraints`
+        let cached = self.closest_kinematic.len();
+        let mut sorted = (self.edge_constraints.iter().flat_map(|c| c.vertex))
+            .chain(self.rod_stretch_shear_constraints.iter().flat_map(|c| c.vertex))
+            .chain(self.dihedral_bend_constraints.iter().flat_map(|c| c.vertex))
+            .chain(self.volume_constraints.iter().flat_map(|c| c.vertex));
+        if cached != 0 && sorted.any(|v| v as usize >= cached) {
+            return Err(error("A constraint has a vertex that was added after create_constraints"));
         }
         let connectivity = connectivity(self)?;
         let positions: Vec<Vec3> = self.vertices.iter().map(|v| Vec3::from(v.position)).collect();
