@@ -12,10 +12,11 @@ use rustyjolt_debug::{CastShadow, DrawMode};
 use rustyjolt_geometry::Triangle;
 use rustyjolt_math::{Color, JPH_PI, Quat, RMat44, RVec3, Real, Vec3, Vec4, cos, degrees_to_radians, sin};
 use rustyjolt_physics::*;
+use rustyjolt_stream::{Factory, HasRTTI, read_object_complete};
 use std::sync::Arc;
 
-/// Terrain1 is not here: it needs `PhysicsScene`.
-const SCENES: [&str; 7] = ["Flat", "Flat With Slope", "Steep Slope", "Step", "Dynamic Step", "Playground", "Loop"];
+const SCENES: [&str; 8] =
+    ["Flat", "Flat With Slope", "Steep Slope", "Step", "Dynamic Step", "Playground", "Loop", "Terrain1"];
 
 /// Creates some sample geometry for a vehicle.
 pub struct VehicleTest {
@@ -115,7 +116,8 @@ impl VehicleTest {
 
                 create_rubble(context)?;
             }
-            _ => create_loop(context)?,
+            "Loop" => create_loop(context)?,
+            name => load_scene(context, name)?,
         }
         Ok(())
     }
@@ -174,6 +176,35 @@ impl VehicleTest {
         let value = Value::Choice { value: &mut self.scene, names: &SCENES };
         Setting { name: "Select Scene".into(), value, restart: true }
     }
+}
+
+/// A scene of `legacy/Assets`, all static.
+fn load_scene(context: &SampleContext, name: &str) -> Result<(), Error> {
+    let mut factory = Factory::default();
+    for rtti in [
+        PhysicsScene::RTTI,
+        BodyCreationSettings::RTTI,
+        PhysicsMaterialSimple::RTTI,
+        BoxShapeSettings::RTTI,
+        SphereShapeSettings::RTTI,
+        CapsuleShapeSettings::RTTI,
+        TaperedCapsuleShapeSettings::RTTI,
+        ConvexHullShapeSettings::RTTI,
+        StaticCompoundShapeSettings::RTTI,
+        RotatedTranslatedShapeSettings::RTTI,
+        ScaledShapeSettings::RTTI,
+        MeshShapeSettings::RTTI,
+        HeightFieldShapeSettings::RTTI,
+    ] {
+        assert!(factory.register(rtti), "a class is there twice");
+    }
+    let data = read_asset(&format!("{}.bof", name.to_ascii_lowercase()))?;
+    let mut scene = Arc::unwrap_or_clone(read_object_complete::<PhysicsScene>(&data, &factory)?);
+    for body in &mut scene.bodies {
+        body.object_layer = layers::NON_MOVING;
+    }
+    scene.fix_invalid_scales();
+    Ok(scene.create_bodies(&context.system)?)
 }
 
 fn create_bridge(context: &SampleContext) -> Result<(), Error> {

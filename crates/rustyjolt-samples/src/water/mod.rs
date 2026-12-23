@@ -5,10 +5,17 @@
 
 //! The samples of the menu "Water".
 
+mod water_shape;
+
 use crate::registry::{Entry, Port};
 
 pub(crate) const SAMPLES: &[Entry] = &[
-    Entry::new("WaterShapeTest", "Shapes", Port::Missing, "Shows buoyancy of various shapes."),
+    Entry::new(
+        "WaterShapeTest",
+        "Shapes",
+        Port::Equal(|| Box::<water_shape::WaterShapeTest>::default()),
+        "Shows buoyancy of various shapes.",
+    ),
     Entry::new(
         "BoatTest",
         "Boat",
