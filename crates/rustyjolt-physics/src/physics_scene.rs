@@ -202,8 +202,12 @@ impl PhysicsScene {
     }
 
     /// Adds the bodies, soft bodies and constraints between two bodies of a system, for debugging. Do not call it in a
-    /// callback. An error when a constraint has no settings (a path constraint) or a body that is not a rigid body of the
-    /// system; the scene then has a part of the constraints.
+    /// callback.
+    ///
+    /// A constraint without settings (a path constraint) is left out: all others are added, and then the error has the
+    /// index of the first one left out. C++ adds a null pointer, with which a later save or create crashes. A
+    /// constraint with a body that is not a rigid body of the system gives the error at once, so the scene then has only
+    /// the constraints before it.
     pub fn from_physics_system(&mut self, system: &PhysicsSystem) -> std::result::Result<(), PhysicsSceneError> {
         let mut index = BTreeMap::from([(BodyID::INVALID, Self::FIXED_TO_WORLD)]);
         let locks = system.get_body_lock_interface();
@@ -219,19 +223,23 @@ impl PhysicsScene {
             }
         }
 
+        let mut without_settings = None;
         for (i, id) in system.get_constraints().into_iter().enumerate() {
             let constraint = system.with_constraint(id, |constraint| {
                 let c = constraint.as_two_body_constraint()?;
                 Some((c.get_body1(), c.get_body2(), constraint.get_constraint_settings()))
             });
             let Some(Some((body1, body2, settings))) = constraint else { continue };
-            // A path constraint has none
-            let settings = settings.and_then(|s| dynamic_cast::<dyn TwoBodyConstraintSettings>(s.as_object()));
-            let (Some(settings), Some(&body1), Some(&body2)) = (settings, index.get(&body1), index.get(&body2)) else {
+            // `index` has no soft bodies: constraints on them are not supported, and C++ gives them the index of the next
+            // rigid body
+            let (Some(&body1), Some(&body2)) = (index.get(&body1), index.get(&body2)) else {
                 return Err(PhysicsSceneError::Constraint(i));
             };
-            self.add_constraint(settings, body1, body2);
+            match settings.and_then(|s| dynamic_cast::<dyn TwoBodyConstraintSettings>(s.as_object())) {
+                Some(settings) => self.add_constraint(settings, body1, body2),
+                None => _ = without_settings.get_or_insert(i),
+            }
         }
-        Ok(())
+        without_settings.map_or(Ok(()), |i| Err(PhysicsSceneError::Constraint(i)))
     }
 }

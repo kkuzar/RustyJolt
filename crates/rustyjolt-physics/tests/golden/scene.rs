@@ -342,6 +342,22 @@ fn mixed(i: &mut In, in_path: bool) -> PhysicsScene {
     scene
 }
 
+/// `sFinite` of the oracle.
+fn is_finite(system: &PhysicsSystem) -> bool {
+    system.get_bodies().into_iter().all(|id| {
+        let lock = system.get_body_lock_interface().read(id).unwrap();
+        let body = lock.body();
+        let position = Vec3::from(body.get_position());
+        let vectors = [position, body.get_linear_velocity(), body.get_angular_velocity()];
+        let finite = |v: Vec3| (0..3).all(|a| v[a].is_finite());
+        vectors.into_iter().all(finite)
+            && body.get_rotation().length_sq().is_finite()
+            && body
+                .get_soft_body()
+                .is_none_or(|motion| motion.get_vertices().iter().all(|v| finite(v.position) && finite(v.velocity)))
+    })
+}
+
 /// The vertices of the soft bodies.
 fn vertices(o: &mut Out, system: &PhysicsSystem) {
     let mut data = Vec::new();
@@ -484,6 +500,17 @@ fn physics_scene() {
             hash(o, &save(&restored, shapes, group_filter));
         }
     });
+    g.check("mixed_object_stream", |i, o| {
+        let scene = mixed(i, true);
+        for stream_type in [EStreamType::Text, EStreamType::Binary] {
+            let (mut file, mut again) = (Vec::new(), Vec::new());
+            write_object(&scene, stream_type, &mut file).unwrap();
+            let read: Arc<PhysicsScene> = read_object_complete(&file, &factory).unwrap();
+            write_object(&*read, stream_type, &mut again).unwrap();
+            assert_eq!(file, again);
+            hash(o, &file);
+        }
+    });
     g.check("mixed_create", |i, o| {
         let mut scene = mixed(i, false);
         o.bool(scene.fix_invalid_scales());
@@ -509,6 +536,11 @@ fn physics_scene() {
             scene.create_bodies(&system).unwrap();
             for _ in 0..60 {
                 assert!(system.update(1.0 / 60.0, 1, &jobs) == EPhysicsUpdateError::NONE);
+            }
+            let finite = is_finite(&system);
+            o.bool(finite);
+            if !finite {
+                break;
             }
             vertices(o, &system);
             let copy = from_system(&system);
