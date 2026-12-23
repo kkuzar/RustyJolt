@@ -26,6 +26,7 @@ pub mod check;
 mod constraints;
 mod context;
 mod convex_collision;
+pub mod format;
 mod general;
 mod hair;
 mod input;

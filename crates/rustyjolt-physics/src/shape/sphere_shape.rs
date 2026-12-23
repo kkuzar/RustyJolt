@@ -67,7 +67,7 @@ impl SphereShape {
     }
 
     fn get_scaled_radius(&self, scale: Vec3) -> f32 {
-        debug_assert!(self.is_valid_scale(scale));
+        // No assert: a compound gets the bounds of an invalid scale, before `scale_shape` can fix it
         scale.abs().get_x() * self.radius
     }
 

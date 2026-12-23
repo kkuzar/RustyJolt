@@ -22,8 +22,10 @@
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <PerformanceTest/Layers.h>
 #include <PerformanceTest/PerformanceTestScene.h>
+#include "SceneSoftBody.h"
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -116,9 +118,12 @@ public:
 	void				UpdateTest(PhysicsSystem &inSystem, TempAllocator &inAllocator, float) override
 	{
 		Execute(inSystem, mStep++);
+		mSoft.Update(inSystem, mDeltaTime);
 		for (const auto &group : mGroups)
 			group->BeforeUpdate(inSystem, inAllocator, mDeltaTime);
 	}
+
+	SoftScene			mSoft;														///< The soft body lines
 
 	void				AfterUpdate(PhysicsSystem &inSystem)
 	{
@@ -349,7 +354,7 @@ private:
 			mCollisionSteps = Get<int>(ioLine);
 			return;
 		}
-		if (mConstraints.Execute(ioSystem, mBodies, command, ioLine))
+		if (mSoft.Execute(ioSystem, mBodies, command, ioLine) || mConstraints.Execute(ioSystem, mBodies, command, ioLine))
 			return;
 		for (const auto &group : mGroups)
 			if (group->Execute(command, *this, ioSystem, ioLine))

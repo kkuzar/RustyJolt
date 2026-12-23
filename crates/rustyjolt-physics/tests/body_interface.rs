@@ -222,6 +222,10 @@ fn creating_calls(world: &World) -> Calls<'_> {
         create_and_add_body(&settings(), ACTIVATE);
         assign_body_id(body());
         assign_custom_body_id(body(), BodyID::new(4));
+        // They check the lock before they look at the settings
+        create_soft_body(&Default::default());
+        create_soft_body_with_id(BodyID::new(3), &Default::default());
+        create_and_add_soft_body(&Default::default(), ACTIVATE);
     }
 }
 
@@ -324,7 +328,14 @@ fn the_lists_have_all_functions() {
     let source = include_str!("../src/body_interface.rs");
     let tested: Vec<_> =
         calls(&world, BodyID::INVALID).into_iter().chain(creating_calls(&world)).map(|(name, _)| name).collect();
-    let others = ["new", "create_body_without_id", "add_bodies_prepare", "add_bodies_abort", "add_bodies_finalize"];
+    let others = [
+        "new",
+        "create_body_without_id",
+        "create_soft_body_without_id",
+        "add_bodies_prepare",
+        "add_bodies_abort",
+        "add_bodies_finalize",
+    ];
     for line in source.lines().filter_map(|line| line.trim_start().strip_prefix("pub fn ")) {
         let name = line.split(['(', '<']).next().unwrap();
         assert!(tested.contains(&name) || others.contains(&name), "{name}");
