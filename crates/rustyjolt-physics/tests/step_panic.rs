@@ -153,7 +153,7 @@ impl Constraint for Link {
         self.base.restore_state(stream)
     }
 
-    fn get_constraint_settings(&self) -> Arc<dyn ConstraintSettings> {
+    fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>> {
         unreachable!("nobody asks for it")
     }
 }

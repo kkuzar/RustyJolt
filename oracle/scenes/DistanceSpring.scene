@@ -1,0 +1,40 @@
+# Distance constraints: hard and soft limits, each kind of spring, a minimum equal to the maximum, a distance of 0, and
+# changes of the limits and the spring.
+steps 80
+add dynamic sphere 0.4  0 5 0
+add dynamic box 0.4 0.2 0.3 0.05  10 5 0  velocity 0 5 0
+add dynamic box 0.4 0.2 0.3 0.05  20 5 0  velocity 2 0 0
+add dynamic box 0.4 0.2 0.3 0.05  30 5 0  gravity_factor 0
+add kinematic box 0.3 0.3 0.3 0.05  32 5 0  velocity 1 0 0.5
+add dynamic box 0.4 0.2 0.3 0.05  40 5 0  asleep
+add dynamic box 0.4 0.2 0.3 0.05  42 5 0  angular_velocity 0 3 0
+add static box 0.3 0.3 0.3 0.05  50 5 0
+add dynamic box 0.4 0.2 0.3 0.05  51 5 0  dofs 7
+constraint Distance world 0 mPoint1 0 5 0 mPoint2 0 5 0 mMinDistance 0 mMaxDistance 0
+constraint Distance world 1 mPoint1 10 7 0 mPoint2 10.2 5.2 0 mMinDistance 1 mMaxDistance 2.5
+constraint Distance 2 world mPoint1 20 5 0 mPoint2 20 7 0 mSpringMode 0 mFrequency 3 mDamping 0.2
+constraint Distance 3 4 mPoint1 30 5 0 mPoint2 32 5 0.1 mMinDistance 1.5 mSpringMode 1 mFrequency 400 mDamping 10
+constraint Distance 5 6 mPoint1 40.4 5 0 mPoint2 41.6 5.1 0 mMaxDistance 2
+constraint Distance 7 8 mSpace 0 mPoint1 0 1 0 mPoint2 0 0 0 mMinDistance 2 mMaxDistance 3 mSpringMode 2 mFrequency 200 mDamping 5
+step 15
+constraint_limits 0 0 0 1
+spring 2 0 1 5000 50
+step 25
+save
+constraint_limits 1 0 0.5 0.5
+spring 1 0 0 5 0.5
+step 35
+spring 5 0 0 0 0
+constraint_limits 5 0 0.5 1.2
+spring 3 0 0 0 0
+enable 4 0
+velocity 8 0 4 0
+step 45
+restore
+step 55
+constraint_limits 2 0 1 4
+spring 2 0 2 300 0
+enable 4 1
+time_step 0.0333333 2
+step 65
+remove_constraint 0
