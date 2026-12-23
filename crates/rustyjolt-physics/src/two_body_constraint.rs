@@ -50,13 +50,16 @@ pub(crate) fn two_bodies(ids: [BodyID; 2], bodies: Bodies<'_>) -> [BodyStep<'_>;
 /// functions of the class `TwoBodyConstraint`.
 impl dyn TwoBodyConstraint {
     /// The two bodies. The functions of a constraint call it once.
+    #[inline(always)]
     pub(crate) fn bodies<'a>(&self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
         two_bodies([self.get_body1(), self.get_body2()], bodies)
     }
 
     /// The places in the list of active bodies.
-    fn dynamic_bodies(&self, bodies: Bodies) -> [Option<u32>; 2] {
-        self.bodies(bodies).map(|b| (b.is_dynamic() && b.is_active()).then(|| b.get_index_in_active_bodies_internal()))
+    #[inline(always)]
+    fn dynamic_bodies([a, b]: [BodyStep; 2]) -> [Option<u32>; 2] {
+        let index = |b: BodyStep| (b.is_dynamic() && b.is_active()).then(|| b.get_index_in_active_bodies_internal());
+        [index(a), index(b)]
     }
 
     /// For [`Constraint::is_active`].
@@ -86,7 +89,7 @@ impl dyn TwoBodyConstraint {
         }
 
         // Only two dynamic bodies must be in one island: a constraint cannot change the velocity of a kinematic body
-        let [body1, body2] = self.dynamic_bodies(bodies);
+        let [body1, body2] = Self::dynamic_bodies(pair);
         if let (Some(body1), Some(body2)) = (body1, body2) {
             builder.link_bodies(body1, body2);
         }
@@ -95,7 +98,7 @@ impl dyn TwoBodyConstraint {
 
     /// For [`Constraint::build_island_splits`].
     pub fn build_island_splits_two_bodies(&self, bodies: Bodies, masks: &SplitMasks) -> u32 {
-        let [body1, body2] = self.dynamic_bodies(bodies);
+        let [body1, body2] = Self::dynamic_bodies(self.bodies(bodies));
         masks.assign_split(body1, body2)
     }
 }

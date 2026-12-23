@@ -274,33 +274,25 @@ impl SliderConstraint {
     }
 
     #[inline]
-    fn calculate_r1_r2_u(&mut self, bodies: &[BodyStep; 2], [rotation1, rotation2]: [Mat44; 2]) {
-        let r1 = rotation1 * self.reference.local_space_position1;
-        self.r2 = rotation2 * self.reference.local_space_position2;
+    fn calculate_r1_r2_u(&mut self, bodies: &[BodyStep; 2], frames: &[BodyFrame; 2]) {
+        let r1 = frames[0].rotate(self.reference.local_space_position1);
+        self.r2 = frames[1].rotate(self.reference.local_space_position2);
         let [position1, position2] = bodies.map(|body| body.get_center_of_mass_position());
         self.u = Vec3::from(position2 - position1) + self.r2 - r1;
         self.r1_plus_u = r1 + self.u;
     }
 
     #[inline]
-    fn calculate_position_properties(&mut self, bodies: &[BodyStep; 2], [rotation1, rotation2]: [Mat44; 2]) {
-        self.n1 = rotation1 * self.local_space_normal1;
-        self.n2 = rotation1 * self.local_space_normal2;
-        self.position_constraint_part.calculate_constraint_properties(
-            bodies,
-            rotation1,
-            self.r1_plus_u,
-            rotation2,
-            self.r2,
-            self.n1,
-            self.n2,
-        );
+    fn calculate_position_properties(&mut self, frames: &[BodyFrame; 2]) {
+        self.n1 = frames[0].rotate(self.local_space_normal1);
+        self.n2 = frames[0].rotate(self.local_space_normal2);
+        self.position_constraint_part.calculate(frames, [self.r1_plus_u, self.r2], self.n1, self.n2);
     }
 
     #[inline]
-    fn calculate_sliding_axis_and_position(&mut self, rotation1: Mat44) {
+    fn calculate_sliding_axis_and_position(&mut self, body1: &BodyFrame) {
         if self.has_limits || self.motor_state != EMotorState::Off || self.max_friction_force > 0.0 {
-            self.world_space_slider_axis = rotation1 * self.reference.local_space_slider_axis1;
+            self.world_space_slider_axis = body1.rotate(self.reference.local_space_slider_axis1);
             self.d = self.u.dot(self.world_space_slider_axis);
         }
     }
@@ -376,11 +368,11 @@ impl Constraint for SliderConstraint {
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
         let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
         self.bodies = SolverBodies::new(bodies);
-        let rotations = bodies.map(|body| Mat44::rotation(body.get_rotation()));
-        self.calculate_r1_r2_u(bodies, rotations);
-        self.calculate_position_properties(bodies, rotations);
-        self.rotation_constraint_part.calculate_constraint_properties(bodies, rotations[0], rotations[1]);
-        self.calculate_sliding_axis_and_position(rotations[0]);
+        let frames = &BodyFrame::present(bodies);
+        self.calculate_r1_r2_u(bodies, frames);
+        self.calculate_position_properties(frames);
+        self.rotation_constraint_part.calculate(frames);
+        self.calculate_sliding_axis_and_position(&frames[0]);
         self.calculate_limits_properties(bodies, delta_time);
         self.calculate_motor_properties(bodies, delta_time);
     }
@@ -429,20 +421,21 @@ impl Constraint for SliderConstraint {
     fn solve_position_constraint(&mut self, bodies: Bodies, delta_time: f32, baumgarte: f32) -> bool {
         // The motor works only on the velocities
         let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
-        let get_rotations = || bodies.map(|body| Mat44::rotation(body.get_rotation()));
-        let rotations = get_rotations();
-        self.calculate_r1_r2_u(bodies, rotations);
-        self.calculate_position_properties(bodies, rotations);
+        let mut frames = BodyFrame::present(bodies);
+        self.calculate_r1_r2_u(bodies, &frames);
+        self.calculate_position_properties(&frames);
         let part = &self.position_constraint_part;
         let mut applied = part.solve_position_constraint(bodies, self.u, self.n1, self.n2, baumgarte);
-        let [rotation1, rotation2] = get_rotations();
-        self.rotation_constraint_part.calculate_constraint_properties(bodies, rotation1, rotation2);
+        if applied {
+            frames = BodyFrame::present(bodies);
+        }
+        self.rotation_constraint_part.calculate(&frames);
         let inv_initial_orientation = self.inv_initial_orientation;
         applied |= self.rotation_constraint_part.solve_position_constraint(bodies, inv_initial_orientation, baumgarte);
         if self.has_limits && self.limits_spring_settings.frequency <= 0.0 {
-            let rotations = get_rotations();
-            self.calculate_r1_r2_u(bodies, rotations);
-            self.calculate_sliding_axis_and_position(rotations[0]);
+            let frames = &BodyFrame::present(bodies);
+            self.calculate_r1_r2_u(bodies, frames);
+            self.calculate_sliding_axis_and_position(&frames[0]);
             self.calculate_limits_properties(bodies, delta_time);
             if self.position_limits_constraint_part.is_active() {
                 let (axis, c) = (self.world_space_slider_axis, self.get_distance_to_limit());

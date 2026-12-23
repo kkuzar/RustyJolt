@@ -29,6 +29,13 @@ impl From<Vec4> for Lanes {
     }
 }
 
+impl From<Quat> for Lanes {
+    #[inline(always)]
+    fn from(q: Quat) -> Self {
+        q.get_xyzw().into()
+    }
+}
+
 impl From<Lanes> for Vec3 {
     #[inline(always)]
     fn from(v: Lanes) -> Self {
@@ -249,8 +256,8 @@ impl From<Mat44> for Columns {
 impl Columns {
     /// [`Mat44::rotation`]
     #[inline(always)]
-    pub fn rotation(q: Quat) -> Self {
-        let q = Lanes::from(q.get_xyzw());
+    pub fn rotation(q: impl Into<Lanes>) -> Self {
+        let q: Lanes = q.into();
         let t = q + q;
         let square = t * q;
         let d = Lanes::splat(1.0) - square.swizzle::<1, 2, 0, 3>() - square.swizzle::<2, 0, 1, 3>();

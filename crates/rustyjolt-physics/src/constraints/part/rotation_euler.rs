@@ -64,7 +64,11 @@ impl RotationEulerConstraintPart {
     /// Calculates what does not change in the velocity phase.
     #[inline]
     pub fn calculate_constraint_properties(&mut self, bodies: &[BodyStep; 2], rotation1: Mat44, rotation2: Mat44) {
-        let [body1, body2] = BodyFrame::pair(bodies, rotation1, rotation2);
+        self.calculate(&BodyFrame::pair(bodies, rotation1, rotation2));
+    }
+
+    #[inline(always)]
+    pub(crate) fn calculate(&mut self, [body1, body2]: &[BodyFrame; 2]) {
         self.inv_i = [body1.inverse_inertia, body2.inverse_inertia];
         // K = J M^-1 J^T
         let mut inertia_sum = self.inv_i[0].plus(&self.inv_i[1]);

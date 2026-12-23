@@ -51,11 +51,16 @@ impl DualAxisConstraintPart {
         n1: Vec3,
         n2: Vec3,
     ) {
+        self.calculate(&BodyFrame::pair(bodies, rotation1, rotation2), [r1_plus_u, r2], n1, n2);
+    }
+
+    #[inline(always)]
+    pub(crate) fn calculate(&mut self, bodies: &[BodyFrame; 2], r: [Vec3; 2], n1: Vec3, n2: Vec3) {
         debug_assert!(n1.is_normalized(1.0e-5) && n2.is_normalized(1.0e-5));
-        self.r_x_n = [r1_plus_u, r2].map(|r| [Lanes::from(r.cross(n1)), Lanes::from(r.cross(n2))]);
+        self.r_x_n = r.map(|r| [Lanes::from(r.cross(n1)), Lanes::from(r.cross(n2))]);
         // K = J M^-1 J^T
         let mut inv_effective_mass = Matrix::<2, 2>::zero();
-        for (i, body) in BodyFrame::pair(bodies, rotation1, rotation2).iter().enumerate() {
+        for (i, body) in bodies.iter().enumerate() {
             if !body.is_dynamic {
                 continue;
             }

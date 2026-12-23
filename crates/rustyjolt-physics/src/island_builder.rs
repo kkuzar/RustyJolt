@@ -155,6 +155,7 @@ fn group(items: impl Iterator<Item = (u32, u32)> + Clone, num_islands: u32) -> (
     (grouped, ends)
 }
 
+#[inline]
 fn range(ends: &[u32], island: usize) -> Range<usize> {
     let begin = if island == 0 { 0 } else { ends[island - 1] };
     begin as usize..ends[island] as usize
@@ -181,16 +182,19 @@ impl Islands {
     }
 
     /// The body indices in an island.
+    #[inline]
     pub fn bodies(&self, island: u32) -> &[u32] {
         &self.bodies[range(&self.body_ends, self.sorted[island as usize] as usize)]
     }
 
     /// The indices of the constraints in an island. The job that solves the velocities stores them in sorted order.
+    #[inline]
     pub fn constraints(&self, island: u32) -> &[AtomicU32] {
         &self.constraints[range(&self.constraint_ends, self.sorted[island as usize] as usize)]
     }
 
     /// The indices of the contacts in an island. The job that solves the velocities stores them in sorted order.
+    #[inline]
     pub fn contacts(&self, island: u32) -> &[AtomicU32] {
         &self.contacts[range(&self.contact_ends, self.sorted[island as usize] as usize)]
     }
