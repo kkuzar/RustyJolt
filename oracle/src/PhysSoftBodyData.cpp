@@ -171,6 +171,15 @@ void sData(In &i, Out &o)
 		v.mVelocity = i.V3(-2, 2);
 		return &v;
 	};
+	auto set_rod = [&]()
+	{
+		if (int num_rods = int(mp->GetSettings()->mRodStretchShearConstraints.size()); num_rods > 0)
+		{
+			uint rod = uint(i.Int(0, num_rods - 1));
+			mp->SetRodRotation(rod, i.Rot());
+			mp->SetRodAngularVelocity(rod, i.V3(-2, 2));
+		}
+	};
 
 	for (int n = i.Int(1, 6); n > 0; --n)
 	{
@@ -185,6 +194,7 @@ void sData(In &i, Out &o)
 
 		case 3:
 			mp->SetEnableSkinConstraints(i.Int(0, 1) != 0);
+			skin(false); // Moves the kinematic vertices itself when the constraints are off
 			break;
 
 		case 4:
@@ -198,12 +208,7 @@ void sData(In &i, Out &o)
 			}
 
 		case 5:
-			if (int num_rods = int(mp->GetSettings()->mRodStretchShearConstraints.size()); num_rods > 0)
-			{
-				uint rod = uint(i.Int(0, num_rods - 1));
-				mp->SetRodRotation(rod, i.Rot());
-				mp->SetRodAngularVelocity(rod, i.V3(-2, 2));
-			}
+			set_rod();
 			break;
 
 		case 6:
@@ -213,9 +218,21 @@ void sData(In &i, Out &o)
 
 		default:
 			{
-				StateRecorderImpl state;
-				body->SaveState(state);
+				StateRecorderImpl saved, state;
+				body->SaveState(saved);
+				// Other predicted bounds, the last 6 numbers, so that they differ from the local bounds
+				std::string bytes = saved.GetData();
+				Vec3 predicted[2];
+				predicted[0] = i.V3(-3, 0);
+				predicted[1] = i.V3(0, 3);
+				for (int v = 0; v < 6; ++v)
+				{
+					float value = predicted[v / 3][v % 3];
+					memcpy(bytes.data() + bytes.size() - 24 + 4 * v, &value, 4);
+				}
+				state.WriteBytes(bytes.data(), bytes.size());
 				set_vertex();
+				set_rod();
 				skin(true);
 				state.Rewind();
 				body->RestoreState(state);
