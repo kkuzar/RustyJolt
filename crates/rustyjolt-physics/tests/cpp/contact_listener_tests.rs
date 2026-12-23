@@ -13,6 +13,7 @@ use EMotionType::{Dynamic, Static};
 use logging_contact_listener::{EType, LogEntry, LoggingContactListener, contains};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
@@ -776,4 +777,222 @@ fn test_contact_solved() {
         assert_approx!(body.get_angular_velocity(), inverse_inertia.multiply_3x3(angular_impulse), 1.0e-3);
         assert!(velocity.get_y() > -1.0);
     }
+}
+
+// CPP: ContactListenerTests::TestWereBodiesInContact
+#[test]
+fn were_bodies_in_contact() {
+    #[derive(Default)]
+    struct State {
+        added: i32,
+        removed: i32,
+        was_in_contact: bool,
+    }
+
+    #[derive(Default)]
+    struct ContactListenerImpl(Mutex<State>);
+
+    impl ContactListener for ContactListenerImpl {
+        fn on_contact_added(
+            &self,
+            _: StepContext,
+            _: BodyRef,
+            _: BodyRef,
+            _: &ContactManifold,
+            _: &mut ContactSettings,
+        ) {
+            self.0.lock().unwrap().added += 1;
+        }
+
+        fn on_contact_removed(&self, context: StepContext, pair: &SubShapeIDPair) {
+            let mut state = self.0.lock().unwrap();
+            state.removed += 1;
+            state.was_in_contact = context.were_bodies_in_contact(pair.body1_id, pair.body2_id);
+            assert_eq!(state.was_in_contact, context.were_bodies_in_contact(pair.body2_id, pair.body1_id));
+        }
+    }
+
+    for sign in [-1.0, 1.0] {
+        let c = PhysicsTestContext::new(1.0 / 60.0, 1);
+        let floor = c.create_floor();
+
+        // Two spheres at a distance, so that one can still touch the floor when the other does not
+        let mut compound = StaticCompoundShapeSettings::default();
+        for x in [-2.0, 2.0] {
+            let sphere = SphereShapeSettings::new(1.0, None);
+            compound.base.add_shape(Vec3::new(x, 0.0, 0.0), Quat::identity(), sphere, 0);
+        }
+        let (shape, position) = (compound.create().unwrap(), RVec3::new(0.0, 0.999, 0.0));
+        let settings = BodyCreationSettings::new(shape, position, Quat::identity(), Dynamic, layers::MOVING);
+        let body = c.create_body(&settings, Activate);
+
+        let listener = Arc::new(ContactListenerImpl::default());
+        c.system.set_contact_listener(Some(listener.clone()));
+        let take = || std::mem::take(&mut *listener.0.lock().unwrap());
+        let count = || {
+            let state = listener.0.lock().unwrap();
+            state.added - state.removed
+        };
+        let check_contact = |expected| {
+            assert_eq!(c.system.were_bodies_in_contact(floor, body), expected);
+            assert_eq!(c.system.were_bodies_in_contact(body, floor), expected);
+        };
+        // The first step moves the body from the floor, but at its start they still touch. The second one finds the end.
+        let push = |x: Real| {
+            let (impulse, point) = (Vec3::new(0.0, 10000.0, 0.0), RVec3::new(x, 0.0, 0.0));
+            c.system.get_body_interface().add_impulse_at(body, impulse, point);
+            c.simulate_single_step();
+            assert_eq!(count(), 0);
+            c.simulate_single_step();
+        };
+
+        // There was no step yet
+        check_contact(false);
+        c.simulate_single_step();
+        check_contact(true);
+        assert_eq!(count(), 1);
+        take();
+
+        // One side: the other sphere still touches. The contact can end and start again with the other sphere, because
+        // manifold reduction made one contact of both.
+        push(-sign * 2.0);
+        check_contact(true);
+        assert_eq!(count(), 0);
+        let state = take();
+        assert!(state.removed == 0 || state.was_in_contact);
+
+        // The other side
+        push(sign * 2.0);
+        check_contact(false);
+        assert_eq!(count(), -1);
+        let state = take();
+        assert!(state.removed == 1 && !state.was_in_contact);
+    }
+}
+
+/// The calls of `on_contact_solved` for a body never overlap when many threads solve the islands, also when the threads share
+/// a large island.
+// CPP: ContactListenerTests::TestContactSolvedMultiThreaded
+#[test]
+fn contact_solved_multi_threaded() {
+    const MAX_BODY_INDEX: usize = 256;
+
+    struct ContactListenerImpl {
+        floor: BodyID,
+        in_flight: [AtomicU32; MAX_BODY_INDEX],
+        is_overlap: AtomicBool,
+        num_calls: AtomicU32,
+        floor_impulse: Mutex<f32>,
+    }
+
+    impl ContactListener for ContactListenerImpl {
+        fn on_contact_added(
+            &self,
+            _: StepContext,
+            _: BodyRef,
+            _: BodyRef,
+            _: &ContactManifold,
+            settings: &mut ContactSettings,
+        ) {
+            settings.report_contact_solved = true;
+        }
+
+        fn on_contact_persisted(
+            &self,
+            context: StepContext,
+            body1: BodyRef,
+            body2: BodyRef,
+            manifold: &ContactManifold,
+            settings: &mut ContactSettings,
+        ) {
+            self.on_contact_added(context, body1, body2, manifold, settings);
+        }
+
+        fn on_contact_solved(&self, _: StepContext, body1: BodyRef, body2: BodyRef, m: &SolvedContactManifold) {
+            // Only dynamic bodies: a static one can be in more than one island
+            let counters = || {
+                let dynamic = [body1, body2].into_iter().filter(|body| body.is_dynamic());
+                dynamic.map(|body| &self.in_flight[body.get_id().get_index() as usize])
+            };
+            for counter in counters() {
+                if counter.fetch_add(1, Relaxed) != 0 {
+                    self.is_overlap.store(true, Relaxed);
+                }
+            }
+            if [body1.get_id(), body2.get_id()].contains(&self.floor) {
+                let impulse: f32 = m.relative_contact_points.iter().map(|p| p.get_w()).sum();
+                *self.floor_impulse.lock().unwrap() += impulse * m.world_space_normal.get_y().abs();
+            }
+            self.num_calls.fetch_add(1, Relaxed);
+            for counter in counters() {
+                counter.fetch_sub(1, Relaxed);
+            }
+        }
+    }
+
+    let c = PhysicsTestContext::with_limits(1.0 / 60.0, 1, 7, [1024, 4096, 1024]);
+    assert!(c.system.get_physics_settings().use_large_island_splitter);
+    let listener = Arc::new(ContactListenerImpl {
+        floor: c.create_floor(),
+        in_flight: [const { AtomicU32::new(0) }; MAX_BODY_INDEX],
+        is_overlap: AtomicBool::new(false),
+        num_calls: AtomicU32::new(0),
+        floor_impulse: Mutex::new(0.0),
+    });
+    c.system.set_contact_listener(Some(listener.clone()));
+
+    // A brick has 2 halves, so that 2 bricks have 2 contacts
+    let mut brick = StaticCompoundShapeSettings::default();
+    for z in [-0.25, 0.25] {
+        let half = BoxShapeSettings::new(Vec3::new(0.5, 0.25, 0.25), DEFAULT_CONVEX_RADIUS, None);
+        brick.base.add_shape(Vec3::new(0.0, 0.0, z), Quat::identity(), half, 0);
+    }
+    let brick = brick.create().unwrap();
+    let mut total_mass = 0.0;
+    let mut add = |x, y, z| {
+        let position = RVec3::new(x as Real, y as Real, z as Real);
+        let id = c.create_body_with_shape(
+            brick.clone(),
+            position,
+            Quat::identity(),
+            Dynamic,
+            DISCRETE,
+            layers::MOVING,
+            Activate,
+        );
+        let mut lock = c.system.get_body_lock_interface().write(id).unwrap();
+        let body = lock.body();
+        let body = body.as_step();
+        body.set_allow_sleeping(false);
+        total_mass += 1.0 / body.get_inverse_mass();
+    };
+    // A pyramid is one large island, which the threads share
+    let num_rows = 16;
+    for row in 0..num_rows {
+        for i in 0..num_rows - row {
+            add(1.02 * (i as f32 - 0.5 * (num_rows - row - 1) as f32), 0.25 + 0.5 * row as f32, 0.0);
+        }
+    }
+    // Small stacks are islands of their own, which are solved at the same time
+    let (num_stacks, stack_height) = (20, 3);
+    for stack in 0..num_stacks {
+        for i in 0..stack_height {
+            add(3.0 * (stack as f32 - 0.5 * (num_stacks - 1) as f32), 0.25 + 0.5 * i as f32, 5.0);
+        }
+    }
+
+    // Let the pyramid settle
+    c.simulate(1.0, || {});
+    assert!(listener.num_calls.load(Relaxed) > 0);
+    assert!(!listener.is_overlap.load(Relaxed));
+
+    // The impulse on the floor is the weight of all bricks
+    *listener.floor_impulse.lock().unwrap() = 0.0;
+    listener.num_calls.store(0, Relaxed);
+    c.simulate_single_step();
+    let expected = -c.system.get_gravity().get_y() * total_mass * c.delta_time;
+    // Two calls for each brick on another one
+    assert!(listener.num_calls.load(Relaxed) > num_rows * (num_rows - 1) + 2 * num_stacks * (stack_height - 1));
+    assert_approx!(*listener.floor_impulse.lock().unwrap(), expected, 5.0e-3 * expected);
+    assert!(!listener.is_overlap.load(Relaxed));
 }
