@@ -104,6 +104,12 @@ const FROM_BITS: [ChildrenToVisit; 16] = {
 };
 
 impl ChildrenToVisit {
+    /// The indices of the children, for a walk that is not of a [`crate::TriangleTree`]. The last one is visited first.
+    #[inline(always)]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.order[..usize::from(self.num) % 5]
+    }
+
     /// The children for which `hits` is true: only the highest bit of a component counts.
     /// C++: `CountAndSortTrues`.
     #[inline(always)]
