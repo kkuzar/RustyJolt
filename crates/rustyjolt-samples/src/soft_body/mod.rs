@@ -5,14 +5,21 @@
 
 //! The samples of the menu "Soft Body".
 
+mod soft_body_bend_constraint_test;
+mod soft_body_contact_listener_test;
+mod soft_body_cosserat_rod_constraint_test;
 mod soft_body_creator;
+mod soft_body_custom_update_test;
 mod soft_body_force_test;
 mod soft_body_friction_test;
 mod soft_body_gravity_factor_test;
 mod soft_body_kinematic_test;
+mod soft_body_lra_constraint_test;
 mod soft_body_pressure_test;
 mod soft_body_restitution_test;
+mod soft_body_sensor_test;
 mod soft_body_shapes_test;
+mod soft_body_skinned_constraint_test;
 mod soft_body_stress_test;
 mod soft_body_update_position_test;
 mod soft_body_vertex_radius_test;
@@ -90,43 +97,43 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "SoftBodyContactListenerTest",
         "Soft Body Contact Listener",
-        Port::Missing,
+        Port::Equal(|| Box::<soft_body_contact_listener_test::SoftBodyContactListenerTest>::default()),
         "Shows how to use contact listeners for soft bodies to affect the simulation.",
     ),
     Entry::new(
         "SoftBodyCustomUpdateTest",
         "Soft Body Custom Update",
-        Port::Missing,
+        Port::Equal(|| Box::<soft_body_custom_update_test::SoftBodyCustomUpdateTest>::default()),
         "Shows how you can update a soft body outside of the main physics simulation step.",
     ),
     Entry::new(
         "SoftBodyLRAConstraintTest",
         "Soft Body LRA Constraint",
-        Port::Missing,
+        Port::Equal(|| Box::<soft_body_lra_constraint_test::SoftBodyLRAConstraintTest>::default()),
         "Shows the effect of Long Range Attachment (LRA) constraints in a soft body which can help reduce cloth stretching.",
     ),
     Entry::new(
         "SoftBodyBendConstraintTest",
         "Soft Body Bend Constraint",
-        Port::Missing,
+        Port::Equal(|| Box::<soft_body_bend_constraint_test::SoftBodyBendConstraintTest>::default()),
         "Shows the effect of bend constraint type in a soft body.",
     ),
     Entry::new(
         "SoftBodySkinnedConstraintTest",
         "Soft Body Skinned Constraint",
-        Port::Missing,
+        Port::Equal(|| Box::<soft_body_skinned_constraint_test::SoftBodySkinnedConstraintTest>::default()),
         "Shows how to attach a soft body to a skinned mesh and control the animation.",
     ),
     Entry::new(
         "SoftBodyCosseratRodConstraintTest",
         "Soft Body Cosserat Rod Constraint",
-        Port::Missing,
+        Port::Equal(|| Box::<soft_body_cosserat_rod_constraint_test::SoftBodyCosseratRodConstraintTest>::default()),
         "Shows the effect of Cosserat rod constraints in a soft body that control bend, twist and shear between particles.",
     ),
     Entry::new(
         "SoftBodySensorTest",
         "Soft Body vs Sensor",
-        Port::Missing,
+        Port::Equal(|| Box::<soft_body_sensor_test::SoftBodySensorTest>::default()),
         "Shows interaction between a soft body and a sensor.",
     ),
 ];
