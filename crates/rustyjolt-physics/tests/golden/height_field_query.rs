@@ -310,6 +310,7 @@ fn cast(i: &mut In, o: &mut Out, is_sphere: bool) {
         recorded(i, In::f32);
     }
     i.u32();
+    i.u32();
     let (start, direction) = (mat44(i), vec3(i));
     if i.u32() == 0 {
         std::mem::swap(&mut shape1, &mut shape2);
@@ -340,6 +341,13 @@ fn cast(i: &mut In, o: &mut Out, is_sphere: bool) {
     });
 }
 
+/// `sReplay` of the oracle.
+fn replay(i: &mut In, o: &mut Out, cases: u32, run: impl Fn(&mut In, &mut Out)) {
+    if i.u32() < cases {
+        run(i, o);
+    }
+}
+
 #[test]
 fn height_field_query() {
     let g = Golden::load("phys.height_field_query");
@@ -350,4 +358,7 @@ fn height_field_query() {
     g.check("collide_sphere", |i, o| collide(i, o, true));
     g.check("cast_convex", |i, o| cast(i, o, false));
     g.check("cast_sphere", |i, o| cast(i, o, true));
+    g.check("rays_order", |i, o| replay(i, o, 1, rays));
+    g.check("cast_convex_order", |i, o| replay(i, o, 2, |i, o| cast(i, o, false)));
+    g.check("cast_sphere_order", |i, o| replay(i, o, 2, |i, o| cast(i, o, true)));
 }

@@ -9,6 +9,7 @@ use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Float3, Mat44, Quat, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::{Factory, StreamIn};
+use std::cell::Cell;
 
 fn field() -> Shape {
     let mut samples: Vec<f32> = (0..100).map(|i| ((i * 7) % 11) as f32 * 0.1).collect();
@@ -202,4 +203,95 @@ fn extra_convex_radius_reaches_the_next_blocks() {
     let start = Vec3::new(3.9, 10.0, 2.0);
     // With the radius the cube is on the ground at the fraction 0.3, but it meets the slope beside it first
     assert!(cast_down(&shape, &cube, start, 2.0) < 0.295);
+}
+
+/// Counts the reads of the early out fraction. It stops the query with the first hit when `stop` is set.
+struct Counting {
+    calls: Cell<u32>,
+    fraction: f32,
+    stop: bool,
+}
+
+impl<R, T: CollisionCollectorTraits> CollisionCollector<R, T> for Counting {
+    fn get_early_out_fraction(&self) -> f32 {
+        self.calls.set(self.calls.get() + 1);
+        self.fraction
+    }
+
+    fn reset_early_out_fraction(&mut self, fraction: f32) {
+        self.fraction = fraction;
+    }
+
+    fn set_context(&mut self, _context: Option<&TransformedShape>) {}
+
+    fn get_context(&self) -> Option<&TransformedShape> {
+        None
+    }
+
+    fn add_hit(&mut self, _result: &R) {
+        if self.stop {
+            CollisionCollector::<R, T>::force_early_out(self);
+        }
+    }
+}
+
+/// The reads of a ray, of a collision and of a cast of a sphere and of a box.
+fn reads(stop: bool) -> [u32; 5] {
+    let shape = stepped(5);
+    let id = SubShapeIDCreator::default();
+    let (one, start) = (Vec3::one(), Mat44::translation(Vec3::new(2.6, 2.0, 2.0)));
+    let direction = Vec3::new(3.0, -4.0, 1.0);
+
+    fn counting<T: CollisionCollectorTraits>(stop: bool) -> Counting {
+        Counting { calls: Cell::new(0), fraction: T::INITIAL_EARLY_OUT_FRACTION, stop }
+    }
+    let mut ray = counting::<CollisionCollectorTraitsCastRay>(stop);
+    shape.cast_ray_all(
+        &RayCast { origin: Vec3::new(0.3, 6.0, 1.7), direction: Vec3::new(8.0, -8.0, 3.0) },
+        &RayCastSettings::default(),
+        id,
+        &mut ray,
+        ShapeFilterArg::default(),
+    );
+    let mut counts = vec![ray.calls.get()];
+    for convex in [
+        Shape::from(SphereShape::new(2.0, None).unwrap()),
+        BoxShape::new(Vec3::replicate(2.0), 0.05, None).unwrap().into(),
+    ] {
+        let mut hits = counting::<CollisionCollectorTraitsCollideShape>(stop);
+        CollisionDispatch::collide_shape_vs_shape(
+            &convex,
+            &shape,
+            one,
+            one,
+            &start,
+            &Mat44::identity(),
+            id,
+            id,
+            &CollideShapeSettings::default(),
+            &mut hits,
+            ShapeFilterArg::default(),
+        );
+        let mut casts = counting::<CollisionCollectorTraitsCastShape>(stop);
+        CollisionDispatch::cast_shape_vs_shape_local_space(
+            &ShapeCast::new(&convex, one, Mat44::translation(Vec3::new(1.0, 8.0, 2.0)), direction * 4.0),
+            &ShapeCastSettings::default(),
+            &shape,
+            one,
+            ShapeFilterArg::default(),
+            &Mat44::identity(),
+            id,
+            id,
+            &mut casts,
+        );
+        counts.extend([hits.calls.get(), casts.calls.get()]);
+    }
+    counts.try_into().unwrap()
+}
+
+/// The early outs change only the cost of a query, so their reads of the fraction are counted.
+#[test]
+fn a_query_reads_the_early_out_fraction_as_often_as_before() {
+    assert_eq!(reads(false), [12, 78, 184, 113, 184]);
+    assert_eq!(reads(true), [12, 5, 10, 5, 10]);
 }
