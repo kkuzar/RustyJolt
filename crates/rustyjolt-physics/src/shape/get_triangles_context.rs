@@ -9,7 +9,7 @@ use super::mesh_shape::MeshTriangles;
 use super::tapered_cylinder_shape::TaperedCylinderTriangles;
 use crate::{CustomShape, ESupportMode, PhysicsMaterialRef, Shape, SupportBuffer};
 use rustyjolt_geometry::Support;
-use rustyjolt_math::{Float3, Mat44, Vec3};
+use rustyjolt_math::{Float3, JPH_PI, Mat44, Vec3, cos, sin};
 use std::sync::OnceLock;
 
 /// The triangles of a shape, from [`Shape::get_triangles_start`]. The default has none.
@@ -61,7 +61,6 @@ impl<'a> GetTrianglesContext<'a> {
     }
 
     /// At most 3 parts, each with its matrix to world space. C++ calls it `GetTrianglesContextMultiVertexList`.
-    #[allow(dead_code, reason = "for the capsule and the cylinder")]
     pub(super) fn from_parts(is_inside_out: bool, list: &[(Mat44, &'a [Vec3])], material: PhysicsMaterialRef) -> Self {
         let mut parts = [(Mat44::identity(), &[][..]); 3];
         parts[..list.len()].copy_from_slice(list);
@@ -134,7 +133,8 @@ impl VertexLists<'_> {
     }
 }
 
-/// The triangles of a sphere with radius 1. C++ calls it `ConvexShape::sUnitSphereTriangles`.
+/// The triangles of a sphere with radius 1, first the half with positive Y. C++ calls it
+/// `ConvexShape::sUnitSphereTriangles`.
 pub(super) fn unit_sphere_triangles() -> &'static [Vec3] {
     /// Divides the triangle `level` times.
     fn add(vertices: &mut Vec<Vec3>, v1: Vec3, v2: Vec3, v3: Vec3, level: u32) {
@@ -159,5 +159,22 @@ pub(super) fn unit_sphere_triangles() -> &'static [Vec3] {
             add(&mut vertices, v1, v2, v3, 2);
         }
         vertices
+    })
+}
+
+/// The triangles of the side of a cylinder with radius 1 from -1 to 1. C++ calls it `sCapsuleMiddleTriangles`.
+pub(super) fn unit_open_cylinder_triangles() -> &'static [Vec3] {
+    static TRIANGLES: OnceLock<Vec<Vec3>> = OnceLock::new();
+    TRIANGLES.get_or_init(|| {
+        const NUM_VERTICES: u8 = 16;
+        let point = |i: u8, y| {
+            let angle = 2.0 * JPH_PI * (f32::from(i) / f32::from(NUM_VERTICES));
+            Vec3::new(sin(angle), y, cos(angle))
+        };
+        let quad = |i| {
+            let (t1, t2, b1, b2) = (point(i, 1.0), point(i + 1, 1.0), point(i, -1.0), point(i + 1, -1.0));
+            [t1, b1, t2, t2, b1, b2]
+        };
+        (0..NUM_VERTICES).flat_map(quad).collect()
     })
 }
