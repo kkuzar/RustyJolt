@@ -62,6 +62,7 @@ impl ObjectLayerPairFilter for Layers {
 pub(super) struct Random(rustyjolt_testkit::Random);
 
 impl Random {
+    #[cfg(feature = "debug-renderer")]
     pub(super) fn new(seed: u32) -> Self {
         Self(rustyjolt_testkit::Random::new(seed))
     }

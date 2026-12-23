@@ -26,7 +26,7 @@ void sDraw(In &i, Out &o)
 	uint32 bits = uint32(i.Int(0, 4095));
 	uint32 begin = uint32(i.Int(0, 2));
 	int end = i.Int(0, 8);
-	int color = i.Int(0, 6);
+	int color = i.Int(0, 8) % 7; // More of the first one, whose color depends on the strands before
 	int steps = i.Int(1, 4);
 
 	Scene scene(random, Skin | Moves | ((bits & 2048) != 0? Grid : 0));
