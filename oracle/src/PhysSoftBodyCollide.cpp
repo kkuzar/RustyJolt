@@ -100,6 +100,27 @@ public:
 	mutable Words mLog;
 };
 
+/// A filter that is not symmetric, to see the order of the two groups
+class OrderFilter : public GroupFilter
+{
+public:
+	bool		CanCollide(const CollisionGroup &inGroup1, const CollisionGroup &inGroup2) const override
+	{
+		return (inGroup1.GetSubGroupID() + 2 * inGroup2.GetSubGroupID()) % 3 != 0;
+	}
+};
+
+/// Also not symmetric
+float sCombine(const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &)
+{
+	return inBody1.GetFriction() + 2.0f * inBody2.GetRestitution();
+}
+
+float sCombineRestitution(const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &)
+{
+	return inBody1.GetRestitution() + 3.0f * inBody2.GetFriction();
+}
+
 RefConst<Shape> sShape(In &i, bool &outStaticOnly)
 {
 	outStaticOnly = false;
@@ -165,6 +186,12 @@ void sCollide(In &i, Out &o)
 	PhysicsSystem system;
 	system.Init(64, 0, 64, 64, layers, layers, layers);
 	BodyInterface &bi = system.GetBodyInterfaceNoLock();
+	if (i.Int(0, 1) != 0)
+	{
+		system.SetCombineFriction(sCombine);
+		system.SetCombineRestitution(sCombineRestitution);
+	}
+	Ref<OrderFilter> order_filter = new OrderFilter;
 
 	Ref<GroupFilterTable> groups = new GroupFilterTable(4);
 	int disabled = i.Int(0, 63);
@@ -176,7 +203,8 @@ void sCollide(In &i, Out &o)
 		if (i.Int(0, 2) == 0)
 		{
 			int id = i.Int(0, 1), sub = i.Int(0, 3);
-			outGroup = CollisionGroup(groups, CollisionGroup::GroupID(id), CollisionGroup::SubGroupID(sub));
+			const GroupFilter *filter = i.Int(0, 2) == 0? static_cast<const GroupFilter *>(order_filter) : groups.GetPtr();
+			outGroup = CollisionGroup(filter, CollisionGroup::GroupID(id), CollisionGroup::SubGroupID(sub));
 		}
 	};
 
@@ -184,13 +212,18 @@ void sCollide(In &i, Out &o)
 
 	// The soft body
 	Ref<SoftBodySharedSettings> shared = new SoftBodySharedSettings;
-	int num_vertices = i.Int(0, 15) == 0? i.Int(64, 100) : i.Int(2, 16);
+	int num_vertices = i.Int(0, 7) == 0? i.Int(65, 100) : i.Int(2, 16);
+	bool all_kinematic = i.Int(0, 5) == 0;
+	bool first_batch_far = i.Int(0, 1) != 0; // Then only the later batches can touch a body
 	for (int v = 0; v < num_vertices; ++v)
 	{
 		SoftBodySharedSettings::Vertex vertex;
-		i.V3(-3, 3).StoreFloat3(&vertex.mPosition);
+		Vec3 p = i.V3(-3, 3);
+		if (first_batch_far && num_vertices > 64 && v < 64)
+			p += Vec3(1000, 1000, 1000);
+		p.StoreFloat3(&vertex.mPosition);
 		vertex.mInvMass = i.Int(0, 7) == 0? 0.0f : i.Range(0.1f, 2.0f);
-		if (v == 0)
+		if (v == 0 || all_kinematic)
 			vertex.mInvMass = 0.0f; // Then the body has no inertia to decompose
 		shared->mVertices.push_back(vertex);
 	}
