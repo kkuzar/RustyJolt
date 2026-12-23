@@ -7,6 +7,7 @@
 
 mod angle;
 mod axis;
+mod body_frame;
 mod dual_axis;
 mod gear;
 mod hinge_rotation;
@@ -20,6 +21,7 @@ mod velocity_pair;
 
 pub use angle::*;
 pub use axis::*;
+pub(crate) use body_frame::*;
 pub use dual_axis::*;
 pub use gear::*;
 pub use hinge_rotation::*;

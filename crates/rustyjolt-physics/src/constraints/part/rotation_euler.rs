@@ -16,13 +16,13 @@ pub struct RotationEulerConstraintPart {
     effective_mass: Columns,
     /// In C++ the last element of the effective mass.
     is_active: bool,
-    total_lambda: Vec3,
+    total_lambda: Lanes,
 }
 
 impl RotationEulerConstraintPart {
     #[inline(always)]
-    fn apply_velocity_step(&self, velocities: &mut VelocityPair, lambda: Vec3) -> bool {
-        if lambda == Vec3::zero() {
+    fn apply_velocity_step(&self, velocities: &mut VelocityPair, lambda: Lanes) -> bool {
+        if lambda.is_zero() {
             return false;
         }
         velocities.sub_angular(0, self.inv_i[0].multiply_3x3(lambda));
@@ -64,21 +64,21 @@ impl RotationEulerConstraintPart {
     /// Calculates what does not change in the velocity phase.
     #[inline]
     pub fn calculate_constraint_properties(&mut self, bodies: &[BodyStep; 2], rotation1: Mat44, rotation2: Mat44) {
-        let inv_i = [inverse_inertia_or_zero(bodies[0], rotation1), inverse_inertia_or_zero(bodies[1], rotation2)];
-        self.inv_i = inv_i.map(Columns::from);
+        let [body1, body2] = BodyFrame::pair(bodies, rotation1, rotation2);
+        self.inv_i = [body1.inverse_inertia, body2.inverse_inertia];
         // K = J M^-1 J^T
-        let mut inertia_sum = inv_i[0] + inv_i[1];
-        let effective_mass = inertia_sum.try_inversed_3x3().or_else(|| {
+        let mut inertia_sum = self.inv_i[0].plus(&self.inv_i[1]);
+        let effective_mass = inertia_sum.try_inversed().or_else(|| {
             // The column of a locked axis is 0. Any other value is good, because the inverse inertia makes the impulse 0.
             for i in 0..3 {
-                if inertia_sum.get_column4(i) == Vec4::zero() {
-                    inertia_sum.set_column4(i, Mat44::identity().get_column4(i));
+                if inertia_sum.0[i].is_zero() {
+                    inertia_sum.0[i] = Mat44::identity().get_column4(i).into();
                 }
             }
-            inertia_sum.try_inversed_3x3()
+            inertia_sum.try_inversed()
         });
         match effective_mass {
-            Some(effective_mass) => (self.effective_mass, self.is_active) = (effective_mass.into(), true),
+            Some(effective_mass) => (self.effective_mass, self.is_active) = (effective_mass, true),
             None => self.deactivate(),
         }
     }
@@ -88,7 +88,7 @@ impl RotationEulerConstraintPart {
     pub fn deactivate(&mut self) {
         self.effective_mass = Columns::default();
         self.is_active = false;
-        self.total_lambda = Vec3::zero();
+        self.total_lambda = Lanes::zero();
     }
 
     /// If the constraint part does something.
@@ -127,12 +127,12 @@ impl RotationEulerConstraintPart {
         if error == Vec3::zero() {
             return false;
         }
-        let lambda = self.effective_mass.scaled(-baumgarte).multiply_3x3(error);
+        let lambda = self.effective_mass.scaled(-baumgarte).multiply_3x3(Lanes::from(error));
         if body1.is_dynamic() {
-            body1.sub_rotation_step(self.inv_i[0].multiply_3x3(lambda));
+            body1.sub_rotation_step(self.inv_i[0].multiply_3x3(lambda).into());
         }
         if body2.is_dynamic() {
-            body2.add_rotation_step(self.inv_i[1].multiply_3x3(lambda));
+            body2.add_rotation_step(self.inv_i[1].multiply_3x3(lambda).into());
         }
         true
     }
@@ -140,16 +140,19 @@ impl RotationEulerConstraintPart {
     /// The impulse of the last step, for the direction of the constraint.
     #[inline]
     pub fn get_total_lambda(&self) -> Vec3 {
-        self.total_lambda
+        self.total_lambda.into()
     }
 
     /// Saves the impulse.
     pub fn save_state(&self, stream: &mut dyn Write) -> Result<()> {
-        self.total_lambda.save_binary_state(stream)
+        self.get_total_lambda().save_binary_state(stream)
     }
 
     /// Restores what [`save_state`](Self::save_state) saved.
     pub fn restore_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        self.total_lambda.restore_binary_state(stream)
+        let mut lambda = self.get_total_lambda();
+        lambda.restore_binary_state(stream)?;
+        self.total_lambda = Lanes::from(lambda);
+        Ok(())
     }
 }
