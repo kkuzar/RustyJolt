@@ -26,6 +26,7 @@ mod funnel;
 mod gravity_factor;
 mod gyroscopic_force;
 mod heavy_on_light;
+mod high_speed;
 mod island;
 mod kinematic;
 mod manifold_reduction;
@@ -35,6 +36,7 @@ mod pyramid;
 mod restitution;
 mod sensor;
 mod sim_collide_body_vs_body;
+mod sim_shape_filter;
 mod simple;
 mod stack;
 mod two_d_funnel;
@@ -154,7 +156,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "HighSpeedTest",
         "High Speed",
-        Port::Missing,
+        Port::Equal(|| Box::<high_speed::HighSpeedTest>::default()),
         "Spawns a number of high speed objects to check that they don't tunnel through geometry.",
     ),
     Entry::new(
@@ -271,7 +273,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "SimShapeFilterTest",
         "Shape Filter (Simulation)",
-        Port::Missing,
+        Port::Equal(|| Box::<sim_shape_filter::SimShapeFilterTest>::default()),
         "Shows how to use a shape filter during the simulation to disable contacts between certain sub shapes.\nThe rod and sphere of the dynamic bodies only collide with the floor.",
     ),
     Entry::new(

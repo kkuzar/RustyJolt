@@ -72,7 +72,7 @@ pub(super) fn create_cloth(
 }
 
 /// A cloth whose corners do not move. C++ has 30, 30 and 0.75 by default.
-pub(super) fn create_cloth_with_fixated_corners(
+pub(crate) fn create_cloth_with_fixated_corners(
     grid_size_x: u32,
     grid_size_z: u32,
     grid_spacing: f32,
