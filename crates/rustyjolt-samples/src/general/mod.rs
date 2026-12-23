@@ -30,8 +30,10 @@ mod island;
 mod kinematic;
 mod manifold_reduction;
 mod modify_mass;
+mod multithreaded;
 mod pyramid;
 mod restitution;
+mod sensor;
 mod sim_collide_body_vs_body;
 mod simple;
 mod stack;
@@ -213,7 +215,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
         "MultithreadedTest",
         "Multithreaded",
         Port::NoGolden(
-            None,
+            Some(|| Box::<multithreaded::MultithreadedTest>::default()),
             "three threads of its own that sleep in real time: C++ does not give the same result twice",
         ),
         "This test spawns boxes and ragdolls and performs ray cast tests from threads / jobs to see if the simulation is thread safe.",
@@ -239,7 +241,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "SensorTest",
         "Sensor",
-        Port::Missing,
+        Port::Equal(|| Box::<sensor::SensorTest>::default()),
         "Different types of sensors. See the description of each sensor.",
     ),
     Entry::new(
