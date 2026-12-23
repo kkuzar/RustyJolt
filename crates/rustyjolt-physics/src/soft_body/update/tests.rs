@@ -91,6 +91,8 @@ fn collision(i: &mut In, o: &mut Out) {
     let mut motion = SoftBodyMotionProperties::default();
     motion.vertex_radius = number(i, |n| n != 0, 0.0);
     let mut serial = Serial::default();
+    let gravity = if i.u32() == 0 { Vec3::zero() } else { vec3(i) };
+    let sub_step_delta_time = i.f32();
     for _ in 0..i.u32() {
         let center_of_mass_transform = transform(i);
         let motion_type = motion_type(i);
@@ -99,7 +101,10 @@ fn collision(i: &mut In, o: &mut Out) {
         let diagonal = if i.u32() == 0 { Vec3::zero() } else { diagonal };
         let rotation = Mat44::rotation(quat(i));
         let inv_inertia = rotation.multiply_3x3_mat(Mat44::scale(diagonal)).multiply_3x3_right_transposed(rotation);
-        let (linear_velocity, angular_velocity) = (vec3(i), vec3(i));
+        let (mut linear_velocity, mut angular_velocity) = (vec3(i), vec3(i));
+        if i.u32() == 0 {
+            (linear_velocity, angular_velocity) = (Vec3::zero(), Vec3::zero());
+        }
         serial.bodies.shapes.push(CollidingShape {
             center_of_mass_transform,
             shapes: Vec::new(),
@@ -126,6 +131,10 @@ fn collision(i: &mut In, o: &mut Out) {
         let mut v = SoftBodyVertex::new(position, velocity, number(i, |n| n != 0, 0.0));
         let normal = vec3(i);
         v.collision_plane = Plane::new(normal, i.f32());
+        let threshold = i.f32();
+        if n % 2 != 0 {
+            v.velocity = normal * (threshold * gravity.length() * sub_step_delta_time);
+        }
         match i.u32() {
             0 => v.mark_ccd_contact(BodyID::new(n), v.collision_plane),
             1 => {}
@@ -140,8 +149,6 @@ fn collision(i: &mut In, o: &mut Out) {
     serial.previous_rotations = previous;
     serial.angular_velocities = vec![Vec3::zero(); rods.len()];
 
-    let gravity = if i.u32() == 0 { Vec3::zero() } else { vec3(i) };
-    let sub_step_delta_time = i.f32();
     motion.vertices = serial.vertices.clone();
     let context = ConstraintContext { motion: &motion, sub_step_delta_time, next_iteration: 1 };
     let flat = &mut Flat { positions: &mut positions, rods: &mut rods };
@@ -654,6 +661,10 @@ fn a_body_without_vertices_and_groups() {
     with_soft_body(&system, id, |motion, _| *motion = SoftBodyMotionProperties::default());
     system.custom_update_soft_body(id, 0.02).unwrap();
     assert_eq!(system.get_body_interface().get_position(id), RVec3::zero());
+    let lock = system.get_body_lock_interface().read(id).unwrap();
+    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02);
+    let status = update.parallel_update(BodyStep::new(lock.body()), None, None, &PhysicsSettings::default());
+    assert_eq!((status, update.get_velocity_changes()), (EStatus::Done, Vec::new()));
 }
 
 /// A body keeps its rod states when it gets settings without rods. More than one chunk must hold them all.
