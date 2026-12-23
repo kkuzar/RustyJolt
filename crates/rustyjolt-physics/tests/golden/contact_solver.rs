@@ -52,8 +52,9 @@ impl Log {
         self.0.push(v);
     }
 
+    /// Every NaN counts as the same value, as in the oracle.
     fn f(&mut self, v: f32) {
-        self.u(v.to_bits());
+        self.u(if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() });
     }
 
     fn v(&mut self, v: Vec3) {
@@ -64,7 +65,9 @@ impl Log {
         #[cfg(not(feature = "double-precision"))]
         self.v(v);
         #[cfg(feature = "double-precision")]
-        [v[0], v[1], v[2]].into_iter().for_each(|x| self.u64(x.to_bits()));
+        [v[0], v[1], v[2]]
+            .into_iter()
+            .for_each(|x| self.u64(if x.is_nan() { 0x7ff8_0000_0000_0000 } else { x.to_bits() }));
     }
 
     fn u64(&mut self, v: u64) {
@@ -194,13 +197,15 @@ struct World {
     system: Arc<System>,
     ids: Vec<BodyID>,
     depth: f32,
+    reset_velocities: bool,
     changes: [[u32; 8]; 8],
     solver: ContactSolver,
     log: Log,
 }
 
 impl World {
-    fn new(seed: u32) -> Self {
+    /// With a scale the impulses overflow.
+    fn new(seed: u32, velocity_scale: Option<f32>) -> Self {
         let mut s = Script(seed);
         let max_pairs = if s.next(4) == 0 { 1 + s.next(12) } else { 128 };
         let max_contacts = if s.next(4) == 0 { 1 + s.next(20) } else { 256 };
@@ -259,6 +264,14 @@ impl World {
                 b.linear_velocity = Vec3::zero();
                 b.angular_velocity = s.v(3.0);
             }
+            if let Some(scale) = velocity_scale {
+                b.linear_velocity *= scale;
+                b.angular_velocity *= scale;
+                (b.max_linear_velocity, b.max_angular_velocity) = (1.0e19, 1.0e19);
+                b.override_mass_properties = EOverrideMassProperties::CalculateInertia;
+                b.mass_properties_override.mass = 1.0e22;
+                (b.friction, b.num_velocity_steps_override) = (0.0, 1);
+            }
             let force = s.v(100.0);
             let Ok(id) = bodies.add_body(Body::new(&b, &Layers).unwrap()) else { panic!("no space") };
             bodies.arrays().set_flag(id.get_index(), body_flags::IS_IN_BROAD_PHASE, true);
@@ -274,7 +287,7 @@ impl World {
         let islands = IslandBuilder::new(16, contacts.get_max_constraints());
         let system = Arc::new(System { bodies, contacts, islands, settings: PhysicsSettings::default(), gravity });
         let (changes, solver, log) = Default::default();
-        Self { s, listener, system, ids, depth, changes, solver, log }
+        Self { s, listener, system, ids, depth, reset_velocities: false, changes, solver, log }
     }
 
     fn manifold(&self, bodies: Bodies, a: usize, b: usize, m: u32, swap: bool) -> ContactManifold {
@@ -477,6 +490,13 @@ impl World {
         }
         self.log.hash(o);
 
+        if self.reset_velocities {
+            for body in each_body().filter(|body| !body.is_static()) {
+                body.set_linear_velocity(Vec3::zero());
+                body.set_angular_velocity(Vec3::zero());
+            }
+        }
+
         let mut job = system.contacts.begin_job(None);
         let mut writer = job.writer(context);
         self.add_ccd_contacts(bodies, &mut writer);
@@ -521,8 +541,15 @@ impl World {
         }
         let mut recorder = StateRecorder::default();
         system.contacts.save_state(&mut recorder, None).unwrap();
-        self.log.u(recorder.get_data().len() as u32);
-        self.log.u64(hash_bytes(recorder.get_data(), HASH_SEED));
+        // The sign of a NaN differs per CPU and compiler. The floats are not aligned.
+        let mut data = recorder.get_data().to_vec();
+        let mut at = 0;
+        while let Some(i) = data[at..].windows(4).position(|bytes| bytes == [0, 0, 0xc0, 0xff]) {
+            data[at + i + 3] = 0x7f;
+            at += i + 4;
+        }
+        self.log.u(data.len() as u32);
+        self.log.u64(hash_bytes(&data, HASH_SEED));
         self.log.hash(o);
 
         let sleep = self.s.next(2 * ids.len() as u32) as usize;
@@ -536,13 +563,39 @@ impl World {
 
 #[test]
 fn contact_solver() {
-    Golden::load("physics.contact_solver").check("steps", |i, o| {
+    let golden = Golden::load("physics.contact_solver");
+    golden.check("steps", |i, o| {
         let (seed, num_steps) = (i.u32(), i.u32());
         for w in 0..32 {
             let mut log = Log::default();
-            let mut world = World::new(seed.wrapping_add(0x9e3779b9_u32.wrapping_mul(w)));
+            let mut world = World::new(seed.wrapping_add(0x9e3779b9_u32.wrapping_mul(w)), None);
             (0..num_steps).for_each(|_| world.step(&mut log));
             if w == 0 { o.u32s(&log.0) } else { o.u64(log.get_hash()) }
         }
+    });
+    golden.check("not_a_number", |i, o| {
+        let mut world = World::new(i.u32(), None);
+        let mut log = Log::default();
+        for n in 0..3 {
+            log.0.clear();
+            world.reset_velocities = n == 2;
+            world.step(&mut log);
+        }
+        o.u64(log.get_hash());
+    });
+    golden.check("overflow", |i, o| {
+        let mut run = |seed: u32, scale: f32| {
+            let mut world = World::new(seed, Some(scale));
+            world.reset_velocities = true;
+            let mut log = Log::default();
+            world.step(&mut log);
+            o.u64(log.get_hash());
+        };
+        let (seed, scale) = (i.u32(), i.f32());
+        for w in 0..8 {
+            run(seed.wrapping_add(0x9e3779b9_u32.wrapping_mul(w)), scale);
+        }
+        // Friction with mass in one direction only
+        run(i.u32(), i.f32());
     });
 }
