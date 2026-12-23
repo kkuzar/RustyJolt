@@ -82,7 +82,7 @@ impl Velocities {
 /// Bodies with locked axes are rare. Out of line, because the masks make the compiler split all vectors of the caller.
 #[cold]
 #[inline(never)]
-fn lock_translation_slow(v: &Quad, dofs: u8) -> Quad {
+pub(crate) fn lock_translation_slow(v: &Quad, dofs: u8) -> Quad {
     quad(Vec4::and(v4(v), dofs_mask(dofs, UVec4::new(1, 2, 4, 0))))
 }
 
@@ -522,7 +522,7 @@ pub(crate) fn inverse_inertia(body: BodyRef, rotation: &[Vec4; 3], scale: f32, d
 /// The masks before or after the scale give the same bits, because the scale is not negative.
 #[cold]
 #[inline(never)]
-fn lock_inertia_slow(m: &[Quad; 3], dofs: u8) -> [Quad; 3] {
+pub(crate) fn lock_inertia_slow(m: &[Quad; 3], dofs: u8) -> [Quad; 3] {
     let mask = dofs_mask(dofs, UVec4::new(8, 16, 32, 0));
     let rows = [mask.splat_x(), mask.splat_y(), mask.splat_z()];
     [0, 1, 2].map(|i| quad(Vec4::and(v4(&m[i]), Vec4::and(mask, rows[i]))))
