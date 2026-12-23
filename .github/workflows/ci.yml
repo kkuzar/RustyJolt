@@ -91,5 +91,5 @@ jobs:
         run: |
           oracle/golden.sh "$RUNNER_TEMP/golden" 5000 2
           export RUSTYJOLT_GOLDEN="$RUNNER_TEMP/golden"
-          cargo test --release --workspace --lib --test golden --test 'trace*' --test pyramid
-          cargo test --release --workspace --lib --test golden --test 'trace*' --test pyramid --features double-precision
+          cargo test --release --workspace --lib --test golden --test 'trace*' --test pyramid --test scenes
+          cargo test --release --workspace --lib --test golden --test 'trace*' --test pyramid --test scenes --features double-precision
