@@ -325,7 +325,11 @@ fn case<C: Case>(mut s: Script, o: &mut Out, all: Bodies, ids: [BodyID; 2]) {
     for _ in 0..3 {
         match s.next(10) {
             0..3 => c.change(s, body1, body2),
-            change @ 3..5 => c.notify_shape_changed(ids[change as usize - 3], s.v(0.5)),
+            change @ 3..5 => {
+                let delta = s.v(0.5);
+                c.notify_shape_changed(ids[change as usize - 3], delta);
+                c.notify_shape_changed(BodyID::new(7), delta); // Another body
+            }
             5 => c.reset_warm_start(),
             6 => {
                 let mut state = StateRecorder::default();

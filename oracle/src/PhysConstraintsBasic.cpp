@@ -245,6 +245,7 @@ bool sCase(Script s, BodyInterface &inInterface, int inPair, Out &o)
 			BodyID id = (change == 3? b1 : b2).GetID();
 			if (!id.IsInvalid()) // The world never changes its shape
 				c->NotifyShapeChanged(id, delta);
+			c->NotifyShapeChanged(BodyID(7), delta); // Another body
 		}
 		else if (change == 5)
 			c->ResetWarmStart();
