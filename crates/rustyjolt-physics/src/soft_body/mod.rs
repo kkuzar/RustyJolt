@@ -11,6 +11,8 @@ mod collision_response;
 mod contact_listener;
 mod create_constraints;
 mod creation_settings;
+#[cfg(feature = "debug-renderer")]
+mod draw;
 mod find_collisions;
 mod layout;
 mod manifold;
@@ -30,6 +32,8 @@ mod validate;
 
 pub use contact_listener::*;
 pub use creation_settings::*;
+#[cfg(feature = "debug-renderer")]
+pub use draw::ESoftBodyConstraintColor;
 pub(crate) use find_collisions::*;
 pub use manifold::*;
 pub use motion_properties::*;

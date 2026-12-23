@@ -59,8 +59,14 @@ mod decorators;
 #[path = "golden/draw_constraints.rs"]
 mod draw_constraints;
 #[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_hair.rs"]
+mod draw_hair;
+#[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_shapes.rs"]
 mod draw_shapes;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_soft_body.rs"]
+mod draw_soft_body;
 #[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_step.rs"]
 mod draw_step;
