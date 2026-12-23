@@ -15,6 +15,9 @@ const MAX_SMALL_GROUPS: usize = 1024;
 impl SoftBodySharedSettings {
     /// Checks that a soft body can use the settings: the indices, the groups of `optimize` and the numbers. C++ does not
     /// check this. What C++ calculates with a defined result is accepted, also when it has no physical meaning.
+    ///
+    /// The number of parallel groups has a limit that C++ does not have, because each needs memory: the number of vertices
+    /// up to 1024, or a 129th of it if that is more. `optimize` never makes more.
     pub fn validate(&self) -> Result<(), SoftBodyError> {
         if self.vertices.is_empty() {
             return Err(SoftBodyError("No vertices".into()));
