@@ -20,7 +20,9 @@ impl DrawTwoBody for SixDOFConstraint {
         // Draw constraint orientation
         renderer.draw_coordinate_system(RMat44::rotation_translation(rotation1, position1), size);
 
-        if (self.is_rotation_constrained() || self.rotation_motor_active) && !self.is_rotation_fully_constrained() {
+        // C++: `mRotationPositionMotorActive`
+        let position_motor = self.motor_state[3..].iter().any(|state| state.is_position_motor());
+        if (self.is_rotation_constrained() || position_motor) && !self.is_rotation_fully_constrained() {
             // Draw current swing and twist
             let q = self.get_rotation_in_constraint_space(body1, body2);
             let (q_swing, q_twist) = q.get_swing_twist();

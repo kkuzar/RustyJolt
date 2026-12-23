@@ -15,8 +15,10 @@ use rustyjolt_debug::*;
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
+use rustyjolt_stream::*;
 use rustyjolt_testkit::{Golden, In, Out};
 use std::collections::BTreeMap;
+use std::io::{Result, Write};
 use std::sync::{Arc, Mutex};
 
 /// The minimum and maximum of NEON order -0 before 0, those of SSE do not.
@@ -124,7 +126,7 @@ impl DebugRenderer for Logger {
     }
 }
 
-fn body(i: &mut In) -> Body {
+fn body_settings(i: &mut In) -> BodyCreationSettings {
     let kind = i.u32();
     let half_extent = vec3(i);
     let (position, rotation) = (vec3(i), quat(i));
@@ -132,7 +134,11 @@ fn body(i: &mut In) -> Body {
     let shape = offset_shape(kind, half_extent);
     let mut b = BodyCreationSettings::new(shape, position.into(), rotation, EMotionType::Dynamic, ObjectLayer(0));
     (b.linear_velocity, b.angular_velocity) = (linear, angular);
-    Body::new(&b, &Layers).unwrap()
+    b
+}
+
+fn body(i: &mut In) -> Body {
+    Body::new(&body_settings(i), &Layers).unwrap()
 }
 
 fn point(i: &mut In) -> RVec3 {
@@ -179,7 +185,11 @@ fn draw<C: TwoBodyConstraint, S: TwoBodyConstraintSettings>(
     let mut c = create(*body1, *body2, &settings);
     set_up(i, &mut c);
     c.setup_velocity_constraint(all, 1.0 / 60.0);
+    frames(o, &c, all);
+}
 
+/// Two frames, so that the caches of the renderer are used.
+fn frames(o: &mut Out, c: &impl TwoBodyConstraint, all: Bodies) {
     let logger = Logger::new();
     let renderer = logger.dynamic();
     c.draw_constraint(renderer, all);
@@ -445,6 +455,137 @@ fn path_case(i: &mut In, o: &mut Out) {
     });
 }
 
+/// Friction and velocity motors without a position motor, on a free and on a limited rotation.
+fn six_dof_motors_case(i: &mut In, o: &mut Out) {
+    let fill = |i: &mut In| {
+        let space = space(i);
+        let (position1, position2) = (point(i), point(i));
+        let mut s = SixDOFConstraintSettings { space, position1, position2, ..Default::default() };
+        let limited = i.u32() != 0;
+        for axis in &AXES[3..] {
+            if limited {
+                s.set_limited_axis(*axis, -1.0, 1.0);
+            }
+            s.max_friction[*axis as usize] = i.u32() as f32;
+        }
+        s
+    };
+    draw(i, o, fill, SixDOFConstraint::new, |i, c| {
+        for axis in &AXES[3..] {
+            c.set_motor_state(*axis, motor_state(i));
+        }
+        c.set_target_angular_velocity_cs(vec3(i));
+        c.set_target_orientation_cs(quat(i));
+    });
+}
+
+/// Two equal bodies and points, so that the length is 0, the same as a limit or below it.
+fn distance_edges_case(i: &mut In, o: &mut Out) {
+    let manager = BodyManager::new(2, 0, Arc::new(Layers));
+    let b = body_settings(i);
+    let ids = [(); 2].map(|()| manager.add_body(Body::new(&b, &Layers).unwrap()).ok().unwrap());
+    let min_distance = i.u32() as f32;
+    let max_distance = min_distance + i.u32() as f32;
+    let space = EConstraintSpace::LocalToBodyCOM;
+    let settings = DistanceConstraintSettings { space, min_distance, max_distance, ..Default::default() };
+    let lock = manager.lock_all_bodies();
+    let all = lock.bodies();
+    let [body1, body2] = ids.map(|id| all.get_or_fixed_to_world(id));
+    let mut c = DistanceConstraint::new(*body1, *body2, &settings);
+    c.setup_velocity_constraint(all, 1.0 / 60.0);
+    frames(o, &c, all);
+}
+
+/// The length is the minimum or the maximum length.
+fn pulley_edges_case(i: &mut In, o: &mut Out) {
+    let fill = |i: &mut In| {
+        let space = EConstraintSpace::LocalToBodyCOM;
+        let (body_point1, body_point2) = (point(i), point(i));
+        let (fixed_point1, fixed_point2) = (point(i), point(i));
+        PulleyConstraintSettings { space, body_point1, fixed_point1, body_point2, fixed_point2, ..Default::default() }
+    };
+    draw(i, o, fill, PulleyConstraint::new, |i, c| {
+        let length = c.get_current_length();
+        let kind = i.u32();
+        let min = if kind == 2 { 0.0 } else { length };
+        c.set_length(min, if kind == 0 { length + 1.0 } else { length });
+    });
+}
+
+/// Limits of a full turn are no limits.
+fn hinge_edges_case(i: &mut In, o: &mut Out) {
+    let fill = |i: &mut In| {
+        let space = space(i);
+        let (point1, point2) = (point(i), point(i));
+        let ((hinge_axis1, normal_axis1), (hinge_axis2, normal_axis2)) = (axes(i), axes(i));
+        let limits_min = if i.u32() != 0 { -core::f32::consts::PI } else { -1.0 };
+        let limits_max = if i.u32() != 0 { core::f32::consts::PI } else { 1.0 };
+        HingeConstraintSettings {
+            space,
+            point1,
+            hinge_axis1,
+            normal_axis1,
+            point2,
+            hinge_axis2,
+            normal_axis2,
+            limits_min,
+            limits_max,
+            ..Default::default()
+        }
+    };
+    draw(i, o, fill, HingeConstraint::new, |_, _| {});
+}
+
+/// A line along the x axis whose end is a sum of the steps of `draw_path`, or whose closest point is not a number.
+#[derive(Default)]
+struct LinePath {
+    end: f32,
+    nan: bool,
+}
+
+rtti!(LinePath, "LinePath": dyn PathConstraintPath {});
+
+impl BinaryState for LinePath {
+    fn save_binary_state(&self, _: &mut dyn Write) -> Result<()> {
+        Ok(())
+    }
+
+    fn restore_binary_state(&mut self, _: &mut StreamIn) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl PathConstraintPath for LinePath {
+    fn get_path_max_fraction(&self) -> f32 {
+        self.end
+    }
+
+    fn get_closest_point(&self, _: Vec3, _: f32) -> f32 {
+        if self.nan { f32::NAN } else { 0.0 }
+    }
+
+    fn get_point_on_path(&self, fraction: f32) -> PathPoint {
+        let [tangent, normal, binormal] = [Vec3::axis_x(), Vec3::axis_y(), Vec3::axis_z()];
+        PathPoint { position: Vec3::new(fraction, 0.0, 0.0), tangent, normal, binormal }
+    }
+
+    fn is_looping(&self) -> bool {
+        false
+    }
+}
+
+fn path_edges_case(i: &mut In, o: &mut Out) {
+    let fill = |i: &mut In| {
+        let steps = i.u32();
+        let end = (0..steps).fold(0.0, |sum, _| sum + 0.1);
+        let path = LinePath { end, nan: i.u32() != 0 };
+        let path_position = vec3(i);
+        let path_rotation = quat(i);
+        PathConstraintSettings { path: Some(Arc::new(path)), path_position, path_rotation, ..Default::default() }
+    };
+    draw(i, o, fill, PathConstraint::new, |_, _| {});
+}
+
 #[test]
 fn draw_constraints() {
     let golden = Golden::load("phys.draw_constraints");
@@ -460,4 +601,9 @@ fn draw_constraints() {
     golden.check("swing_twist", swing_twist_case);
     golden.check("six_dof", six_dof_case);
     golden.check("path", path_case);
+    golden.check("six_dof_motors", six_dof_motors_case);
+    golden.check("distance_edges", distance_edges_case);
+    golden.check("pulley_edges", pulley_edges_case);
+    golden.check("hinge_edges", hinge_edges_case);
+    golden.check("path_edges", path_edges_case);
 }
