@@ -12,6 +12,7 @@ use rustyjolt_geometry::{AABox, AABox4, OrientedBox, RayInvDirection, aabox4_vs_
 use rustyjolt_math::lanes;
 use rustyjolt_math::*;
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::{Result, Write};
 use std::ops::Deref;
@@ -470,6 +471,12 @@ fn walk(data: &MutableData, visitor: &mut impl CompoundShapeVisitor) {
 
 impl CustomShape for MutableCompoundShape {
     compound_functions!(MutableCompound);
+
+    /// A copy of the list at each call, so that no lock is held while the caller goes through it. A
+    /// [`CharacterVirtual`] calls it for each cast of its shape against one contact.
+    fn compound_sub_shapes(&self) -> Cow<'_, [SubShape]> {
+        Cow::Owned(self.get_sub_shapes())
+    }
 
     fn get_stats(&self) -> Stats {
         let data = self.data();
