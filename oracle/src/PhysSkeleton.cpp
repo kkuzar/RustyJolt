@@ -152,6 +152,29 @@ static Register sSkeletonModule("phys.skeleton", {
 		pose.CalculateJointStates();
 		for (const SkeletonPose::JointState &state : pose.GetJoints())
 			sPushState(o.mWords, state); } },
+	{ "resize", [](In &i, Out &o) {
+		// A second skeleton with another number of joints keeps the joints and matrices that both have
+		Ref<Skeleton> first = new Skeleton, second = new Skeleton;
+		int n = i.Int(1, 8), m = i.Int(0, 8);
+		for (int j = 0; j < n; ++j)
+			first->AddJoint(sName(j), j - 1);
+		for (int j = 0; j < m; ++j)
+			second->AddJoint(sName(j), j - 1);
+		SkeletonPose pose;
+		pose.SetSkeleton(first);
+		for (SkeletonPose::JointState &state : pose.GetJoints())
+		{
+			state.mRotation = i.Rot();
+			state.mTranslation = i.V3(-10, 10);
+		}
+		pose.CalculateJointMatrices();
+		pose.SetSkeleton(second);
+		o(pose.GetJointCount());
+		for (const SkeletonPose::JointState &state : pose.GetJoints())
+			sPushState(o.mWords, state);
+		// New matrices are not initialized in C++
+		for (int j = 0; j < min(n, m); ++j)
+			o(pose.GetJointMatrix(j)); } },
 });
 
 static Register sAnimationModule("phys.skeletal_animation", {
@@ -266,6 +289,33 @@ static void sPushMapper(Words &w, const SkeletonMapper &inMapper, const Array<Ma
 }
 
 static Register sMapperModule("phys.skeleton_mapper", {
+	{ "children_first", [](In &i, Out &o) {
+		// A line of joints, each before its parent, with other joints in between. One joint of skeleton 1 has no mapping.
+		Skeleton skeleton1, skeleton2;
+		int n1 = i.Int(2, 4), skip = i.Int(0, n1 - 1);
+		for (int j = 0; j < n1; ++j)
+		{
+			skeleton1.AddJoint(sName(j));
+			skeleton1.GetJoint(j).mParentJointIndex = j + 1 < n1? j + 1 : -1;
+			skeleton2.AddJoint(j == skip? std::string("u") : sName(j));
+			if (j + 1 < n1 && i.Int(0, 1) != 0)
+				skeleton2.AddJoint("x" + std::to_string(j));
+		}
+		int n2 = skeleton2.GetJointCount();
+		for (int j = 0; j < n2; ++j)
+			skeleton2.GetJoint(j).mParentJointIndex = j + 1 < n2? j + 1 : -1;
+		Array<Mat44> neutral1, neutral2;
+		for (int j = 0; j < n1; ++j)
+			neutral1.push_back(i.Transform(5));
+		for (int j = 0; j < n2; ++j)
+			neutral2.push_back(i.Transform(5));
+		SkeletonMapper mapper;
+		mapper.Initialize(&skeleton1, neutral1.data(), &skeleton2, neutral2.data());
+		o(uint32(mapper.GetMappings().size()), uint32(mapper.GetChains().size()), uint32(mapper.GetUnmapped().size()));
+		for (const SkeletonMapper::Unmapped &u : mapper.GetUnmapped())
+			o(u.mJointIdx, u.mParentJointIdx);
+		for (int j = 0; j < n1; ++j)
+			o(mapper.GetMappedJointIdx(j)); } },
 	{ "random", [](In &i, Out &o) {
 		// Skeleton 2 has the joints of skeleton 1 with other joints in between, above and below them
 		Skeleton skeleton1, skeleton2;

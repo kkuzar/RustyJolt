@@ -147,6 +147,25 @@ fn skeleton() {
         pose.calculate_joint_states();
         pose.joints.iter().for_each(|s| o.f32s(&state_words(s)));
     });
+    golden.check("resize", |i, o| {
+        let (n, m) = (i.u32(), i.u32());
+        let [first, second] = [n, m].map(|count| {
+            let mut skeleton = Skeleton::default();
+            (0..count).for_each(|j| {
+                skeleton.add_joint_with_parent(&name(j), j as i32 - 1);
+            });
+            Arc::new(skeleton)
+        });
+        let mut pose = SkeletonPose::default();
+        pose.set_skeleton(first);
+        pose.joints.iter_mut().for_each(|s| *s = state(i));
+        pose.calculate_joint_matrices();
+        pose.set_skeleton(second);
+        o.u32(pose.get_joint_count() as u32);
+        pose.joints.iter().for_each(|s| o.f32s(&state_words(s)));
+        // New matrices are not initialized in C++
+        pose.joint_matrices.iter().take(n.min(m) as usize).for_each(|&m| matrix_words(m).for_each(|f| o.f32(f)));
+    });
 }
 
 #[test]
@@ -249,6 +268,33 @@ fn put_mapper(o: &mut Out, mapper: &SkeletonMapper, pose1: &[Mat44], pose2_local
 #[test]
 fn skeleton_mapper() {
     let golden = Golden::load("phys.skeleton_mapper");
+    golden.check("children_first", |i, o| {
+        let (mut skeleton1, mut skeleton2) = (Skeleton::default(), Skeleton::default());
+        let (n1, skip) = (i.u32(), i.u32());
+        for j in 0..n1 {
+            skeleton1.add_joint(&name(j), "");
+            skeleton2.add_joint(&if j == skip { "u".into() } else { name(j) }, "");
+            if j + 1 < n1 && i.u32() != 0 {
+                skeleton2.add_joint(&format!("x{j}"), "");
+            }
+        }
+        // Each joint is the child of the next one
+        for skeleton in [&mut skeleton1, &mut skeleton2] {
+            let count = skeleton.get_joint_count() as i32;
+            for (j, joint) in (1..).zip(&mut skeleton.joints) {
+                joint.parent_joint_index = if j < count { j } else { -1 };
+            }
+        }
+        let n2 = skeleton2.get_joint_count();
+        let neutral1: Vec<Mat44> = (0..n1).map(|_| transform(i)).collect();
+        let neutral2: Vec<Mat44> = (0..n2).map(|_| transform(i)).collect();
+        let mut mapper = SkeletonMapper::default();
+        let mut can_map = SkeletonMapper::default_can_map_joint;
+        mapper.initialize(&skeleton1, &neutral1, &skeleton2, &neutral2, &mut can_map);
+        o.u32s(&[mapper.mappings.len() as u32, mapper.chains.len() as u32, mapper.unmapped.len() as u32]);
+        mapper.unmapped.iter().for_each(|u| o.u32s(&[u.joint_idx as u32, u.parent_joint_idx as u32]));
+        (0..n1 as usize).for_each(|j| o.u32(mapper.get_mapped_joint_idx(j).map_or(!0, |j| j as u32)));
+    });
     golden.check("random", |i, o| {
         let (mut skeleton1, mut skeleton2) = (Skeleton::default(), Skeleton::default());
         let n1 = i.u32();
