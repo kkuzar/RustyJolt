@@ -15,6 +15,7 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/TriangleShape.h>
@@ -125,7 +126,7 @@ RefConst<Shape> sShape(In &i, bool &outStaticOnly)
 {
 	outStaticOnly = false;
 	Ref<Shape> shape;
-	int kind = i.Int(0, 13);
+	int kind = i.Int(0, 14);
 	switch (kind)
 	{
 	case 0:		shape = new SphereShape(i.Range(0.2f, 2.0f)); break;
@@ -164,6 +165,18 @@ RefConst<Shape> sShape(In &i, bool &outStaticOnly)
 	case 10:	{ Vec3 h = i.V3(0.3f, 1.5f), s = i.V3(0.5f, 1.5f); shape = new ScaledShape(new BoxShape(h, 0.05f), s); break; }
 	case 11:	{ Vec3 p = i.V3(-1, 1); Quat q = i.Rot(); shape = new RotatedTranslatedShape(p, q, new CapsuleShape(0.5f, 0.4f)); break; }
 	case 12:	{ Vec3 offset = i.V3(-1, 1); shape = new OffsetCenterOfMassShape(new SphereShape(i.Range(0.3f, 1.5f)), offset); break; }
+	case 13:
+		{
+			// The bounds of the soft body, with the vertex radius, decide which children are found
+			StaticCompoundShapeSettings compound;
+			for (int c = i.Int(2, 4); c > 0; --c)
+			{
+				Vec3 p = i.V3(-3, 3);
+				compound.AddShape(p, Quat::sIdentity(), new SphereShape(i.Range(0.1f, 0.5f)));
+			}
+			shape = compound.Create().Get();
+			break;
+		}
 	default:	shape = new EmptyShape; outStaticOnly = true; break;
 	}
 	shape->SetUserData(uint64(i.Int(0, 7)));

@@ -713,6 +713,77 @@ mod tests {
         }
     }
 
+    /// One function on `vertices` with an inverse mass of 1; the positions and rod rotations after it.
+    fn apply_to(
+        which: Which,
+        settings: SoftBodySharedSettings,
+        vertices: &[Vec3],
+        rods: &[Quat],
+        skin_state: Vec<SkinState>,
+    ) -> (Vec<Vec3>, Vec<Quat>) {
+        let mut motion = SoftBodyMotionProperties::default();
+        motion.vertices = vertices.iter().map(|&p| SoftBodyVertex::new(p, Vec3::zero(), 1.0)).collect();
+        motion.layout = Arc::new(Layout { address: (0..vertices.len() as u32).collect(), ..Default::default() });
+        motion.settings = Arc::new(settings);
+        motion.skin_state = skin_state;
+        let forces = Forces { gravity: Vec3::zero(), force: Vec3::zero(), linear_damping: 0.0 };
+        let world = World { motion, sub_step_delta_time: 0.01, next_iteration: 1, forces };
+        let mut positions: Vec<Vec4> = vertices.iter().map(|&p| Vec4::from_vec3(p, 1.0)).collect();
+        let mut rods = rods.to_vec();
+        let mut state = State {
+            vertices: Vec::new(),
+            previous_positions: Vec::new(),
+            previous_rotations: Vec::new(),
+            positions: Vec::new(),
+            rods: Vec::new(),
+        };
+        apply(which, &world, &mut Flat { positions: &mut positions, rods: &mut rods }, &mut state);
+        (positions.into_iter().map(Vec3::from).collect(), rods)
+    }
+
+    /// An edge shorter than 1e-6 has no direction for a bend.
+    #[test]
+    fn bend_edge_threshold() {
+        for (length, moves) in [(1.0e-6_f32, true), (1.0e-6_f32.next_down(), false)] {
+            let mut settings = SoftBodySharedSettings::default();
+            settings.dihedral_bend_constraints.push(DihedralBend::new(0, 1, 2, 3, 0.0));
+            let x1 = Vec3::new(length, 0.0, 0.0);
+            let vertices = [Vec3::zero(), x1, Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, 0.0, 10.0)];
+            let (positions, _) = apply_to(Which::Bend, settings, &vertices, &[], Vec::new());
+            assert_eq!(positions != vertices, moves, "{length}");
+        }
+    }
+
+    /// A vertex on the back stop sphere stays where it is, and a back stop at the maximum distance is off.
+    #[test]
+    fn back_stop_ties() {
+        let skin = |max_distance, back_stop_distance, back_stop_radius, position: Vec3| {
+            let mut settings = SoftBodySharedSettings::default();
+            settings.skinned_constraints.push(Skinned::new(0, max_distance, back_stop_distance, back_stop_radius));
+            let state = SkinState { previous_position: Vec3::zero(), position: Vec3::zero(), normal: Vec3::axis_x() };
+            apply_to(Which::Skin, settings, &[position], &[], vec![state]).0[0]
+        };
+        // The distance from the center rounds to the radius, and the center plus it is not the position again
+        let radius = 16_777_216.0;
+        let position = Vec3::new(0.25, 0.0, 0.0);
+        assert_eq!(skin(f32::MAX, 0.0, radius, position), position);
+        // Only the maximum distance moves the vertex
+        let position = Vec3::new(-1.5, 0.5, 0.0);
+        assert_eq!(skin(1.0, 1.0, 1.0, position), position * (1.0 / position.length_sq()).sqrt());
+    }
+
+    /// When both rotations are as far, the difference is used and not the sum.
+    #[test]
+    fn bend_twist_tie() {
+        let rod_stretch_shear_constraints = vec![RodStretchShear::new(0, 1, 0.0); 2];
+        let mut settings = SoftBodySharedSettings { rod_stretch_shear_constraints, ..Default::default() };
+        let mut bend_twist = RodBendTwist::new(0, 1, 0.0);
+        bend_twist.omega0 = Quat::new(1.0, 0.0, 0.0, 0.0);
+        settings.rod_bend_twist_constraints.push(bend_twist);
+        let (_, rods) = apply_to(Which::RodBendTwist, settings, &[], &[Quat::identity(); 2], Vec::new());
+        assert_eq!(rods, [-0.5, 0.5].map(|x| Quat::new(x, 0.0, 0.0, 1.0).normalized()));
+    }
+
     /// A parallel group that is not the first one: its rods do not start at 0.
     #[test]
     fn rods_of_a_later_group() {

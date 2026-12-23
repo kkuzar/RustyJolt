@@ -1570,13 +1570,16 @@ impl<'a> BodyMut<'a> {
     }
 
     /// Changes the shape, but not the broad phase. Use [`BodyInterface::set_shape`](crate::BodyInterface::set_shape).
-    /// After an error, because the shape has no mass, the body did not change.
+    /// After an error, because the shape has no mass, the body did not change. A soft body keeps its shape.
     pub fn set_shape_internal(
         &mut self,
         shape: Shape,
         update_mass_properties: bool,
     ) -> std::result::Result<(), CreateBodyError> {
-        debug_assert!(self.as_ref().is_rigid_body());
+        // The shape of a soft body has its state. C++ only asserts this.
+        if self.as_ref().is_soft_body() {
+            return Ok(());
+        }
         if update_mass_properties && self.as_ref().can_be_kinematic_or_dynamic() {
             self.set_mass_properties(self.cold.allowed_dofs, &shape.get_mass_properties())?;
         }
@@ -1593,8 +1596,11 @@ impl<'a> BodyMut<'a> {
         self.arrays.set_layers(self.index, layer, layer_interface.get_broad_phase_layer(layer));
     }
 
-    /// Restores what [`BodyRef::save_state`] saved. After an error the body did not change, except that an error in
-    /// the state of the vertices of a soft body leaves the part that a rigid body has too restored.
+    /// Restores what [`BodyRef::save_state`] saved. After an error the body did not change.
+    ///
+    /// The position and rotation must be those of a body. For a soft body also the positions and velocities of the
+    /// vertices and the bounds must be finite: so the state of a soft body that exploded, which C++ can save and
+    /// restore, is an error.
     pub fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
         let (arrays, index, body) = (self.arrays, self.index, self.as_ref());
         let recorder = stream;
@@ -1605,7 +1611,9 @@ impl<'a> BodyMut<'a> {
         if !(0..3).all(|i| position[i].is_finite()) || !rotation.is_normalized(1.0e-5) {
             return Err(invalid("Not a position and rotation of a body"));
         }
-        if body.can_be_kinematic_or_dynamic() {
+        #[cfg(feature = "double-precision")]
+        let mut sleep_offset = arrays.get_sleep_offset(index);
+        let rigid = if body.can_be_kinematic_or_dynamic() {
             let mut vectors = [
                 arrays.get_linear_velocity(index),
                 arrays.get_angular_velocity(index),
@@ -1613,8 +1621,6 @@ impl<'a> BodyMut<'a> {
                 arrays.get_torque(index),
             ];
             vectors.restore_binary_state(stream)?;
-            #[cfg(feature = "double-precision")]
-            let mut sleep_offset = arrays.get_sleep_offset(index);
             #[cfg(feature = "double-precision")]
             sleep_offset.restore_binary_state(stream)?;
             let mut spheres = [0, 1, 2].map(|i| {
@@ -1628,7 +1634,21 @@ impl<'a> BodyMut<'a> {
             let (mut sleep_timer, mut allow_sleeping) = (arrays.get_sleep_timer(index), body.get_allow_sleeping());
             sleep_timer.restore_binary_state(stream)?;
             allow_sleeping.restore_binary_state(stream)?;
+            Some((vectors, spheres, sleep_timer, allow_sleeping))
+        } else {
+            None
+        };
+        // Read all of it before the body changes
+        let soft_body = match body.get_soft_body() {
+            Some(motion) => {
+                let mut motion = (*motion).clone();
+                motion.restore_state(recorder)?;
+                Some(motion)
+            }
+            None => None,
+        };
 
+        if let Some((vectors, spheres, sleep_timer, allow_sleeping)) = rigid {
             arrays.set_linear_velocity(index, vectors[0]);
             arrays.set_angular_velocity(index, vectors[1]);
             arrays.set_force(index, vectors[2]);
@@ -1643,8 +1663,8 @@ impl<'a> BodyMut<'a> {
         }
         arrays.set_center_of_mass_position(index, position);
         arrays.set_rotation(index, rotation);
-        if let Some(shape) = self.as_ref().soft_body_shape() {
-            shape.write().restore_state(recorder)?;
+        if let Some((shape, motion)) = self.as_ref().soft_body_shape().zip(soft_body) {
+            shape.set_state(motion);
         }
         self.as_step().calculate_world_space_bounds_internal();
         Ok(())
