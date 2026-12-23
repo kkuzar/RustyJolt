@@ -54,6 +54,83 @@ struct SceneWheel
 	}
 };
 
+/// A controller without engine, as in `tests/common/scene_vehicle.rs`: the wheels hold the vehicle sideways and brake
+class FreeVehicleControllerSettings : public VehicleControllerSettings
+{
+public:
+	virtual void		SaveBinaryState(StreamOut &) const override					{ }
+	virtual VehicleController *ConstructController(VehicleConstraint &inConstraint) const override;
+
+protected:
+	virtual void		RestoreBinaryState(StreamIn &) override						{ }
+};
+
+class FreeVehicleController : public VehicleController
+{
+public:
+	explicit			FreeVehicleController(VehicleConstraint &inConstraint) : VehicleController(inConstraint) { }
+
+	virtual Ref<VehicleControllerSettings> GetSettings() const override				{ return new FreeVehicleControllerSettings; }
+
+#ifdef JPH_DEBUG_RENDERER
+	virtual void		Draw(DebugRenderer *) const override						{ }
+#endif // JPH_DEBUG_RENDERER
+
+	float				mBrake = 0.0f;
+
+private:
+	virtual Wheel *		ConstructWheel(const WheelSettings &inWheel) const override	{ return new Wheel(inWheel); }
+	virtual bool		AllowSleep() const override									{ return true; }
+
+	virtual void		PreCollide(float inDeltaTime, PhysicsSystem &) override
+	{
+		for (Wheel *w : mConstraint.GetWheels())
+			w->SetRotationAngle(fmod(w->GetRotationAngle() + w->GetAngularVelocity() * inDeltaTime, 2.0f * JPH_PI));
+	}
+
+	virtual void		PostCollide(float, PhysicsSystem &inSystem) override
+	{
+		mFriction.resize(mConstraint.GetWheels().size(), { 0.0f, 0.0f });
+		for (uint i = 0; i < mFriction.size(); ++i)
+		{
+			const Wheel *w = mConstraint.GetWheel(i);
+			if (const Body *body = inSystem.GetBodyLockInterfaceNoLock().TryGetBody(w->GetContactBodyID()))
+			{
+				float longitudinal = 1.0f, lateral = 1.0f;
+				mConstraint.GetCombineFriction()(i, longitudinal, lateral, *body, w->GetContactSubShapeID());
+				mFriction[i] = { longitudinal, lateral };
+			}
+		}
+	}
+
+	virtual bool		SolveLongitudinalAndLateralConstraints(float) override
+	{
+		bool impulse = false;
+		for (uint i = 0; i < mFriction.size(); ++i)
+		{
+			Wheel *w = mConstraint.GetWheel(i);
+			if (w->HasContact())
+			{
+				float max_lateral = mFriction[i].second * w->GetSuspensionLambda();
+				impulse |= w->SolveLateralConstraintPart(mConstraint, -max_lateral, max_lateral);
+				float max_longitudinal = mBrake * mFriction[i].first * w->GetSuspensionLambda();
+				impulse |= w->SolveLongitudinalConstraintPart(mConstraint, -max_longitudinal, max_longitudinal);
+			}
+		}
+		return impulse;
+	}
+
+	virtual void		SaveState(StateRecorder &inStream) const override			{ inStream.Write(mBrake); }
+	virtual void		RestoreState(StateRecorder &inStream) override				{ inStream.Read(mBrake); }
+
+	std::vector<std::pair<float, float>> mFriction;									///< Longitudinal and lateral friction of each wheel
+};
+
+inline VehicleController *FreeVehicleControllerSettings::ConstructController(VehicleConstraint &inConstraint) const
+{
+	return new FreeVehicleController(inConstraint);
+}
+
 /// The scene commands of vehicles, as `tests/common/scene_vehicle.rs`, which describes them. SceneFile.h includes it
 class SceneVehicle : public SceneGroup
 {
@@ -212,12 +289,25 @@ private:
 	std::vector<std::pair<Ref<VehicleConstraint>, std::string>> mVehicles;
 };
 
-inline Ref<VehicleControllerSettings> SceneVehicle::FreeSettings(const std::vector<SceneWheel> &, const std::vector<std::string> &, Array<Ref<WheelSettings>> &)
+inline Ref<VehicleControllerSettings> SceneVehicle::FreeSettings(const std::vector<SceneWheel> &inWheels, const std::vector<std::string> &, Array<Ref<WheelSettings>> &outWheels)
 {
-	std::cerr << "No free controller yet" << std::endl;
-	exit(1);
+	for (const SceneWheel &wheel : inWheels)
+	{
+		Ref<WheelSettings> settings = new WheelSettings;
+		wheel.Apply(*settings);
+		outWheels.push_back(settings);
+	}
+	return new FreeVehicleControllerSettings;
 }
 
-inline void SceneVehicle::FreeInput(VehicleConstraint &, std::istringstream &)
+inline void SceneVehicle::FreeInput(VehicleConstraint &inVehicle, std::istringstream &ioLine)
 {
+	float angular_velocity = SceneFile::Get<float>(ioLine), steer = SceneFile::Get<float>(ioLine), brake = SceneFile::Get<float>(ioLine);
+	for (uint i = 0; i < inVehicle.GetWheels().size(); ++i)
+	{
+		inVehicle.GetWheel(i)->SetAngularVelocity(angular_velocity);
+		if (i < 2)
+			inVehicle.GetWheel(i)->SetSteerAngle(steer);
+	}
+	static_cast<FreeVehicleController *>(inVehicle.GetController())->mBrake = brake;
 }
