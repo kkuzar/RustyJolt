@@ -5,33 +5,19 @@
 
 use crate::common::{Approx, assert_approx};
 use crate::contact_listener_tests::logging_contact_listener::{EType, LogEntry, LoggingContactListener, contains};
-use crate::physics_step_listener_tests::physics_test_context::{MOVING2, PhysicsTestContext};
+use crate::physics_step_listener_tests::physics_test_context::{ActivationLog, MOVING2, PhysicsTestContext};
 use crate::test_layers::{broad_phase_layers, layers};
 use EActivation::{Activate, DontActivate};
 use EMotionType::{Dynamic, Kinematic, Static};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::Random;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const DISCRETE: EMotionQuality = EMotionQuality::Discrete;
 const MOVING: ObjectLayer = layers::MOVING;
-
-/// `CHECK_APPROX_EQUAL` for a quaternion.
-fn check_quat(a: Quat, b: Quat, tolerance: f32) {
-    let max = tolerance * tolerance;
-    assert!(a.is_close(b, max) || a.is_close(-b, max), "{a:?} is not close to {b:?}");
-}
-
-fn check_mat(a: Mat44, b: Mat44, tolerance: f32) {
-    assert!(a.is_close(b, tolerance * tolerance), "{a:?} is not close to {b:?}");
-}
-
-fn context() -> PhysicsTestContext {
-    PhysicsTestContext::new(1.0 / 60.0, 1)
-}
 
 /// The three time steps that many tests of C++ use.
 fn for_each_step(test: impl Fn(PhysicsTestContext)) {
@@ -56,21 +42,6 @@ fn add_sphere(c: &PhysicsTestContext, position: RVec3, radius: f32) -> BodyID {
     c.create_sphere(position, radius, Dynamic, DISCRETE, MOVING, Activate)
 }
 
-fn read<R>(c: &PhysicsTestContext, id: BodyID, f: impl FnOnce(BodyRef) -> R) -> R {
-    f(c.system.get_body_lock_interface().read(id).unwrap().body())
-}
-
-/// For the calls on a body that the body interface does with other effects.
-fn step(c: &PhysicsTestContext, id: BodyID, f: impl FnOnce(BodyStep)) {
-    f(c.system.get_body_lock_interface().write(id).unwrap().body().as_step());
-}
-
-fn listen(c: &PhysicsTestContext) -> Arc<LoggingContactListener> {
-    let listener = Arc::new(LoggingContactListener::default());
-    c.system.set_contact_listener(Some(listener.clone()));
-    listener
-}
-
 /// `Contains` with sub shape IDs.
 fn contains_sub(log: &[LogEntry], kind: EType, a: (BodyID, SubShapeID), b: (BodyID, SubShapeID)) -> bool {
     log.iter().any(|e| {
@@ -80,32 +51,12 @@ fn contains_sub(log: &[LogEntry], kind: EType, a: (BodyID, SubShapeID), b: (Body
     })
 }
 
-/// `LoggingBodyActivationListener.h`: `true` is an activation.
-#[derive(Default)]
-struct ActivationLog(Mutex<Vec<(bool, BodyID)>>);
-
-impl ActivationLog {
-    fn take(&self) -> Vec<(bool, BodyID)> {
-        std::mem::take(&mut self.0.lock().unwrap())
-    }
-}
-
-impl BodyActivationListener for ActivationLog {
-    fn on_body_activated(&self, id: BodyID, _: u64) {
-        self.0.lock().unwrap().push((true, id));
-    }
-
-    fn on_body_deactivated(&self, id: BodyID, _: u64) {
-        self.0.lock().unwrap().push((false, id));
-    }
-}
-
 // CPP: PhysicsTests::TestPhysicsTestContext
 #[test]
 fn test_physics_test_context() {
     let simulation_time = 2.0;
     let initial_pos = RVec3::new(0.0, 10.0, 0.0);
-    let c = context();
+    let c = PhysicsTestContext::default();
     let simulated_pos = c.predict_position(initial_pos, Vec3::zero(), GRAVITY, simulation_time);
     let integrated_position = initial_pos + RVec3::from(GRAVITY * 0.5 * square(simulation_time));
     assert_approx!(integrated_position, simulated_pos, 0.2);
@@ -116,13 +67,13 @@ fn test_physics_test_context() {
     let integrated = angular_acceleration * 0.5 * square(simulation_time);
     let length = integrated.length();
     let integrated_rot = Quat::rotation(integrated / length, length) * initial_rot;
-    check_quat(integrated_rot, simulated_rot, 0.02);
+    assert_approx!(integrated_rot, simulated_rot, 0.02);
 }
 
 // CPP: PhysicsTests::TestPhysicsBodyLock
 #[test]
 fn test_physics_body_lock() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let locks = c.system.get_body_lock_interface();
     let bi = c.system.get_body_interface();
     let new_box = || add_box(&c, RVec3::zero(), Static, ObjectLayer(0), Vec3::one());
@@ -169,7 +120,7 @@ fn test_physics_body_lock() {
 // CPP: PhysicsTests::TestPhysicsBodyLockMulti
 #[test]
 fn test_physics_body_lock_multi() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let locks = c.system.get_body_lock_interface();
     {
         let lock = locks.read_multi(&[BodyID::INVALID; 2]);
@@ -212,7 +163,7 @@ fn test_physics_body_id() {
 // CPP: PhysicsTests::TestPhysicsBodyIDSequenceNumber
 #[test]
 fn test_physics_body_id_sequence_number() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let bi = c.system.get_body_interface();
     let new_box = || add_box(&c, RVec3::zero(), Dynamic, MOVING, Vec3::one());
     let body0 = new_box();
@@ -233,12 +184,12 @@ fn test_physics_body_id_sequence_number() {
 // CPP: PhysicsTests::TestPhysicsBodyIDOverride
 #[test]
 fn test_physics_body_id_override() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let bi = c.system.get_body_interface();
     let id = BodyID::with_sequence_number;
     let shape = BoxShape::new(Vec3::one(), DEFAULT_CONVEX_RADIUS, None).unwrap();
     let bc = BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), Static, layers::NON_MOVING);
-    let id_of = |i| read(&c, i, |b| b.get_id());
+    let id_of = |i| c.read(i, |b| b.get_id());
 
     let b1 = bi.create_body(&bc).unwrap();
     assert_eq!(b1, id(0, 1));
@@ -252,7 +203,9 @@ fn test_physics_body_id_override() {
     bi.destroy_body(id(0, 10));
 
     // The index is used again, but with a new sequence number
-    let b1 = bi.create_body(&bc).unwrap();
+    let mut marked = bc.clone();
+    marked.user_data = 0xb1;
+    let b1 = bi.create_body(&marked).unwrap();
     assert_eq!(b1, id(0, 11));
 
     // Another ID, which leaves 1 slot open. Allocation and assignment are separate
@@ -275,6 +228,7 @@ fn test_physics_body_id_override() {
     // Unassigning and deallocation are separate
     let body = bi.unassign_body_id(b1).expect("the body exists");
     assert!(body.as_ref().get_id().is_invalid());
+    assert_eq!(body.as_ref().get_user_data(), 0xb1); // It is b1
     drop(body);
 
     bi.destroy_body(b2);
@@ -289,22 +243,22 @@ fn test_physics_body_id_override() {
 // CPP: PhysicsTests::TestPhysicsBodyUserData
 #[test]
 fn test_physics_body_user_data() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let shape = BoxShape::new(Vec3::one(), DEFAULT_CONVEX_RADIUS, None).unwrap();
     let mut settings = BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), Dynamic, MOVING);
     settings.user_data = 0x1234567887654321;
     let body = c.system.get_body_interface().create_body(&settings).unwrap();
-    assert_eq!(read(&c, body, |b| b.get_user_data()), 0x1234567887654321);
+    assert_eq!(c.read(body, |b| b.get_user_data()), 0x1234567887654321);
 
-    step(&c, body, |b| b.set_user_data(0x5678123443218765));
-    assert_eq!(read(&c, body, |b| b.get_user_data()), 0x5678123443218765);
-    assert_eq!(read(&c, body, |b| b.get_body_creation_settings()).user_data, 0x5678123443218765);
+    c.step(body, |b| b.set_user_data(0x5678123443218765));
+    assert_eq!(c.read(body, |b| b.get_user_data()), 0x5678123443218765);
+    assert_eq!(c.read(body, |b| b.get_body_creation_settings()).user_data, 0x5678123443218765);
 }
 
 // CPP: PhysicsTests::TestPhysicsOverrideMassAndInertia
 #[test]
 fn test_physics_override_mass_and_inertia() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let bi = c.system.get_body_interface();
 
     let density = 1234.0;
@@ -323,9 +277,9 @@ fn test_physics_override_mass_and_inertia() {
 
     let check = |settings: &BodyCreationSettings, mass: f32, rotation: Quat, diagonal: Vec3| {
         let id = bi.create_body(settings).unwrap();
-        read(&c, id, |b| {
+        c.read(id, |b| {
             assert_approx!(b.get_inverse_mass(), 1.0 / mass);
-            check_quat(b.get_inertia_rotation(), rotation, 1.0e-6);
+            assert_approx!(b.get_inertia_rotation(), rotation);
             assert_approx!(b.get_inverse_inertia_diagonal(), diagonal.reciprocal());
         });
         id
@@ -334,9 +288,9 @@ fn test_physics_override_mass_and_inertia() {
 
     let new_mass = 2.0;
     c.system.get_body_lock_interface().write(b1).unwrap().body().scale_to_mass(new_mass);
-    read(&c, b1, |b| {
+    c.read(b1, |b| {
         assert_approx!(b.get_inverse_mass(), 1.0 / new_mass);
-        check_quat(b.get_inertia_rotation(), Quat::identity(), 1.0e-6);
+        assert_approx!(b.get_inertia_rotation(), Quat::identity());
         assert_approx!(b.get_inverse_inertia_diagonal(), (squared_extents * (new_mass / 12.0)).reciprocal());
     });
 
@@ -387,9 +341,9 @@ fn test_physics_apply_force() {
         assert_approx!(Vec3::zero(), bi.get_linear_velocity(body));
 
         let mass = cubed(2.0_f32) * 1000.0; // Volume * density
-        assert_approx!(1.0 / mass, read(&c, body, |b| b.get_inverse_mass()));
+        assert_approx!(1.0 / mass, c.read(body, |b| b.get_inverse_mass()));
 
-        c.simulate(time, || step(&c, body, |b| b.add_force(acceleration * mass)));
+        c.simulate(time, || c.step(body, |b| b.add_force(acceleration * mass)));
 
         assert_approx!((GRAVITY + acceleration) * time, bi.get_linear_velocity(body), 1.0e-4);
         let expected_pos = c.predict_position(initial_pos, Vec3::zero(), GRAVITY + acceleration, time);
@@ -405,20 +359,20 @@ fn test_physics_apply_torque() {
         let time = 2.0;
         let body = add_box(&c, RVec3::new(0.0, 10.0, 0.0), Dynamic, MOVING, Vec3::one());
         let bi = c.system.get_body_interface();
-        check_quat(Quat::identity(), bi.get_rotation(body), 1.0e-6);
+        assert_approx!(Quat::identity(), bi.get_rotation(body));
         assert_approx!(Vec3::zero(), bi.get_angular_velocity(body));
 
         let mass = cubed(2.0_f32) * 1000.0;
-        assert_approx!(1.0 / mass, read(&c, body, |b| b.get_inverse_mass()));
+        assert_approx!(1.0 / mass, c.read(body, |b| b.get_inverse_mass()));
         let inertia = mass * 8.0 / 12.0;
-        let inverse = read(&c, body, |b| b.get_local_space_inverse_inertia());
-        check_mat(Mat44::scale(Vec3::replicate(1.0 / inertia)), inverse, 1.0e-6);
+        let inverse = c.read(body, |b| b.get_local_space_inverse_inertia());
+        assert_approx!(Mat44::scale(Vec3::replicate(1.0 / inertia)), inverse);
 
-        c.simulate(time, || step(&c, body, |b| b.add_torque(angular_acceleration * inertia)));
+        c.simulate(time, || c.step(body, |b| b.add_torque(angular_acceleration * inertia)));
 
         assert_approx!(angular_acceleration * time, bi.get_angular_velocity(body), 1.0e-4);
         let expected_rot = c.predict_orientation(Quat::identity(), Vec3::zero(), angular_acceleration, time);
-        check_quat(expected_rot, bi.get_rotation(body), 1.0e-4);
+        assert_approx!(expected_rot, bi.get_rotation(body), 1.0e-4);
     });
 }
 
@@ -449,8 +403,8 @@ fn test_physics_collision_elastic() {
             let apply_gravity = || {
                 if gravity_through_add_force {
                     // Reset after the step
-                    assert_eq!(read(&c, body, |b| b.get_accumulated_force()), Vec3::zero());
-                    step(&c, body, |b| b.add_force(GRAVITY / b.get_inverse_mass()));
+                    assert_eq!(c.read(body, |b| b.get_accumulated_force()), Vec3::zero());
+                    c.step(body, |b| b.add_force(GRAVITY / b.get_inverse_mass()));
                 }
             };
 
@@ -493,7 +447,7 @@ fn test_physics_collision_elastic() {
 // CPP: PhysicsTests::TestPhysicsCollisionPartiallyElastic
 #[test]
 fn test_physics_collision_partially_elastic() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     c.create_floor();
     let initial_pos = RVec3::new(0.0, 10.0, 0.0);
     let (restitution, radius) = (0.9_f32, 2.0_f32);
@@ -530,7 +484,7 @@ fn test_physics_collision_elastic_dynamic() {
         let spheres = [(-2.0, 5.0), (2.0, -10.0)].map(|(x, velocity)| {
             let id = add_sphere(&c, RVec3::new(x, 0.0, 0.0), 1.0);
             bi.set_restitution(id, 1.0);
-            step(&c, id, |b| b.set_linear_velocity(Vec3::new(velocity, 0.0, 0.0)));
+            c.step(id, |b| b.set_linear_velocity(Vec3::new(velocity, 0.0, 0.0)));
             id
         });
 
@@ -570,13 +524,13 @@ fn test_physics_collision_inelastic() {
 #[test]
 fn test_min_velocity_for_restitution() {
     for i in 0..2 {
-        let c = context();
+        let c = PhysicsTestContext::default();
         c.zero_gravity();
         let bi = c.system.get_body_interface();
         let [sphere1, sphere2] = [(-2.0, Vec3::new(0.0, 1.0, 0.0)), (2.0, Vec3::zero())].map(|(y, velocity)| {
             let id = add_sphere(&c, RVec3::new(0.0, y, 0.0), 1.0);
             bi.set_restitution(id, 1.0);
-            step(&c, id, |b| b.set_linear_velocity(velocity));
+            c.step(id, |b| b.set_linear_velocity(velocity));
             id
         });
 
@@ -623,11 +577,11 @@ fn test_physics_move_kinematic() {
                 let fraction = (j + 1) as f32 / num_steps as f32;
                 let expected_pos = old_position + (position - old_position) * fraction as Real;
                 assert_approx!(bi.get_position(body), expected_pos, 1.0e-4);
-                check_quat(bi.get_rotation(body), old_rotation.slerp(rotation, fraction), 1.0e-5);
+                assert_approx!(bi.get_rotation(body), old_rotation.slerp(rotation, fraction), 1.0e-5);
             }
 
             assert_approx!(bi.get_position(body), position, 1.0e-4);
-            check_quat(bi.get_rotation(body), rotation, 1.0e-5);
+            assert_approx!(bi.get_rotation(body), rotation, 1.0e-5);
         }
     });
 }
@@ -683,17 +637,17 @@ struct Speculative {
 impl Speculative {
     /// `speed` is in meters per step, upwards.
     fn new(factor: f32, speed: f32, restitution: f32) -> Self {
-        let c = context();
+        let c = PhysicsTestContext::default();
         let floor = c.create_floor();
         c.zero_gravity();
-        let listener = listen(&c);
+        let listener = c.listen();
         let distance = factor * c.system.get_physics_settings().speculative_contact_distance;
         let box_pos = RVec3::new(0.0, (1.0 + distance) as Real, 0.0);
         let positions = [box_pos, box_pos + RVec3::new(5.0, 0.0, 0.0)];
         let velocity = Vec3::new(0.0, speed / c.delta_time, 0.0);
         let bodies = [add_box(&c, positions[0], Dynamic, MOVING, Vec3::one()), add_sphere(&c, positions[1], 1.0)];
         for id in bodies {
-            step(&c, id, |b| b.set_linear_velocity(velocity));
+            c.step(id, |b| b.set_linear_velocity(velocity));
             if restitution != 0.0 {
                 c.system.get_body_interface().set_restitution(id, restitution);
             }
@@ -798,7 +752,7 @@ fn test_physics_inside_speculative_contact_distance_with_restitution() {
 // CPP: PhysicsTests::TestPhysicsInsideSpeculativeContactDistanceNoHit
 #[test]
 fn test_physics_inside_speculative_contact_distance_no_hit() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let floor = c.create_floor();
     let bi = c.system.get_body_interface();
     bi.set_restitution(floor, 1.0);
@@ -808,15 +762,15 @@ fn test_physics_inside_speculative_contact_distance_no_hit() {
     let mut settings = c.system.get_physics_settings();
     settings.min_velocity_for_restitution = 0.0;
     c.system.set_physics_settings(settings);
-    let listener = listen(&c);
+    let listener = c.listen();
 
     let distance = 0.9 * c.system.get_physics_settings().speculative_contact_distance;
     // Too slow to touch the floor in 1 step
     let velocity = Vec3::new(0.0, -0.9 * distance / c.delta_time, 0.0);
     let sphere = add_sphere(&c, RVec3::new(0.0, (1.0 + distance) as Real, 0.0), 1.0);
-    step(&c, sphere, |b| b.set_linear_velocity(velocity));
+    c.step(sphere, |b| b.set_linear_velocity(velocity));
     bi.set_restitution(sphere, 1.0);
-    step(&c, sphere, |b| b.set_linear_damping(0.0));
+    c.step(sphere, |b| b.set_linear_damping(0.0));
 
     c.simulate_single_step();
     let log = listener.take();
@@ -839,10 +793,10 @@ fn test_physics_inside_speculative_contact_distance_no_hit() {
 // CPP: PhysicsTests::TestPhysicsInsideSpeculativeContactDistanceSensor
 #[test]
 fn test_physics_inside_speculative_contact_distance_sensor() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let floor = c.create_floor();
     c.zero_gravity();
-    let listener = listen(&c);
+    let listener = c.listen();
     let bi = c.system.get_body_interface();
 
     let radius = 1.0;
@@ -851,7 +805,7 @@ fn test_physics_inside_speculative_contact_distance_sensor() {
     let velocity = Vec3::new(0.0, -1.0 / c.delta_time, 0.0);
     let sphere = add_sphere(&c, initial_pos, radius);
     bi.set_is_sensor(sphere, true);
-    step(&c, sphere, |b| b.set_linear_velocity(velocity));
+    c.step(sphere, |b| b.set_linear_velocity(velocity));
 
     c.simulate_single_step();
     // A sensor makes no speculative contacts
@@ -940,14 +894,14 @@ fn test_physics_activate_during_step() {
     // A row of penetrating boxes all activate and collide in 1 step, so that nothing tunnels through them. Some
     // algorithms rely on the body index, so also create them in reverse
     for reverse in [false, true] {
-        let c = context();
+        let c = PhysicsTestContext::default();
         let slop = c.system.get_physics_settings().penetration_slop;
         let count = 10;
         let extent = 0.5_f32;
         let bi = c.system.get_body_interface();
         let activation = Arc::new(ActivationLog::default());
         c.system.set_body_activation_listener(Some(activation.clone()));
-        let listener = listen(&c);
+        let listener = c.listen();
 
         let x = |i: usize| (i as f32 * (2.0 * extent - slop)) as Real;
         let new_box = |i| {
@@ -1006,7 +960,7 @@ fn test_physics_broad_phase_layers() {
     use broad_phase_layers as bp;
     use layers::{HQ_DEBRIS as HQ, LQ_DEBRIS as LQ};
 
-    let c = context();
+    let c = PhysicsTestContext::default();
     let bi = c.system.get_body_interface();
     let mut settings = c.system.get_physics_settings();
     settings.penetration_slop = 0.0;
@@ -1022,7 +976,7 @@ fn test_physics_broad_phase_layers() {
 
     let check_layers = |object: [ObjectLayer; 6], broad: [BroadPhaseLayer; 6]| {
         for i in 0..6 {
-            assert_eq!(read(&c, ids[i], |b| (b.get_object_layer(), b.get_broad_phase_layer())), (object[i], broad[i]));
+            assert_eq!(c.read(ids[i], |b| (b.get_object_layer(), b.get_broad_phase_layer())), (object[i], broad[i]));
         }
     };
     // Simulates until everything sleeps, then checks the heights
@@ -1063,7 +1017,7 @@ fn test_physics_broad_phase_layers() {
 #[test]
 fn test_multiple_physics_systems() {
     let systems = [(RVec3::new(1.0, 2.0, 3.0), 1.0), (RVec3::new(4.0, 5.0, 6.0), 2.0)].map(|(position, speed)| {
-        let c = context();
+        let c = PhysicsTestContext::default();
         c.zero_gravity();
         let body = add_box(&c, position, Dynamic, MOVING, Vec3::one());
         (c, body, position, Vec3::new(speed, 0.0, 0.0))
@@ -1158,7 +1112,7 @@ fn test_friction() {
         }
 
         assert_approx!(bi.get_center_of_mass_position(body), position, 1.0e-2);
-        check_quat(bi.get_rotation(body), settings.rotation, 1.0e-2);
+        assert_approx!(bi.get_rotation(body), settings.rotation, 1.0e-2);
         assert_approx!(bi.get_linear_velocity(body), velocity, 2.0e-2);
         assert_approx!(bi.get_angular_velocity(body), Vec3::zero(), 1.0e-2);
     }
@@ -1185,7 +1139,7 @@ fn test_angular_friction() {
     let body = c.create_body(&settings, Activate);
 
     // Friction at each corner of the box
-    let contact_force = c.system.get_gravity().length() / read(&c, body, |b| b.get_inverse_mass());
+    let contact_force = c.system.get_gravity().length() / c.read(body, |b| b.get_inverse_mass());
     let torque = combined_friction * 2.0_f32.sqrt() * contact_force;
     let friction_acceleration = Vec3::new(0.0, bi.get_inverse_inertia(body)[(2, 2)] * torque, 0.0);
 
@@ -1202,7 +1156,7 @@ fn test_angular_friction() {
     assert!(angular_velocity.get_y() < 5.0);
 
     assert_approx!(bi.get_center_of_mass_position(body), start, 1.0e-4);
-    check_quat(bi.get_rotation(body), rotation, 2.0e-3);
+    assert_approx!(bi.get_rotation(body), rotation, 2.0e-3);
     assert_approx!(bi.get_linear_velocity(body), Vec3::zero(), 4.0e-4);
     assert_approx!(bi.get_angular_velocity(body), angular_velocity, 5.0e-3);
 }
@@ -1211,7 +1165,7 @@ fn test_angular_friction() {
 #[test]
 fn test_friction_vs_speculative_contact_point() {
     // The speculative contacts of a bouncing ball must not apply friction outside the shape
-    let c = context();
+    let c = PhysicsTestContext::default();
     let bi = c.system.get_body_interface();
     let floor = c.create_floor();
     bi.set_restitution(floor, 0.8);
@@ -1246,7 +1200,7 @@ fn test_friction_vs_speculative_contact_point() {
 #[test]
 fn test_allowed_dofs() {
     for allowed_dofs in 1..=0b111111_u8 {
-        let c = context();
+        let c = PhysicsTestContext::default();
         c.zero_gravity();
         let bi = c.system.get_body_interface();
 
@@ -1263,8 +1217,8 @@ fn test_allowed_dofs() {
 
         let force = Vec3::new(100000.0, 110000.0, 120000.0);
         let torque = Vec3::new(13000.0, 14000.0, 15000.0);
-        step(&c, body, |b| b.add_force(force));
-        step(&c, body, |b| b.add_torque(torque));
+        c.step(body, |b| b.add_force(force));
+        c.step(body, |b| b.add_torque(torque));
 
         c.simulate_single_step();
 
@@ -1298,18 +1252,18 @@ fn test_allowed_dofs() {
         } else {
             initial_rotation
         };
-        check_quat(bi.get_rotation(body), expected_rotation, 1.0e-6);
+        assert_approx!(bi.get_rotation(body), expected_rotation);
     }
 }
 
 // CPP: PhysicsTests::TestAllowedDOFsVsCollision
 #[test]
 fn test_allowed_dofs_vs_collision() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let bi = c.system.get_body_interface();
     let floor = c.create_floor();
     bi.set_friction(floor, 1.0);
-    let listener = listen(&c);
+    let listener = c.listen();
 
     // A box in the floor that can only rotate around Y
     let initial_position = RVec3::new(0.0, 0.99_f32 as Real, 0.0);
@@ -1323,7 +1277,7 @@ fn test_allowed_dofs_vs_collision() {
     let body = c.create_body(&settings, Activate);
 
     let torque = Vec3::new(0.0, 100.0, 0.0);
-    step(&c, body, |b| b.add_torque(torque));
+    c.step(body, |b| b.add_torque(torque));
 
     // The effective mass of the contact is infinite, so the contact must be ignored
     c.simulate_single_step();
@@ -1338,7 +1292,7 @@ fn test_allowed_dofs_vs_collision() {
 // CPP: PhysicsTests::TestAllowedDOFsVsSmallRotation
 #[test]
 fn test_allowed_dofs_vs_small_rotation() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let bi = c.system.get_body_interface();
     let floor = c.create_floor();
     bi.set_friction(floor, 1.0);
@@ -1377,7 +1331,7 @@ impl StateRecorderFilter for IgnoreBodies {
 #[test]
 fn test_selective_state_save_and_restore() {
     for mode in 0..2 {
-        let c = context();
+        let c = PhysicsTestContext::default();
         let system = &c.system;
         let bi = system.get_body_interface();
         let gravity = system.get_gravity();
@@ -1504,7 +1458,7 @@ impl StateRecorderFilter for CountingFilter<'_> {
 // CPP: PhysicsTests::TestMultiPartRestoreState
 #[test]
 fn test_multi_part_restore_state() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     let system = &c.system;
     c.create_floor();
 
@@ -1595,13 +1549,13 @@ fn test_contacts_vs_simulation_islands() {
         for m2 in motion_types {
             for m3 in motion_types {
                 // 3 boxes that touch each other
-                let c = context();
+                let c = PhysicsTestContext::default();
                 let ids = [(0.0_f32, m1), (1.99, m2), (3.98, m3)]
                     .map(|(x, m)| add_box(&c, RVec3::new(x as Real, 0.0, 0.0), m, MOVING, Vec3::one()));
                 c.simulate_single_step();
 
-                let island = ids
-                    .map(|id| read(&c, id, |b| if b.is_static() { inactive } else { b.get_island_index_internal() }));
+                let island =
+                    ids.map(|id| c.read(id, |b| if b.is_static() { inactive } else { b.get_island_index_internal() }));
 
                 // The first and the third box, each against the middle one
                 for (m, end, other) in [(m1, 0, 2), (m3, 2, 0)] {
@@ -1624,8 +1578,8 @@ fn test_contacts_vs_simulation_islands() {
 // CPP: PhysicsTests::TestApplyBodyCreationSettings
 #[test]
 fn test_apply_body_creation_settings() {
-    let c = context();
-    let listener = listen(&c);
+    let c = PhysicsTestContext::default();
+    let listener = c.listen();
     let bi = c.system.get_body_interface();
     let floor = c.create_floor();
     let body = add_box(&c, RVec3::new(0.0, 0.99, 0.0), Dynamic, MOVING, Vec3::one());
@@ -1676,7 +1630,7 @@ fn test_apply_body_creation_settings() {
     lock.body().apply_body_creation_settings(&bcs, &**layer_interface).unwrap();
     drop(lock);
 
-    assert!(read(&c, body, |b| b.get_body_creation_settings()) == bcs);
+    assert!(c.read(body, |b| b.get_body_creation_settings()) == bcs);
 
     bi.add_body(body, Activate).unwrap();
     c.simulate_single_step();
@@ -1693,7 +1647,7 @@ fn test_apply_body_creation_settings() {
 // CPP: PhysicsTests::TestPhysicsSlowRotation
 #[test]
 fn test_physics_slow_rotation() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     c.zero_gravity();
 
     // A body turns, however small the rotation of a step is
@@ -1702,9 +1656,9 @@ fn test_physics_slow_rotation() {
     let angular_velocity = Vec3::new(0.0, 0.0, angle_per_step / c.get_step_delta_time());
 
     let body = add_box(&c, RVec3::zero(), Dynamic, MOVING, Vec3::one());
-    step(&c, body, |b| b.set_allow_sleeping(false));
-    step(&c, body, |b| b.set_angular_damping(0.0));
-    step(&c, body, |b| b.set_angular_velocity(angular_velocity));
+    c.step(body, |b| b.set_allow_sleeping(false));
+    c.step(body, |b| b.set_angular_damping(0.0));
+    c.step(body, |b| b.set_angular_velocity(angular_velocity));
 
     c.simulate(time, || {});
 
