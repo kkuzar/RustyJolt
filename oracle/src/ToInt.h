@@ -4,8 +4,8 @@
 #pragma once
 
 /// CMakeLists.txt includes this file before each C++ file of Jolt and of the oracle.
-/// Vec4::SinCos and Vec4::Tan convert the quadrant of the angle to an int: from 2^31, SSE4.1 gives 0x80000000 and NEON another
-/// number. Measured for angles from 2^33 to FLT_MAX: other results. gToIntDiffers remembers such a quadrant, but not the one of
+/// Vec4::SinCos and Vec4::Tan convert the quadrant of the angle to an int: above 2^31, SSE4.1 gives 0x80000000 and NEON another
+/// number. Measured for angles from 2^33 to FLT_MAX: other results. gToIntDiffers remembers a quadrant from 2^31, but not that of
 /// the unused fourth number that SixDOFConstraint reads after its rotation limits, FLT_MAX.
 #ifdef __ARM_NEON
 	#include <arm_neon.h>
