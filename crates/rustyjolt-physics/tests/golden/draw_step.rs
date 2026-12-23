@@ -138,6 +138,13 @@ fn step(i: &mut In, o: &mut Out) {
         body.linear_velocity = vec3(i);
         body.angular_velocity = vec3(i);
         if i.i32() == 0 {
+            (body.linear_velocity, body.angular_velocity) = (Vec3::zero(), Vec3::zero());
+            body.gravity_factor = 0.0;
+        }
+        if i.i32() == 0 {
+            body.allowed_dofs = EAllowedDOFs::ROTATION_X | EAllowedDOFs::ROTATION_Y | EAllowedDOFs::ROTATION_Z;
+        }
+        if i.i32() == 0 {
             body.motion_quality = EMotionQuality::LinearCast;
             body.linear_velocity.set_y(i.f32());
         }
