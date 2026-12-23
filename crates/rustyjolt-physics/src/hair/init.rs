@@ -6,7 +6,7 @@
 //! C++: `HairSettings::Init` and `sHairSettingsFindClosestTriangle`
 
 use crate::hair::{
-    GradientSampler, GridSampler, HAIR_NUM_SVERTEX_INFLUENCES, HairError, HairSettings, NO_INFLUENCE, SVertex,
+    GradientSampler, GridSampler, HAIR_NUM_SVERTEX_INFLUENCES, HairError, HairSettings, NO_INFLUENCE, SVertexInfluence,
     SkinPoint,
 };
 use rustyjolt_core::quick_sort;
@@ -18,15 +18,20 @@ impl HairSettings {
     /// Calculates all other members from the strands, the scalp and the materials. Returns the largest squared distance of
     /// a root to the scalp, which shows if the hair fits. It can be called again after a change.
     ///
-    /// The roots move to the scalp. A second call keeps a root that is where its skin point says, and then only the
-    /// returned distance differs.
+    /// The roots move to the scalp. Without skin points a call does what C++ does: the neutral density is added to what
+    /// is there, and the weights are summed in the order that they have.
+    ///
+    /// With skin points C++ reads out of range: it appends new ones and takes the strand of each, or it has no scalp for
+    /// the old ones. Here they are replaced, the neutral density starts at zero, and a root that is where its skin point
+    /// says stays, so that a second call on the same groom gives the same bits, except for the returned distance.
     pub fn init(&mut self) -> Result<f32, HairError> {
         self.validate_inputs()?;
+        let repeat = !self.skin_points.is_empty();
         let max_dist_sq = self.attach_to_scalp()?;
         self.init_strands()?;
         self.init_skin_points()?;
-        self.init_grid();
-        self.init_render_vertices()?;
+        self.init_grid(repeat);
+        self.init_render_vertices(repeat)?;
         Ok(max_dist_sq)
     }
 
@@ -223,11 +228,11 @@ impl HairSettings {
             // Calculate the Bishop frame for the first rod in the strand
             bishop.clear();
             {
-                let (length, tangent) = direction(x[1])?;
+                let (length, tangent) = direction(x[1]);
                 vertices[0].length = length;
                 let normal = tangent.get_normalized_perpendicular();
                 let binormal = tangent.cross(normal);
-                let frame = frame(normal, binormal, tangent).get_quaternion().normalized();
+                let frame = rotation(frame(normal, binormal, tangent).get_quaternion().normalized())?;
                 bishop.push(frame);
                 vertices[0].bishop = frame.store_float4();
             }
@@ -240,7 +245,7 @@ impl HairSettings {
                 let normal1 = r1_frame.get_axis_x();
 
                 // Calculate the Bishop frame for the 2nd rod
-                let (length, tangent2) = direction(x[i + 1])?;
+                let (length, tangent2) = direction(x[i + 1]);
                 vertices[i].length = length;
                 let mut t1_cross_t2 = tangent1.cross(tangent2);
                 let sin_angle = t1_cross_t2.length();
@@ -255,7 +260,7 @@ impl HairSettings {
                     normal2 = normal2.normalized();
                 }
                 let binormal2 = tangent2.cross(normal2);
-                bishop.push(frame(normal2, binormal2, tangent2).get_quaternion().normalized());
+                bishop.push(rotation(frame(normal2, binormal2, tangent2).get_quaternion().normalized())?);
 
                 // Calculate the delta, used in simulation
                 vertices[i].omega0 = (bishop[i - 1].conjugated() * bishop[i]).normalized().store_float4();
@@ -263,14 +268,12 @@ impl HairSettings {
                 // Calculate the Bishop frame in the modeled pose for initializing the simulation
                 let modeled_tangent2 =
                     (Vec3::from(vertices[i + 1].position) - Vec3::from(vertices[i].position)).normalized();
-                let modeled_bishop = Quat::from_to(tangent2, modeled_tangent2) * bishop[i];
+                let modeled_bishop = rotation(Quat::from_to(tangent2, modeled_tangent2) * bishop[i])?;
                 vertices[i].bishop = modeled_bishop.store_float4();
             }
 
-            // Copy Bishop frame to the last vertex. It has no rod after it.
-            let bishop = vertices[vertex_count - 2].bishop;
-            let last = &mut vertices[vertex_count - 1];
-            *last = SVertex { strand_fraction: 1.0, bishop, ..SVertex::new(last.position, last.inv_mass) };
+            // Copy Bishop frame to the last vertex
+            vertices[vertex_count - 1].bishop = vertices[vertex_count - 2].bishop;
         }
         Ok(())
     }
@@ -305,7 +308,7 @@ impl HairSettings {
     }
 
     /// The bounds and the neutral density.
-    fn init_grid(&mut self) {
+    fn init_grid(&mut self, repeat: bool) {
         // Calculate the grid size
         let mut bounds = AABox::default();
         for v in &self.sim_vertices {
@@ -316,7 +319,11 @@ impl HairSettings {
 
         // Prepare neutral density grid
         let size = self.grid_size;
-        let mut density = vec![0.0; (size.get_x() * size.get_y() * size.get_z()) as usize];
+        let mut density = std::mem::take(&mut self.neutral_density);
+        if repeat {
+            density.clear();
+        }
+        density.resize((size.get_x() * size.get_y() * size.get_z()) as usize, 0.0);
         let sampler = GridSampler::new(self);
         for v in &self.sim_vertices {
             if v.inv_mass > 0.0 {
@@ -335,7 +342,7 @@ impl HairSettings {
     }
 
     /// Places each render vertex in the frames of its simulated vertices.
-    fn init_render_vertices(&mut self) -> Result<(), HairError> {
+    fn init_render_vertices(&mut self, repeat: bool) -> Result<(), HairError> {
         for v in &mut self.render_vertices {
             let render_pos = Vec3::from(v.position);
 
@@ -365,7 +372,10 @@ impl HairSettings {
             // divided by. Keep its weights then.
             let [a, b, c] = raw.map(|w| w.unwrap_or(0.0));
             for total in [(a + c) + b, (b + c) + a] {
-                if old.iter().zip(raw).all(|(a, w)| w.is_none_or(|w| a.weight.to_bits() == (w / total).to_bits())) {
+                let same = |(a, w): (&SVertexInfluence, Option<f32>)| {
+                    w.is_none_or(|w| a.weight.to_bits() == (w / total).to_bits())
+                };
+                if repeat && old.iter().zip(raw).all(same) {
                     total_weight = total;
                 }
             }
@@ -392,13 +402,17 @@ fn frame(x: Vec3, y: Vec3, z: Vec3) -> Mat44 {
     Mat44::new(Vec4::from_vec3(x, 0.0), Vec4::from_vec3(y, 0.0), Vec4::from_vec3(z, 0.0), Vec4::new(0.0, 0.0, 0.0, 1.0))
 }
 
-/// The length and the direction of a rod.
-fn direction(rod: Vec3) -> Result<(f32, Vec3), HairError> {
+/// The length and the direction of a rod. A rod that is very short has a direction without unit length, as in C++.
+fn direction(rod: Vec3) -> (f32, Vec3) {
     let length = rod.length();
-    let tangent = rod / length;
-    // A root that moved onto the next vertex, or a gravity preload that takes all of a rod away
-    if !tangent.is_normalized(1.0e-5) {
-        return Err(invalid("A rod has no length"));
+    (length, rod / length)
+}
+
+/// An error for a frame that is NaN, which C++ compresses with an index out of range.
+fn rotation(frame: Quat) -> Result<Quat, HairError> {
+    // A rod without length: a root that moved onto the next vertex, or a gravity preload that takes all of it away
+    if Vec4::from(frame.store_float4()).is_nan() {
+        return Err(invalid("A rod has no length or no direction"));
     }
-    Ok((length, tangent))
+    Ok(frame)
 }

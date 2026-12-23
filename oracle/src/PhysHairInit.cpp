@@ -93,7 +93,8 @@ static Ref<HairSettings> Settings(In &i)
 			continue;
 		}
 		Vec3 v0(s->mScalpVertices[a]), v1(s->mScalpVertices[b]), v2(s->mScalpVertices[c]);
-		if ((v1 - v0).Cross(v2 - v0).LengthSq() > 1.0e-6f)
+		// Sometimes without an area, which is only good when no root is on it
+		if ((v1 - v0).Cross(v2 - v0).LengthSq() > 1.0e-6f || Draw(i, 6) == 0)
 			s->mScalpTriangles.push_back(IndexedTriangleNoMaterial(a, b, c));
 		else if (s->mScalpTriangles.empty())
 		{
@@ -102,6 +103,15 @@ static Ref<HairSettings> Settings(In &i)
 			s->mScalpVertices[a] = moved;
 		}
 	}
+
+	// Triangles of millimetres, for which the closest point takes another path
+	bool small = Draw(i, 3) == 0;
+	if (small)
+		for (Float3 &v : s->mScalpVertices)
+			v = Float3(0.003f * v.x, 0.003f * v.y, 0.003f * v.z);
+
+	// Rods that are so short that their directions lose precision
+	bool tiny = num_triangles == 0 && Draw(i, 2) == 0;
 
 	// Some vertices are in no strand
 	uint32 num_strands = 1 + Draw(i, big? 50 : (long_strands? 2 : 5));
@@ -115,7 +125,14 @@ static Ref<HairSettings> Settings(In &i)
 		Float3 p = Draw(i, 2) == 0? Lattice(i) : Range3(i, 0, 1);
 		if (Draw(i, 2) == 0)
 			p.y += 0.5f;
+		if (small)
+			p = Float3(0.003f * p.x, 0.003f * p.y, 0.003f * p.z);
 		float segment = long_strands? 0.01f : Range(i, 0.01f, 0.3f);
+		if (tiny)
+		{
+			p = Float3(0, 0, 0);
+			segment = Pick(i, { 1.0e-10f, 1.0e-19f, 1.0e-20f, 1.0e-21f });
+		}
 		for (uint32 v = 0; v < count; ++v)
 		{
 			s->mSimVertices.push_back(HairSettings::SVertex(p, Pick(i, { 0.0f, 1.0f, 1.0f, 2.5f, 0.001f })));
@@ -173,6 +190,16 @@ static Ref<HairSettings> Settings(In &i)
 			v.mInfluences[2] = v.mInfluences[0];
 		s->mRenderVertices.push_back(v);
 	}
+	// What Init keeps, or adds to
+	for (HairSettings::SVertex &v : s->mSimVertices)
+		if (Draw(i, 4) == 0)
+		{
+			v.mLength = Unit(i);
+			v.mOmega0 = Float4(Unit(i), 0, 0, 1);
+		}
+	if (Draw(i, 4) == 0)
+		for (uint32 d = 1 + Draw(i, 100); d > 0; --d)
+			s->mNeutralDensity.push_back(Unit(i));
 	return s;
 }
 
@@ -193,6 +220,8 @@ static void Record(Words &w, const HairSettings &s)
 	{
 		Put(w, v.mPosition);
 		sPush(w, v.mInvMass);
+		sPush(w, v.mLength);
+		Put(w, v.mOmega0);
 	}
 	count(s.mSimStrands.size());
 	for (const HairSettings::SStrand &strand : s.mSimStrands)
@@ -220,6 +249,9 @@ static void Record(Words &w, const HairSettings &s)
 		w.push_back(weight.mJointIdx);
 		sPush(w, weight.mWeight);
 	}
+	count(s.mNeutralDensity.size());
+	for (float density : s.mNeutralDensity)
+		sPush(w, density);
 	count(s.mRenderVertices.size());
 	for (const HairSettings::RVertex &v : s.mRenderVertices)
 	{
@@ -233,102 +265,124 @@ static void Record(Words &w, const HairSettings &s)
 	}
 }
 
-static Register sHairInit("phys.hair_init", {
-	{ "init", [](In &i, Out &o)
+static void Run(In &i, Out &o)
+{
+	static Ref<ComputeSystem> sSystem = CreateComputeSystemCPU().Get();
+
+	// Settings for which C++ has no defined result are drawn again
+	Ref<HairSettings> s;
+	Words input;
+	float max_dist_sq = 0.0f;
+	uint32 num_inits = 1;
+	for (bool ok = false; !ok;)
+	{
+		s = Settings(i);
+		input.clear();
+		Record(input, *s);
+		ok = true;
+		for (const HairSettings::SStrand &strand : s->mSimStrands)
+			for (uint32 v = strand.mStartVtx; v + 1 < strand.mEndVtx; ++v)
+			{
+				float length = (Vec3(s->mSimVertices[v + 1].mPosition) - Vec3(s->mSimVertices[v].mPosition)).Length();
+				ok &= length > 0.0f;
+			}
+		if (!ok)
+			continue;
+		// Without skin points a second Init is defined too
+		num_inits = s->mScalpTriangles.empty() && Draw(i, 2) == 0? 2 : 1;
+		for (uint32 n = 0; n < num_inits; ++n)
+			s->Init(max_dist_sq);
+		for (const HairSettings::SStrand &strand : s->mSimStrands)
+			for (uint32 v = strand.mStartVtx; v < strand.mEndVtx; ++v)
+			{
+				const HairSettings::SVertex &vertex = s->mSimVertices[v];
+				Vec4 sum = Vec4::sLoadFloat4(&vertex.mBishop) + Vec4::sLoadFloat4(&vertex.mOmega0) + Vec4::sReplicate(vertex.mStrandFraction);
+				ok &= !sum.IsNaN();
+			}
+		for (const HairSettings::SkinPoint &p : s->mSkinPoints)
 		{
-			static Ref<ComputeSystem> sSystem = CreateComputeSystemCPU().Get();
+			const IndexedTriangleNoMaterial &t = s->mScalpTriangles[p.mTriangleIndex];
+			Vec3 v0(s->mScalpVertices[t.mIdx[0]]), v1(s->mScalpVertices[t.mIdx[1]]), v2(s->mScalpVertices[t.mIdx[2]]);
+			ok &= !(v1 - v0).Normalized().Cross(v2 - v0).Normalized().IsNaN();
+		}
+	}
+	i.mWords = input;
+	sPush(i.mWords, num_inits);
+	s->InitCompute(sSystem);
 
-			// A modeled pose that the gravity preload or the move of a root makes impossible is drawn again
-			Ref<HairSettings> s;
-			Words input;
-			float max_dist_sq = 0.0f;
-			for (bool ok = false; !ok;)
-			{
-				s = Settings(i);
-				input.clear();
-				Record(input, *s);
-				s->Init(max_dist_sq);
-				ok = true;
-				for (const HairSettings::SStrand &strand : s->mSimStrands)
-					for (uint32 v = strand.mStartVtx; v < strand.mEndVtx; ++v)
-					{
-						const HairSettings::SVertex &vertex = s->mSimVertices[v];
-						Vec4 sum = Vec4::sLoadFloat4(&vertex.mBishop) + Vec4::sLoadFloat4(&vertex.mOmega0) + Vec4::sReplicate(vertex.mStrandFraction);
-						ok &= !sum.IsNaN() && abs(Vec4::sLoadFloat4(&vertex.mBishop).LengthSq() - 1.0f) < 1.0e-5f;
-					}
-			}
-			i.mWords = input;
-			s->InitCompute(sSystem);
+	o(max_dist_sq);
+	for (const HairSettings::SVertex &v : s->mSimVertices)
+	{
+		Put(o.mWords, v.mPosition);
+		o(v.mLength, v.mStrandFraction);
+		Put(o.mWords, v.mBishop);
+		Put(o.mWords, v.mOmega0);
+	}
+	o(uint32(s->mSkinPoints.size()));
+	for (const HairSettings::SkinPoint &p : s->mSkinPoints)
+		o(uint32(p.mTriangleIndex), p.mU, p.mV, uint32(p.mToBishop));
+	for (const HairSettings::RVertex &v : s->mRenderVertices)
+		for (const HairSettings::SVertexInfluence &inf : v.mInfluences)
+		{
+			o(uint32(inf.mVertexIndex));
+			Put(o.mWords, inf.mRelativePosition);
+			o(inf.mWeight);
+		}
+	Put(o.mWords, s->mSimulationBounds.mMin);
+	Put(o.mWords, s->mSimulationBounds.mMax);
+	o(uint32(s->mNeutralDensity.size()));
+	for (float density : s->mNeutralDensity)
+		o(density);
+	o(s->mDensityScale, uint32(s->mMaxVerticesPerStrand));
 
-			o(max_dist_sq);
-			for (const HairSettings::SVertex &v : s->mSimVertices)
-			{
-				Put(o.mWords, v.mPosition);
-				o(v.mLength, v.mStrandFraction);
-				Put(o.mWords, v.mBishop);
-				Put(o.mWords, v.mOmega0);
-			}
-			o(uint32(s->mSkinPoints.size()));
-			for (const HairSettings::SkinPoint &p : s->mSkinPoints)
-				o(uint32(p.mTriangleIndex), p.mU, p.mV, uint32(p.mToBishop));
-			for (const HairSettings::RVertex &v : s->mRenderVertices)
-				for (const HairSettings::SVertexInfluence &inf : v.mInfluences)
-				{
-					o(uint32(inf.mVertexIndex));
-					Put(o.mWords, inf.mRelativePosition);
-					o(inf.mWeight);
-				}
-			Put(o.mWords, s->mSimulationBounds.mMin);
-			Put(o.mWords, s->mSimulationBounds.mMax);
-			o(uint32(s->mNeutralDensity.size()));
-			for (float density : s->mNeutralDensity)
-				o(density);
-			o(s->mDensityScale, uint32(s->mMaxVerticesPerStrand));
+	Buffer(o, s->mScalpVerticesCB);
+	Buffer(o, s->mScalpTrianglesCB);
+	Buffer(o, s->mScalpSkinWeightsCB);
+	Buffer(o, s->mSkinPointsCB);
+	Buffer(o, s->mStrandVertexCountsCB);
+	Buffer(o, s->mStrandMaterialIndexCB);
+	Buffer(o, s->mNeutralDensityCB);
+	Buffer(o, s->mSVertexInfluencesCB);
 
-			Buffer(o, s->mScalpVerticesCB);
-			Buffer(o, s->mScalpTrianglesCB);
-			Buffer(o, s->mScalpSkinWeightsCB);
-			Buffer(o, s->mSkinPointsCB);
-			Buffer(o, s->mStrandVertexCountsCB);
-			Buffer(o, s->mStrandMaterialIndexCB);
-			Buffer(o, s->mNeutralDensityCB);
-			Buffer(o, s->mSVertexInfluencesCB);
+	// Only the places that a strand uses: C++ leaves the others undefined
+	const uint32 *position = Data(s->mVerticesPositionCB), *bishop = Data(s->mVerticesBishopCB), *omega0 = Data(s->mVerticesOmega0CB), *length = Data(s->mVerticesLengthCB), *fixed = Data(s->mVerticesFixedCB), *fraction = Data(s->mVerticesStrandFractionCB);
+	uint32 num_strands = uint32(s->mSimStrands.size());
+	o(uint32(s->mVerticesPositionCB->GetSize()), uint32(s->mVerticesFixedCB->GetSize()), uint32(s->mVerticesStrandFractionCB->GetSize()));
+	for (uint32 strand = 0; strand < num_strands; ++strand)
+		for (uint32 v = 0; v < s->mSimStrands[strand].VertexCount(); ++v)
+		{
+			uint32 idx = strand + v * num_strands;
+			o(position[3 * idx], position[3 * idx + 1], position[3 * idx + 2], bishop[idx], omega0[idx], length[idx]);
+			o(uint32((fixed[idx >> 5] >> (idx & 31)) & 1), uint32((fraction[idx >> 2] >> (8 * (idx & 3))) & 0xff));
+		}
+	for (ComputeBuffer *buffer : { s->mVerticesPositionCB.GetPtr(), s->mVerticesBishopCB.GetPtr(), s->mVerticesOmega0CB.GetPtr(), s->mVerticesLengthCB.GetPtr(), s->mVerticesFixedCB.GetPtr(), s->mVerticesStrandFractionCB.GetPtr() })
+		buffer->Unmap();
 
-			// Only the places that a strand uses: C++ leaves the others undefined
-			const uint32 *position = Data(s->mVerticesPositionCB), *bishop = Data(s->mVerticesBishopCB), *omega0 = Data(s->mVerticesOmega0CB), *length = Data(s->mVerticesLengthCB), *fixed = Data(s->mVerticesFixedCB), *fraction = Data(s->mVerticesStrandFractionCB);
-			uint32 num_strands = uint32(s->mSimStrands.size());
-			o(uint32(s->mVerticesPositionCB->GetSize()), uint32(s->mVerticesFixedCB->GetSize()), uint32(s->mVerticesStrandFractionCB->GetSize()));
-			for (uint32 strand = 0; strand < num_strands; ++strand)
-				for (uint32 v = 0; v < s->mSimStrands[strand].VertexCount(); ++v)
-				{
-					uint32 idx = strand + v * num_strands;
-					o(position[3 * idx], position[3 * idx + 1], position[3 * idx + 2], bishop[idx], omega0[idx], length[idx]);
-					o(uint32((fixed[idx >> 5] >> (idx & 31)) & 1), uint32((fraction[idx >> 2] >> (8 * (idx & 3))) & 0xff));
-				}
-			for (ComputeBuffer *buffer : { s->mVerticesPositionCB.GetPtr(), s->mVerticesBishopCB.GetPtr(), s->mVerticesOmega0CB.GetPtr(), s->mVerticesLengthCB.GetPtr(), s->mVerticesFixedCB.GetPtr(), s->mVerticesStrandFractionCB.GetPtr() })
-				buffer->Unmap();
+	// The scalp with other joints
+	if (!s->mScalpInverseBindPose.empty())
+	{
+		Words recorded = i.mWords;
+		std::vector<Mat44> joints;
+		for (size_t j = 0; j < s->mScalpInverseBindPose.size(); ++j)
+			joints.push_back(Joint(i));
+		Mat44 joint_to_hair = Joint(i);
+		i.mWords = recorded;
+		sPush(i.mWords, joint_to_hair);
+		for (const Mat44 &m : joints)
+			sPush(i.mWords, m);
+		std::vector<Mat44> prepared(joints.size());
+		s->PrepareForScalpSkinning(joint_to_hair, joints.data(), prepared.data());
+		for (const Mat44 &m : prepared)
+			o(m);
+		Array<Vec3> vertices;
+		s->SkinScalpVertices(joint_to_hair, joints.data(), vertices);
+		for (Vec3 v : vertices)
+			o(v);
+	}
+}
 
-			// The scalp with other joints
-			if (!s->mScalpInverseBindPose.empty())
-			{
-				std::vector<Mat44> joints;
-				for (size_t j = 0; j < s->mScalpInverseBindPose.size(); ++j)
-					joints.push_back(Joint(i));
-				Mat44 joint_to_hair = Joint(i);
-				i.mWords = input;
-				sPush(i.mWords, joint_to_hair);
-				for (const Mat44 &m : joints)
-					sPush(i.mWords, m);
-				std::vector<Mat44> prepared(joints.size());
-				s->PrepareForScalpSkinning(joint_to_hair, joints.data(), prepared.data());
-				for (const Mat44 &m : prepared)
-					o(m);
-				Array<Vec3> vertices;
-				s->SkinScalpVertices(joint_to_hair, joints.data(), vertices);
-				for (Vec3 v : vertices)
-					o(v);
-			}
-		} },
+static Register sHairInit("phys.hair_init", {
+	{ "init", Run },
 });
 
 } // HairInitOracle
