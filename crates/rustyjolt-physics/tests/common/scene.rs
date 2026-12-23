@@ -469,6 +469,10 @@ fn execute(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) 
         "velocity" => interface.set_linear_velocity(id, line.vec3()),
         "force" => interface.add_force(id, line.vec3(), EActivation::Activate),
         "position" => interface.set_position(id, line.rvec3(), EActivation::Activate),
+        "motion" => {
+            let motion_type = motion_type(line);
+            interface.set_motion_type(id, motion_type, EActivation::Activate);
+        }
         "move_kinematic" => {
             let (position, rotation) = (line.rvec3(), line.quat());
             interface.move_kinematic(id, position, rotation, 1.0 / 60.0);
@@ -575,13 +579,17 @@ fn shape_settings(line: &mut Line) -> Arc<dyn ShapeSettings> {
     }
 }
 
-fn add(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) {
-    let motion_type = match line.word() {
+fn motion_type(line: &mut Line) -> EMotionType {
+    match line.word() {
         "static" => EMotionType::Static,
         "kinematic" => EMotionType::Kinematic,
         "dynamic" => EMotionType::Dynamic,
         word => panic!("unknown motion type {word}"),
-    };
+    }
+}
+
+fn add(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) {
+    let motion_type = motion_type(line);
     let shape = shape_settings(line).create().unwrap();
     let position = line.rvec3();
     let is_static = motion_type == EMotionType::Static;
