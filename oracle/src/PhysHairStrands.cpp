@@ -34,7 +34,7 @@ void sGroom(In &i, Array<SVertex> &outVertices, Array<SStrand> &outStrands, int 
 		for (int skip = i.Int(0, 3); skip == 0; skip = i.Int(0, 3))
 			outVertices.push_back(SVertex(Float3(0, 0, 0), 1.0f));
 		uint32 start = uint32(outVertices.size());
-		int n = i.Int(2, 6);
+		int n = i.Int(1, 6);
 		for (int v = 0; v < n; ++v)
 		{
 			// Few different values, so that there are equal distances and segments without length. The first segment of
@@ -50,6 +50,13 @@ void sGroom(In &i, Array<SVertex> &outVertices, Array<SStrand> &outStrands, int 
 			outVertices.push_back(vertex);
 		}
 		outStrands.push_back(SStrand(start, uint32(outVertices.size()), uint32(s)));
+		// sResample reads the vertex after the first one, also when the strand has only one
+		if (n == 1)
+		{
+			Float3 next = outVertices.back().mPosition;
+			next.x += 0.125f;
+			outVertices.push_back(SVertex(next, 1.0f));
+		}
 	}
 }
 
@@ -61,7 +68,8 @@ static Register sHairStrands("phys.hair_strands", {
 		Array<SStrand> strands;
 		int num_strands = i.Int(0, 3);
 		sGroom(i, vertices, strands, num_strands);
-		HairSettings::sResample(vertices, strands, uint32(i.Int(2, 12)));
+		uint32 n = i.Int(0, 15) == 0? uint32(i.Int(256, 300)) : uint32(i.Int(2, 12));
+		HairSettings::sResample(vertices, strands, n);
 		o(uint32(vertices.size()));
 		for (const SVertex &v : vertices)
 		{

@@ -46,6 +46,11 @@ fn groom(i: &mut In, num_strands: i32) -> (Vec<SVertex>, Vec<SStrand>) {
             vertices.push(vertex);
         }
         strands.push(SStrand::new(start, vertices.len() as u32, s as u32));
+        if n == 1 {
+            let mut next = vertices[vertices.len() - 1].position;
+            next.x += 0.125;
+            vertices.push(SVertex::new(next, 1.0));
+        }
     }
     (vertices, strands)
 }
@@ -60,6 +65,8 @@ fn hair_strands() {
     golden.check("resample", |i, o| {
         let num_strands = i.i32();
         let (vertices, mut strands) = groom(i, num_strands);
+        // The first number selects the range of the second one
+        i.i32();
         let n = i.i32() as u32;
         let resampled = HairSettings::resample(&vertices, &mut strands, n).unwrap();
         write_vertices(o, &resampled);

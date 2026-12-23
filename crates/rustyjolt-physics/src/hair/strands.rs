@@ -7,13 +7,13 @@ use crate::hair::{HairError, HairSettings, Material, RStrand, RVertex, SStrand, 
 use rustyjolt_core::quick_sort;
 use rustyjolt_math::Vec3;
 
-/// The number of a strand has one byte in the shaders, so 2 to 255 vertices are possible.
-const MAX_VERTICES: u32 = 255;
-
 impl HairSettings {
     /// Uses all strands to render, simulates a part of them (`simulation_strands_fraction` of the material), and attaches
     /// each render vertex to the closest simulated strand of the same material. It replaces the four lists of vertices and
     /// strands. The selection is that of C++ with the library of clang.
+    ///
+    /// A strand can have any number of vertices. [`init`](Self::init) refuses a simulated strand that does not have 2 to
+    /// 255. An error means that C++ reads out of range or that its result is not defined; the settings do not change.
     pub fn init_render_and_simulation_strands(
         &mut self,
         vertices: &[SVertex],
@@ -26,7 +26,7 @@ impl HairSettings {
         let mut num_vertices = 0_u64;
         let mut strands_of_material = [0_u32; 256];
         for strand in strands {
-            check_strand(vertices, strand)?;
+            check_range(vertices, strand)?;
             let material = strand.material_index as usize;
             check(material < self.materials.len(), "A strand has a material that does not exist")?;
             strands_of_material[material] += 1;
@@ -44,11 +44,10 @@ impl HairSettings {
         }
 
         // Copy the original strands to the render strands
-        self.render_vertices =
+        let mut render_vertices: Vec<RVertex> =
             vertices.iter().map(|v| RVertex { position: v.position, ..Default::default() }).collect();
-        self.render_strands = strands.iter().map(|s| RStrand::new(s.start_vtx, s.end_vtx)).collect();
-        self.sim_vertices.clear();
-        self.sim_strands.clear();
+        let mut sim_vertices: Vec<SVertex> = Vec::new();
+        let mut sim_strands: Vec<SStrand> = Vec::new();
 
         // Order the strands on material index
         let mut indices: Vec<u32> = (0..strands.len() as u32).collect();
@@ -66,23 +65,27 @@ impl HairSettings {
             quick_sort(simulated, |a, b| a < b); // Back to the original order
             for &index in &*simulated {
                 let strand = &strands[index as usize];
-                let start = self.sim_vertices.len() as u32;
-                self.sim_strands.push(SStrand::new(start, start + strand.vertex_count(), strand.material_index));
+                let start = sim_vertices.len() as u32;
+                sim_strands.push(SStrand::new(start, start + strand.vertex_count(), strand.material_index));
                 for v in strand.start_vtx as usize..strand.end_vtx as usize {
                     // Link the render vertex to the simulation vertex
-                    self.render_vertices[v].influences[0].vertex_index = self.sim_vertices.len() as u32;
-                    self.sim_vertices.push(vertices[v]);
+                    render_vertices[v].influences[0].vertex_index = sim_vertices.len() as u32;
+                    sim_vertices.push(vertices[v]);
                 }
             }
 
             // Attach the other strands
             for &index in &*others {
                 let render_strand = &strands[index as usize];
-                let closest = self.sim_strands[self.closest_sim_strand(render_strand)];
-                for rv in &mut self.render_vertices[render_strand.start_vtx as usize..render_strand.end_vtx as usize] {
+                let range = render_strand.start_vtx as usize..render_strand.end_vtx as usize;
+                let render = &mut render_vertices[range];
+                let closest = closest_sim_strand(&sim_vertices, &sim_strands, render, render_strand.material_index)?;
+                // There is at least one: each material simulates a strand before it attaches the others
+                let closest = sim_strands[closest];
+                for rv in render {
                     let mut closest_d_sq = f32::MAX;
                     for cv in closest.start_vtx..closest.end_vtx {
-                        let position = Vec3::from(self.sim_vertices[cv as usize].position);
+                        let position = Vec3::from(sim_vertices[cv as usize].position);
                         let d_sq = (position - Vec3::from(rv.position)).length_sq();
                         if d_sq < closest_d_sq {
                             closest_d_sq = d_sq;
@@ -92,94 +95,56 @@ impl HairSettings {
                 }
             }
         }
+        self.render_strands = strands.iter().map(|s| RStrand::new(s.start_vtx, s.end_vtx)).collect();
+        self.render_vertices = render_vertices;
+        self.sim_vertices = sim_vertices;
+        self.sim_strands = sim_strands;
         Ok(())
-    }
-
-    /// The simulated strand of the same material with the smallest distance to the vertices of `render_strand`.
-    fn closest_sim_strand(&self, render_strand: &SStrand) -> usize {
-        let mut closest_d_sq = f32::MAX;
-        let mut closest_strand = 0;
-        let render = &self.render_vertices[render_strand.start_vtx as usize..render_strand.end_vtx as usize];
-        for (index, sim_strand) in self.sim_strands.iter().enumerate() {
-            if sim_strand.material_index != render_strand.material_index {
-                continue;
-            }
-            let position = |v: u32| Vec3::from(self.sim_vertices[v as usize].position);
-
-            // The first 2 vertices of the simulated strand
-            let v_max = sim_strand.end_vtx - 1;
-            let mut v_next = (sim_strand.start_vtx + 1).min(v_max);
-            let mut v_pos = position(sim_strand.start_vtx);
-            let mut v_next_pos = position(v_next);
-
-            let mut d_sq_total = 0.0;
-            for rv in render {
-                let rv_pos = Vec3::from(rv.position);
-
-                // The closest simulated vertex. The strands do not turn back, so the search only goes forward.
-                let mut d_sq = (rv_pos - v_pos).length_sq();
-                let mut d_sq_next = (rv_pos - v_next_pos).length_sq();
-                while d_sq_next < d_sq {
-                    v_next = (v_next + 1).min(v_max);
-                    v_pos = v_next_pos;
-                    v_next_pos = position(v_next);
-                    d_sq = d_sq_next;
-                    d_sq_next = (rv_pos - v_next_pos).length_sq();
-                }
-
-                d_sq_total += d_sq;
-                if d_sq_total > closest_d_sq {
-                    break;
-                }
-            }
-
-            if d_sq_total < closest_d_sq {
-                closest_d_sq = d_sq_total;
-                closest_strand = index;
-            }
-        }
-        closest_strand
     }
 
     /// Gives all strands the same number of vertices, with equal distances, and returns the new vertices. Call it before
     /// [`init_render_and_simulation_strands`](Self::init_render_and_simulation_strands). C++: `sResample`, which replaces
     /// the vertices.
+    ///
+    /// An error means that C++ reads out of range, or calculates 0/0: a strand without length gets 2 vertices only.
     pub fn resample(
         vertices: &[SVertex],
         strands: &mut [SStrand],
         num_vertices_per_strand: u32,
     ) -> Result<Vec<SVertex>, HairError> {
         let n = num_vertices_per_strand;
-        check((2..=MAX_VERTICES).contains(&n), "A strand must have 2 to 255 vertices")?;
+        check(n >= 2, "A strand must have at least 2 vertices")?;
         let total = (strands.len() as u64).saturating_mul(u64::from(n));
         check(total <= u64::from(u32::MAX), "Too many vertices")?;
 
-        let mut out = Vec::with_capacity(total as usize);
+        let mut out = Vec::new();
+        check(out.try_reserve_exact(total as usize).is_ok(), "Too many vertices")?;
         for strand in &*strands {
             check_range(vertices, strand)?;
             let length = strand.measure_length(vertices);
-            // Also a strand with less than 2 vertices
-            check(length != 0.0, "A strand has no length")?;
 
-            let strand = &vertices[strand.start_vtx as usize..strand.end_vtx as usize];
-            out.push(strand[0]);
+            // C++ reads the first 2 vertices and the last one, also for a strand with less than 2 vertices
+            let (start, end) = (strand.start_vtx as usize, strand.end_vtx as usize);
+            check(start + 1 < vertices.len() && end > 0, "A strand is outside the vertices")?;
+            out.push(vertices[start]);
 
             let mut cur_length = 0.0;
-            let mut segment = 0;
+            let mut v0 = start;
             let segment_length_of =
-                |i: usize| (Vec3::from(strand[i + 1].position) - Vec3::from(strand[i].position)).length();
-            let mut segment_length = segment_length_of(0);
+                |i: usize| (Vec3::from(vertices[i + 1].position) - Vec3::from(vertices[i].position)).length();
+            let mut segment_length = segment_length_of(v0);
+            check(n == 2 || length != 0.0 || segment_length != 0.0, "A strand has no length")?;
             for resampled_point in 1..n - 1 {
                 let desired_len = resampled_point as f32 * length / (n - 1) as f32;
                 while cur_length + segment_length < desired_len {
                     cur_length += segment_length;
-                    segment += 1;
-                    // The sum of all segments is `length`, and `desired_len` is below it
-                    debug_assert!(segment + 1 < strand.len());
-                    segment_length = segment_length_of(segment);
+                    v0 += 1;
+                    // Only rounding with millions of vertices can go past the strand, and C++ then reads what follows
+                    check(v0 + 1 < vertices.len(), "A strand is outside the vertices")?;
+                    segment_length = segment_length_of(v0);
                 }
 
-                let (v0, v1) = (&strand[segment], &strand[segment + 1]);
+                let (v0, v1) = (&vertices[v0], &vertices[v0 + 1]);
                 let mut out_v = *v0;
                 let fraction = (desired_len - cur_length) / segment_length;
                 let p0 = Vec3::from(v0.position);
@@ -187,7 +152,7 @@ impl HairSettings {
                 out_v.inv_mass = if v0.inv_mass + (v1.inv_mass - v0.inv_mass) * fraction < 0.5 { 0.0 } else { 1.0 };
                 out.push(out_v);
             }
-            out.push(strand[strand.len() - 1]);
+            out.push(vertices[end - 1]);
         }
 
         for (i, strand) in strands.iter_mut().enumerate() {
@@ -196,6 +161,59 @@ impl HairSettings {
         }
         Ok(out)
     }
+}
+
+/// The simulated strand of the same material with the smallest distance to the vertices of `render_strand`.
+fn closest_sim_strand(
+    sim_vertices: &[SVertex],
+    sim_strands: &[SStrand],
+    render: &[RVertex],
+    material_index: u32,
+) -> Result<usize, HairError> {
+    let position = |v: u32| {
+        let vertex = sim_vertices.get(v as usize).map(|v| Vec3::from(v.position));
+        vertex.ok_or(HairError::Invalid("A simulated strand without vertices".into()))
+    };
+    let mut closest_d_sq = f32::MAX;
+    let mut closest_strand = 0;
+    for (index, sim_strand) in sim_strands.iter().enumerate() {
+        if sim_strand.material_index != material_index {
+            continue;
+        }
+        // The first 2 vertices of the simulated strand
+        // Wraps for a strand without vertices, as C++
+        let v_max = sim_strand.end_vtx.wrapping_sub(1);
+        let mut v_next = (sim_strand.start_vtx + 1).min(v_max);
+        let mut v_pos = position(sim_strand.start_vtx)?;
+        let mut v_next_pos = position(v_next)?;
+
+        let mut d_sq_total = 0.0;
+        for rv in render {
+            let rv_pos = Vec3::from(rv.position);
+
+            // The closest simulated vertex. The strands do not turn back, so the search only goes forward.
+            let mut d_sq = (rv_pos - v_pos).length_sq();
+            let mut d_sq_next = (rv_pos - v_next_pos).length_sq();
+            while d_sq_next < d_sq {
+                v_next = (v_next + 1).min(v_max);
+                v_pos = v_next_pos;
+                v_next_pos = position(v_next)?;
+                d_sq = d_sq_next;
+                d_sq_next = (rv_pos - v_next_pos).length_sq();
+            }
+
+            d_sq_total += d_sq;
+            if d_sq_total > closest_d_sq {
+                break;
+            }
+        }
+
+        if d_sq_total < closest_d_sq {
+            closest_d_sq = d_sq_total;
+            closest_strand = index;
+        }
+    }
+    Ok(closest_strand)
 }
 
 /// How many of the `count` strands of a material are simulated, before the minimum of 1.
@@ -212,11 +230,6 @@ fn check_range(vertices: &[SVertex], strand: &SStrand) -> Result<(), HairError> 
         strand.start_vtx <= strand.end_vtx && strand.end_vtx as usize <= vertices.len(),
         "A strand is outside the vertices",
     )
-}
-
-fn check_strand(vertices: &[SVertex], strand: &SStrand) -> Result<(), HairError> {
-    check_range(vertices, strand)?;
-    check((2..=MAX_VERTICES).contains(&strand.vertex_count()), "A strand must have 2 to 255 vertices")
 }
 
 /// `std::mt19937` with its default seed.
@@ -393,7 +406,7 @@ mod tests {
         }
         assert!(refused(1.0, &v, &[]));
         let end = v.len() as u32;
-        for bad in [(0, 0), (0, 1), (2, 258), (0, end + 1), (3, 2)] {
+        for bad in [(0, end + 1), (3, 2)] {
             assert!(refused(1.0, &v, &[SStrand::new(bad.0, bad.1, 0)]), "{bad:?}");
         }
         assert!(refused(1.0, &v, &[SStrand::new(0, 2, 1)]));
@@ -407,6 +420,86 @@ mod tests {
         assert!(s.init_render_and_simulation_strands(&v, &[SStrand::new(0, 2, 255)]).is_ok());
         s.materials.push(settings(1.0).materials[0].clone());
         assert!(s.init_render_and_simulation_strands(&v, &[SStrand::new(0, 2, 255)]).is_err());
+    }
+
+    #[test]
+    fn strands_of_any_length() {
+        // The strands 0 and 3 are render only: 1, 300 and no vertices
+        let mut v = Vec::new();
+        let strands = [
+            strand(&mut v, 0.0, 0.0, 1, 0),
+            strand(&mut v, 1.0, 0.0, 300, 0),
+            strand(&mut v, 2.0, 0.0, 0, 0),
+            strand(&mut v, 3.0, 0.0, 3, 0),
+            strand(&mut v, 4.0, 0.0, 3, 0),
+        ];
+        let mut s = settings(0.375);
+        s.init_render_and_simulation_strands(&v, &strands).unwrap();
+        assert_eq!(s.sim_strands, [SStrand::new(0, 3, 0), SStrand::new(3, 6, 0)]);
+        assert_eq!(attached_to(&s, 0), [0]);
+        assert_eq!(attached_to(&s, 1)[..4], [0, 1, 2, 2]);
+        s.init().unwrap();
+
+        // Simulated, such a strand is accepted here and refused by `init`
+        for n in [1, 256] {
+            let mut v = Vec::new();
+            let strands = [strand(&mut v, 0.0, 0.0, n, 0)];
+            let mut s = settings(1.0);
+            s.init_render_and_simulation_strands(&v, &strands).unwrap();
+            assert!(s.init().is_err());
+        }
+
+        // The search of a simulated strand with one vertex stays on it
+        let mut s = settings(0.5);
+        let one = SStrand::new(0, 1, 0);
+        s.init_render_and_simulation_strands(&[SVertex::default()], &[one, one]).unwrap();
+
+        // The first simulated strand has no vertices: the search of C++ reads past the end
+        let mut s = settings(0.5);
+        let strands = [SStrand::new(0, 0, 0), SStrand::new(0, 1, 0)];
+        assert!(s.init_render_and_simulation_strands(&[SVertex::default()], &strands).is_err());
+        assert!(s.sim_strands.is_empty() && s.render_vertices.is_empty());
+    }
+
+    #[test]
+    fn number_of_simulated_strands_in_f64() {
+        // 0.1 as f32 is above 0.1
+        let mut v = Vec::new();
+        let strands: Vec<SStrand> = (0..10).map(|i| strand(&mut v, i as f32, 0.0, 2, 0)).collect();
+        let mut s = settings(0.1);
+        s.init_render_and_simulation_strands(&v, &strands).unwrap();
+        assert_eq!(s.sim_strands.len(), 2);
+    }
+
+    #[test]
+    fn search_starts_at_the_second_vertex() {
+        // Both vertices of the first strand are at the second vertex of the strand 3, which is the closest
+        let mut v = Vec::new();
+        let first = strand(&mut v, 0.5, 1.0, 1, 0);
+        v.push(v[0]);
+        let strands = [
+            SStrand::new(first.start_vtx, first.end_vtx + 1, 0),
+            strand(&mut v, -9.0, 0.0, 2, 0),
+            strand(&mut v, -9.0, 0.0, 2, 0),
+            strand(&mut v, 0.0, 0.0, 3, 0),
+            strand(&mut v, 1.5, 1.0, 2, 0),
+        ];
+        let mut s = settings(0.375);
+        s.init_render_and_simulation_strands(&v, &strands).unwrap();
+        assert_eq!(attached_to(&s, 0), [1, 1]);
+    }
+
+    #[test]
+    fn without_a_distance_the_first_strand_is_taken() {
+        // Each distance is finite, their sum is not: the strand of the other material stays the closest one
+        let mut v = Vec::new();
+        let strands =
+            [strand(&mut v, 0.0, 0.0, 2, 0), strand(&mut v, 1.0, 0.0, 2, 1), strand(&mut v, 1.4e19, 0.0, 2, 1)];
+        let mut s = settings(1.0);
+        s.materials.push(settings(0.5).materials[0].clone());
+        s.init_render_and_simulation_strands(&v, &strands).unwrap();
+        assert_eq!(s.sim_strands.len(), 2);
+        assert_eq!(attached_to(&s, 2), [0, 0]);
     }
 
     /// A new vertex at the end of a segment has the other values of the start of the segment, as C++.
@@ -431,14 +524,21 @@ mod tests {
         };
         assert_eq!(resample(&[good], 2).unwrap(), 2);
         assert_eq!(resample(&[good, good], 255).unwrap(), 510);
-        for n in [0, 1, 256, u32::MAX] {
+        assert_eq!(resample(&[good], 1000).unwrap(), 1000);
+        for n in [0, 1] {
             assert!(resample(&[good], n).is_err(), "{n}");
         }
-        // One vertex, no length, outside the vertices
-        for bad in [(0, 1), (1, 1), (0, 4), (2, 1)] {
-            assert!(resample(&[good, SStrand::new(bad.0, bad.1, 0)], 3).is_err(), "{bad:?}");
+        assert!(resample(&[good, good], u32::MAX).is_err());
+        // Outside the vertices, and C++ reads the vertex after the first one
+        for bad in [(0, 4), (2, 1), (2, 3), (0, 0)] {
+            assert!(resample(&[good, SStrand::new(bad.0, bad.1, 0)], 2).is_err(), "{bad:?}");
         }
+        // One vertex or none: the next vertex gives the segment
+        assert_eq!(resample(&[SStrand::new(0, 1, 0), SStrand::new(1, 1, 0)], 3).unwrap(), 6);
+
+        // Without length only 2 vertices, the others would be 0/0
         let mut same = [SStrand::new(0, 2, 0)];
         assert!(HairSettings::resample(&[v[0], v[0]], &mut same, 3).is_err());
+        assert_eq!(HairSettings::resample(&[v[0], v[0]], &mut same, 2).unwrap(), [v[0], v[0]]);
     }
 }

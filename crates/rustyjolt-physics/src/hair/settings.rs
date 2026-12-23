@@ -337,7 +337,7 @@ pub struct HairSettings {
     /// The number of weights per vertex.
     pub scalp_num_skin_weights_per_vertex: u32,
     /// The number of iterations of the solver per second.
-    /// A very large product with `max_delta_time` is accepted as in C++: an update then only takes very long.
+    /// `Hair::update` gives an error when one call needs more than 65,536 iterations.
     pub num_iterations_per_second: u32,
     /// The longest time step. A longer one makes the hair slower than the time.
     pub max_delta_time: f32,
