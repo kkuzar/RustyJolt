@@ -1,0 +1,23 @@
+# The keys for all samples: first frame, last frame, key. Frames start at 0. A sample looks only at the keys that it knows.
+30 399 Up
+120 199 Left
+240 319 Right
+430 549 Down
+500 599 Left
+# Jump
+60 60 RControl
+150 150 RControl
+240 240 RControl
+330 330 RControl
+510 510 RControl
+# Crouch and stand up, brake of the tank
+210 210 RShift
+300 300 RShift
+# Hand brake
+330 359 Z
+100 100 X
+400 429 C
+# Gun of the tank
+50 50 Return
+250 250 Return
+450 450 Return

@@ -1,0 +1,33 @@
+name: Samples
+
+# The golden files of the samples depend only on C++, so this does not run for a change of Rust code.
+on:
+  pull_request:
+    paths: [legacy/**, oracle/samples/**, oracle/samples.sh, .github/workflows/samples.yml]
+  push:
+    branches: [master]
+    paths: [legacy/**, oracle/samples/**, oracle/samples.sh, .github/workflows/samples.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: samples-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The files were made on macOS arm64. Linux makes them again, on arm64 and on x64, and they must be the same.
+  golden:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: rm -r oracle/samples/golden && oracle/samples.sh && git add -A oracle/samples/golden && git diff --cached --exit-code --stat

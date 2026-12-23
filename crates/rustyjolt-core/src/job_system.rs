@@ -12,6 +12,8 @@
 //! searches again after every wake-up. The worker threads of the pool sleep in the same way.
 //! User code (jobs, drops of closures, `JobSystem::queue_jobs`) never runs under the lock.
 
+#[cfg(not(loom))]
+use crate::sync::SPINS;
 use crate::sync::{AtomicBool, Mutex, Ordering, RwLock, RwLockWriteGuard, thread, thread::Thread};
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -20,10 +22,6 @@ use std::slice;
 use std::sync::TryLockError;
 // `Arc` only counts references. The one of loom cannot hold a `dyn JobSystem`.
 use std::sync::{Arc, PoisonError};
-
-/// How often [`lock`] tries before the thread sleeps.
-#[cfg(not(loom))]
-const SPINS: u32 = 300;
 
 /// Runs jobs. Implement this to run them on the threads of another job system.
 pub trait JobSystem: Send + Sync {

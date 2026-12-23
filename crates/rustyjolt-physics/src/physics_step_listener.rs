@@ -5,6 +5,7 @@
 
 use crate::*;
 use rustyjolt_math::{Quat, RVec3, Vec3};
+use std::any::Any;
 
 /// The default of `IsNearZero` in C++.
 const NEAR_ZERO: f32 = 1.0e-12;
@@ -26,7 +27,11 @@ pub struct StepListenerContext<'a> {
     pub gravity: Vec3,
     active_bodies: &'a ActiveBodies,
     constraints: &'a ConstraintList,
+    layer_filters: LayerFilters<'a>,
 }
+
+/// What [`PhysicsSystem`] has for its default filters.
+pub(crate) type LayerFilters<'a> = (&'a dyn ObjectVsBroadPhaseLayerFilter, &'a dyn ObjectLayerPairFilter);
 
 impl<'a> StepListenerContext<'a> {
     /// The step makes it.
@@ -36,8 +41,19 @@ impl<'a> StepListenerContext<'a> {
         (is_first_step, is_last_step): (bool, bool),
         active_bodies: &'a ActiveBodies,
         constraints: &'a ConstraintList,
+        layer_filters: LayerFilters<'a>,
     ) -> Self {
-        Self { step, delta_time, is_first_step, is_last_step, gravity, active_bodies, constraints }
+        Self { step, delta_time, is_first_step, is_last_step, gravity, active_bodies, constraints, layer_filters }
+    }
+
+    /// See [`PhysicsSystem::get_default_broad_phase_layer_filter`].
+    pub fn get_default_broad_phase_layer_filter(&self, layer: ObjectLayer) -> DefaultBroadPhaseLayerFilter<'a> {
+        DefaultBroadPhaseLayerFilter { object_vs_broad_phase_layer_filter: self.layer_filters.0, layer }
+    }
+
+    /// See [`PhysicsSystem::get_default_layer_filter`].
+    pub fn get_default_layer_filter(&self, layer: ObjectLayer) -> DefaultObjectLayerFilter<'a> {
+        DefaultObjectLayerFilter { object_layer_pair_filter: self.layer_filters.1, layer }
     }
 
     /// As in [`BodyInterface`]: `f` changes a body that is not static, and returns the velocities that can activate it.
@@ -170,6 +186,24 @@ impl<'a> StepListenerContext<'a> {
     /// See [`PhysicsSystem::with_constraint`]. `f` must not call it for the same constraint.
     pub fn with_constraint<R>(&self, id: ConstraintId, f: impl FnOnce(&mut dyn Constraint) -> R) -> Option<R> {
         self.constraints.with_constraint(id, f)
+    }
+
+    /// See [`PhysicsSystem::with_constraint_as`].
+    pub fn with_constraint_as<C: Constraint, R>(&self, id: ConstraintId, f: impl FnOnce(&mut C) -> R) -> Option<R> {
+        self.with_constraint(id, |constraint| (constraint as &mut dyn Any).downcast_mut().map(f))?
+    }
+
+    /// See [`PhysicsSystem::with_constraint_and_bodies`].
+    pub fn with_constraint_and_bodies<C: TwoBodyConstraint, R>(
+        &self,
+        id: ConstraintId,
+        f: impl FnOnce(&mut C, BodyRef, BodyRef) -> R,
+    ) -> Option<R> {
+        self.with_constraint_as(id, |constraint: &mut C| {
+            let body = |id: BodyID| if id.is_invalid() { Some(Body::fixed_to_world()) } else { self.step.body(id) };
+            let (body1, body2) = (body(constraint.get_body1())?, body(constraint.get_body2())?);
+            Some(f(constraint, body1, body2))
+        })?
     }
 }
 

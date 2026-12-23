@@ -1,0 +1,16 @@
+# Chains with limits for swing and twist: a cone from the world, a pyramid from a kinematic body, and one with locked axes
+steps 45
+add static box 20 1 20 0.05  0 -5 0
+add dynamic box 0.4 0.2 0.3 0.05  1 0 0  grid 6 1 1 1 0 0
+constraint SwingTwist world 1  mPosition1 0.5 0 0 mPosition2 0.5 0 0 mNormalHalfConeAngle 0.6 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4
+chain SwingTwist 1 5  mNormalHalfConeAngle 0.4 mPlaneHalfConeAngle 0.2 mTwistMinAngle -0.1 mTwistMaxAngle 0.3
+add kinematic box 0.4 0.2 0.3 0.05  0 0 5  velocity 0 1 2 angular_velocity 2 0 1
+add dynamic box 0.4 0.2 0.3 0.05  1 0 5  velocity 0 0 3 grid 5 1 1 1 0 0
+chain SwingTwist 7 5  mSwingType 1 mNormalHalfConeAngle 0.4 mPlaneHalfConeAngle 0.2 mTwistMinAngle -0.1 mTwistMaxAngle 0.3
+# Twist along X: around Y only, around Z only, twist only, all free
+add static box 0.4 0.2 0.3 0.05  0 0 10
+add dynamic box 0.4 0.2 0.3 0.05  1 0 10  velocity 0 4 6 angular_velocity 9 0 0 grid 4 1 1 1 0 0
+constraint SwingTwist 13 14  mPosition1 0.5 0 10 mPosition2 0.5 0 10 mPlaneHalfConeAngle 0.3
+constraint SwingTwist 14 15  mPosition1 1.5 0 10 mPosition2 1.5 0 10 mNormalHalfConeAngle 0.3
+constraint SwingTwist 15 16  mPosition1 2.5 0 10 mPosition2 2.5 0 10 mTwistMinAngle -0.3 mTwistMaxAngle 0.1
+constraint SwingTwist 16 17  mPosition1 3.5 0 10 mPosition2 3.5 0 10 mNormalHalfConeAngle 3.1415 mPlaneHalfConeAngle 3.1415 mTwistMinAngle -3.1415 mTwistMaxAngle 3.1415

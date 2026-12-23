@@ -5,6 +5,8 @@
 
 //! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
 
+mod scene_constraints;
+
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{HASH_SEED, JobSystem, JobSystemThreadPool, quick_sort};
 use rustyjolt_geometry::{IndexedTriangle, Plane};
@@ -48,6 +50,11 @@ trait SceneGroup {
 
 const NON_MOVING: ObjectLayer = ObjectLayer(0);
 const MOVING: ObjectLayer = ObjectLayer(1);
+
+#[path = "logging_soft_body_contact_listener.rs"]
+mod logging_soft_body_contact_listener;
+#[path = "scene_soft_body.rs"]
+mod scene_soft_body;
 
 /// `PerformanceTest/Layers.h`: layer 0 does not move and collides only with layer 1. The broad phase layers are the
 /// same.
@@ -306,6 +313,8 @@ pub struct SceneFile {
     collision_steps: u32,
     commands: Vec<(Option<usize>, Vec<String>)>,
     bodies: Vec<BodyID>,
+    soft: scene_soft_body::SoftScene,
+    constraints: scene_constraints::SceneConstraints,
     groups: Vec<Box<dyn SceneGroup>>,
 }
 
@@ -339,6 +348,8 @@ impl SceneFile {
             collision_steps: 1,
             commands,
             bodies: Vec::new(),
+            soft: Default::default(),
+            constraints: Default::default(),
             groups: vec![
                 Box::<scene_character::Group>::default(),
                 Box::<scene_character_virtual::Group>::default(),
@@ -362,6 +373,9 @@ impl SceneFile {
                     let body = self.bodies[line.get::<usize>()];
                     self.system.add_step_listener(Arc::new(Listener(body, AtomicU32::new(0))));
                 }
+                "soft_attributes" | "soft_body" | "soft_listener" | "custom_update" | "skin" | "vertex_velocity"
+                | "vertex_inv_mass" => self.soft.execute(&self.system, &mut self.bodies, &mut line),
+                _ if self.constraints.execute(&self.system, &self.bodies, &mut line) => {}
                 command => {
                     let mut rest = Line(words[1..].iter());
                     let (system, bodies) = (&self.system, &mut self.bodies);
@@ -374,6 +388,9 @@ impl SceneFile {
             }
             assert_eq!(line.0.len(), 0, "{words:?} is too long");
         }
+        if step.is_some() {
+            self.soft.update(&self.system, self.delta_time);
+        }
     }
 }
 
@@ -384,6 +401,14 @@ pub fn trace(name: &str, num_threads: usize, golden: &Trace) -> Trace {
     scene.system.set_contact_listener(Some(log.clone()));
     scene.system.set_body_activation_listener(Some(log.clone()));
     scene.execute(None);
+    // Only for these scenes: with a listener, sensors are handled differently
+    if !scene.soft.listener.is_empty() {
+        let listener = logging_soft_body_contact_listener::LoggingSoftBodyContactListener {
+            log: log.clone(),
+            modes: scene.soft.listener.clone(),
+        };
+        scene.system.set_soft_body_contact_listener(Some(Arc::new(listener)));
+    }
     scene.system.optimize_broad_phase().unwrap();
 
     let jobs = jobs(num_threads.min(scene.max_threads));
@@ -448,8 +473,36 @@ fn execute(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) 
             let (position, rotation) = (line.rvec3(), line.quat());
             interface.move_kinematic(id, position, rotation, 1.0 / 60.0);
         }
+        _ if command.starts_with("compound_") => edit_compound(interface, id, command, line),
         _ => panic!("unknown command {command}"),
     }
+}
+
+/// Changes a mutable compound and tells the system.
+fn edit_compound(interface: BodyInterface, id: BodyID, command: &str, line: &mut Line) {
+    let shape = interface.get_shape(id).unwrap();
+    let compound = shape.as_mutable_compound().unwrap();
+    let center_of_mass = shape.get_center_of_mass();
+    if command == "compound_adjust" {
+        compound.adjust_center_of_mass().unwrap();
+    } else {
+        let index = line.get();
+        if command == "compound_remove" {
+            compound.remove_shape(index).unwrap();
+        } else {
+            let (position, rotation) = (line.vec3(), line.quat());
+            let mut child = || shape_settings(line).create().unwrap();
+            match command {
+                "compound_add" => {
+                    compound.add_shape(position, rotation, child(), 0, index).unwrap();
+                }
+                "compound_modify" => compound.modify_shape(index, position, rotation, None).unwrap(),
+                "compound_replace" => compound.modify_shape(index, position, rotation, Some(child())).unwrap(),
+                _ => panic!("unknown command {command}"),
+            }
+        }
+    }
+    interface.notify_shape_changed(id, center_of_mass, true, EActivation::Activate).unwrap();
 }
 
 /// The heights of `mesh_grid` and `height_field`: 5 different ones.
