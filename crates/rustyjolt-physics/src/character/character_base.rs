@@ -69,7 +69,7 @@ impl BinaryState for EGroundState {
     }
 }
 
-/// What [`Character`](crate::Character) and [`CharacterVirtual`] have in common: the shape, the slopes and the ground.
+/// What [`Character`](crate::Character) and `CharacterVirtual` have in common: the shape, the slopes and the ground.
 #[derive(Clone)]
 pub struct CharacterBase {
     pub(crate) shape: Shape,
@@ -327,17 +327,29 @@ mod tests {
     fn state() {
         let mut c = character();
         assert!(!c.is_supported());
+        c.ground_state = EGroundState::NotSupported;
+        assert!(!c.is_supported());
         c.ground_state = EGroundState::OnSteepGround;
         c.ground_body_id = BodyID::new(3);
+        c.ground_sub_shape_id = SubShapeID::from_value(7);
+        c.ground_position = RVec3::new(1.0, 2.0, 3.0);
         c.ground_normal = Vec3::axis_z();
-        c.ground_user_data = 5;
+        c.ground_velocity = Vec3::new(4.0, 5.0, 6.0);
         let mut state = StateRecorder::default();
         c.save_state(&mut state).unwrap();
         let mut other = character();
+        other.ground_user_data = 5;
+        other.ground_material = std::sync::Arc::new(PhysicsMaterialSimple::default());
         other.restore_state(&mut state).unwrap();
         assert!(other.is_supported());
-        assert_eq!((other.get_ground_body_id(), other.get_ground_normal()), (BodyID::new(3), Vec3::axis_z()));
+        assert_eq!(
+            (other.get_ground_body_id(), other.get_ground_sub_shape_id()),
+            (c.ground_body_id, c.ground_sub_shape_id)
+        );
+        assert_eq!((other.get_ground_position(), other.get_ground_normal()), (c.ground_position, Vec3::axis_z()));
+        assert_eq!(other.get_ground_velocity(), c.ground_velocity);
         assert_eq!(other.get_ground_user_data(), 0);
+        assert!(std::sync::Arc::ptr_eq(other.get_ground_material(), default_physics_material()));
 
         let mut bad = StateRecorder::default();
         4_u32.save_binary_state(&mut bad).unwrap();
