@@ -501,7 +501,7 @@ impl World {
     }
 }
 
-/// A scaled compound of boxes and a compound of boxes.
+/// A scaled compound of boxes and a compound of boxes. One of them can be mutable.
 fn compound(s: &mut Script) -> Shape {
     // Any rotation only allows a uniform scale
     let uniform = s.u(2) == 0;
@@ -516,17 +516,24 @@ fn compound(s: &mut Script) -> Shape {
         };
         settings.add_shape(position, rotation, child, 0);
     };
-    let create = |base| StaticCompoundShapeSettings { base }.create().unwrap();
+    let kind = s.u(3);
+    let create = |base, mutable| -> Shape {
+        if mutable {
+            MutableCompoundShapeSettings { base }.create().unwrap()
+        } else {
+            StaticCompoundShapeSettings { base }.create().unwrap()
+        }
+    };
     let (mut inner, mut outer) = (CompoundShapeSettings::default(), CompoundShapeSettings::default());
     for _ in 0..2 {
         let child = shape(s, 1);
         add(s, &mut inner, Vec3::axis_z(), child);
     }
-    add(s, &mut outer, Vec3::axis_y(), create(inner));
+    add(s, &mut outer, Vec3::axis_y(), create(inner, kind == 1));
     let child = shape(s, 1);
     add(s, &mut outer, Vec3::axis_x(), child);
     let scale = if uniform { Vec3::replicate(s.f(0.5, 1.5)) } else { s.v(0.5, 1.5) };
-    ScaledShape::new(create(outer), scale).unwrap().into()
+    ScaledShape::new(create(outer, kind == 2), scale).unwrap().into()
 }
 
 fn put_contact(o: &mut Out, c: &CharacterContact) {

@@ -335,7 +335,7 @@ impl<R: Clone, T: CollisionCollectorTraits> CollisionCollector<R, T> for AnyHitC
     }
 
     fn add_hit(&mut self, result: &R) {
-        debug_assert!(self.hit.is_none(), "a hit after the early out");
+        // C++ asserts that there is one call. A mutable compound shape makes more, for valid input, and the last one stays
         self.early_out_fraction = T::SHOULD_EARLY_OUT_FRACTION;
         self.hit = Some(result.clone());
     }
