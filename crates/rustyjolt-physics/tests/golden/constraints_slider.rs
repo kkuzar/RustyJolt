@@ -91,4 +91,5 @@ fn constraints_slider() {
     golden.check("solve", cases::<SliderConstraint>);
     golden.check("at_maximum", at_maximum);
     golden.check("no_mass", no_mass);
+    golden.check("changed_body", changed_body::<SliderConstraint>);
 }

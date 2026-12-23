@@ -328,11 +328,13 @@ mod tests {
             check_matrix(columns.try_inversed().unwrap(), m.try_inversed_3x3().unwrap(), "try_inversed");
             check_matrix(columns.scaled(-0.2), m * -0.2, "scaled");
             assert!(Columns::default().try_inversed().is_none());
-            let p = Quat::new(0.1, v[2], -0.0, v[1] - 0.2).normalized();
-            let product = Lanes::from(q.get_xyzw()).multiply_quat(p.get_xyzw().into());
             let quat_bits = |q: Quat| [q.get_x(), q.get_y(), q.get_z(), q.get_w()].map(f32::to_bits);
-            assert_eq!(product.to_array().map(f32::to_bits), quat_bits(q * p));
-            assert_eq!(product.normalized_quat().to_array().map(f32::to_bits), quat_bits((q * p).normalized()));
+            // The W of the second product is -0 for some
+            for p in [Quat::new(0.1, v[2], -0.0, v[1] - 0.2), Quat::new(0.1, 0.0, 0.0, -0.0)].map(Quat::normalized) {
+                let product = Lanes::from(q.get_xyzw()).multiply_quat(p.get_xyzw().into());
+                assert_eq!(product.to_array().map(f32::to_bits), quat_bits(q * p));
+                assert_eq!(product.normalized_quat().to_array().map(f32::to_bits), quat_bits((q * p).normalized()));
+            }
             for w in vectors() {
                 check(Lanes::from(v).cross(w.into()), v.cross(w), "cross");
                 assert_eq!(Lanes::from(v).dot(w.into()).to_bits(), v.dot(w).to_bits());
