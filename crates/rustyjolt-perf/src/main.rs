@@ -9,16 +9,17 @@
 #[path = "../../rustyjolt-physics/tests/common/scene.rs"]
 #[allow(dead_code)] // Only the scenes, without the traces
 mod scene;
+mod scenes;
 
 use rustyjolt_core::hash_bytes;
-use rustyjolt_physics::{EPhysicsUpdateError, EStateRecorderState, PhysicsSystem, StateRecorder};
+use rustyjolt_physics::{EMotionQuality, EPhysicsUpdateError, EStateRecorderState, PhysicsSystem, StateRecorder};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "Usage:
--s=<scene>: Select scene (Pyramid)
+-s=<scene>: Select scene (ConvexVsMesh, ConvexHullPile, Pyramid, LargeMesh, MaxBodies, HighSpeed)
 -i=<num physics steps>: Number of physics steps to simulate (default 500)
 -q=<quality>: Test only with specified quality (Discrete, LinearCast)
 -t=<num threads>: Test only with N threads (default is to iterate over 1 .. num hardware threads)
@@ -41,6 +42,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    let mut selected = None;
     let max_threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (mut qualities, mut threads) = (vec!["Discrete", "LinearCast"], (1..=max_threads).collect());
     let (mut num_steps, mut repeat, mut validate_hash) = (500, 1, None);
@@ -49,8 +51,7 @@ fn run() -> Result<(), String> {
         let (name, value) = arg.split_once('=').unwrap_or((&arg, ""));
         let number = || value.parse::<usize>().map_err(|e| format!("{arg}: {e}"));
         match name {
-            "-s" if value == "Pyramid" => {}
-            "-s" => return Err("Invalid scene".into()),
+            "-s" => selected = Some(*scenes::SCENES.iter().find(|(name, _)| *name == value).ok_or("Invalid scene")?),
             "-i" => num_steps = number()?,
             "-q" => qualities.retain(|quality| *quality == value),
             "-t" if value == "max" => threads = vec![max_threads],
@@ -75,18 +76,24 @@ fn run() -> Result<(), String> {
 
     let precision = if cfg!(feature = "double-precision") { "Double" } else { "Single" };
     println!("{precision} precision {} (Cross Platform Deterministic)", std::env::consts::ARCH);
-    println!("Running scene: Pyramid\nMotion Quality, Thread Count, Steps / Second, Hash");
+    // Without `-s`, C++ runs Ragdoll, or ConvexVsMesh when it cannot load ragdolls
+    let (name, load) = selected.unwrap_or(scenes::SCENES[0]);
+    println!("Running scene: {}", if name == "LargeMesh" { "LargeMeshScene" } else { name });
+    let start_scene = load();
+    println!("Motion Quality, Thread Count, Steps / Second, Hash");
     for _ in 0..repeat {
-        // As in C++, the scene Pyramid does not use the quality: its bodies are always discrete
         for quality in &qualities {
             for &num_threads in &threads {
                 let jobs = scene::jobs(num_threads);
-                let mut scene = scene::SceneFile::load("Pyramid");
-                scene.execute(None);
+                let motion_quality = match *quality {
+                    "Discrete" => EMotionQuality::Discrete,
+                    _ => EMotionQuality::LinearCast,
+                };
+                let system = start_scene(motion_quality);
                 if no_sleep {
-                    disable_sleep(&scene.system);
+                    disable_sleep(&system);
                 }
-                scene.system.optimize_broad_phase().map_err(|e| format!("{e:?}"))?;
+                system.optimize_broad_phase().map_err(|e| format!("{e:?}"))?;
 
                 let quality_lower = quality.to_lowercase();
                 let open = |write, name: String| {
@@ -98,13 +105,12 @@ fn run() -> Result<(), String> {
                 let mut times = Vec::with_capacity(num_steps);
                 for step in 0..num_steps {
                     let start = Instant::now();
-                    scene.execute(Some(step));
-                    let error = scene.system.update(1.0 / 60.0, 1, &jobs);
+                    let error = system.update(1.0 / 60.0, 1, &jobs);
                     times.push(start.elapsed());
                     assert_eq!(error, EPhysicsUpdateError::NONE);
                     if let Some(file) = &mut state_file {
                         let check = if record { record_state } else { validate_state };
-                        check(&scene.system, file).map_err(|e| format!("State of step {step}: {e}"))?;
+                        check(&system, file).map_err(|e| format!("State of step {step}: {e}"))?;
                     }
                 }
                 if per_frame {
@@ -114,7 +120,7 @@ fn run() -> Result<(), String> {
                     file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
                 }
 
-                let hash = format!("0x{:x}", hash(&scene.system));
+                let hash = format!("0x{:x}", hash(&system));
                 let speed = num_steps as f64 / times.iter().sum::<Duration>().as_secs_f64();
                 println!("{quality}, {num_threads}, {speed:.6}, {hash}");
                 if let Some(expected) = validate_hash.as_ref().filter(|expected| **expected != hash) {
