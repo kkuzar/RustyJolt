@@ -99,6 +99,13 @@ void sStep(In &i, Out &o)
 		body.mIsSensor = type == 1;
 		body.mLinearVelocity = i.V3(-2, 2);
 		body.mAngularVelocity = i.V3(-2, 2);
+		if (i.Int(0, 3) == 0) // A body that can fall asleep
+			{
+			body.mLinearVelocity = body.mAngularVelocity = Vec3::sZero();
+			body.mGravityFactor = 0;
+		}
+		if (i.Int(0, 7) == 0) // Without translation the inverse mass is 0
+			body.mAllowedDOFs = EAllowedDOFs::RotationX | EAllowedDOFs::RotationY | EAllowedDOFs::RotationZ;
 		if (i.Int(0, 3) == 0)
 		{
 			body.mMotionQuality = EMotionQuality::LinearCast;
