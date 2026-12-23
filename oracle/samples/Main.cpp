@@ -17,7 +17,9 @@
 #include <Jolt/Physics/PhysicsScene.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#define final
 #include <Jolt/Renderer/DebugRendererRecorder.h>
+#undef final
 #define private public
 #include <Jolt/Physics/Constraints/PathConstraint.h>
 #undef private
@@ -193,6 +195,26 @@ public:
 	std::ofstream		mFile;
 };
 
+/// Without the sign of zeros in the bounds of a mesh: for -0 and 0, Vec3::sMin of NEON gives -0, that of SSE the second value
+class Recorder : public DebugRendererRecorder
+{
+public:
+	using DebugRendererRecorder::DebugRendererRecorder;
+
+	virtual void		DrawGeometry(RMat44Arg inModelMatrix, const AABox &inWorldSpaceBounds, float inLODScaleSq, ColorArg inModelColor, const GeometryRef &inGeometry, ECullMode inCullMode, ECastShadow inCastShadow, EDrawMode inDrawMode) override
+	{
+		{
+			lock_guard lock(mBoundsMutex);
+			inGeometry->mBounds.mMin += Vec3::sZero();
+			inGeometry->mBounds.mMax += Vec3::sZero();
+		}
+		DebugRendererRecorder::DrawGeometry(inModelMatrix, inWorldSpaceBounds, inLODScaleSq, inModelColor, inGeometry, inCullMode, inCastShadow, inDrawMode);
+	}
+
+private:
+	Mutex				mBoundsMutex;
+};
+
 /// What a run looks like. The state is the same for all values
 struct RunSettings
 {
@@ -274,7 +296,7 @@ static void Run(const RunSettings &inSettings, Record &outRecord)
 	DrawStream stream;
 	if (inSettings.mDrawPath != nullptr)
 		stream.mFile.open(inSettings.mDrawPath, std::ios::binary);
-	DebugRendererRecorder renderer(stream);
+	Recorder renderer(stream);
 	PhysicsSystem *system = new PhysicsSystem;
 	system->Init(10240, 0, 65536, 20480, broad_phase_layers, object_vs_broad_phase, object_vs_object);
 	Test *test = static_cast<Test *>(rtti->CreateObject());
