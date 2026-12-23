@@ -8,9 +8,10 @@ mod threads;
 
 use crate::physics_step_listener_tests::physics_test_context::PhysicsTestContext;
 use crate::test_layers::layers;
-use rustyjolt_math::{Quat, RVec3, Real, Vec3};
+use rustyjolt_math::{Quat, RVec3, Real, Vec3, degrees_to_radians};
 use rustyjolt_physics::*;
 use rustyjolt_testkit::Random;
+use std::sync::Arc;
 
 /// Steps two simulations for `total_time` and tests after each step that they are the same.
 fn compare_simulations(c1: &PhysicsTestContext, c2: &PhysicsTestContext, total_time: f32) {
@@ -67,6 +68,58 @@ fn test_grid_of_boxes_discrete() {
 fn test_grid_of_boxes_linear_cast() {
     let [c1, c2] =
         [0, 15].map(|threads| create_grid_of_boxes(threads, EMotionQuality::LinearCast, Vec3::new(0.0, 5.0, 0.0)));
+    compare_simulations(&c1, &c2, 5.0);
+}
+
+fn create_grid_of_boxes_constrained(num_threads: usize) -> PhysicsTestContext {
+    const NUM_PER_AXIS: u32 = 5;
+    let c = PhysicsTestContext::with_limits(1.0 / 60.0, 1, num_threads, [1024, 4096, 1024]);
+    let mut random = Random::default();
+    c.create_floor();
+    // Adjacent bodies do not collide
+    let mut group_filter = GroupFilterTable::new(NUM_PER_AXIS);
+    (0..NUM_PER_AXIS - 1).for_each(|i| group_filter.disable_collision(i, i + 1));
+    let group_filter: Arc<dyn GroupFilter> = Arc::new(group_filter);
+    for x in 0..NUM_PER_AXIS {
+        let mut prev_body = None;
+        for z in 0..NUM_PER_AXIS {
+            let position = RVec3::new(x as Real, 5.0, (0.2 * z as f32) as Real);
+            let (rotation, half_extent) = (Quat::random(|| random.bits()), Vec3::replicate(0.1));
+            let (motion, quality, layer) = (EMotionType::Dynamic, EMotionQuality::Discrete, layers::MOVING);
+            let id = c.create_box(position, rotation, motion, quality, layer, half_extent, EActivation::Activate);
+            let bodies = c.system.get_body_interface();
+            bodies.set_restitution(id, random.range(0.0, 1.0));
+            bodies.set_linear_velocity(id, Vec3::random(|| random.bits()));
+            let group_filter = Some(group_filter.clone());
+            bodies.set_collision_group(id, CollisionGroup { group_filter, group_id: x, sub_group_id: z });
+
+            if let Some(prev_body) = prev_body {
+                let position = position - Vec3::new(0.0, 0.0, 0.1);
+                let settings = SwingTwistConstraintSettings {
+                    position1: position,
+                    position2: position,
+                    twist_axis1: Vec3::axis_z(),
+                    twist_axis2: Vec3::axis_z(),
+                    plane_axis1: Vec3::axis_x(),
+                    plane_axis2: Vec3::axis_x(),
+                    normal_half_cone_angle: degrees_to_radians(45.0),
+                    plane_half_cone_angle: degrees_to_radians(30.0),
+                    twist_min_angle: degrees_to_radians(-15.0),
+                    twist_max_angle: degrees_to_radians(15.0),
+                    ..Default::default()
+                };
+                c.create_constraint(prev_body, id, &settings);
+            }
+            prev_body = Some(id);
+        }
+    }
+    c
+}
+
+// CPP: PhysicsDeterminismTests::TestGridOfBoxesConstrained
+#[test]
+fn test_grid_of_boxes_constrained() {
+    let [c1, c2] = [0, 15].map(create_grid_of_boxes_constrained);
     compare_simulations(&c1, &c2, 5.0);
 }
 

@@ -160,8 +160,7 @@ impl Body {
     /// The static body for constraints to the world. C++ calls it `sFixedToWorld`.
     pub fn fixed_to_world() -> BodyRef<'static> {
         static BODY: OnceLock<Body> = OnceLock::new();
-        // The PR of `EmptyShape` changes the shape
-        BODY.get_or_init(|| Self::with_shape(SphereShape::empty().into())).as_ref()
+        BODY.get_or_init(|| Self::with_shape(EmptyShape::empty().into())).as_ref()
     }
 
     /// Reads the body.
@@ -1206,7 +1205,10 @@ impl<'a> BodyStep<'a> {
         #[cfg(feature = "double-precision")]
         self.arrays.set_sleep_offset(index, offset);
         for (i, &point) in points.iter().enumerate() {
-            self.arrays.set_sleep_sphere(index, i, &Sphere::new(Vec3::from(point - offset), 0.0));
+            // `point - offset` is NaN when the first point is infinite
+            let is_offset = cfg!(feature = "double-precision") && i == 0;
+            let center = if is_offset { Vec3::zero() } else { Vec3::from(point - offset) };
+            self.arrays.set_sleep_sphere(index, i, &Sphere::new(center, 0.0));
         }
         self.arrays.set_sleep_timer(index, 0.0);
     }
@@ -1525,6 +1527,16 @@ mod tests {
         let inertia = body.as_ref().get_inertia();
         let matrix = Mat44::rotation(inertia.get_rotation());
         assert_eq!(*inertia.get_axes(), [0, 1, 2].map(|i| matrix.get_column4(i)));
+    }
+
+    /// Also when a body has flown to infinity, C++ keeps the first sphere finite in double precision.
+    #[test]
+    fn first_sleep_sphere_is_the_origin_of_the_others() {
+        let mut body = create(&settings(EMotionType::Dynamic)).unwrap();
+        let points = [Real::INFINITY, 1.0, 2.0].map(RVec3::replicate);
+        body.as_mut().as_step().reset_sleep_test_spheres(&points);
+        let first = if cfg!(feature = "double-precision") { 0.0 } else { f32::INFINITY };
+        assert_eq!(body.as_ref().arrays.get_sleep_sphere(0, 0).get_center(), Vec3::replicate(first));
     }
 
     /// The broad phase only looks at the flag.
