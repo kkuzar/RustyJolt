@@ -19,6 +19,14 @@ static void sWrite(std::ofstream &ioFile, const Words &inWords)
 	ioFile.write(reinterpret_cast<const char *>(inWords.data()), std::streamsize(inWords.size() * sizeof(uint32)));
 }
 
+static void sRun(const Function &inFunction, In &ioIn, Out &outOut)
+{
+#ifdef __ARM_NEON
+	gToIntDiffers = false;
+#endif
+	inFunction(ioIn, outOut);
+}
+
 /// File: "JGV1", number of functions; per function: name length, name padded to 4 bytes, number of records;
 /// per record: number of input words, number of output words, the words. All numbers are little endian u32.
 static bool sWriteModule(const std::string &inPath, const std::vector<std::pair<std::string, Function>> &inFunctions, uint32 inSeed, uint32 inCount)
@@ -35,9 +43,17 @@ static bool sWriteModule(const std::string &inPath, const std::vector<std::pair<
 		sWrite(file, { inCount });
 		for (uint32 i = 0; i < inCount; ++i)
 		{
-			In in(uint32(HashBytes(name.data(), uint(name.size()), inSeed)) + i);
+			// Other inputs when the result on NEON is not the reference, see ToInt.h
+			uint32 seed = uint32(HashBytes(name.data(), uint(name.size()), inSeed)) + i;
+			In in(seed);
 			Out out;
-			function(in, out);
+			sRun(function, in, out);
+			while (gToIntDiffers)
+			{
+				in = In(seed += inCount);
+				out = Out();
+				sRun(function, in, out);
+			}
 			sWrite(file, { uint32(in.mWords.size()), uint32(out.mWords.size()) });
 			sWrite(file, in.mWords);
 			sWrite(file, out.mWords);
@@ -54,15 +70,16 @@ int main(int inArgc, char **inArgv)
 {
 	bool trace = inArgc > 1 && std::string(inArgv[1]) == "trace";
 	int count = inArgc > 2? atoi(inArgv[2]) : 32;
-	if (trace? inArgc < 6 || inArgc > 7 || atoi(inArgv[3]) < 0 || atoi(inArgv[4]) < 1 : inArgc < 2 || inArgc > 4 || count < 1)
+	if (trace? inArgc < 6 || inArgc > 7 || atoi(inArgv[3]) < 0 || atoi(inArgv[4]) < 1 : inArgc < 2 || inArgc > 5 || count < 1)
 	{
-		fprintf(stderr, "usage: jolt-oracle <output directory> [records per function = 32] [seed = 1]\n"
+		fprintf(stderr, "usage: jolt-oracle <output directory> [records per function = 32] [seed = 1] [byte that fills new memory]\n"
 			"       jolt-oracle trace <scene or *.scene> <steps, 0 = as in the file> <threads> <output file, *.jgt or *.jgh> [byte that fills new memory]\n");
 		return 1;
 	}
 
-	if (trace && inArgc > 6)
-		InstallFillAllocator(atoi(inArgv[6]));
+	int fill = trace? 6 : 4;
+	if (inArgc > fill)
+		InstallFillAllocator(atoi(inArgv[fill]));
 	else
 		RegisterDefaultAllocator();
 	Factory::sInstance = new Factory();
