@@ -386,8 +386,11 @@ impl<F: Fn(SoftBodyMotionProperties, CollidingBodies)> Work for UpdateWork<'_, F
 }
 
 impl PhysicsSystem {
-    /// Simulates one soft body, which is not added or does not take part in the step. The body does not go to sleep. A
-    /// listener gets `None` for the context.
+    /// Simulates one soft body, which is not added or does not take part in the step. The body does not go to sleep.
+    ///
+    /// A listener gets `None` for the context. The bodies that it gets are locked, so a function that locks a body, also
+    /// a query of the narrow phase, panics in it. C++ allows such queries. Instead, let the listener keep the IDs and the
+    /// points of the contacts, and do the queries after this function returns.
     ///
     /// Other threads can use the body at the same time, but their changes of its vertices are lost. An error is returned
     /// when it is not a soft body or when `delta_time` is not positive. C++: `SoftBodyMotionProperties::CustomUpdate`.
