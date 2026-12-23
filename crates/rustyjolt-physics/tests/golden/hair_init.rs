@@ -417,3 +417,26 @@ fn init_skips_a_first_child_at_the_same_distance() {
     s.init().unwrap();
     assert_eq!(s.skin_points[0].triangle_index, 11);
 }
+
+/// Without strands `init` calculates the grid and the influences. The numbers are the results of C++.
+#[test]
+fn init_without_strands() {
+    let p = Float3::new;
+    let mut s = HairSettings {
+        sim_vertices: vec![SVertex::new(p(0.0, 0.0, 0.0), 1.0), SVertex::new(p(0.3, 1.0, 0.0), 0.5)],
+        scalp_vertices: vec![p(-1.0, 0.0, -1.0), p(-1.0, 0.0, 1.0), p(1.0, 0.0, 0.0)],
+        scalp_triangles: vec![IndexedTriangleNoMaterial::new(0, 1, 2)],
+        render_vertices: vec![RVertex { position: p(0.3, 0.5, 0.1), ..Default::default() }],
+        grid_size: UVec4::new(2, 2, 2, 0),
+        ..Default::default()
+    };
+    s.render_vertices[0].influences[0].vertex_index = 0;
+    s.render_vertices[0].influences[1].vertex_index = 1;
+    assert_eq!(s.init().unwrap(), 0.0);
+    assert!(s.skin_points.is_empty() && s.max_vertices_per_strand == 0);
+    let density = [0, 0, 0, 0, 0x3f00_0000, 0x3eaa_aaab, 0x3dcc_ccce, 0x4004_4444];
+    assert_eq!(s.neutral_density.iter().map(|d| d.to_bits()).collect::<Vec<_>>(), density);
+    assert_eq!(s.density_scale.to_bits(), 0x3ef7_bdf0);
+    let influences = s.render_vertices[0].influences.map(|i| (i.vertex_index, i.weight.to_bits()));
+    assert_eq!(influences, [(1, 0x3f09_7e9c), (0, 0x3eed_02c9), (NO_INFLUENCE, 0)]);
+}

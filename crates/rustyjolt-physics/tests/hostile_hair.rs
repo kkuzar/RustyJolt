@@ -127,6 +127,17 @@ fn validate_refuses_what_the_shaders_cannot_use() {
         s.skin_points.truncate(s.scalp_triangles.len());
         assert_eq!(s.validate(), Ok(()));
     }
+    // Without strands C++ has no position for a render vertex, and no buffers for a skinned scalp
+    let mut s = settings();
+    s.sim_strands.clear();
+    s.scalp_inverse_bind_pose.clear();
+    s.render_vertices.iter_mut().for_each(|v| *v = RVertex::default());
+    assert!(s.validate().is_err());
+    s.render_vertices.clear();
+    s.render_strands.clear();
+    assert_eq!(s.validate(), Ok(()));
+    s.scalp_inverse_bind_pose = settings().scalp_inverse_bind_pose;
+    assert!(s.validate().is_err());
     // More strands without a skin point
     let mut s = settings();
     s.sim_strands.push(SStrand::new(0, 3, 0));

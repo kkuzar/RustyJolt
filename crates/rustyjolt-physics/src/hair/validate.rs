@@ -66,6 +66,11 @@ impl HairSettings {
         )?;
         // The scalp is skinned by a shader only with joints
         let skinned = !self.scalp_inverse_bind_pose.is_empty() && !self.scalp_vertices.is_empty();
+        // Without strands C++ reads the first position for each render vertex, and has no buffers for the skinning
+        check(
+            num_strands > 0 || (self.render_vertices.is_empty() && !skinned),
+            "Render vertices and a skinned scalp need a strand",
+        )?;
         check_dispatches(
             num_strands as u64,
             u64::from(max),
@@ -134,7 +139,6 @@ impl HairSettings {
 
     /// The part of [`validate`](Self::validate) for the members that `init` reads.
     pub(crate) fn validate_inputs(&self) -> Result<(), HairError> {
-        check(!self.sim_strands.is_empty(), "There are no strands")?;
         let positions = self.sim_vertices.iter().map(|v| &v.position);
         let positions = positions.chain(self.render_vertices.iter().map(|v| &v.position));
         check(positions.chain(&self.scalp_vertices).all(is_finite), "A position is not finite")?;
