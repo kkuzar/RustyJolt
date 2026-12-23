@@ -19,7 +19,8 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "Usage:
--s=<scene>: Select scene (ConvexVsMesh, ConvexHullPile, Pyramid, LargeMesh, MaxBodies, HighSpeed)
+-s=<scene>: Select scene (Ragdoll, ConvexVsMesh, ConvexHullPile, Pyramid, LargeMesh, MaxBodies, HighSpeed,
+            CharacterVirtual)
 -i=<num physics steps>: Number of physics steps to simulate (default 500)
 -q=<quality>: Test only with specified quality (Discrete, LinearCast)
 -t=<num threads>: Test only with N threads (default is to iterate over 1 .. num hardware threads)
@@ -76,7 +77,7 @@ fn run() -> Result<(), String> {
 
     let precision = if cfg!(feature = "double-precision") { "Double" } else { "Single" };
     println!("{precision} precision {} (Cross Platform Deterministic)", std::env::consts::ARCH);
-    // Without `-s`, C++ runs Ragdoll, or ConvexVsMesh when it cannot load ragdolls
+    // Without `-s`, C++ runs Ragdoll
     let (name, load) = selected.unwrap_or(scenes::SCENES[0]);
     println!("Running scene: {}", if name == "LargeMesh" { "LargeMeshScene" } else { name });
     let start_scene = load();
@@ -89,7 +90,7 @@ fn run() -> Result<(), String> {
                     "Discrete" => EMotionQuality::Discrete,
                     _ => EMotionQuality::LinearCast,
                 };
-                let system = start_scene(motion_quality);
+                let scenes::World { system, mut characters } = start_scene(motion_quality);
                 if no_sleep {
                     disable_sleep(&system);
                 }
@@ -105,6 +106,9 @@ fn run() -> Result<(), String> {
                 let mut times = Vec::with_capacity(num_steps);
                 for step in 0..num_steps {
                     let start = Instant::now();
+                    if let Some(characters) = &mut characters {
+                        characters.update(&system, 1.0 / 60.0);
+                    }
                     let error = system.update(1.0 / 60.0, 1, &jobs);
                     times.push(start.elapsed());
                     assert_eq!(error, EPhysicsUpdateError::NONE);
@@ -120,7 +124,11 @@ fn run() -> Result<(), String> {
                     file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
                 }
 
-                let hash = format!("0x{:x}", hash(&system));
+                let mut hash = hash(&system);
+                if let Some(characters) = &characters {
+                    characters.update_hash(&mut hash);
+                }
+                let hash = format!("0x{hash:x}");
                 let speed = num_steps as f64 / times.iter().sum::<Duration>().as_secs_f64();
                 println!("{quality}, {num_threads}, {speed:.6}, {hash}");
                 if let Some(expected) = validate_hash.as_ref().filter(|expected| **expected != hash) {

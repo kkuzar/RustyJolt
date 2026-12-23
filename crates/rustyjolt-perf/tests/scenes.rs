@@ -12,8 +12,10 @@ use std::process::Command;
 /// Runs a scene with 4 threads and compares its hash with that of C++, for single and double precision.
 fn check(scene: &str, steps: u32, hashes: [&str; 2]) {
     let hash = hashes[usize::from(cfg!(feature = "double-precision"))];
+    // As legacy/.github/workflows/determinism_check.yml
+    let quality = if scene == "CharacterVirtual" { "Discrete" } else { "LinearCast" };
     let output = Command::new(env!("CARGO_BIN_EXE_rustyjolt-perf"))
-        .args([&format!("-s={scene}"), "-t=4", "-q=LinearCast"])
+        .args([&format!("-s={scene}"), "-t=4", &format!("-q={quality}")])
         .args([&format!("-i={steps}"), &format!("-validate_hash={hash}")])
         // The meshes of C++ are larger, see `scenes.rs`
         .env("RUSTYJOLT_LARGE_MESH_MAX_N", "500")
@@ -56,4 +58,18 @@ fn large_mesh() {
         (100, ["0x6728a5c51f4c9b11", "0xd6781dd1b92c2f90"]),
         ["0x2b6047f6e8d5bd1c", "0x73b042d266f019ef"],
     );
+}
+
+#[test]
+fn ragdoll() {
+    // 500 steps: legacy/.github/workflows/determinism_check.yml
+    let release = ["0xc1238c2304dda19", "0x3567084826df4c15"];
+    check_scene("Ragdoll", (30, ["@RD_f", "@RD_d"]), release);
+}
+
+#[test]
+fn character_virtual() {
+    // 500 steps: legacy/.github/workflows/determinism_check.yml
+    let release = ["0xf32f89985ee2bd80", "0x29959eb211cb7e43"];
+    check_scene("CharacterVirtual", (100, ["@CV_f", "@CV_d"]), release);
 }

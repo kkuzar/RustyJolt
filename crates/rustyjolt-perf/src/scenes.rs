@@ -5,6 +5,9 @@
 
 //! The scenes of `PerformanceTest`. The order of the bodies and of the random numbers decides the hash.
 
+mod character_virtual;
+mod ragdoll;
+
 use crate::scene::{self, SceneFile};
 use rustyjolt_geometry::IndexedTriangle;
 use rustyjolt_math::{Float3, JPH_PI, Quat, RVec3, Real, Vec3, cos, sin};
@@ -16,20 +19,35 @@ use std::time::Instant;
 const NON_MOVING: ObjectLayer = ObjectLayer(0);
 const MOVING: ObjectLayer = ObjectLayer(1);
 
+/// A world with a scene in it.
+pub struct World {
+    pub system: PhysicsSystem,
+    /// Only the scene `CharacterVirtual` does something in each step and adds to the hash.
+    pub characters: Option<character_virtual::Characters>,
+}
+
+impl From<PhysicsSystem> for World {
+    fn from(system: PhysicsSystem) -> Self {
+        Self { system, characters: None }
+    }
+}
+
 /// Makes a world with the bodies of a scene (`StartTest`).
-pub type Start = Box<dyn Fn(EMotionQuality) -> PhysicsSystem>;
+pub type Start = Box<dyn Fn(EMotionQuality) -> World>;
 
 /// Loads the shapes of a scene (`Load`).
 pub type Load = fn() -> Start;
 
 /// The names of `-s=`.
-pub const SCENES: [(&str, Load); 6] = [
+pub const SCENES: [(&str, Load); 8] = [
+    ("Ragdoll", ragdoll::load),
     ("ConvexVsMesh", convex_vs_mesh),
     ("ConvexHullPile", convex_hull_pile),
     ("Pyramid", pyramid),
     ("LargeMesh", large_mesh),
     ("MaxBodies", max_bodies),
     ("HighSpeed", high_speed),
+    ("CharacterVirtual", character_virtual::load),
 ];
 
 /// A world with the limits of `PerformanceTestScene`.
@@ -79,23 +97,28 @@ fn grid_position(x: i32, height: Real, y: usize, z: i32) -> RVec3 {
     RVec3::new(7.5 * x as Real, height + 2.0 * y as Real, 7.5 * z as Real)
 }
 
+/// A terrain of `n * n` squares with waves, and half of its size.
+fn grid_mesh(n: u32, cell_size: f32, waves: f32, height: impl Fn(f32, f32) -> f32) -> (MeshShapeSettings, f32) {
+    let vertices = (0..=n).flat_map(|z| (0..=n).map(move |x| (x, z))).map(|(x, z)| {
+        let height = height(sin(x as f32 * waves / n as f32), cos(z as f32 * waves / n as f32));
+        Float3::new(cell_size * x as f32, height, cell_size * z as f32)
+    });
+    let squares = (0..n).flat_map(|x| (0..n).map(move |z| (n + 1) * z + x));
+    let triangles = squares.flat_map(|start| {
+        let next_row = start + n + 1;
+        [[start, next_row, start + 1], [start + 1, next_row, next_row + 1]]
+            .map(|[a, b, c]| IndexedTriangle::new(a, b, c, 0, 0))
+    });
+    let mesh = MeshShapeSettings::from_indexed(vertices.collect(), triangles.collect(), Vec::new());
+    (mesh, n as f32 * cell_size / 2.0)
+}
+
 fn convex_vs_mesh() -> Start {
     const N: u32 = 100;
     const CELL_SIZE: f32 = 3.0;
     const MAX_HEIGHT: f32 = 5.0;
-    let center = N as f32 * CELL_SIZE / 2.0;
 
-    let vertices = (0..=N).flat_map(|z| (0..=N).map(move |x| (x, z))).map(|(x, z)| {
-        let height = sin(x as f32 * 50.0 / N as f32) * cos(z as f32 * 50.0 / N as f32);
-        Float3::new(CELL_SIZE * x as f32, MAX_HEIGHT * height, CELL_SIZE * z as f32)
-    });
-    let squares = (0..N).flat_map(|x| (0..N).map(move |z| (N + 1) * z + x));
-    let triangles = squares.flat_map(|start| {
-        let next_row = start + N + 1;
-        [[start, next_row, start + 1], [start + 1, next_row, next_row + 1]]
-            .map(|[a, b, c]| IndexedTriangle::new(a, b, c, 0, 0))
-    });
-    let mut mesh = MeshShapeSettings::from_indexed(vertices.collect(), triangles.collect(), Vec::new());
+    let (mut mesh, center) = grid_mesh(N, CELL_SIZE, 50.0, |sin, cos| MAX_HEIGHT * (sin * cos));
     mesh.max_triangles_per_leaf = 4;
     let mesh = mesh_body(shape(&mesh), RVec3::new(-center as Real, MAX_HEIGHT as Real, -center as Real));
 
@@ -122,7 +145,7 @@ fn convex_vs_mesh() -> Start {
                 }
             }
         }
-        system
+        system.into()
     })
 }
 
@@ -169,7 +192,7 @@ fn convex_hull_pile() -> Start {
                 }
             }
         }
-        system
+        system.into()
     })
 }
 
@@ -178,7 +201,7 @@ fn pyramid() -> Start {
     Box::new(|_| {
         let mut scene = SceneFile::load("Pyramid");
         scene.execute(None);
-        scene.system
+        scene.system.into()
     })
 }
 
@@ -239,7 +262,7 @@ fn large_mesh() -> Start {
                 }
             }
         }
-        system
+        system.into()
     })
 }
 
@@ -278,7 +301,7 @@ fn max_bodies() -> Start {
         }
         let state = interface.add_bodies_prepare(&mut ids).expect("the broad phase has room for all bodies");
         interface.add_bodies_finalize(&mut ids, state, EActivation::Activate).expect("the bodies are prepared");
-        system
+        system.into()
     })
 }
 
@@ -342,6 +365,6 @@ fn high_speed() -> Start {
             body.linear_velocity = SPEED * Vec3::random(|| random.bits());
             add(&system, &body, EActivation::Activate);
         }
-        system
+        system.into()
     })
 }
