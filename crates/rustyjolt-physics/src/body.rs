@@ -826,6 +826,14 @@ impl<'a> BodyStep<'a> {
         self.arrays.set_center_of_mass_position(self.index, position);
     }
 
+    /// Moves a soft body at the end of its update, and its bounding box. The sleep timer goes on.
+    pub(crate) fn move_soft_body(self, delta_position: Vec3) {
+        debug_assert!(self.is_soft_body());
+        let position = self.get_position() + delta_position;
+        self.set_position_step(position + self.get_rotation() * self.get_shape().get_center_of_mass());
+        self.calculate_world_space_bounds_internal();
+    }
+
     /// Rotates by the angle `sign * |step|` around `step`.
     fn rotation_step(self, step: Vec3, sign: f32) {
         self.assert_can_move();

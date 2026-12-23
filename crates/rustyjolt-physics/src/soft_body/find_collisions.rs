@@ -6,8 +6,6 @@
 //! What a soft body can collide with. C++: `DetermineCollidingShapes`, `DetermineCollisionPlanes` and
 //! `DetermineSensorCollisions`.
 
-#![allow(dead_code)] // S7 and S10 use it
-
 use crate::soft_body::{
     SoftBodyContactListener, SoftBodyContactSettings, SoftBodyMotionProperties, SoftBodyValidateResult, SoftBodyVertex,
 };
@@ -53,6 +51,7 @@ pub(crate) struct CollidingShape {
 /// A sensor near the soft body.
 #[derive(Clone)]
 pub(crate) struct CollidingSensor {
+    #[cfg_attr(not(test), expect(dead_code))] // C++ does not use it either; the test compares it
     pub center_of_mass_transform: Mat44,
     pub shapes: Vec<LeafShape>,
     pub body_id: BodyID,

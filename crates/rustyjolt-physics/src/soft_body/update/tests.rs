@@ -490,7 +490,7 @@ fn update_on_threads(system: &PhysicsSystem, id: BodyID, other: BodyID, delta_ti
             combine_restitution: system.get_combine_restitution(),
             listener: None,
         };
-        update.set_colliding_bodies(determine_colliding_shapes(&search, &update.motion, read));
+        update.determine_colliding_shapes(&search, read);
         update
     };
     let settings = &PhysicsSettings::default();
@@ -509,7 +509,7 @@ fn update_on_threads(system: &PhysicsSystem, id: BodyID, other: BodyID, delta_ti
     });
     drop(lock);
     let bi = system.get_body_interface();
-    for (body, linear, angular) in update.get_velocity_changes() {
+    for &(body, linear, angular) in update.get_velocity_changes() {
         bi.add_linear_and_angular_velocity(body, linear, angular);
     }
     bi.set_position(id, bi.get_position(id) + update.get_delta_position(), EActivation::DontActivate);
@@ -664,7 +664,7 @@ fn a_body_without_vertices_and_groups() {
     let lock = system.get_body_lock_interface().read(id).unwrap();
     let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02);
     let status = update.parallel_update(BodyStep::new(lock.body()), None, None, &PhysicsSettings::default());
-    assert_eq!((status, update.get_velocity_changes()), (EStatus::Done, Vec::new()));
+    assert_eq!((status, update.get_velocity_changes()), (EStatus::Done, &[][..]));
 }
 
 /// A body keeps its rod states when it gets settings without rods. More than one chunk must hold them all.
