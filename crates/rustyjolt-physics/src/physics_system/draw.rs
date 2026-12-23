@@ -13,7 +13,10 @@ use std::sync::Arc;
 impl PhysicsSystem {
     /// The renderer for what the steps draw, as the static members of C++ switch it on. A step uses what is set when it
     /// starts. The renderer runs inside the step, from several threads: it must not use this system.
+    /// With `submerged_volumes` it also draws when the buoyancy of a body of this system is calculated, on any thread.
     pub fn set_debug_renderer(&self, renderer: Option<Arc<dyn DebugRenderer>>, switches: DrawSwitches) {
+        let submerged = renderer.clone().filter(|_| switches.submerged_volumes);
+        self.shared.bodies.arrays().set_submerged_renderer(submerged);
         let draw = renderer.map(|renderer| Arc::new(StepDraw { renderer, switches }));
         // Without the lock of the options, because it drops the old renderer
         let _old = self.change_options(|options| std::mem::replace(&mut options.debug_draw, draw));

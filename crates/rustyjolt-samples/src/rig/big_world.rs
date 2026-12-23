@@ -99,7 +99,7 @@ impl Sample for BigWorldTest {
         Ok(())
     }
 
-    /// C++ also draws the shapes of the piles, as if they were at the origin.
+    /// Draws the piles that are far away as if they were at the origin.
     fn pre_physics_update(&mut self, context: &mut SampleContext, _: &crate::PreUpdateParams) {
         let locks = context.system.get_body_lock_interface();
         for (i, ragdolls) in self.piles.iter().enumerate().skip(1) {
@@ -107,13 +107,24 @@ impl Sample for BigWorldTest {
             if !self.draw_pile[i - 1] {
                 continue;
             }
-            // Draw distance label for the first body
-            let mut ids = ragdolls.iter().flat_map(|ragdoll| ragdoll.get_body_ids());
-            let position = ids.find_map(|&id| locks.read(id).map(|lock| lock.body().get_center_of_mass_position()));
-            if let Some(position) = position {
-                // Shift the position back to the origin
-                let color = Color::get_distinct_color(i - 1);
-                context.renderer.draw_text_3d(position - origin(i), LABELS[i], color, 0.2);
+            let color = Color::get_distinct_color(i - 1);
+            let settings = ShapeDrawSettings {
+                color,
+                use_material_colors: false,
+                wireframe: self.draw_wireframe,
+                switches: Default::default(),
+            };
+            let mut first = true;
+            for &id in ragdolls.iter().flat_map(|ragdoll| ragdoll.get_body_ids()) {
+                let Some(lock) = locks.read(id) else { continue };
+                let body = lock.body();
+                // Shift the transform back to the origin
+                let mut transform = body.get_center_of_mass_transform();
+                transform.set_translation(transform.get_translation() - origin(i));
+                if std::mem::take(&mut first) {
+                    context.renderer.draw_text_3d(transform.get_translation(), LABELS[i], color, 0.2);
+                }
+                body.get_shape().draw(&*context.renderer, transform, Vec3::one(), &settings);
             }
         }
     }

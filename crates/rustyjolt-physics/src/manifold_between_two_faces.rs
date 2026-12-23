@@ -180,7 +180,7 @@ pub fn manifold_between_two_faces(
 }
 
 /// [`manifold_between_two_faces`] that draws what it does, at the center of mass of body 1.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "as the function of C++")]
 pub(crate) fn manifold_between_two_faces_drawn(
     contact_point1: Vec3,
     contact_point2: Vec3,
