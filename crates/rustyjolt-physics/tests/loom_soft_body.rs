@@ -30,6 +30,8 @@ struct Model {
 
 impl Work for Model {
     fn collide_vertices(&self, vertices: Range<u32>) {
+        // The last batch is not full
+        assert!(vertices.end < self.batches.len() as u32 * VERTEX_COLLISION_BATCH);
         assert!(!self.batches[(vertices.start / VERTEX_COLLISION_BATCH) as usize].replace(true));
     }
 
@@ -60,7 +62,6 @@ impl Work for Model {
 impl Model {
     fn new(num_batches: u32, num_sensors: u32, num_groups: u32, num_iterations: u32) -> Self {
         let cells = |n: u32| (0..n).map(|_| Cell::new(false)).collect();
-        // The last batch is not full
         let states = States::new(num_batches * VERTEX_COLLISION_BATCH - 1, num_groups, num_iterations);
         states.set_num_sensors(num_sensors);
         Self {

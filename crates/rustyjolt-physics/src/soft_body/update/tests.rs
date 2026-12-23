@@ -654,3 +654,76 @@ fn a_body_without_vertices_and_groups() {
     system.custom_update_soft_body(id, 0.02).unwrap();
     assert_eq!(system.get_body_interface().get_position(id), RVec3::zero());
 }
+
+/// A body keeps its rod states when it gets settings without rods. More than one chunk must hold them all.
+#[test]
+fn rod_states_without_rods() {
+    let large = Large {
+        num_x: 50,
+        num_z: 44,
+        is_fixed: false,
+        compliance: 0.0,
+        bend_compliance: 0.0,
+        lra: ELRAType::None,
+        bend: EBendType::None,
+        pressure: 0.0,
+        sphere_offset: Vec3::zero(),
+    };
+    let settings = large_settings(&large);
+    let mut without_rods = settings.clone();
+    without_rods.rod_stretch_shear_constraints.clear();
+    without_rods.rod_bend_twist_constraints.clear();
+    without_rods.optimize().unwrap();
+    assert!(without_rods.update_groups.len() > 2);
+
+    let creation = |settings| SoftBodyCreationSettings::new(Arc::new(settings), RVec3::zero(), Quat::identity(), LAYER);
+    let (first, second) = (creation(settings), creation(without_rods));
+    let run = |num_threads| {
+        let system = new_system();
+        let bi = system.get_body_interface();
+        let id = bi.create_soft_body(&first).unwrap();
+        // Hit by nothing
+        let sphere = SphereShapeSettings::new(0.5, None).create().unwrap();
+        let position = RVec3::new(100.0, 0.0, 0.0);
+        let sphere = BodyCreationSettings::new(sphere, position, Quat::identity(), EMotionType::Dynamic, LAYER);
+        let other = bi.create_body(&sphere).unwrap();
+        let mut lock = system.get_body_lock_interface().write(id).unwrap();
+        lock.body().apply_soft_body_creation_settings(&second, &Layers).unwrap();
+        drop(lock);
+        with_soft_body(&system, id, |motion, com| {
+            motion.skin_vertices(com, &[Mat44::identity()], true).unwrap();
+            assert!(!motion.rod_states.is_empty());
+            for (rod, n) in motion.rod_states.iter_mut().zip(0..) {
+                rod.angular_velocity = Vec3::new(1.0, 0.01 * n as f32, 0.0);
+            }
+        });
+        if num_threads == 0 {
+            system.custom_update_soft_body(id, 0.02).unwrap();
+        } else {
+            update_on_threads(&system, id, other, 0.02, num_threads);
+        }
+        state(system.get_body_lock_interface().read(id).unwrap().body())
+    };
+    assert_eq!(run(1), run(0));
+    assert_eq!(run(3), run(0));
+}
+
+/// The body falls: only the first update is slow enough for the sleep timer.
+#[test]
+fn the_sleep_timer_starts_again() {
+    let system = new_system();
+    let mut settings = SoftBodySharedSettings::create_cube(2, 1.0).unwrap();
+    settings.optimize().unwrap();
+    let mut creation = SoftBodyCreationSettings::new(Arc::new(settings), RVec3::zero(), Quat::identity(), LAYER);
+    creation.update_position = false; // `set_position` also starts the timer again
+    let sleep = [(1, true), (2, true), (1, false)].map(|(num_updates, allow_sleeping)| {
+        creation.allow_sleeping = allow_sleeping;
+        let id = system.get_body_interface().create_soft_body(&creation).unwrap();
+        for _ in 0..num_updates {
+            system.custom_update_soft_body(id, 1.0 / 60.0).unwrap();
+        }
+        let mut lock = system.get_body_lock_interface().write(id).unwrap();
+        lock.body().as_step().accumulate_sleep_time(0.01, 0.02)
+    });
+    assert_eq!(sleep, [ECanSleep::CanSleep, ECanSleep::CannotSleep, ECanSleep::CannotSleep]);
+}
