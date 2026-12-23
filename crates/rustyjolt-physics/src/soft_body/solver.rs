@@ -677,7 +677,9 @@ mod tests {
 
         let [flat, one, all] = [flat, one, all].map(|state| {
             let mut out = Vec::new();
-            let mut push = |values: &[f32]| out.extend(values.iter().map(|v| v.to_bits()));
+            // The sign of a NaN differs between the three on x86, because the compiler orders the operands
+            let bits = |v: &f32| if v.is_nan() { f32::NAN.to_bits() } else { v.to_bits() };
+            let mut push = |values: &[f32]| out.extend(values.iter().map(bits));
             for i in 0..n {
                 let p = state.positions[i];
                 push(&[p.get_x(), p.get_y(), p.get_z(), p.get_w()]);
