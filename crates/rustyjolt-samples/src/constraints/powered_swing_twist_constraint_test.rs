@@ -5,6 +5,7 @@
 
 use super::point_constraint_test::{add_constraint, group};
 use super::powered_hinge_constraint_test::{MOTOR_NAMES, MOTOR_STATES, choice, slider};
+use super::six_dof_constraint_test::{radians, target_orientation};
 use crate::{CameraState, Error, PreUpdateParams, Sample, SampleContext, Setting, layers};
 use rustyjolt_math::{Quat, RVec3, Vec3, degrees_to_radians};
 use rustyjolt_physics::*;
@@ -49,11 +50,6 @@ impl Default for PoweredSwingTwistConstraintTest {
             inertia_body2_as_seen_from_constraint: 0.0,
         }
     }
-}
-
-fn radians(degrees: [f32; 3]) -> Vec3 {
-    let [x, y, z] = degrees.map(degrees_to_radians);
-    Vec3::new(x, y, z)
 }
 
 impl Sample for PoweredSwingTwistConstraintTest {
@@ -124,7 +120,7 @@ impl Sample for PoweredSwingTwistConstraintTest {
             c.set_swing_motor_state(MOTOR_STATES[self.swing_motor_state]);
             c.set_twist_motor_state(MOTOR_STATES[self.twist_motor_state]);
             c.set_target_angular_velocity_cs(radians(self.target_velocity_cs));
-            c.set_target_orientation_cs(Quat::euler_angles(radians(self.target_orientation_cs)));
+            c.set_target_orientation_cs(target_orientation(self.target_orientation_cs));
             let torque_limit = inertia * degrees_to_radians(self.max_angular_acceleration);
             let swing = c.get_swing_motor_settings_mut();
             swing.set_torque_limit(torque_limit);
@@ -163,8 +159,7 @@ impl Sample for PoweredSwingTwistConstraintTest {
             settings.push(slider(format!("Target Angular Velocity {label} (deg/s)"), value, -90.0, 90.0, 1.0));
         }
         for (value, label) in self.target_orientation_cs.iter_mut().zip(labels) {
-            // +/- 180 degrees is ambiguous, so add a little bit of a margin
-            settings.push(slider(format!("Target Angle {label} (deg)"), value, -179.99, 179.99, 1.0));
+            settings.push(slider(format!("Target Angle {label} (deg)"), value, -180.0, 180.0, 1.0));
         }
         let acceleration = &mut self.max_angular_acceleration;
         settings.extend([
