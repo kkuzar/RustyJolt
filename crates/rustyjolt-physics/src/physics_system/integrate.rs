@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use super::step_world::{CCDBody, Step, StepWorld, lock};
+use super::step_world::{CCDBody, Step, StepWorld};
 use crate::{EBodyType, EMotionQuality};
-use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
+use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed, lock};
 use rustyjolt_math::{square, std_min};
 
 /// The number of bodies that a job takes at once.

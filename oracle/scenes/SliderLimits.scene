@@ -1,0 +1,35 @@
+# Hard and soft limits of sliders, each kind of spring, a minimum equal to the maximum, a start at the
+# minimum, and changes of both.
+steps 90
+add static box 1 1 1 0.05  0 0 0
+add dynamic box 0.5 0.1 0.2 0.05  2 1 0  velocity 5 0 0
+add dynamic box 0.5 0.1 0.2 0.05  2 1 5  velocity 0 6 0
+add dynamic box 0.5 0.1 0.2 0.05  2 1 10
+add dynamic box 0.5 0.1 0.2 0.05  2 1 15
+add dynamic box 0.5 0.1 0.2 0.05  2 1 20
+add dynamic box 0.5 0.1 0.2 0.05  3.2 1 20
+add dynamic box 0.5 0.1 0.2 0.05  4.4 1 20
+add dynamic box 0.5 0.1 0.2 0.05  2 1 25  velocity 0 -1 0  gravity_factor 0
+constraint Slider 0 1 mAutoDetectPoint true mSliderAxis1 0.6 0.8 0 mNormalAxis1 0 0 1 mSliderAxis2 0.6 0.8 0 mNormalAxis2 0 0 1 mLimitsMin -0.5 mLimitsMax 0.3
+constraint Slider world 2 mAutoDetectPoint true mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0 mLimitsMin -0.5 mLimitsMax 0.5 mSpringMode 0 mFrequency 4 mDamping 0.2
+constraint Slider 3 world mAutoDetectPoint true mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0 mLimitsMin 0 mLimitsMax 0 mSpringMode 1 mFrequency 5000 mDamping 100
+constraint Slider world 4 mAutoDetectPoint true mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0 mLimitsMin -0.2 mSpringMode 2 mFrequency 300 mDamping 5
+constraint Slider world 5 mPoint1 1.4 1 20 mPoint2 1.4 1 20 mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0 mLimitsMin -0.8 mLimitsMax 0.8 mConstraintPriority 2 mNumPositionStepsOverride 6
+constraint Slider 5 6 mAutoDetectPoint true mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0 mLimitsMin -0.2 mLimitsMax 0.2 mConstraintPriority 1
+constraint Slider 6 7 mPoint1 3.8 1 20 mPoint2 3.8 1 20 mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 0.9949874 0.1 mNormalAxis2 1 0 0 mLimitsMin -0.2 mLimitsMax 0.2 mNumVelocityStepsOverride 15
+constraint Slider world 8 mAutoDetectPoint true mSliderAxis1 0 1 0 mNormalAxis1 1 0 0 mSliderAxis2 0 1 0 mNormalAxis2 1 0 0 mLimitsMin 0 mLimitsMax 1
+step 30
+constraint_limits 0 0 -1.5 1.5
+spring 1 0 0 0 0
+spring 2 0 0 1.5 0.1
+constraint_limits 3 0 -0.6 0.6
+save
+step 45
+spring 4 0 2 200 10
+motor 3 0 2 0 2
+friction 4 0 50
+constraint_limits 5 0 0 3
+step 60
+restore
+step 70
+time_step 0.0333333 2

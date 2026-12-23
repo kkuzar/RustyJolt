@@ -5,12 +5,12 @@
 
 //! `PhysicsSystem::update`: the locks, the graph of the jobs, and what happens after a panic.
 
-use super::step_world::{MAX_CONCURRENCY, Step, StepJobs, StepWorld, lock};
+use super::step_world::{MAX_CONCURRENCY, Step, StepJobs, StepWorld};
 use super::{
     SystemShared, body_pair_queue::BodyPairQueues, ccd, find_collisions, gravity, integrate, soft_body, solve,
 };
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, MutexGuard, Ordering::Relaxed};
+use rustyjolt_core::sync::{AtomicU32, MutexGuard, Ordering::Relaxed, lock};
 use rustyjolt_core::{Barrier, JobHandle, JobScope, JobSystem};
 use rustyjolt_math::std_min;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -165,6 +165,7 @@ impl Drop for StepLocks<'_> {
             self.bodies.put_cold(world.cold);
             *self.constraints = world.constraints;
             if !self.is_done {
+                world.steps.iter().for_each(|step| step.put_constraints(&self.constraints));
                 self.clean_up(&world.steps);
             }
         }

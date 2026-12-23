@@ -1,0 +1,37 @@
+# Cone constraints: a chain, twist axes that are parallel, opposite and in different directions, an angle of 0 and of 180
+# degrees, a kinematic body and the world, and changes of the angle.
+steps 80
+add kinematic box 0.3 0.3 0.3 0.05  0 10 0  angular_velocity 0 1 1
+add dynamic box 0.4 0.1 0.2 0.05  1 10 0
+add dynamic box 0.4 0.1 0.2 0.05  2 10 0
+add dynamic box 0.4 0.1 0.2 0.05  3 10 0
+add dynamic sphere 0.3  10 5 0  angular_velocity 0 0 4
+add dynamic box 0.4 0.2 0.3 0.05  20 5 0  angular_velocity 0 2 0  gravity_factor 0
+add dynamic box 0.4 0.2 0.3 0.05  30 5 0  angular_velocity 5 0 0  dofs 59
+add dynamic box 0.4 0.2 0.3 0.05  40 5 0  asleep
+add static box 0.3 0.3 0.3 0.05  41 5 0
+chain Cone 0 3 mHalfConeAngle 0.3
+constraint Cone world 4 mPoint1 10 5.5 0 mTwistAxis1 0 1 0 mPoint2 10 5.5 0 mTwistAxis2 0 1 0 mHalfConeAngle 0.5
+constraint Cone 5 world mPoint1 20 5 0 mPoint2 20 5 0 mTwistAxis2 -1 0 0 mHalfConeAngle 1
+constraint Cone world 6 mPoint1 29.5 5 0 mTwistAxis1 0 0 1 mPoint2 29.5 5 0 mTwistAxis2 0 1 0 mHalfConeAngle 0.2 mNumVelocityStepsOverride 12
+constraint Cone 7 8 mSpace 0 mPoint1 0.5 0 0 mPoint2 -0.5 0 0 mHalfConeAngle 0
+step 5
+activate 7
+step 20
+constraint_limits 0 0 0 0.1
+constraint_limits 4 0 0 3.1415927
+constraint_limits 6 0 0 0.6
+step 30
+save
+step 38
+constraint_limits 3 0 0 0
+enable 1 0
+velocity 5 2 0 0
+step 46
+restore
+step 56
+enable 6 0
+time_step 0.0333333 2
+step 66
+enable 6 1
+remove_constraint 5

@@ -60,6 +60,11 @@ fn soft_many() {
 }
 
 #[test]
+fn soft_constraints() {
+    check("SoftConstraints");
+}
+
+#[test]
 fn soft_save_restore() {
     check("SoftSaveRestore");
 }

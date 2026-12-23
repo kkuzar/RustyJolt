@@ -4,10 +4,10 @@
 // SPDX-License-Identifier: MIT
 
 use super::sleep::{BodiesToSleep, check_sleep_and_update_bounds};
-use super::step_world::{Step, StepWorld, lock};
+use super::step_world::{BatchMemory, Step, StepWorld};
 use crate::*;
 use rustyjolt_core::JobScope;
-use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed, thread};
+use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed, lock, thread};
 
 /// The number of constraints that a job takes at once. It is high, because few threads should do this.
 pub const SETUP_BATCH_SIZE: u32 = 256;
@@ -33,7 +33,7 @@ pub fn solve_velocity_constraints(world: &StepWorld, step: &Step, scope: &JobSco
     };
     let cache = &world.shared.contacts.impulse_cache();
     let velocity = Velocity { world, step, islands, contacts, cache, warm_start_impulse_ratio };
-    let mut solver = ContactSolver::default();
+    let (mut solver, mut locked) = (ContactSolver::default(), Vec::new());
     let mut check_islands = true;
     let mut splitter = step.splitter.get();
     loop {
@@ -70,7 +70,7 @@ pub fn solve_velocity_constraints(world: &StepWorld, step: &Step, scope: &JobSco
                         velocity.solve_large_island(splitter, island, &mut solver);
                     }
                 }
-                _ => velocity.solve_island(island, &mut solver),
+                _ => velocity.solve_island(island, &mut solver, &mut locked),
             }
         } else if splitter.is_none() || scope.is_cancelled() {
             return;
@@ -90,7 +90,7 @@ struct Velocity<'a> {
     warm_start_impulse_ratio: f32,
 }
 
-impl Velocity<'_> {
+impl<'a> Velocity<'a> {
     /// Makes the batches of a large island. In C++ this is the first part of `LargeIslandSplitter::SplitIsland`.
     fn split_island(&self, splitter: &LargeIslandSplitter, island: u32) {
         let (bodies, masks) = (self.world.bodies(), splitter.masks());
@@ -113,8 +113,9 @@ impl Velocity<'_> {
         let contacts: Vec<(u32, u32)> = self.islands.contacts(island).iter().map(contact).collect();
         let constraint = |index: &AtomicU32| {
             let index = index.load(Relaxed);
-            steps.add_constraint(self.world.constraints.lock(index).base());
-            (index, self.world.constraints.build_island_split(index, bodies, masks))
+            let constraint = self.world.constraints.lock(index);
+            steps.add_constraint(constraint.base());
+            (index, constraint.build_island_splits(bodies, masks))
         };
         let constraints: Vec<(u32, u32)> = self.islands.constraints(island).iter().map(constraint).collect();
         steps.finalize();
@@ -132,19 +133,24 @@ impl Velocity<'_> {
     fn solve_batch(&self, splitter: &LargeIslandSplitter, batch: SplitBatch) {
         let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
         {
-            let mut solver = lock(&self.step.batches(splitter)[batch.batch as usize]);
+            let memory = &mut *lock(&self.step.batches(splitter)[batch.batch as usize]);
+            let BatchMemory { solver, constraints } = memory;
             let ratio = self.warm_start_impulse_ratio;
             if batch.iteration == 0 {
-                world.constraints.warm_start_velocity_constraints(batch.constraints, bodies, ratio, None);
+                world.constraints.take_batch(batch.constraints, constraints);
+                constraints.iter_mut().for_each(|c| c.warm_start_velocity_constraint(bodies, ratio));
                 solver.load_batch(contacts, batch.contacts);
                 solver.warm_start_batch(contacts, bodies, ratio);
             } else {
-                world.constraints.solve_velocity_constraints(batch.constraints, bodies, world.step_delta_time);
+                for constraint in constraints.iter_mut() {
+                    constraint.solve_velocity_constraint(bodies, world.step_delta_time);
+                }
                 solver.solve_velocity_batch(contacts, bodies);
             }
             // C++ does it after the batch is marked. Here a callback never reads a batch that still works.
             if batch.is_last_iteration {
-                self.cache.store_applied_impulses(contacts, &solver);
+                self.cache.store_applied_impulses(contacts, solver);
+                world.constraints.put_batch(constraints);
             }
         }
         let island = batch.island;
@@ -168,31 +174,39 @@ impl Velocity<'_> {
     }
 
     /// Solves an island that is not split.
-    fn solve_island(&self, island: u32, solver: &mut ContactSolver) {
+    fn solve_island(&self, island: u32, solver: &mut ContactSolver, locked: &mut Vec<ConstraintGuard<'a>>) {
         let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
-        let constraints = self.islands.constraints(island);
+        let handles = self.islands.contacts(island);
         let ratio = self.warm_start_impulse_ratio;
         let mut steps = CalculateSolverSteps::new(&world.options.settings);
-        world.constraints.warm_start_velocity_constraints(constraints, bodies, ratio, Some(&mut steps));
-        solver.load(contacts, self.islands.contacts(island), bodies);
+        world.constraints.lock_island(self.islands.constraints(island), locked);
+        for constraint in locked.iter_mut() {
+            steps.add_constraint(constraint.base());
+            constraint.warm_start_velocity_constraint(bodies, ratio);
+        }
+        solver.load(contacts, handles, bodies);
         solver.warm_start(contacts, bodies, ratio, Some(&mut steps));
         steps.finalize();
         self.islands.set_num_position_steps(island, steps.get_num_position_steps());
 
         for _ in 0..steps.get_num_velocity_steps() {
             let mut applied_impulse = false;
-            if !constraints.is_empty() {
+            if !locked.is_empty() {
                 // The solver of the contacts has its own copy of the velocities
                 solver.store_velocities(bodies);
-                applied_impulse =
-                    world.constraints.solve_velocity_constraints(constraints, bodies, world.step_delta_time);
+                for constraint in locked.iter_mut() {
+                    applied_impulse |= constraint.solve_velocity_constraint(bodies, world.step_delta_time);
+                }
                 solver.load_velocities(bodies);
             }
-            applied_impulse |= solver.solve_velocity(contacts);
+            if !handles.is_empty() {
+                applied_impulse |= solver.solve_velocity(contacts);
+            }
             if !applied_impulse {
                 break;
             }
         }
+        locked.clear();
         solver.store_velocities(bodies);
         self.cache.store_applied_impulses(contacts, solver);
         self.report_contacts_solved(island, steps.get_num_on_contact_solved_callbacks());
@@ -213,12 +227,8 @@ impl Velocity<'_> {
 pub fn solve_position_constraints(world: &StepWorld, step: &Step, scope: &JobScope) {
     let (bodies, islands, settings) = (world.bodies(), step.islands(), &world.options.settings);
     let contacts = &*step.contacts();
-    let solve = |constraints: &[AtomicU32], handles: &[AtomicU32]| {
-        let (delta_time, baumgarte) = (world.step_delta_time, settings.baumgarte);
-        world.constraints.solve_position_constraints(constraints, bodies, delta_time, baumgarte)
-            | contacts.solve_position(handles, bodies, settings)
-    };
-    let mut to_sleep = BodiesToSleep::default();
+    let (delta_time, baumgarte) = (world.step_delta_time, settings.baumgarte);
+    let (mut to_sleep, mut locked) = (BodiesToSleep::default(), Vec::new());
     let mut check_islands = true;
     let mut splitter = step.splitter.get();
     loop {
@@ -226,7 +236,19 @@ pub fn solve_position_constraints(world: &StepWorld, step: &Step, scope: &JobSco
         if let Some(large) = splitter {
             match large.fetch_next_batch() {
                 Fetch::Batch(batch) => {
-                    solve(batch.constraints, batch.contacts);
+                    if !batch.constraints.is_empty() {
+                        let constraints = &mut lock(&step.batches(large)[batch.batch as usize]).constraints;
+                        if batch.iteration == 0 {
+                            world.constraints.take_batch(batch.constraints, constraints);
+                        }
+                        for constraint in constraints.iter_mut() {
+                            constraint.solve_position_constraint(bodies, delta_time, baumgarte);
+                        }
+                        if batch.is_last_iteration {
+                            world.constraints.put_batch(constraints);
+                        }
+                    }
+                    contacts.solve_position(batch.contacts, bodies, settings);
                     let island = batch.island;
                     if large.mark_batch_processed(batch) {
                         check_sleep_and_update_bounds(world, step, island, &mut to_sleep);
@@ -249,11 +271,17 @@ pub fn solve_position_constraints(world: &StepWorld, step: &Step, scope: &JobSco
             }
             let (constraints, handles) = (islands.constraints(island), islands.contacts(island));
             if !constraints.is_empty() || !handles.is_empty() {
+                world.constraints.lock_island(constraints, &mut locked);
                 for _ in 0..islands.num_position_steps(island) {
-                    if !solve(constraints, handles) {
+                    let mut applied_impulse = false;
+                    for constraint in &mut locked {
+                        applied_impulse |= constraint.solve_position_constraint(bodies, delta_time, baumgarte);
+                    }
+                    if !(contacts.solve_position(handles, bodies, settings) | applied_impulse) {
                         break;
                     }
                 }
+                locked.clear();
             }
             check_sleep_and_update_bounds(world, step, island, &mut to_sleep);
         } else if splitter.is_none() || scope.is_cancelled() {
