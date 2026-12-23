@@ -30,7 +30,6 @@ mod ray_triangle;
 mod sphere;
 mod triangle;
 
-#[allow(unused_imports)] // Empty until the triangle tree is merged
 pub use aabb_tree::*;
 pub use aabox::AABox;
 pub use aabox4::*;
