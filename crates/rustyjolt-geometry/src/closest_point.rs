@@ -28,7 +28,7 @@ pub fn get_bary_centric_coordinates_line(a: Vec3, b: Vec3) -> (bool, f32, f32) {
 /// The barycentric coordinates `(u, v, w)` of the point closest to the origin on the plane through `a`, `b` and `c`:
 /// `a * u + b * v + c * w`. The first result is false when the points do not form a plane; then the longest edge is
 /// used.
-#[inline]
+#[inline(always)]
 pub fn get_bary_centric_coordinates_triangle(a: Vec3, b: Vec3, c: Vec3) -> (bool, f32, f32, f32) {
     // Taken from: Real-Time Collision Detection - Christer Ericson (Section: Barycentric Coordinates)
     // With p = 0
