@@ -33,13 +33,13 @@ fn quad(v: Vec4) -> Quad {
     Quad([v.get_x(), v.get_y(), v.get_z(), v.get_w()])
 }
 
-/// `Vec3::reduce_sum`, for a vector whose W is +0 (not -0, or the result could be -0).
+/// `Vec3::reduce_sum`. It does not read W, which is NaN after an infinite impulse.
 #[inline(always)]
 fn sum(v: Vec4) -> f32 {
-    v.reduce_sum()
+    (v.get_x() + v.get_y()) + (v.get_z() + 0.0)
 }
 
-/// The velocities of both bodies. W is +0.
+/// The velocities of both bodies. W has no meaning.
 pub(crate) struct Velocities {
     pub linear1: Vec4,
     pub angular1: Vec4,
@@ -251,15 +251,9 @@ fn solve_velocity<const A: u8, const B: u8>(
     }
 
     if c.flags & 3 != 0 {
-        // Without mass the impulse is 0. The branches also stop LLVM from packing both sums in vectors of 2.
-        let mut lambda1 = 0.0;
-        if c.flags & 1 != 0 {
-            lambda1 = c.friction1.get_total_lambda::<A, B>(&v, tangent1, l[FRICTION1]);
-        }
-        let mut lambda2 = 0.0;
-        if c.flags & 2 != 0 {
-            lambda2 = c.friction2.get_total_lambda::<A, B>(&v, tangent2, l[FRICTION2]);
-        }
+        // Also for a direction without mass, as C++: an infinite velocity gives 0 * infinity = NaN
+        let mut lambda1 = c.friction1.get_total_lambda::<A, B>(&v, tangent1, l[FRICTION1]);
+        let mut lambda2 = c.friction2.get_total_lambda::<A, B>(&v, tangent2, l[FRICTION2]);
         let total_sq = square(lambda1) + square(lambda2);
         if total_sq > square(max_linear) + f32::MIN_POSITIVE {
             let scale = mul_rsqrt_approximate(max_linear, total_sq);
