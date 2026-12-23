@@ -153,7 +153,7 @@ fn quat(i: &mut In) -> Quat {
 /// The shape, and if only a static body can have it.
 fn shape(i: &mut In) -> (Shape, bool) {
     let mut static_only = false;
-    let kind = int(i, 0, 13);
+    let kind = int(i, 0, 14);
     let shape = match kind {
         0 => SphereShapeSettings::new(i.f32(), None).create(),
         1 => BoxShapeSettings::new(vec3(i), 0.05, None).create(),
@@ -215,6 +215,15 @@ fn shape(i: &mut In) -> (Shape, bool) {
             let offset = vec3(i);
             let inner = SphereShapeSettings::new(i.f32(), None).create().unwrap();
             OffsetCenterOfMassShapeSettings::new(offset, inner).create()
+        }
+        13 => {
+            let mut compound = StaticCompoundShapeSettings::default();
+            for _ in 0..int(i, 2, 4) {
+                let position = vec3(i);
+                let sphere = SphereShapeSettings::new(i.f32(), None).create().unwrap();
+                compound.base.add_shape(position, Quat::identity(), sphere, 0);
+            }
+            compound.create()
         }
         _ => {
             static_only = true;
