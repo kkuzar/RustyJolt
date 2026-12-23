@@ -5,8 +5,9 @@
 
 //! Settings, saved bytes and paths of static compound shapes that are wrong.
 
+use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_geometry::{AABox, OrientedBox, Plane};
-use rustyjolt_math::{Mat44, Quat, Vec3};
+use rustyjolt_math::{JPH_PI, Mat44, Quat, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
 use rustyjolt_testkit::Random;
@@ -210,6 +211,12 @@ fn an_overflow_is_an_error() {
     let far = |x: f32| (Vec3::new(x, 0.0, 0.0), empty());
     assert!(settings([far(1.0e19), far(-1.0e19)]).create().is_ok());
     assert_eq!(error(&settings([far(1.9e19), far(-1.9e19)])), NOT_FINITE);
+    let plane = |half_extent| {
+        let shape = PlaneShape::new(Plane::new(Vec3::axis_y(), 0.0), None, half_extent).unwrap();
+        settings([(Vec3::zero(), shape.into()), (Vec3::zero(), empty())])
+    };
+    assert!(plane(1.0e38).create().is_ok());
+    assert_eq!(error(&plane(2.0e38)), NOT_FINITE);
 }
 
 fn restore_alone(shape: &Shape) -> Shape {
@@ -448,6 +455,163 @@ fn a_wrong_scale_is_an_error() {
     assert!(shape.scale_shape(Vec3::new(1.0, 0.0, 1.0)).is_err());
     for large in [1.0e15, 1.0e30, f32::MAX] {
         let _ = shape.scale_shape(Vec3::new(1.0, large, 2.0)); // It does not panic
+    }
+}
+
+/// The scale 1:500 makes the rotations of the leaves inexact. C++ asserts in a debug build. The hashes are from its release
+/// build.
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "is_normalized"))]
+fn scale_shape_allows_inexact_rotations() {
+    let (cube, rotation) = (cube(), Quat::rotation(Vec3::new(1.0, 3.0, 3.0).normalized(), 1.7));
+    let mut settings = row([cube.clone(), cube.clone()]);
+    settings.base.sub_shapes.iter_mut().for_each(|s| s.rotation = rotation);
+    let one = Shape::from(RotatedTranslatedShape::new(Vec3::axis_x(), rotation, cube).unwrap());
+    for (shape, hash) in [(one, 0xcba9_77f0_3a08_b204), (settings.create().unwrap(), 0x40dc_8eb2_336c_8eab)] {
+        let data = save(&shape.scale_shape(Vec3::new(1.0, 0.002, 1.0)).unwrap());
+        assert_eq!(hash_bytes(&data, HASH_SEED), hash);
+    }
+}
+
+/// How near 0 or 1 a scale must be.
+#[test]
+fn scale_shape_has_tolerances() {
+    let uniform = |scale: f32| cube().scale_shape(Vec3::replicate(scale));
+    assert_eq!(uniform(0.9e-6).unwrap_err().to_string(), "Can't use zero scale!");
+    assert!(uniform(1.1e-6).is_ok());
+    let sub_type = |shape: Shape, x: f32| shape.scale_shape(Vec3::new(x, 1.0, 1.0)).unwrap().get_sub_type();
+    assert_eq!(sub_type(cube(), 1.0 + 0.8e-6), EShapeSubType::Box);
+    assert_eq!(sub_type(cube(), 1.0 + 1.2e-6), EShapeSubType::Scaled);
+    // Also for a leaf. The rotated one does not allow the scale.
+    let half = ScaledShape::new(cube(), Vec3::new(0.5, 1.0, 1.0)).unwrap().into();
+    let mut settings = row([half, cube()]);
+    settings.base.sub_shapes[1].rotation = Quat::rotation(Vec3::axis_z(), 1.0);
+    let shape = settings.create().unwrap();
+    for (x, expected) in [(2.0 + 1.4e-6, EShapeSubType::Box), (2.0 + 2.8e-6, EShapeSubType::Scaled)] {
+        let shape = shape.scale_shape(Vec3::new(x, 1.0, 1.0)).unwrap();
+        assert_eq!(as_compound(&shape).get_sub_shapes()[0].get_shape().get_sub_type(), expected);
+    }
+}
+
+/// The rotation of a child can be inexact by 1e-5, and one that is closer than 1e-6 to the identity is stored as such.
+#[test]
+fn rotations_have_tolerances() {
+    let create = |rotation| {
+        let mut settings = row([cube(), cube()]);
+        settings.base.sub_shapes[1].rotation = rotation;
+        settings.create()
+    };
+    assert!(create(Quat::new(0.0, 0.0, 0.0, 1.000_002)).is_ok());
+    assert!(create(Quat::new(0.0, 0.0, 0.0, 1.000_02)).is_err());
+    let exact = save(&create(Quat::identity()).unwrap());
+    for w in [1.0, -1.0] {
+        assert_eq!(save(&create(Quat::new(0.9e-6, 0.0, 0.0, w)).unwrap()), exact);
+        assert_ne!(save(&create(Quat::new(1.1e-6, 0.0, 0.0, w)).unwrap()), exact);
+    }
+    // In a file the length can only be above 1
+    let mut data = Vec::new();
+    create(Quat::identity()).unwrap().save_binary_state(&mut data).unwrap();
+    for (x, is_valid) in [(1.000_002_f32, true), (1.000_02, false)] {
+        data[49 + 4 + 16..][..4].copy_from_slice(&x.to_le_bytes());
+        assert_eq!(Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..])).is_ok(), is_valid);
+    }
+}
+
+/// Each node has a shape and the next node, the last one 2 shapes.
+#[test]
+fn a_file_has_a_level_limit() {
+    let read = |levels: u32| {
+        let shape = settings(vec![(Vec3::zero(), empty()); levels as usize + 1]).create().unwrap();
+        let mut data = Vec::new();
+        shape.save_binary_state(&mut data).unwrap();
+        data.truncate(49 + 4 + 28 * (levels as usize + 1));
+        data.extend(levels.to_le_bytes());
+        for level in 0..levels {
+            data.extend([0; 48]);
+            let next = if level + 1 < levels { level + 1 } else { levels | 0x8000_0000 };
+            data.extend([level | 0x8000_0000, next, 0x7fff_ffff, 0x7fff_ffff].iter().flat_map(|c| c.to_le_bytes()));
+        }
+        Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..]))
+    };
+    assert!(read(42).is_ok());
+    assert!(read(43).is_err());
+}
+
+/// 5 children need a second node.
+#[test]
+fn the_size_includes_the_nodes() {
+    let size = |n| settings(vec![(Vec3::zero(), empty()); n]).create().unwrap().get_stats().size_bytes;
+    let [child, child_and_node] = [size(4) - size(3), size(5) - size(4)];
+    assert!(child_and_node > child);
+}
+
+/// The test of a rotated scale has a fixed tolerance, so a large uniform scale needs its own test.
+#[test]
+fn a_uniform_scale_is_always_valid() {
+    let shape = nested();
+    for scale in [0.01, 1.0, 100.0, 1.0e4] {
+        assert!(shape.is_valid_scale(Vec3::replicate(scale)));
+        assert!((1..20).map(|n| Quat::rotation(Vec3::new(1.0, 2.0, 2.0) / 3.0, 0.3 * n as f32)).all(|rotation| {
+            let mut settings = row([cube(), cube()]);
+            settings.base.sub_shapes[1].rotation = rotation;
+            settings.create().unwrap().is_valid_scale(Vec3::replicate(scale))
+        }));
+    }
+}
+
+fn sphere(radius: f32) -> Shape {
+    SphereShape::new(radius, None).unwrap().into()
+}
+
+/// The number of the child that the ray hits first, and the fraction. The origin is in the space of the settings.
+fn cast_ray(settings: &StaticCompoundShapeSettings, origin: Vec3, direction: Vec3) -> Option<(usize, f32)> {
+    let (shape, mut hit) = (settings.create().unwrap(), RayCastResult::default());
+    let ray = RayCast { origin: origin - shape.get_center_of_mass(), direction };
+    let is_hit = shape.cast_ray(&ray, SubShapeIDCreator::default(), &mut hit);
+    is_hit.then(|| (as_compound(&shape).get_sub_shape_index_from_id(hit.sub_shape_id2).unwrap().0, hit.fraction))
+}
+
+#[test]
+fn a_ray_visits_the_children_in_order() {
+    let plane = Shape::from(PlaneShape::new(Plane::new(Vec3::axis_y(), -1.0), None, 1.0).unwrap());
+    // It starts in both and stops at the first hit
+    let both = settings([(Vec3::zero(), sphere(10.0)), (Vec3::zero(), plane.clone())]);
+    assert_eq!(cast_ray(&both, Vec3::zero(), Vec3::axis_x()), Some((0, 0.0)));
+    // It goes through the plane before the sphere, but reaches the bounds of the plane after it
+    let small = settings([(Vec3::zero(), plane), (Vec3::new(-2.0, 0.9, 0.0), sphere(0.1))]);
+    let (child, fraction) = cast_ray(&small, Vec3::new(-10.0, 1.5, 0.0), Vec3::new(20.0, -1.5, 0.0)).unwrap();
+    assert!(child == 1 && fraction > 0.39);
+    // It hits the first sphere and then goes through a corner of the bounds of the second one
+    let corner = settings([(Vec3::zero(), sphere(1.0)), (Vec3::new(0.3, 1.8, 0.9), sphere(1.0))]);
+    let (child, fraction) = cast_ray(&corner, Vec3::new(-10.0, 0.9, 0.0), 20.0 * Vec3::axis_x()).unwrap();
+    assert!(child == 0 && fraction > 0.47);
+}
+
+/// The boxes are 2 x 1 x 3 after the rotation, and 6 x 1 x 3 with the scale.
+#[test]
+fn a_cast_rotates_the_scale() {
+    let mut settings = settings([(Vec3::zero(), cube()), (Vec3::zero(), cube())]);
+    settings.base.sub_shapes.iter_mut().for_each(|s| s.rotation = Quat::rotation(Vec3::axis_z(), 0.5 * JPH_PI));
+    let (compound, sphere, scale) = (settings.create().unwrap(), sphere(0.5), Vec3::new(3.0, 1.0, 1.0));
+    let id = SubShapeIDCreator::default();
+    for (shape1, shape2, scale1, scale2) in
+        [(&compound, &sphere, scale, Vec3::one()), (&sphere, &compound, Vec3::one(), scale)]
+    {
+        for (x, y, num_hits) in [(6.4, 0.0, 2), (6.6, 0.0, 0), (0.0, 1.4, 2), (0.0, 1.6, 0)] {
+            let mut all = AllHitCollisionCollector::default();
+            CollisionDispatch::cast_shape_vs_shape_local_space(
+                &ShapeCast::new(shape1, scale1, Mat44::translation(Vec3::new(x, y, -10.0)), 20.0 * Vec3::axis_z()),
+                &ShapeCastSettings::default(),
+                shape2,
+                scale2,
+                ShapeFilterArg::default(),
+                &Mat44::identity(),
+                id,
+                id,
+                &mut all,
+            );
+            assert_eq!(all.hits.len(), num_hits, "{x} {y}");
+        }
     }
 }
 

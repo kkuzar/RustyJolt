@@ -4,7 +4,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 Goals:
 
-- No `unsafe` in our code. The physics core depends only on `std`.
+- No `unsafe` in our code. The physics core depends only on `std` and the crate `wide`.
 - Bit-equal results to Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`, in single and double precision.
 - All Jolt unit tests and samples pass.
 

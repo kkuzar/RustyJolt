@@ -12,6 +12,9 @@ use rustyjolt_math::{Mat44, Quat, Vec3, sign};
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
 use std::io::{Result, Write};
 
+/// How exact a rotation must be.
+pub(super) const ROTATION_TOLERANCE: f32 = 1.0e-5;
+
 /// Creates a shape that is rotated and moved.
 #[derive(Clone)]
 pub struct RotatedTranslatedShapeSettings {
@@ -63,27 +66,45 @@ impl RotatedTranslatedShape {
 
     /// The shape. An error when `rotation` is not normalized, or `inner` has too many shapes in shapes.
     pub fn new(position: Vec3, rotation: Quat, inner: Shape) -> std::result::Result<Self, ShapeError> {
-        Self::from_base(DecoratedShape::new(inner)?, position, rotation)
+        Self::from_base(DecoratedShape::new(inner)?, position, rotation, ROTATION_TOLERANCE)
     }
 
     /// A shape with the user data of the settings.
     pub fn from_settings(settings: &RotatedTranslatedShapeSettings) -> std::result::Result<Self, ShapeError> {
-        Self::from_base(DecoratedShape::from_settings(&settings.base)?, settings.position, settings.rotation)
+        Self::with_tolerance(settings, ROTATION_TOLERANCE)
     }
 
-    fn from_base(base: DecoratedShape, position: Vec3, rotation: Quat) -> std::result::Result<Self, ShapeError> {
+    /// See [`Shape::scale_shape`].
+    pub(super) fn with_tolerance(
+        settings: &RotatedTranslatedShapeSettings,
+        tolerance: f32,
+    ) -> std::result::Result<Self, ShapeError> {
+        let base = DecoratedShape::from_settings(&settings.base)?;
+        Self::from_base(base, settings.position, settings.rotation, tolerance)
+    }
+
+    fn from_base(
+        base: DecoratedShape,
+        position: Vec3,
+        rotation: Quat,
+        tolerance: f32,
+    ) -> std::result::Result<Self, ShapeError> {
         let mut shape = Self { base, is_rotation_identity: false, center_of_mass: position, rotation };
-        shape.validate()?;
+        shape.validate_with(tolerance)?;
         // The position is not stored, because everything is relative to the center of mass
         shape.center_of_mass = position + rotation * shape.base.inner.get_center_of_mass();
-        shape.validate()?; // The sum can overflow
+        shape.validate_with(tolerance)?; // The sum can overflow
         Ok(shape)
     }
 
-    /// Tests the values and compares the rotation with the identity.
     fn validate(&mut self) -> std::result::Result<(), ShapeError> {
+        self.validate_with(ROTATION_TOLERANCE)
+    }
+
+    /// Tests the values and compares the rotation with the identity.
+    fn validate_with(&mut self, tolerance: f32) -> std::result::Result<(), ShapeError> {
         // C++ only asserts
-        if !self.rotation.is_normalized(1.0e-5) {
+        if !self.rotation.is_normalized(tolerance) {
             return Err(ShapeError("Rotation needs to be normalized!".into()));
         }
         if !is_finite(self.center_of_mass) {
