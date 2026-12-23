@@ -14,6 +14,7 @@ use rustyjolt_math::half_float_conversion::{RoundingMode, from_float, to_float};
 use rustyjolt_math::*;
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
 use std::array::from_fn;
+use std::borrow::Cow;
 use std::io::{Result, Write};
 
 /// Creates a shape that consists of other shapes and does not change. The children are in [`CompoundShapeSettings`].
@@ -442,6 +443,10 @@ impl StaticCompoundShape {
 impl CustomShape for StaticCompoundShape {
     compound_functions!(StaticCompound);
 
+    fn compound_sub_shapes(&self) -> Cow<'_, [SubShape]> {
+        Cow::Borrowed(&self.data.sub_shapes)
+    }
+
     fn get_stats(&self) -> Stats {
         let size_bytes = size_of::<Self>() + size_of_val(&self.data.sub_shapes[..]) + size_of_val(&self.nodes[..]);
         Stats { size_bytes, num_triangles: 0 }
@@ -516,6 +521,8 @@ impl CustomShape for StaticCompoundShape {
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.base.restore_binary_state(stream)?;
         self.data.restore_binary_state(stream)?;
+        // Not so for a mutable compound, whose edits can make bounds that are not finite, as in C++
+        self.data.validate().map_err(invalid)?;
         self.nodes.restore_binary_state(stream)?;
         if self.data.sub_shapes.len() < 2 || !is_valid_tree(&self.nodes, self.data.sub_shapes.len()) {
             return Err(invalid("The tree of the compound is damaged"));

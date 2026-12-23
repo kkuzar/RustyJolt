@@ -1,0 +1,36 @@
+# Stairs of boxes and a mesh: walk up and down, at an angle and along a wall, with a change of shape under a low ceiling.
+steps 240
+hashes
+add static box 40 1 40 0.05  0 -1 0
+add static box 3 0.15 0.2 0.02  0 0.15 0
+add static box 3 0.3 0.2 0.02  0 0.3 0.4
+add static box 3 0.45 0.2 0.02  0 0.45 0.8
+add static box 3 0.6 0.2 0.02  0 0.6 1.2
+add static box 3 0.75 1.5 0.02  0 0.75 2.9
+add static box 3 0.1 1 0.02  0 3 3.5
+add static box 0.1 1 6 0.02  3.2 1 0
+add static mesh_grid 8 0.5 0.3  -10 0 0
+add dynamic box 0.2 0.1 0.2 0.02  0.5 0.5 -1
+character_virtual 1  0 0.05 -2  rotated_translated 0 0.975 0  0 0 0 1  capsule 0.675 0.3  volume -0.3  inner
+character_virtual 2  -1.5 0.05 -3  rotated_translated 0 0.975 0  0 0 0 1  capsule 0.675 0.3  volume -0.3
+character_virtual 3  2.8 0.05 -2  rotated_translated 0 0.975 0  0 0 0 1  capsule 0.675 0.3  edge_removal
+character_virtual 4  -10 1 -2  rotated_translated 0 0.6 0  0 0 0 1  capsule 0.3 0.3  predictive 0.3
+cv_velocity 0 0 0 2
+cv_velocity 1 0.5 0 2.5
+cv_velocity 2 1 0 2
+cv_velocity 3 0 0 1.5
+step 70
+cv_save 0
+cv_shape 0 0.03  rotated_translated 0 0.5 0  0 0 0 1  capsule 0.2 0.3
+step 130
+cv_velocity 0 0 0 0
+cv_shape 0 0.03  rotated_translated 0 0.975 0  0 0 0 1  capsule 0.675 0.3
+cv_velocity 1 0 0 -2.5
+step 160
+cv_shape 0 1e9  rotated_translated 0 0.975 0  0 0 0 1  capsule 0.675 0.3
+cv_velocity 0 0 0 -3
+cv_velocity 2 -2 0 -2
+step 200
+cv_restore 0
+cv_update 3 0.5 0.4 0.02 0.15 0
+cv_velocity 3 0 0 -1.5
