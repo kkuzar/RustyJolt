@@ -1,0 +1,201 @@
+# One island with more than 128 gears and pulleys, so that it is split. Every fifth body is a rack.
+steps 60
+hashes
+add dynamic box 0.5 0.4 0.1 0.05  0 10 0  gravity_factor 0.5 angular_velocity 0 0 2 grid 50 1 1 2 0 0
+constraint Hinge world 0 mPoint1 0 10 0 mPoint2 0 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 1 mPoint1 2 10 0 mPoint2 2 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 2 mPoint1 4 10 0 mPoint2 4 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 3 mPoint1 6 10 0 mPoint2 6 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 4 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 5 mPoint1 10 10 0 mPoint2 10 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 6 mPoint1 12 10 0 mPoint2 12 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 7 mPoint1 14 10 0 mPoint2 14 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 8 mPoint1 16 10 0 mPoint2 16 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 9 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 10 mPoint1 20 10 0 mPoint2 20 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 11 mPoint1 22 10 0 mPoint2 22 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 12 mPoint1 24 10 0 mPoint2 24 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 13 mPoint1 26 10 0 mPoint2 26 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 14 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 15 mPoint1 30 10 0 mPoint2 30 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 16 mPoint1 32 10 0 mPoint2 32 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 17 mPoint1 34 10 0 mPoint2 34 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 18 mPoint1 36 10 0 mPoint2 36 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 19 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 20 mPoint1 40 10 0 mPoint2 40 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 21 mPoint1 42 10 0 mPoint2 42 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 22 mPoint1 44 10 0 mPoint2 44 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 23 mPoint1 46 10 0 mPoint2 46 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 24 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 25 mPoint1 50 10 0 mPoint2 50 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 26 mPoint1 52 10 0 mPoint2 52 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 27 mPoint1 54 10 0 mPoint2 54 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 28 mPoint1 56 10 0 mPoint2 56 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 29 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 30 mPoint1 60 10 0 mPoint2 60 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 31 mPoint1 62 10 0 mPoint2 62 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 32 mPoint1 64 10 0 mPoint2 64 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 33 mPoint1 66 10 0 mPoint2 66 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 34 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 35 mPoint1 70 10 0 mPoint2 70 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 36 mPoint1 72 10 0 mPoint2 72 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 37 mPoint1 74 10 0 mPoint2 74 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 38 mPoint1 76 10 0 mPoint2 76 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 39 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 40 mPoint1 80 10 0 mPoint2 80 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 41 mPoint1 82 10 0 mPoint2 82 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 42 mPoint1 84 10 0 mPoint2 84 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 43 mPoint1 86 10 0 mPoint2 86 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 44 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Hinge world 45 mPoint1 90 10 0 mPoint2 90 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 46 mPoint1 92 10 0 mPoint2 92 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 47 mPoint1 94 10 0 mPoint2 94 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 48 mPoint1 96 10 0 mPoint2 96 10 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Slider world 49 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.4 mLimitsMax 0.4
+constraint Gear 0 1 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 50 0 1
+constraint Gear 1 2 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 51 1 2
+constraint Gear 2 3 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 52 2 3
+constraint RackAndPinion 3 4 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 1.5
+gear_references 53 3 4
+constraint RackAndPinion 5 4 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 2.5
+gear_references 54 5 4
+constraint Gear 5 6 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 55 5 6
+constraint Gear 6 7 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 56 6 7
+constraint Gear 7 8 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 57 7 8
+constraint RackAndPinion 8 9 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 3.5
+gear_references 58 8 9
+constraint RackAndPinion 10 9 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 1.5
+gear_references 59 10 9
+constraint Gear 10 11 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 60 10 11
+constraint Gear 11 12 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 61 11 12
+constraint Gear 12 13 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 62 12 13
+constraint RackAndPinion 13 14 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 2.5
+gear_references 63 13 14
+constraint RackAndPinion 15 14 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 3.5
+gear_references 64 15 14
+constraint Gear 15 16 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 65 15 16
+constraint Gear 16 17 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 66 16 17
+constraint Gear 17 18 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 67 17 18
+constraint RackAndPinion 18 19 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 1.5
+gear_references 68 18 19
+constraint RackAndPinion 20 19 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 2.5
+gear_references 69 20 19
+constraint Gear 20 21 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 70 20 21
+constraint Gear 21 22 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 71 21 22
+constraint Gear 22 23 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 72 22 23
+constraint RackAndPinion 23 24 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 3.5
+gear_references 73 23 24
+constraint RackAndPinion 25 24 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 1.5
+gear_references 74 25 24
+constraint Gear 25 26 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 75 25 26
+constraint Gear 26 27 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 76 26 27
+constraint Gear 27 28 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 77 27 28
+constraint RackAndPinion 28 29 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 2.5
+gear_references 78 28 29
+constraint RackAndPinion 30 29 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 3.5
+gear_references 79 30 29
+constraint Gear 30 31 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 80 30 31
+constraint Gear 31 32 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 81 31 32
+constraint Gear 32 33 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 82 32 33
+constraint RackAndPinion 33 34 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 1.5
+gear_references 83 33 34
+constraint RackAndPinion 35 34 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 2.5
+gear_references 84 35 34
+constraint Gear 35 36 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 85 35 36
+constraint Gear 36 37 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 86 36 37
+constraint Gear 37 38 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 87 37 38
+constraint RackAndPinion 38 39 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 3.5
+gear_references 88 38 39
+constraint RackAndPinion 40 39 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 1.5
+gear_references 89 40 39
+constraint Gear 40 41 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 90 40 41
+constraint Gear 41 42 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 91 41 42
+constraint Gear 42 43 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 92 42 43
+constraint RackAndPinion 43 44 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 2.5
+gear_references 93 43 44
+constraint RackAndPinion 45 44 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 3.5
+gear_references 94 45 44
+constraint Gear 45 46 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1
+gear_references 95 45 46
+constraint Gear 46 47 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -1.5
+gear_references 96 46 47
+constraint Gear 47 48 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.8
+gear_references 97 47 48
+constraint RackAndPinion 48 49 mHingeAxis 0 0 1 mSliderAxis 1 0 0 mRatio 1.5
+gear_references 98 48 49
+constraint Pulley 0 1 mBodyPoint1 0.4 10 0 mFixedPoint1 0.4 13 0 mBodyPoint2 1.6 10 0 mFixedPoint2 1.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 1 2 mBodyPoint1 2.4 10 0 mFixedPoint1 2.4 13 0 mBodyPoint2 3.6 10 0 mFixedPoint2 3.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 2 3 mBodyPoint1 4.4 10 0 mFixedPoint1 4.4 13 0 mBodyPoint2 5.6 10 0 mFixedPoint2 5.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 3 4 mBodyPoint1 6.4 10 0 mFixedPoint1 6.4 13 0 mBodyPoint2 7.6 10 0 mFixedPoint2 7.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 4 5 mBodyPoint1 8.4 10 0 mFixedPoint1 8.4 13 0 mBodyPoint2 9.6 10 0 mFixedPoint2 9.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 5 6 mBodyPoint1 10.4 10 0 mFixedPoint1 10.4 13 0 mBodyPoint2 11.6 10 0 mFixedPoint2 11.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 6 7 mBodyPoint1 12.4 10 0 mFixedPoint1 12.4 13 0 mBodyPoint2 13.6 10 0 mFixedPoint2 13.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 7 8 mBodyPoint1 14.4 10 0 mFixedPoint1 14.4 13 0 mBodyPoint2 15.6 10 0 mFixedPoint2 15.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 8 9 mBodyPoint1 16.4 10 0 mFixedPoint1 16.4 13 0 mBodyPoint2 17.6 10 0 mFixedPoint2 17.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 9 10 mBodyPoint1 18.4 10 0 mFixedPoint1 18.4 13 0 mBodyPoint2 19.6 10 0 mFixedPoint2 19.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 10 11 mBodyPoint1 20.4 10 0 mFixedPoint1 20.4 13 0 mBodyPoint2 21.6 10 0 mFixedPoint2 21.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 11 12 mBodyPoint1 22.4 10 0 mFixedPoint1 22.4 13 0 mBodyPoint2 23.6 10 0 mFixedPoint2 23.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 12 13 mBodyPoint1 24.4 10 0 mFixedPoint1 24.4 13 0 mBodyPoint2 25.6 10 0 mFixedPoint2 25.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 13 14 mBodyPoint1 26.4 10 0 mFixedPoint1 26.4 13 0 mBodyPoint2 27.6 10 0 mFixedPoint2 27.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 14 15 mBodyPoint1 28.4 10 0 mFixedPoint1 28.4 13 0 mBodyPoint2 29.6 10 0 mFixedPoint2 29.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 15 16 mBodyPoint1 30.4 10 0 mFixedPoint1 30.4 13 0 mBodyPoint2 31.6 10 0 mFixedPoint2 31.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 16 17 mBodyPoint1 32.4 10 0 mFixedPoint1 32.4 13 0 mBodyPoint2 33.6 10 0 mFixedPoint2 33.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 17 18 mBodyPoint1 34.4 10 0 mFixedPoint1 34.4 13 0 mBodyPoint2 35.6 10 0 mFixedPoint2 35.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 18 19 mBodyPoint1 36.4 10 0 mFixedPoint1 36.4 13 0 mBodyPoint2 37.6 10 0 mFixedPoint2 37.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 19 20 mBodyPoint1 38.4 10 0 mFixedPoint1 38.4 13 0 mBodyPoint2 39.6 10 0 mFixedPoint2 39.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 20 21 mBodyPoint1 40.4 10 0 mFixedPoint1 40.4 13 0 mBodyPoint2 41.6 10 0 mFixedPoint2 41.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 21 22 mBodyPoint1 42.4 10 0 mFixedPoint1 42.4 13 0 mBodyPoint2 43.6 10 0 mFixedPoint2 43.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 22 23 mBodyPoint1 44.4 10 0 mFixedPoint1 44.4 13 0 mBodyPoint2 45.6 10 0 mFixedPoint2 45.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 23 24 mBodyPoint1 46.4 10 0 mFixedPoint1 46.4 13 0 mBodyPoint2 47.6 10 0 mFixedPoint2 47.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 24 25 mBodyPoint1 48.4 10 0 mFixedPoint1 48.4 13 0 mBodyPoint2 49.6 10 0 mFixedPoint2 49.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 25 26 mBodyPoint1 50.4 10 0 mFixedPoint1 50.4 13 0 mBodyPoint2 51.6 10 0 mFixedPoint2 51.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 26 27 mBodyPoint1 52.4 10 0 mFixedPoint1 52.4 13 0 mBodyPoint2 53.6 10 0 mFixedPoint2 53.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 27 28 mBodyPoint1 54.4 10 0 mFixedPoint1 54.4 13 0 mBodyPoint2 55.6 10 0 mFixedPoint2 55.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 28 29 mBodyPoint1 56.4 10 0 mFixedPoint1 56.4 13 0 mBodyPoint2 57.6 10 0 mFixedPoint2 57.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 29 30 mBodyPoint1 58.4 10 0 mFixedPoint1 58.4 13 0 mBodyPoint2 59.6 10 0 mFixedPoint2 59.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 30 31 mBodyPoint1 60.4 10 0 mFixedPoint1 60.4 13 0 mBodyPoint2 61.6 10 0 mFixedPoint2 61.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 31 32 mBodyPoint1 62.4 10 0 mFixedPoint1 62.4 13 0 mBodyPoint2 63.6 10 0 mFixedPoint2 63.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 32 33 mBodyPoint1 64.4 10 0 mFixedPoint1 64.4 13 0 mBodyPoint2 65.6 10 0 mFixedPoint2 65.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 33 34 mBodyPoint1 66.4 10 0 mFixedPoint1 66.4 13 0 mBodyPoint2 67.6 10 0 mFixedPoint2 67.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 34 35 mBodyPoint1 68.4 10 0 mFixedPoint1 68.4 13 0 mBodyPoint2 69.6 10 0 mFixedPoint2 69.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 35 36 mBodyPoint1 70.4 10 0 mFixedPoint1 70.4 13 0 mBodyPoint2 71.6 10 0 mFixedPoint2 71.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 36 37 mBodyPoint1 72.4 10 0 mFixedPoint1 72.4 13 0 mBodyPoint2 73.6 10 0 mFixedPoint2 73.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 37 38 mBodyPoint1 74.4 10 0 mFixedPoint1 74.4 13 0 mBodyPoint2 75.6 10 0 mFixedPoint2 75.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 38 39 mBodyPoint1 76.4 10 0 mFixedPoint1 76.4 13 0 mBodyPoint2 77.6 10 0 mFixedPoint2 77.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 39 40 mBodyPoint1 78.4 10 0 mFixedPoint1 78.4 13 0 mBodyPoint2 79.6 10 0 mFixedPoint2 79.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 40 41 mBodyPoint1 80.4 10 0 mFixedPoint1 80.4 13 0 mBodyPoint2 81.6 10 0 mFixedPoint2 81.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 41 42 mBodyPoint1 82.4 10 0 mFixedPoint1 82.4 13 0 mBodyPoint2 83.6 10 0 mFixedPoint2 83.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 42 43 mBodyPoint1 84.4 10 0 mFixedPoint1 84.4 13 0 mBodyPoint2 85.6 10 0 mFixedPoint2 85.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 43 44 mBodyPoint1 86.4 10 0 mFixedPoint1 86.4 13 0 mBodyPoint2 87.6 10 0 mFixedPoint2 87.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 44 45 mBodyPoint1 88.4 10 0 mFixedPoint1 88.4 13 0 mBodyPoint2 89.6 10 0 mFixedPoint2 89.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 45 46 mBodyPoint1 90.4 10 0 mFixedPoint1 90.4 13 0 mBodyPoint2 91.6 10 0 mFixedPoint2 91.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 46 47 mBodyPoint1 92.4 10 0 mFixedPoint1 92.4 13 0 mBodyPoint2 93.6 10 0 mFixedPoint2 93.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 47 48 mBodyPoint1 94.4 10 0 mFixedPoint1 94.4 13 0 mBodyPoint2 95.6 10 0 mFixedPoint2 95.6 13 0 mMinLength 5.95 mMaxLength 6.05
+constraint Pulley 48 49 mBodyPoint1 96.4 10 0 mFixedPoint1 96.4 13 0 mBodyPoint2 97.6 10 0 mFixedPoint2 97.6 13 0 mMinLength 5.95 mMaxLength 6.05
