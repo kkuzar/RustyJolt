@@ -121,7 +121,11 @@ impl Source {
             position += self.vec3(-0.5, 0.5);
             rotation = self.rotation();
         }
-        let shape = BoxShape::new(half_extent, DEFAULT_CONVEX_RADIUS, None).unwrap();
+        let mut shape: Shape = BoxShape::new(half_extent, DEFAULT_CONVEX_RADIUS, None).unwrap().into();
+        if self.index(2) == 0 {
+            let offset = if exact { self.grid() } else { self.vec3(-0.5, 0.5) };
+            shape = OffsetCenterOfMassShape::new(shape, offset).unwrap().into();
+        }
         let mut b = BodyCreationSettings::new(shape, position.into(), rotation, motion_type, ObjectLayer(0));
         let dofs = [63, 63, 63, 0b111000, 0b000111, self.int(1, 63) as u8];
         b.allowed_dofs = EAllowedDOFs(dofs[self.index(6)]);
