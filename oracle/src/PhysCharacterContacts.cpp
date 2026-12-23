@@ -313,6 +313,8 @@ struct World
 			const Vec3 axes[] = { Vec3(1, 0, 0), Vec3(-1, 0, 0), Vec3(0, 1, 0), Vec3(0, -1, 0) };
 			const float depths[] = { -0.01f, 0.0f, 0.1f * p, 0.25f * p, 0.3f * p, 0.1f, 0.1f, 0.5f };
 			const float fractions[] = { 0.0f, 0.001f, 0.5f, 0.5f, 1.0f, 1.001f };
+			// Many similar contacts of one character, so that the order of the hit reduction shows
+			bool similar = s(2) == 0;
 			for (uint32 n = 1 + s(16); n > 0; --n)
 			{
 				Hit hit;
@@ -326,6 +328,12 @@ struct World
 				uint32 fraction = s(7);
 				hit.mFraction = fraction < 6? fractions[fraction] : s.F(0, 1.2f);
 				hit.mSubShape = s(3);
+				if (similar)
+				{
+					hit.mTarget = 0;
+					hit.mAxis = Vec3(1, 0.6f * float(s(4)) - 0.9f, 0);
+					hit.mDepth = s(2) == 0? 0.1f : 0.2f;
+				}
 				mCollision.mHits.push_back(hit);
 			}
 		}
