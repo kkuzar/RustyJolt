@@ -305,7 +305,7 @@ impl CustomShape for TriangleShape {
     }
 
     fn get_world_space_bounds(&self, center_of_mass_transform: Mat44, scale: Vec3) -> AABox {
-        debug_assert!(self.is_valid_scale(scale));
+        // No assert: a compound gets the bounds of an invalid scale, before `scale_shape` can fix it
         let [v1, v2, v3] = self.vertices.map(|v| center_of_mass_transform * (scale * v));
         let mut bounds = AABox::new(v1, v1);
         bounds.encapsulate(v2);

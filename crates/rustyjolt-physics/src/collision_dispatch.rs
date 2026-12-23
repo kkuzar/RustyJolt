@@ -65,6 +65,7 @@ impl Default for CollisionDispatch {
             PlaneShape::register,
             MeshShape::register,
             HeightFieldShape::register,
+            crate::soft_body::SoftBodyShape::register,
             RotatedTranslatedShape::register,
             OffsetCenterOfMassShape::register,
             ScaledShape::register,
