@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 /// Holds two bodies together without any degree of freedom.
 ///
-/// At least one of the bodies must be able to translate. If not, the result is NaN, as in C++.
+/// At least one of the bodies must be able to translate. If not, the result can be NaN, as in C++.
 #[derive(Clone)]
 pub struct FixedConstraint {
     base: ConstraintBase,
