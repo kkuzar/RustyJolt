@@ -173,10 +173,11 @@ fn a_type_that_cannot_be_created_is_an_error() {
         Shape::restore_from_binary_state(&mut StreamIn::new(&mut &data[..], &factory()))
     };
     assert_eq!(restore(EShapeSubType::User1 as u8).unwrap_err().to_string(), "The class has another type of shape");
-    // A sphere without a radius is not valid, but a box, cylinder or triangle can be a point, and a file can have any
-    // finite rotation
-    use EShapeSubType::{Box, Cylinder, Empty, OffsetCenterOfMass, RotatedTranslated, Triangle};
-    let valid = [Box, Triangle, Cylinder, RotatedTranslated, OffsetCenterOfMass, Empty].map(|s| s as u8);
+    // A sphere without a radius is not valid, but a box, cylinder or triangle can be a point, a compound can be empty
+    // and a file can have any finite rotation
+    use EShapeSubType::{Box, Cylinder, Empty, MutableCompound, OffsetCenterOfMass, RotatedTranslated, Triangle};
+    let valid =
+        [Box, Triangle, Cylinder, MutableCompound, RotatedTranslated, OffsetCenterOfMass, Empty].map(|s| s as u8);
     for sub_type in (0..=255).filter(|&sub_type| sub_type != USER) {
         assert_eq!(restore(sub_type).is_ok(), valid.contains(&sub_type), "{sub_type}");
     }
