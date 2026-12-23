@@ -596,6 +596,6 @@ fn contact_solver() {
             run(seed.wrapping_add(0x9e3779b9_u32.wrapping_mul(w)), scale);
         }
         // Friction with mass in one direction only
-        run(i.u32(), i.f32());
+        (0..2).for_each(|_| run(i.u32(), i.f32()));
     });
 }

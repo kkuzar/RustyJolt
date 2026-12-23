@@ -65,6 +65,7 @@ mod shape_cast;
 mod shape_filter;
 mod sim_shape_filter;
 mod skeleton;
+pub mod soft_body;
 mod sort_reverse_and_store;
 mod state_recorder;
 mod sub_shape_id;
