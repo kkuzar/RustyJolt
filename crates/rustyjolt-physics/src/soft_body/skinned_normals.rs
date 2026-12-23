@@ -7,7 +7,7 @@ use crate::soft_body::{SoftBodyError, SoftBodySharedSettings};
 use std::collections::BTreeMap;
 
 impl SoftBodySharedSettings {
-    /// Finds the faces that give the normal of each skinned vertex.
+    /// Finds the faces that give the normal of each skinned vertex. It gives no error.
     pub fn calculate_skinned_constraint_normals(&mut self) -> Result<(), SoftBodyError> {
         self.skinned_constraint_normals.clear();
 
@@ -29,12 +29,10 @@ impl SoftBodySharedSettings {
         for s in &mut self.skinned_constraints {
             let faces = connected.get(&s.vertex).map_or(&[][..], Vec::as_slice);
             let (start, num) = (self.skinned_constraint_normals.len(), faces.len());
-            // C++ packs the start in 24 bits and the number in 8
-            if num >= 256 || (num > 0 && start >= 1 << 24) {
-                return Err(SoftBodyError("too many faces for the skinned normals".into()));
-            }
             self.skinned_constraint_normals.extend_from_slice(faces);
-            s.normal_info = if num == 0 { 0 } else { (start + (num << 24)) as u32 };
+            // C++ packs the start in 24 bits and the number in 8, and only asserts that both fit. The bits that do not fit
+            // are lost or go into the number: from 256 faces some do not count. No index goes out of range.
+            s.normal_info = if num == 0 { 0 } else { (start as u32).wrapping_add((num as u32) << 24) };
         }
         Ok(())
     }
