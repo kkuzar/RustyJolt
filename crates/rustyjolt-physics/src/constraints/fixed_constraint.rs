@@ -5,15 +5,17 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
-use super::point_constraint::{Anchors, rotations};
+use super::anchors::{Anchors, detect_point, rotations};
 use super::two_body_constraint;
 use crate::*;
-use rustyjolt_math::{Mat44, Quat, RVec3, Real, Vec3};
+use rustyjolt_math::{Mat44, Quat, Vec3};
 use rustyjolt_stream::StreamIn;
 use std::io::Result;
 use std::sync::Arc;
 
 /// Holds two bodies together without any degree of freedom.
+///
+/// At least one of the bodies must be able to translate. If not, the result is NaN, as in C++.
 #[derive(Clone)]
 pub struct FixedConstraint {
     base: ConstraintBase,
@@ -22,20 +24,6 @@ pub struct FixedConstraint {
     inv_initial_orientation: Quat,
     rotation_constraint_part: RotationEulerConstraintPart,
     point_constraint_part: PointConstraintPart,
-}
-
-/// The body that can move, or the point between both that is closer to the lightest.
-fn detect_point(body1: BodyRef, body2: BodyRef) -> RVec3 {
-    let (position1, position2) = (body1.get_center_of_mass_position(), body2.get_center_of_mass_position());
-    if !body1.can_be_kinematic_or_dynamic() {
-        return position2;
-    }
-    if !body2.can_be_kinematic_or_dynamic() {
-        return position1;
-    }
-    let [inv_m1, inv_m2] = [body1, body2].map(|body| Real::from(body.get_inverse_mass_unchecked()));
-    let total_inv_mass = inv_m1 + inv_m2;
-    if total_inv_mass != 0.0 { (inv_m1 * position1 + inv_m2 * position2) / total_inv_mass } else { position1 }
 }
 
 impl FixedConstraint {

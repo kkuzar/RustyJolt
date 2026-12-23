@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#include "Oracle.h"
+#include "OffsetShape.h"
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
@@ -187,12 +186,14 @@ Body *sCreate(Script &s, BodyInterface &inInterface, bool inAt, bool inNoMass, E
 	Vec3 half_extent = Vec3::sReplicate(1) + s.V(0.5f);
 	Vec3 position = s.mCenter + s.Special(2);
 	Quat rotation = s.Rot();
+	uint32 shape = s(4);
 	if (inAt)
 	{
+		shape = 0;
 		position = s.mCenter;
 		rotation = Quat::sIdentity();
 	}
-	BodyCreationSettings b(new BoxShape(half_extent), RVec3(position), rotation, inType, 0);
+	BodyCreationSettings b(sOffsetShape(shape, half_extent), RVec3(position), rotation, inType, 0);
 	b.mAllowDynamicOrKinematic = s(2) == 0;
 	uint32 dofs = s(6);
 	uint32 any = 1 + s(63);
