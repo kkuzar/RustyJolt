@@ -5,12 +5,20 @@
 
 //! The samples of the menu "General".
 
+mod active_edges;
+mod center_of_mass;
+mod contact_manifold;
 mod conveyor_belt;
+mod damping;
 mod dynamic_mesh;
 mod friction;
 mod friction_per_triangle;
 mod funnel;
+mod gravity_factor;
+mod heavy_on_light;
 mod island;
+mod kinematic;
+mod manifold_reduction;
 mod modify_mass;
 mod pyramid;
 mod restitution;
@@ -82,37 +90,52 @@ pub(crate) const SAMPLES: &[Entry] = &[
         Port::Equal(|| Box::<conveyor_belt::ConveyorBeltTest>::default()),
         "Demonstrates how to use a contact listener to implement a conveyor belt.",
     ),
-    Entry::new("GravityFactorTest", "Gravity Factor", Port::Missing, "Bodies with varying gravity factor."),
+    Entry::new(
+        "GravityFactorTest",
+        "Gravity Factor",
+        Port::Equal(|| Box::<gravity_factor::GravityFactorTest>::default()),
+        "Bodies with varying gravity factor.",
+    ),
     Entry::new(
         "RestitutionTest",
         "Restitution",
         Port::Equal(|| Box::<restitution::RestitutionTest>::default()),
         "Bodies with varying restitutions.",
     ),
-    Entry::new("DampingTest", "Damping", Port::Missing, "Tests various values for linear and angular damping."),
-    Entry::new("KinematicTest", "Kinematic", Port::Missing, "Tests kinematic objects against a pile of dynamic boxes."),
+    Entry::new(
+        "DampingTest",
+        "Damping",
+        Port::Equal(|| Box::<damping::DampingTest>::default()),
+        "Tests various values for linear and angular damping.",
+    ),
+    Entry::new(
+        "KinematicTest",
+        "Kinematic",
+        Port::Equal(|| Box::<kinematic::KinematicTest>::default()),
+        "Tests kinematic objects against a pile of dynamic boxes.",
+    ),
     Entry::new(
         "ContactManifoldTest",
         "Contact Manifold",
-        Port::Missing,
+        Port::Equal(|| Box::<contact_manifold::ContactManifoldTest>::default()),
         "Spawns objects at an angle to test if the contact manifold is calculated correctly.",
     ),
     Entry::new(
         "ManifoldReductionTest",
         "Manifold Reduction",
-        Port::Missing,
+        Port::Equal(|| Box::<manifold_reduction::ManifoldReductionTest>::default()),
         "This test shows how many coplanar triangles are reduced to a single contact manifold.\nThe static geometry in this test consists of a high density triangle grid.",
     ),
     Entry::new(
         "CenterOfMassTest",
         "Center Of Mass",
-        Port::Missing,
+        Port::Equal(|| Box::<center_of_mass::CenterOfMassTest>::default()),
         "Spawns various shapes with the center of mass not in the center of the object.",
     ),
     Entry::new(
         "HeavyOnLightTest",
         "Heavy On Light",
-        Port::Missing,
+        Port::Equal(|| Box::<heavy_on_light::HeavyOnLightTest>::default()),
         "This test spawns a number of heavy boxes (with increasing weight) on light boxes.\nShows that iterative solvers have issues with large mass differences.",
     ),
     Entry::new(
@@ -166,7 +189,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ActiveEdgesTest",
         "Active Edges",
-        Port::Missing,
+        Port::Equal(|| Box::<active_edges::ActiveEdgesTest>::default()),
         "Boxes sliding over the ramps should not collide with internal triangle edges of the ramp (aka ghost collisions).",
     ),
     Entry::new(
