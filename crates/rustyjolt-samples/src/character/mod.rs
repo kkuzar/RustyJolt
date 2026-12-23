@@ -5,13 +5,17 @@
 
 //! The samples of the menu "Character".
 
+mod character_base_test;
+mod character_gathering_test;
+mod character_test;
+
 use crate::registry::{Entry, Port};
 
 pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "CharacterTest",
         "Character",
-        Port::Missing,
+        Port::Equal(|| Box::<character_test::CharacterTest>::default()),
         "Shows the Character class. Move around with the arrow keys, Shift for crouch and Ctrl for jump.\nNote that most games should use CharacterVirtual instead of the Character class.",
     ),
     Entry::new(
@@ -35,7 +39,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "CharacterGatheringTest",
         "Character Gathering",
-        Port::Missing,
+        Port::Equal(|| Box::<character_gathering_test::CharacterGatheringTest>::default()),
         "Creates a lot of Characters that will start moving towards the origin as a stress test",
     ),
 ];
