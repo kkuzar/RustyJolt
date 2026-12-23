@@ -4,11 +4,13 @@
 // SPDX-License-Identifier: MIT
 
 //! `VehicleConstraint.h`.
-#![expect(unused_variables, dead_code)] // J7 removes it with the last `todo!()`
+// `RVec3` to `Vec3` and `Real` to `f32`
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion, clippy::unnecessary_cast))]
 
 use crate::*;
 use rustyjolt_core::hash64;
-use rustyjolt_math::{Mat44, Quat, RMat44, Vec3, Vec4, acos, cos};
+use rustyjolt_math::{JPH_PI, Mat44, Quat, RMat44, RVec3, Vec3, Vec4, acos, cos, degrees_to_radians, square, std_max};
+use rustyjolt_stream::{BinaryState, StreamIn};
 use std::any::Any;
 use std::io::Result;
 use std::ops::{Deref, DerefMut};
@@ -21,6 +23,9 @@ pub type VehicleCombineFriction = dyn FnMut(u32, &mut f32, &mut f32, BodyRef, Su
 /// A callback in the step of a vehicle. C++ calls it `StepCallback`. The constraint is locked: to call
 /// `with_constraint` for the same vehicle panics.
 pub type VehicleStepCallback = dyn FnMut(&mut VehicleConstraint, &StepListenerContext) + Send;
+
+/// A callback of a step: `None` while it runs.
+type CallbackSlot = Option<Option<Box<VehicleStepCallback>>>;
 
 /// Why [`VehicleConstraint::new`] failed. C++ checks none of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,9 +50,9 @@ pub struct VehicleConstraint {
     base: ConstraintBase,
     vehicle: Vehicle,
     controller: Box<dyn VehicleController>,
-    pre_step_callback: Option<Box<VehicleStepCallback>>,
-    post_collide_callback: Option<Box<VehicleStepCallback>>,
-    post_step_callback: Option<Box<VehicleStepCallback>>,
+    pre_step_callback: CallbackSlot,
+    post_collide_callback: CallbackSlot,
+    post_step_callback: CallbackSlot,
 }
 
 /// Everything of a [`VehicleConstraint`] but the controller. Controllers and collision testers get it as argument.
@@ -101,13 +106,15 @@ impl VehicleConstraint {
             }
         }
         let controller_settings = settings.controller.as_ref().ok_or(VehicleError::NoController)?;
-        let controller = controller_settings.construct_controller(&settings.wheels)?;
+        let wheels = settings.wheels.iter().zip(0..).map(|(wheel, i)| wheel.clone().ok_or(VehicleError::Wheel(i)));
+        let wheels = wheels.collect::<std::result::Result<Vec<_>, _>>()?;
+        let controller = controller_settings.construct_controller(&wheels)?;
         let mut vehicle = Vehicle {
             body: body.get_id(),
             forward: settings.forward,
             up: settings.up,
             world_up: settings.up,
-            wheels: settings.wheels.iter().map(|wheel| Wheel::new(wheel.clone())).collect(),
+            wheels: wheels.into_iter().map(Wheel::new).collect(),
             anti_roll_bars: settings.anti_roll_bars.clone(),
             tester: None,
             combine_friction: None,
@@ -156,22 +163,92 @@ impl VehicleConstraint {
 
     /// Called first in the step, before the controller. The last moment to move the vehicle.
     pub fn set_pre_step_callback(&mut self, callback: Option<Box<VehicleStepCallback>>) {
-        self.pre_step_callback = callback;
+        self.pre_step_callback = Some(callback);
     }
 
     /// Called after the collision tests of the wheels.
     pub fn set_post_collide_callback(&mut self, callback: Option<Box<VehicleStepCallback>>) {
-        self.post_collide_callback = callback;
+        self.post_collide_callback = Some(callback);
     }
 
     /// Called at the end of the step of the vehicle, before the sleep test.
     pub fn set_post_step_callback(&mut self, callback: Option<Box<VehicleStepCallback>>) {
-        self.post_step_callback = callback;
+        self.post_step_callback = Some(callback);
     }
 
-    /// What [`VehicleStepListener`] calls. C++ calls it `OnStep`.
+    /// What [`VehicleStepListener`] calls. C++ calls it `OnStep`. A vehicle whose body is not in the system, or is
+    /// static, does nothing, and without a collision tester its wheels find no ground.
+    ///
+    /// A callback must not add or remove bodies or constraints (that panics). A callback that panics is gone.
     pub fn on_step(&mut self, context: &StepListenerContext) {
-        todo!("J7")
+        // Step only if we're in the broad phase
+        let id = self.vehicle.body;
+        let Some(body) = context.body_mut(id).filter(|body| body.is_in_broad_phase() && !body.is_static()) else {
+            return;
+        };
+
+        // Before the controller, in case steering changes
+        self.run_callback(context, |v| &mut v.pre_step_callback);
+
+        let delta_time = context.delta_time;
+        let vehicle = &mut self.vehicle;
+        if let Some(gravity) = vehicle.gravity_override {
+            // The gravity of the system is replaced
+            if body.is_active() {
+                body.set_gravity_factor(0.0);
+                // C++ asserts for a kinematic body
+                if body.is_dynamic() {
+                    body.add_force(gravity / body.get_inverse_mass_unchecked());
+                }
+            }
+            vehicle.world_up = (-gravity).normalized_or(vehicle.world_up);
+        } else {
+            vehicle.world_up = (-context.gravity).normalized_or(vehicle.world_up);
+        }
+
+        self.controller.pre_collide(vehicle, context, delta_time);
+        vehicle.collide_wheels(context, *body);
+
+        // Immediately after the wheel collision
+        self.run_callback(context, |v| &mut v.post_collide_callback);
+
+        let vehicle = &mut self.vehicle;
+        vehicle.apply_anti_roll_bars(delta_time);
+        self.controller.post_collide(vehicle, context, delta_time);
+
+        // Before the sleep test, in case velocities change
+        self.run_callback(context, |v| &mut v.post_step_callback);
+
+        // With rotating wheels the vehicle does not go to sleep
+        if body.get_allow_sleeping() {
+            let max_velocity = degrees_to_radians(10.0);
+            let allow_sleep = self.controller.allow_sleep()
+                && !self.vehicle.wheels.iter().any(|wheel| wheel.angular_velocity.abs() > max_velocity);
+            if !allow_sleep {
+                body.reset_sleep_timer();
+            }
+        }
+
+        self.vehicle.current_step = self.vehicle.current_step.wrapping_add(1);
+    }
+
+    /// Calls a callback of the step, which can replace itself.
+    fn run_callback(&mut self, context: &StepListenerContext, slot: fn(&mut Self) -> &mut CallbackSlot) {
+        if let Some(Some(mut callback)) = slot(self).take() {
+            callback(self, context);
+            slot(self).get_or_insert(Some(callback));
+        }
+    }
+
+    /// Where the forces of a wheel act, relative to the centers of mass of the vehicle and the contact body.
+    fn suspension_force_point(wheel: &Wheel, body: BodyRef, contact: BodyRef) -> [Vec3; 2] {
+        let settings = wheel.settings.base();
+        let force_point = if settings.enable_suspension_force_point {
+            body.get_world_transform() * settings.suspension_force_point
+        } else {
+            wheel.contact_position
+        };
+        [body, contact].map(|body| Vec3::from(force_point - body.get_center_of_mass_position()))
     }
 }
 
@@ -250,7 +327,14 @@ impl Vehicle {
         body2: BodyRef,
         sub_shape_id2: SubShapeID,
     ) {
-        todo!("J7")
+        match &mut self.combine_friction {
+            Some(combine) => combine(wheel_index, longitudinal_friction, lateral_friction, body2, sub_shape_id2),
+            None => {
+                let body_friction = body2.get_friction();
+                *longitudinal_friction = (*longitudinal_friction * body_friction).sqrt();
+                *lateral_friction = (*lateral_friction * body_friction).sqrt();
+            }
+        }
     }
 
     /// Replaces the gravity of the system for this vehicle. The step then sets the gravity factor of the body to 0.
@@ -270,7 +354,8 @@ impl Vehicle {
 
     /// Ends the override and sets the gravity factor of `body`, the vehicle body, to 1.
     pub fn reset_gravity_override(&mut self, body: BodyStep) {
-        todo!("J7")
+        self.gravity_override = None;
+        body.set_gravity_factor(1.0);
     }
 
     /// The basis of a wheel in the space of the body, without the rotation about its axle: forward, up, right.
@@ -336,6 +421,125 @@ impl Vehicle {
     }
 }
 
+/// The parts of the step.
+impl Vehicle {
+    /// Finds the ground below each wheel, or moves the contact of an earlier test.
+    fn collide_wheels(&mut self, context: &StepListenerContext, body: BodyRef) {
+        self.is_active = body.is_active();
+        let num_steps = if self.is_active {
+            self.num_steps_between_collision_test_active
+        } else {
+            self.num_steps_between_collision_test_inactive
+        };
+        let body_transform = body.get_world_transform();
+        // C++ crashes without a tester
+        let tester = self.tester.clone();
+        // A wheel cannot stand on its own vehicle
+        let own_body = self.body;
+        let ground = |id: BodyID| contact_body(context.step.body(id)).filter(|_| id != own_body);
+
+        for i in 0..self.wheels.len() as u32 {
+            let wheel = &self.wheels[i as usize];
+            let settings = wheel.settings.base();
+            let max_length = settings.suspension_max_length;
+            let ws_origin = body_transform * settings.position;
+            let ws_direction = body_transform.multiply_3x3(settings.suspension_direction);
+            let mut hit = None;
+
+            if num_steps == 0 || self.current_step.wrapping_add(i) % num_steps != 0 {
+                // Simplified test
+                if !wheel.contact_body.is_invalid() && ground(wheel.contact_body).is_some() {
+                    let mut contact = WheelHit {
+                        body: wheel.contact_body,
+                        sub_shape: wheel.contact_sub_shape,
+                        position: wheel.contact_position,
+                        normal: wheel.contact_normal,
+                        suspension_length: wheel.suspension_length,
+                    };
+                    if let Some(tester) = &tester {
+                        tester.predict_contact_properties(context, self, i, ws_origin, ws_direction, &mut contact);
+                    }
+                    hit = Some(contact);
+                }
+            } else if let Some(tester) = &tester {
+                hit = tester.collide(context, self, i, ws_origin, ws_direction);
+            }
+
+            let wheel = &mut self.wheels[i as usize];
+            let found = hit.and_then(|hit| ground(hit.body).map(|body| (hit, body)));
+            wheel.is_contact_body_valid = found.is_some();
+            let Some((hit, contact)) = found else {
+                wheel.contact_body = BodyID::INVALID;
+                wheel.contact_sub_shape = Default::default();
+                wheel.suspension_length = max_length;
+                continue;
+            };
+            wheel.contact_body = hit.body;
+            wheel.contact_sub_shape = hit.sub_shape;
+            wheel.contact_position = hit.position;
+            wheel.contact_normal = hit.normal;
+            wheel.suspension_length = hit.suspension_length;
+
+            // Cached, the contact body can be removed
+            wheel.contact_point_velocity = contact.get_point_velocity(hit.position);
+            wheel.axle_plane_constant = RVec3::from(hit.normal).dot(ws_origin + wheel.suspension_length * ws_direction);
+            self.is_active |= contact.is_active();
+
+            // The longitudinal axis is in the up/forward plane
+            let [forward, _, right] = self.get_wheel_local_basis(i);
+            let forward = body_transform.multiply_3x3(forward);
+            let right = body_transform.multiply_3x3(right);
+            let wheel = &mut self.wheels[i as usize];
+            let mut longitudinal = wheel.contact_normal.cross(right);
+            if longitudinal.dot(forward) < 0.0 {
+                longitudinal = -longitudinal;
+            }
+            wheel.contact_longitudinal =
+                longitudinal.normalized_or(wheel.contact_normal.get_normalized_perpendicular());
+            wheel.contact_lateral = wheel.contact_longitudinal.cross(wheel.contact_normal).normalized();
+        }
+    }
+
+    fn apply_anti_roll_bars(&mut self, delta_time: f32) {
+        for bar in &self.anti_roll_bars {
+            debug_assert!(bar.stiffness >= 0.0);
+            // The indices can be changed after `new`. C++ does not examine them
+            let [left, right] = [bar.left_wheel, bar.right_wheel].map(|wheel| wheel as usize);
+            if left >= self.wheels.len() || right >= self.wheels.len() {
+                continue;
+            }
+            let [lw, rw] = [&self.wheels[left], &self.wheels[right]];
+            let impulses = if lw.is_contact_body_valid && rw.is_contact_body_valid {
+                let difference = rw.suspension_length - lw.suspension_length;
+                let impulse = difference * bar.stiffness * delta_time;
+                [-impulse, impulse]
+            } else {
+                [0.0; 2]
+            };
+            self.wheels[left].anti_roll_bar_impulse = impulses[0];
+            self.wheels[right].anti_roll_bar_impulse = impulses[1];
+        }
+    }
+
+    /// The part that keeps the vehicle upright.
+    fn calculate_pitch_roll_part(&mut self, body_transform: RMat44, bodies: &[BodyStep; 2]) {
+        if self.cos_max_pitch_roll_angle > -1.0 {
+            let vehicle_up = body_transform.multiply_3x3(self.up);
+            self.cos_pitch_roll_angle = self.world_up.dot(vehicle_up);
+            if self.cos_pitch_roll_angle < self.cos_max_pitch_roll_angle {
+                let rotation_axis = self.world_up.cross(vehicle_up);
+                let length = rotation_axis.length();
+                if length > 0.0 {
+                    self.pitch_roll_rotation_axis = rotation_axis / length;
+                }
+                self.pitch_roll_part.calculate_constraint_properties(bodies, self.pitch_roll_rotation_axis, 0.0);
+                return;
+            }
+        }
+        self.pitch_roll_part.deactivate();
+    }
+}
+
 impl Constraint for VehicleConstraint {
     fn base(&self) -> &ConstraintBase {
         &self.base
@@ -352,48 +556,300 @@ impl Constraint for VehicleConstraint {
     fn notify_shape_changed(&mut self, _id: BodyID, _delta_com: Vec3) {}
 
     fn is_active(&self, bodies: Bodies) -> bool {
-        todo!("J7")
+        self.vehicle.is_active
+            && self.base.enabled
+            && bodies.try_get(self.vehicle.body).is_some_and(|body| body.is_in_broad_phase() && !body.is_static())
     }
 
     fn reset_warm_start(&mut self) {
-        todo!("J7")
+        for wheel in &mut self.vehicle.wheels {
+            wheel.suspension_part.deactivate();
+            wheel.suspension_max_up_part.deactivate();
+            wheel.longitudinal_part.deactivate();
+            wheel.lateral_part.deactivate();
+        }
+        self.vehicle.pitch_roll_part.deactivate();
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
-        todo!("J7")
+        let vehicle = &mut self.vehicle;
+        let pitch_roll_bodies = two_bodies([vehicle.body, BodyID::INVALID], bodies);
+        let body = pitch_roll_bodies[0];
+        let body_transform = body.get_world_transform();
+        let center_of_mass = body.get_shape().get_center_of_mass();
+        let up = vehicle.up;
+
+        for wheel in &mut vehicle.wheels {
+            let contact = contact_body(bodies.try_get(wheel.contact_body)).filter(|_| wheel.is_contact_body_valid);
+            wheel.is_contact_body_valid = contact.is_some();
+            let Some(contact) = contact else {
+                wheel.suspension_part.deactivate();
+                wheel.suspension_max_up_part.deactivate();
+                wheel.longitudinal_part.deactivate();
+                wheel.lateral_part.deactivate();
+                continue;
+            };
+            let pair = [body, two_bodies([wheel.contact_body, BodyID::INVALID], bodies)[0]];
+            wheel.solver_bodies = SolverBodies::new(&pair);
+
+            let neg_contact_normal = -wheel.contact_normal;
+            let [r1_plus_u, r2] = Self::suspension_force_point(wheel, *body, contact);
+            let settings = wheel.settings.base();
+
+            if settings.suspension_max_length > settings.suspension_min_length {
+                let spring = settings.suspension_spring;
+                let (mut stiffness, mut damping) = if spring.mode == ESpringMode::StiffnessAndDamping {
+                    (spring.frequency, spring.damping)
+                } else {
+                    // The effective mass of the vehicle alone: without a force point the force is taken at the average
+                    // length of the suspension
+                    let force_point = if settings.enable_suspension_force_point {
+                        settings.suspension_force_point
+                    } else {
+                        settings.position
+                            + 0.5
+                                * (settings.suspension_min_length + settings.suspension_max_length)
+                                * settings.suspension_direction
+                    };
+                    let x = (force_point - center_of_mass).cross(-up);
+                    let effective_mass = 1.0
+                        / (body.get_inverse_mass_unchecked()
+                            + x.dot(body.get_local_space_inverse_inertia_unchecked().multiply_3x3(x)));
+                    if spring.mode == ESpringMode::FrequencyAndDamping {
+                        let omega = 2.0 * JPH_PI * spring.frequency;
+                        (effective_mass * square(omega), 2.0 * effective_mass * spring.damping * omega)
+                    } else {
+                        (effective_mass * spring.frequency, effective_mass * spring.damping)
+                    }
+                };
+
+                // The spring is stiffer when the contact normal is not along the suspension, at most 10 times
+                let ws_direction = body_transform.multiply_3x3(settings.suspension_direction);
+                let cos_angle = std_max(0.1, ws_direction.dot(neg_contact_normal));
+                stiffness /= cos_angle;
+                damping /= cos_angle;
+
+                let c = wheel.suspension_length - settings.suspension_max_length - settings.suspension_preload_length;
+                wheel.suspension_part.calculate_constraint_properties_with_stiffness_and_damping(
+                    delta_time,
+                    &pair,
+                    r1_plus_u,
+                    r2,
+                    neg_contact_normal,
+                    wheel.anti_roll_bar_impulse,
+                    c,
+                    stiffness,
+                    damping,
+                );
+            } else {
+                wheel.suspension_part.deactivate();
+            }
+
+            // A hard constraint at the minimum length
+            if wheel.suspension_length < settings.suspension_min_length {
+                wheel.suspension_max_up_part.calculate_constraint_properties(
+                    &pair,
+                    r1_plus_u,
+                    r2,
+                    neg_contact_normal,
+                    0.0,
+                );
+            } else {
+                wheel.suspension_max_up_part.deactivate();
+            }
+
+            let (longitudinal, lateral) = (-wheel.contact_longitudinal, -wheel.contact_lateral);
+            wheel.longitudinal_part.calculate_constraint_properties(&pair, r1_plus_u, r2, longitudinal, 0.0);
+            wheel.lateral_part.calculate_constraint_properties(&pair, r1_plus_u, r2, lateral, 0.0);
+        }
+
+        vehicle.pitch_roll_bodies = SolverBodies::new(&pitch_roll_bodies);
+        vehicle.calculate_pitch_roll_part(body_transform, &pitch_roll_bodies);
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        todo!("J7")
+        let ratio = warm_start_impulse_ratio;
+        for wheel in self.vehicle.wheels.iter_mut().filter(|wheel| wheel.is_contact_body_valid) {
+            let velocities = &mut wheel.solver_bodies.load(bodies);
+            let neg_contact_normal = -wheel.contact_normal;
+            wheel.suspension_part.warm_start(velocities, neg_contact_normal, ratio);
+            wheel.suspension_max_up_part.warm_start(velocities, neg_contact_normal, ratio);
+            // The force of engine and brake is not kept
+            wheel.longitudinal_part.warm_start(velocities, -wheel.contact_longitudinal, 0.0);
+            wheel.lateral_part.warm_start(velocities, -wheel.contact_lateral, ratio);
+            velocities.store_all(bodies);
+        }
+        let velocities = &mut self.vehicle.pitch_roll_bodies.load(bodies);
+        self.vehicle.pitch_roll_part.warm_start(velocities, ratio);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) -> bool {
-        todo!("J7")
+        let mut impulse = false;
+        for wheel in self.vehicle.wheels.iter_mut().filter(|wheel| wheel.is_contact_body_valid) {
+            let velocities = &mut wheel.solver_bodies.load(bodies);
+            let neg_contact_normal = -wheel.contact_normal;
+            // The suspension can only push
+            for part in [&mut wheel.suspension_part, &mut wheel.suspension_max_up_part] {
+                if part.is_active() {
+                    impulse |= part.solve_velocity_constraint(velocities, neg_contact_normal, 0.0, f32::MAX);
+                }
+            }
+            velocities.store_all(bodies);
+        }
+
+        // The horizontal movement
+        impulse |= self.controller.solve_longitudinal_and_lateral_constraints(&mut self.vehicle, bodies, delta_time);
+
+        let vehicle = &mut self.vehicle;
+        if vehicle.pitch_roll_part.is_active() {
+            let velocities = &mut vehicle.pitch_roll_bodies.load(bodies);
+            let axis = vehicle.pitch_roll_rotation_axis;
+            impulse |= vehicle.pitch_roll_part.solve_velocity_constraint(velocities, axis, 0.0, f32::MAX);
+            velocities.store_all(bodies);
+        }
+        impulse
     }
 
-    fn solve_position_constraint(&mut self, bodies: Bodies, delta_time: f32, baumgarte: f32) -> bool {
-        todo!("J7")
+    fn solve_position_constraint(&mut self, bodies: Bodies, _delta_time: f32, baumgarte: f32) -> bool {
+        let mut impulse = false;
+        let vehicle = &mut self.vehicle;
+        let pitch_roll_bodies = two_bodies([vehicle.body, BodyID::INVALID], bodies);
+        let body = pitch_roll_bodies[0];
+        let body_transform = body.get_world_transform();
+
+        for wheel in vehicle.wheels.iter_mut().filter(|wheel| wheel.is_contact_body_valid) {
+            // The axle at the minimum length must not go through the plane of the contact. This assumes that only the
+            // vehicle moved and not the ground
+            let settings = wheel.settings.base();
+            let ws_direction = body_transform.multiply_3x3(settings.suspension_direction);
+            let ws_position = body_transform * settings.position;
+            let min_position = ws_position + settings.suspension_min_length * ws_direction;
+            let distance = RVec3::from(wheel.contact_normal).dot(min_position) - wheel.axle_plane_constant;
+            let max_up_error = distance as f32;
+            if max_up_error < 0.0 {
+                let contact = two_bodies([wheel.contact_body, BodyID::INVALID], bodies)[0];
+                let pair = [body, contact];
+                let neg_contact_normal = -wheel.contact_normal;
+                // The bodies may have moved
+                let [r1_plus_u, r2] = Self::suspension_force_point(wheel, *body, *contact);
+                let part = &mut wheel.suspension_max_up_part;
+                part.calculate_constraint_properties(&pair, r1_plus_u, r2, neg_contact_normal, 0.0);
+                impulse |= part.solve_position_constraint(&pair, neg_contact_normal, max_up_error, baumgarte);
+            }
+        }
+
+        vehicle.calculate_pitch_roll_part(body_transform, &pitch_roll_bodies);
+        if vehicle.pitch_roll_part.is_active() {
+            let c = vehicle.cos_pitch_roll_angle - vehicle.cos_max_pitch_roll_angle;
+            impulse |= vehicle.pitch_roll_part.solve_position_constraint(&pitch_roll_bodies, c, baumgarte);
+        }
+        impulse
     }
 
     fn build_islands(&self, builder: &IslandBuilder, bodies: Bodies, active_bodies: &ActiveBodies) -> u32 {
-        todo!("J7")
+        let vehicle = &self.vehicle;
+        let body = bodies.try_get(vehicle.body).expect("an active vehicle has a body");
+
+        // The dynamic bodies that the wheels touch, once each, in the order of the wheels
+        let mut ids = Vec::with_capacity(vehicle.wheels.len() + 1);
+        let mut needs_to_activate = false;
+        for wheel in vehicle.wheels.iter().filter(|wheel| wheel.is_contact_body_valid) {
+            let id = wheel.contact_body;
+            if let Some(contact) = contact_body(bodies.try_get(id))
+                && contact.is_dynamic()
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+                needs_to_activate |= !contact.is_active();
+            }
+        }
+
+        if !body.is_active() {
+            // We told the system that we're active, so the vehicle must be too
+            ids.push(vehicle.body);
+            active_bodies.activate(bodies, &ids);
+            ids.pop();
+        } else if needs_to_activate {
+            active_bodies.activate(bodies, &ids);
+        }
+
+        let index = body.get_index_in_active_bodies_internal();
+        for id in ids {
+            let contact = bodies.try_get(id).expect("it was just here");
+            builder.link_bodies(index, contact.get_index_in_active_bodies_internal());
+        }
+        index
     }
 
     fn build_island_splits(&self, bodies: Bodies, masks: &SplitMasks) -> u32 {
-        todo!("J7")
+        let body = bodies.try_get(self.vehicle.body).filter(|body| body.is_active());
+        masks.assign_to_non_parallel_split(body.map(|body| body.get_index_in_active_bodies_internal()))
     }
 
     fn save_state(&self, stream: &mut StateRecorder) -> Result<()> {
-        todo!("J7")
+        self.base.save_state(stream)?;
+        self.controller.save_state(stream)?;
+        let vehicle = &self.vehicle;
+        for wheel in &vehicle.wheels {
+            wheel.angular_velocity.save_binary_state(stream)?;
+            wheel.angle.save_binary_state(stream)?;
+            wheel.contact_body.save_binary_state(stream)?;
+            wheel.contact_position.save_binary_state(stream)?;
+            wheel.contact_normal.save_binary_state(stream)?;
+            wheel.contact_lateral.save_binary_state(stream)?;
+            wheel.suspension_length.save_binary_state(stream)?;
+            wheel.suspension_part.save_state(stream)?;
+            wheel.suspension_max_up_part.save_state(stream)?;
+            wheel.longitudinal_part.save_state(stream)?;
+            wheel.lateral_part.save_state(stream)?;
+        }
+        vehicle.pitch_roll_rotation_axis.save_binary_state(stream)?;
+        vehicle.pitch_roll_part.save_state(stream)?;
+        vehicle.current_step.save_binary_state(stream)
     }
 
     fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
-        todo!("J7")
+        self.base.restore_state(stream)?;
+        self.controller.restore_state(stream)?;
+        let vehicle = &mut self.vehicle;
+        let stream = &mut StreamIn::without_factory(stream);
+        for wheel in &mut vehicle.wheels {
+            wheel.angular_velocity.restore_binary_state(stream)?;
+            wheel.angle.restore_binary_state(stream)?;
+            wheel.contact_body.restore_binary_state(stream)?;
+            wheel.contact_position.restore_binary_state(stream)?;
+            wheel.contact_normal.restore_binary_state(stream)?;
+            wheel.contact_lateral.restore_binary_state(stream)?;
+            wheel.suspension_length.restore_binary_state(stream)?;
+            wheel.is_contact_body_valid = false;
+            wheel.suspension_part.restore_state(stream)?;
+            wheel.suspension_max_up_part.restore_state(stream)?;
+            wheel.longitudinal_part.restore_state(stream)?;
+            wheel.lateral_part.restore_state(stream)?;
+        }
+        vehicle.pitch_roll_rotation_axis.restore_binary_state(stream)?;
+        vehicle.pitch_roll_part.restore_state(stream)?;
+        vehicle.current_step.restore_binary_state(stream)
     }
 
     fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>> {
-        todo!("J7")
+        let vehicle = &self.vehicle;
+        Some(Arc::new(VehicleConstraintSettings {
+            base: self.base.to_constraint_settings(),
+            up: vehicle.up,
+            forward: vehicle.forward,
+            max_pitch_roll_angle: vehicle.get_max_pitch_roll_angle(),
+            wheels: vehicle.wheels.iter().map(|wheel| Some(wheel.settings.clone())).collect(),
+            anti_roll_bars: vehicle.anti_roll_bars.clone(),
+            controller: Some(self.controller.get_settings(vehicle)),
+        }))
     }
+}
+
+/// The body of a wheel contact. C++ keeps using a dynamic body that was removed, which it cannot.
+fn contact_body<'a>(body: Option<BodyRef<'a>>) -> Option<BodyRef<'a>> {
+    body.filter(|body| !body.is_dynamic() || body.is_in_broad_phase())
 }
 
 /// Calls [`VehicleConstraint::on_step`] of a constraint before each step. It does nothing when the constraint is gone.
