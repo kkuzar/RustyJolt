@@ -70,6 +70,8 @@ pub struct HingeConstraint {
     rotation_constraint_part: HingeRotationConstraintPart,
     rotation_limits_constraint_part: AngleConstraintPart,
     motor_constraint_part: AngleConstraintPart,
+    /// Set at the start of each step.
+    bodies: SolverBodies,
 }
 
 fn constraint_to_body(hinge_axis: Vec3, normal_axis: Vec3, position: Vec3) -> Mat44 {
@@ -135,6 +137,7 @@ impl HingeConstraint {
             rotation_constraint_part: HingeRotationConstraintPart::default(),
             rotation_limits_constraint_part: AngleConstraintPart::default(),
             motor_constraint_part: AngleConstraintPart::default(),
+            bodies: SolverBodies::default(),
         };
         constraint.set_limits(settings.limits_min, settings.limits_max);
         constraint
@@ -296,19 +299,16 @@ impl HingeConstraint {
         self.motor_constraint_part.get_total_lambda()
     }
 
-    #[inline]
-    fn calculate_point_properties(&mut self, bodies: &[BodyStep; 2]) {
-        let [rotation1, rotation2] = bodies.map(|body| Mat44::rotation(body.get_rotation()));
-        let (r1, r2) = (self.local_space_position1, self.local_space_position2);
-        self.point_constraint_part.calculate_constraint_properties(bodies, rotation1, r1, rotation2, r2);
+    #[inline(always)]
+    fn calculate_point_properties(&mut self, bodies: &[BodyFrame; 2]) {
+        self.point_constraint_part.calculate(bodies, [self.local_space_position1, self.local_space_position2]);
     }
 
-    #[inline]
-    fn calculate_rotation_properties(&mut self, bodies: &[BodyStep; 2]) {
-        let [rotation1, rotation2] = bodies.map(|body| Mat44::rotation(body.get_rotation()));
-        let axis1 = rotation1.multiply_3x3(self.reference.local_space_hinge_axis1);
-        let axis2 = rotation2.multiply_3x3(self.local_space_hinge_axis2);
-        self.rotation_constraint_part.calculate_constraint_properties(bodies, rotation1, axis1, rotation2, axis2);
+    #[inline(always)]
+    fn calculate_rotation_properties(&mut self, bodies: &[BodyFrame; 2]) {
+        let axis1 = bodies[0].rotation.multiply_3x3(self.reference.local_space_hinge_axis1.into());
+        let axis2 = bodies[1].rotation.multiply_3x3(self.local_space_hinge_axis2.into());
+        self.rotation_constraint_part.calculate(bodies, axis1.into(), axis2.into());
     }
 
     #[inline]
@@ -392,27 +392,27 @@ impl Constraint for HingeConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        self.calculate_point_properties(bodies);
-        self.calculate_rotation_properties(bodies);
+        let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
+        self.bodies = SolverBodies::new(bodies);
+        let frames = &[BodyFrame::new(bodies[0]), BodyFrame::new(bodies[1])];
+        self.calculate_point_properties(frames);
+        self.calculate_rotation_properties(frames);
         self.calculate_a1_and_theta(bodies);
         self.calculate_limits_properties(bodies, delta_time);
         self.calculate_motor_properties(bodies, delta_time);
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         self.motor_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
         self.point_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
         self.rotation_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
         self.rotation_limits_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) -> bool {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         let mut applied = false;
         if self.motor_constraint_part.is_active() {
             let (min_lambda, max_lambda) = if self.motor_state == EMotorState::Off {
@@ -438,16 +438,20 @@ impl Constraint for HingeConstraint {
             let part = &mut self.rotation_limits_constraint_part;
             applied |= part.solve_velocity_constraint(velocities, self.a1, min_lambda, max_lambda);
         }
-        velocities.store(bodies);
+        velocities.store_all(bodies);
         applied
     }
 
     fn solve_position_constraint(&mut self, bodies: Bodies, delta_time: f32, baumgarte: f32) -> bool {
         // The motor works only on the velocities
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        self.calculate_point_properties(bodies);
+        let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
+        let mut frames = [BodyFrame::new(bodies[0]), BodyFrame::new(bodies[1])];
+        self.calculate_point_properties(&frames);
         let mut applied = self.point_constraint_part.solve_position_constraint(bodies, baumgarte);
-        self.calculate_rotation_properties(bodies);
+        if applied {
+            frames = [BodyFrame::new(bodies[0]), BodyFrame::new(bodies[1])];
+        }
+        self.calculate_rotation_properties(&frames);
         applied |= self.rotation_constraint_part.solve_position_constraint(bodies, baumgarte);
         if self.has_limits && self.limits_spring_settings.frequency <= 0.0 {
             self.calculate_a1_and_theta(bodies);

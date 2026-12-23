@@ -12,9 +12,9 @@ use std::io::{Result, Write};
 #[derive(Clone, Debug, Default)]
 pub struct AxisConstraintPart {
     /// `(r1 + u) x axis` and `r2 x axis`, 0 for a static body.
-    r_x_axis: [Vec3; 2],
+    r_x_axis: [Lanes; 2],
     /// The same multiplied with the inverse inertia, only for a dynamic body.
-    inv_i_r_x_axis: [Vec3; 2],
+    inv_i_r_x_axis: [Lanes; 2],
     effective_mass: f32,
     spring_part: SpringPart,
     total_lambda: f32,
@@ -36,10 +36,12 @@ impl AxisConstraintPart {
         // K = J M^-1 J^T
         let mut inv_effective_mass = 0.0;
         for (i, body) in bodies.iter().enumerate() {
-            self.r_x_axis[i] = if body.is_static() { Vec3::zero() } else { r[i].cross(axis) };
+            self.r_x_axis[i] = if body.is_static() { Lanes::zero() } else { Lanes::from(r[i].cross(axis)) };
             if body.is_dynamic() {
                 let r_x_axis = self.r_x_axis[i];
-                let inv_i_r_x_axis = body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), r_x_axis);
+                let inv_i_r_x_axis = Lanes::from(
+                    body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), r_x_axis.into()),
+                );
                 self.inv_i_r_x_axis[i] = inv_i_r_x_axis;
                 inv_effective_mass += body.get_inverse_mass() + inv_i_r_x_axis.dot(r_x_axis);
             }
@@ -55,10 +57,10 @@ impl AxisConstraintPart {
         if lambda == 0.0 {
             return false;
         }
-        let impulse = lambda * axis;
-        velocities.sub_linear(0, velocities.inverse_mass[0] * impulse);
+        let impulse = lambda * Lanes::from(axis);
+        velocities.sub_linear(0, velocities.bodies.inverse_mass[0] * impulse);
         velocities.sub_angular(0, lambda * self.inv_i_r_x_axis[0]);
-        velocities.add_linear(1, velocities.inverse_mass[1] * impulse);
+        velocities.add_linear(1, velocities.bodies.inverse_mass[1] * impulse);
         velocities.add_angular(1, lambda * self.inv_i_r_x_axis[1]);
         true
     }
@@ -197,7 +199,7 @@ impl AxisConstraintPart {
     ) -> bool {
         // The velocity of a static body is 0. C++ has a formula without it, with the same bits.
         let ([v1, v2], [w1, w2]) = (velocities.linear, velocities.angular);
-        let jv = (axis * (v1 - v2) - self.r_x_axis[1] * w2 + self.r_x_axis[0] * w1).reduce_sum();
+        let jv = (Lanes::from(axis) * (v1 - v2) - self.r_x_axis[1] * w2 + self.r_x_axis[0] * w1).sum();
         let lambda = self.effective_mass * (jv - self.spring_part.get_bias(self.total_lambda));
         let new_lambda = clamp(self.total_lambda + lambda, min_lambda, max_lambda);
         let lambda = new_lambda - self.total_lambda;
@@ -216,11 +218,11 @@ impl AxisConstraintPart {
         let impulse = lambda * axis;
         if bodies[0].is_dynamic() {
             bodies[0].sub_position_step(bodies[0].get_inverse_mass() * impulse);
-            bodies[0].sub_rotation_step(lambda * self.inv_i_r_x_axis[0]);
+            bodies[0].sub_rotation_step((lambda * self.inv_i_r_x_axis[0]).into());
         }
         if bodies[1].is_dynamic() {
             bodies[1].add_position_step(bodies[1].get_inverse_mass() * impulse);
-            bodies[1].add_rotation_step(lambda * self.inv_i_r_x_axis[1]);
+            bodies[1].add_rotation_step((lambda * self.inv_i_r_x_axis[1]).into());
         }
         true
     }

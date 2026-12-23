@@ -12,9 +12,9 @@ use std::io::{Result, Write};
 #[derive(Clone, Debug, Default)]
 pub struct DualAxisConstraintPart {
     /// `(r1 + u) x n1` and `(r1 + u) x n2`, then the same with `r2`.
-    r_x_n: [[Vec3; 2]; 2],
+    r_x_n: [[Lanes; 2]; 2],
     /// The same multiplied with the inverse inertia, only for a dynamic body.
-    inv_i_r_x_n: [[Vec3; 2]; 2],
+    inv_i_r_x_n: [[Lanes; 2]; 2],
     effective_mass: Matrix<2, 2>,
     total_lambda: Vector<2>,
 }
@@ -22,8 +22,8 @@ pub struct DualAxisConstraintPart {
 impl DualAxisConstraintPart {
     /// The linear impulse, and the changes of the angular velocities.
     #[inline(always)]
-    fn impulses(&self, n1: Vec3, n2: Vec3, Vector([l1, l2]): Vector<2>) -> (Vec3, [Vec3; 2]) {
-        (n1 * l1 + n2 * l2, self.inv_i_r_x_n.map(|[a, b]| a * l1 + b * l2))
+    fn impulses(&self, n1: Vec3, n2: Vec3, Vector([l1, l2]): Vector<2>) -> (Lanes, [Lanes; 2]) {
+        (Lanes::from(n1) * l1 + Lanes::from(n2) * l2, self.inv_i_r_x_n.map(|[a, b]| a * l1 + b * l2))
     }
 
     #[inline(always)]
@@ -32,9 +32,9 @@ impl DualAxisConstraintPart {
             return false;
         }
         let (impulse, [angular1, angular2]) = self.impulses(n1, n2, lambda);
-        velocities.sub_linear(0, velocities.inverse_mass[0] * impulse);
+        velocities.sub_linear(0, velocities.bodies.inverse_mass[0] * impulse);
         velocities.sub_angular(0, angular1);
-        velocities.add_linear(1, velocities.inverse_mass[1] * impulse);
+        velocities.add_linear(1, velocities.bodies.inverse_mass[1] * impulse);
         velocities.add_angular(1, angular2);
         true
     }
@@ -52,17 +52,16 @@ impl DualAxisConstraintPart {
         n2: Vec3,
     ) {
         debug_assert!(n1.is_normalized(1.0e-5) && n2.is_normalized(1.0e-5));
-        self.r_x_n = [r1_plus_u, r2].map(|r| [r.cross(n1), r.cross(n2)]);
+        self.r_x_n = [r1_plus_u, r2].map(|r| [Lanes::from(r.cross(n1)), Lanes::from(r.cross(n2))]);
         // K = J M^-1 J^T
         let mut inv_effective_mass = Matrix::<2, 2>::zero();
-        for i in 0..2 {
-            if !bodies[i].is_dynamic() {
+        for (i, body) in BodyFrame::pair(bodies, rotation1, rotation2).iter().enumerate() {
+            if !body.is_dynamic {
                 continue;
             }
-            let inv_i = bodies[i].get_inverse_inertia_for_rotation(if i == 0 { rotation1 } else { rotation2 });
-            let inv_mass = bodies[i].get_inverse_mass();
+            let inv_mass = body.inverse_mass;
             let r_x_n = self.r_x_n[i];
-            let inv_i_r_x_n = r_x_n.map(|v| inv_i.multiply_3x3(v));
+            let inv_i_r_x_n = r_x_n.map(|v| body.inverse_inertia.multiply_3x3(v));
             self.inv_i_r_x_n[i] = inv_i_r_x_n;
             inv_effective_mass[(0, 0)] += inv_mass + r_x_n[0].dot(inv_i_r_x_n[0]);
             inv_effective_mass[(0, 1)] += r_x_n[0].dot(inv_i_r_x_n[1]);
@@ -99,7 +98,8 @@ impl DualAxisConstraintPart {
     pub fn solve_velocity_constraint(&mut self, velocities: &mut VelocityPair, n1: Vec3, n2: Vec3) -> bool {
         let delta_lin = velocities.linear[0] - velocities.linear[1];
         let [w1, w2] = velocities.angular;
-        let jv = |i: usize, n: Vec3| n.dot(delta_lin) + self.r_x_n[0][i].dot(w1) - self.r_x_n[1][i].dot(w2);
+        let jv =
+            |i: usize, n: Vec3| Lanes::from(n).dot(delta_lin) + self.r_x_n[0][i].dot(w1) - self.r_x_n[1][i].dot(w2);
         let lambda = self.effective_mass * Vector([jv(0, n1), jv(1, n2)]);
         self.total_lambda += lambda;
         self.apply_velocity_step(velocities, n1, n2, lambda)
@@ -122,12 +122,12 @@ impl DualAxisConstraintPart {
         let lambda = -baumgarte * (self.effective_mass * c);
         let (impulse, [angular1, angular2]) = self.impulses(n1, n2, lambda);
         if bodies[0].is_dynamic() {
-            bodies[0].sub_position_step(bodies[0].get_inverse_mass() * impulse);
-            bodies[0].sub_rotation_step(angular1);
+            bodies[0].sub_position_step(bodies[0].get_inverse_mass() * Vec3::from(impulse));
+            bodies[0].sub_rotation_step(angular1.into());
         }
         if bodies[1].is_dynamic() {
-            bodies[1].add_position_step(bodies[1].get_inverse_mass() * impulse);
-            bodies[1].add_rotation_step(angular2);
+            bodies[1].add_position_step(bodies[1].get_inverse_mass() * Vec3::from(impulse));
+            bodies[1].add_rotation_step(angular2.into());
         }
         true
     }
