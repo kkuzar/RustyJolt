@@ -458,6 +458,8 @@ impl World {
             let axes = [Vec3::axis_x(), -Vec3::axis_x(), Vec3::axis_y(), -Vec3::axis_y()];
             let depths = [-0.01, 0.0, 0.1 * p, 0.25 * p, 0.3 * p, 0.1, 0.1, 0.5];
             let fractions = [0.0, 0.001, 0.5, 0.5, 1.0, 1.001];
+            // Many similar contacts of one character, so that the order of the hit reduction shows
+            let similar = s.u(2) == 0;
             for _ in 0..1 + s.u(16) {
                 let target = s.u(3);
                 let target = if target < 2 { target } else { 2 + s.u(list.bodies.len() as u32) };
@@ -468,13 +470,20 @@ impl World {
                 let depth = if depth < 8 { depths[depth] } else { s.f(-0.1, 0.2) };
                 let fraction = s.u(7) as usize;
                 let fraction = if fraction < 6 { fractions[fraction] } else { s.f(0.0, 1.2) };
+                let sub_shape = s.u(3);
+                let (target, axis, depth) = if similar {
+                    let axis = Vec3::new(1.0, 0.6 * s.u(4) as f32 - 0.9, 0.0);
+                    (0, axis, if s.u(2) == 0 { 0.1 } else { 0.2 })
+                } else {
+                    (target, axis, depth)
+                };
                 let result = CollideShapeResult {
                     contact_point_on2: point,
                     penetration_axis: axis,
                     penetration_depth: depth,
                     ..Default::default()
                 };
-                list.hits.push(Hit { target, result, fraction, sub_shape: s.u(3) });
+                list.hits.push(Hit { target, result, fraction, sub_shape });
             }
         }
         if !others.is_empty() || synthetic {
