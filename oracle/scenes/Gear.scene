@@ -1,0 +1,48 @@
+# Pairs of gears: that of GearConstraintTest in legacy/Samples, one on a kinematic frame, one without the hinges, and three in a
+# row with a ratio below 0, a large one, and hinges that change and go away. The gears are boxes that do not touch.
+steps 90
+add dynamic box 0.5 0.05 0.5 0.05  0 3 0  rotation 0.70710678 0 0 0.70710678
+add dynamic box 2 0.05 2 0.05  5 3 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 3
+add kinematic box 0.5 0.5 0.5 0.05  0 13 5  velocity 0.5 0 0 angular_velocity 0 0 0.7
+add dynamic box 0.5 0.05 0.5 0.05  2 13 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 5
+add dynamic box 0.7 0.05 0.7 0.05  4 13 0  rotation 0.70710678 0 0 0.70710678
+add dynamic box 0.5 0.05 0.5 0.05  0 23 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 5
+add dynamic box 0.7 0.05 0.7 0.05  4 23 0  rotation 0.70710678 0 0 0.70710678
+add dynamic box 0.5 0.05 0.5 0.05  0 33 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 -4
+add dynamic box 0.7 0.05 0.7 0.05  4 33 0  rotation 0.70710678 0 0 0.70710678
+add dynamic box 0.9 0.05 0.9 0.05  8 33 0  rotation 0.70710678 0 0 0.70710678
+constraint Hinge world 0 mPoint1 0 3 0 mPoint2 0 3 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 1 mPoint1 5 3 0 mPoint2 5 3 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Gear 0 1 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 4
+gear_references 2 0 1
+constraint Hinge 2 3 mPoint1 2 13 0 mPoint2 2 13 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge 4 2 mPoint1 4 13 0 mPoint2 4 13 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Gear 3 4 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 1.4
+gear_references 5 3 4
+constraint Hinge world 5 mPoint1 0 23 0 mPoint2 0 23 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 6 mPoint1 4 23 0 mPoint2 4 23 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Gear 5 6 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 0.5
+constraint Hinge world 7 mPoint1 0 33 0 mPoint2 0 33 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 8 mPoint1 4 33 0 mPoint2 4 33 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
+constraint Hinge world 9 mPoint1 8 33 0 mPoint2 8 33 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0 mMaxFrictionTorque 5
+constraint Gear 7 8 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio -2.5
+gear_references 12 9 10
+constraint Gear 8 9 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mRatio 60
+gear_references 13 10 11
+step 10
+remove_constraint 11
+step 20
+motor 0 0 1 -6 0
+save
+step 30
+constraint_limits 9 0 -1 1
+friction 0 0 100
+step 40
+enable 2 0
+motor 0 0 0 0 0
+step 50
+enable 2 1
+step 60
+restore
+step 75
+remove_constraint 5
