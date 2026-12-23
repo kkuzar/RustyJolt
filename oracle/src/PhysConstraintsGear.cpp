@@ -5,6 +5,7 @@
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -104,10 +105,13 @@ struct Case
 	/// One in eight cases has only bodies that are not rotated: then an angle is exactly 0
 	Body &		Add(EMotionType inType)
 	{
-		Vec3 half_extent = Vec3::sReplicate(1) + s.V(0.5f);
+		RefConst<Shape> shape = new BoxShape(Vec3::sReplicate(1) + s.V(0.5f));
+		Vec3 offset = s.V(0.5f);
+		if (s(2) == 0)
+			shape = new OffsetCenterOfMassShape(shape, offset);
 		Vec3 position = Vec3::sReplicate(mOffset) + s.Special(2);
 		Quat rotation = s.Rot();
-		BodyCreationSettings b(new BoxShape(half_extent), RVec3(position), mPlain? Quat::sIdentity() : rotation, inType, 0);
+		BodyCreationSettings b(shape, RVec3(position), mPlain? Quat::sIdentity() : rotation, inType, 0);
 		uint32 dofs = s(6);
 		if (dofs == 0)
 			b.mAllowedDOFs = EAllowedDOFs(1 + s(63));

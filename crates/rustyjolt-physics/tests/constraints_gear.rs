@@ -10,15 +10,12 @@ mod physics_test_context;
 #[path = "cpp/test_layers.rs"]
 #[allow(dead_code)]
 mod test_layers;
-#[path = "common/test_shape.rs"]
-mod test_shape;
 
 use physics_test_context::PhysicsTestContext;
 use rustyjolt_math::{Quat, RVec3, Real, Vec3, center_angle_around_zero};
 use rustyjolt_physics::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use test_layers::layers;
-use test_shape::TestShape;
 
 const WORLD: BodyID = BodyID::INVALID;
 
@@ -123,8 +120,8 @@ fn rack_and_pinion() {
         assert!(error().abs() < 1.0e-3, "{}", error());
 
         let delta = Vec3::new(OFFSET, 0.0, 0.0);
-        let shape = TestShape { center_of_mass: delta, ..Default::default() }.shape();
-        interface.set_shape(rack, shape, false, EActivation::Activate).unwrap();
+        let shape = OffsetCenterOfMassShape::new(interface.get_shape(rack).unwrap(), delta).unwrap();
+        interface.set_shape(rack, shape.into(), false, EActivation::Activate).unwrap();
         c.system.with_constraint(slider, |c| c.notify_shape_changed(rack, delta)).unwrap();
         if notify {
             c.system.with_constraint(id, |c| c.notify_shape_changed(rack, delta)).unwrap();

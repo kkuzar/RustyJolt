@@ -4,19 +4,19 @@
 steps 90
 add dynamic box 0.5 0.5 0.5 0.05  -10 10 0  velocity 0 -3 0
 add dynamic box 0.5 0.5 0.5 0.05  10 10 0
-add dynamic box 0.5 0.5 0.5 0.05  -10 10 -10  velocity 1 -2 0
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.5 0.5 0.05  -10 10 -10  velocity 1 -2 0
 add dynamic box 0.5 0.5 0.5 0.05  10 10 -10
 add dynamic box 0.5 0.5 0.5 0.05  -10 10 -20  velocity 0 -9 0 angular_velocity 1 0 2
-add dynamic box 0.5 0.5 0.5 0.05  10 10 -20
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.5 0.5 0.05  10 10 -20
 add dynamic box 0.5 0.5 0.5 0.05  -10 10 -30  velocity 0 -5 0
 add dynamic box 0.5 0.5 0.5 0.05  10 10 -30
-add dynamic box 0.5 0.5 0.5 0.05  30 10 0
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.5 0.5 0.05  30 10 0
 add dynamic box 0.5 0.5 0.5 0.05  50 10 0  dofs 7 gravity_factor 0
 add dynamic box 0.5 0.8 0.5 0.05  52 12 0  angular_velocity 0 2 1
-add dynamic box 0.5 0.5 0.5 0.05  70 10 0  gravity_factor 0
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.5 0.5 0.05  70 10 0  gravity_factor 0
 add dynamic box 0.5 0.5 0.5 0.05  80 10 0
 add dynamic box 0.5 0.8 0.5 0.05  90 10 0  dofs 56 angular_velocity 2 0 0
-add dynamic box 0.5 0.5 0.5 0.05  100 10 0
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.5 0.5 0.05  100 10 0
 add dynamic box 0.5 0.5 0.5 0.05  31 14 0  dofs 7 gravity_factor 0
 constraint Pulley 0 1 mBodyPoint1 -10 10.5 0 mFixedPoint1 -10 20.5 0 mBodyPoint2 10 10.5 0 mFixedPoint2 10 20.5 0
 constraint Pulley 2 3 mBodyPoint1 -10 10.5 -10 mFixedPoint1 -10 20.5 -10 mBodyPoint2 10 10.5 -10 mFixedPoint2 10 20.5 -10 mMinLength -1 mMaxLength -1

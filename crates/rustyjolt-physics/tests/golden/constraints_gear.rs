@@ -111,10 +111,14 @@ impl Case {
     fn add(&mut self, motion_type: EMotionType) -> BodyID {
         let s = &self.s;
         let half_extent = Vec3::replicate(1.0) + s.v(0.5);
+        let mut shape: Shape = BoxShape::new(half_extent, 0.05, None).unwrap().into();
+        let offset = s.v(0.5);
+        if s.next(2) == 0 {
+            shape = OffsetCenterOfMassShape::new(shape, offset).unwrap().into();
+        }
         let position = Vec3::replicate(self.offset) + s.special(2.0);
         let rotation = s.rot();
         let rotation = if self.plain { Quat::identity() } else { rotation };
-        let shape = BoxShape::new(half_extent, 0.05, None).unwrap();
         let mut b = BodyCreationSettings::new(shape, position.into(), rotation, motion_type, ObjectLayer(0));
         match s.next(6) {
             0 => b.allowed_dofs = EAllowedDOFs(1 + s.next(63) as u8),
