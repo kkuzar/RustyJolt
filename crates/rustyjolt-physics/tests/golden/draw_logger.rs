@@ -23,6 +23,19 @@ fn no_negative_zero(b: &AABox) -> AABox {
     AABox { min: b.min + Vec3::zero(), max: b.max + Vec3::zero() }
 }
 
+/// The compiler and the CPU decide the sign of a NaN. A macro, because `RVec3` is `Vec3` or `DVec3`.
+macro_rules! one_nan {
+    ($v:expr) => {{
+        let mut v = $v;
+        for i in 0..3 {
+            if v[i].is_nan() {
+                v.set_component(i, v[i].abs());
+            }
+        }
+        v
+    }};
+}
+
 /// `oracle/src/DrawLogger.h`: a recorder, and beside its bytes what it does not record.
 pub struct DrawLogger {
     base: DebugRendererBase,
@@ -74,11 +87,11 @@ impl DebugRenderer for DrawLogger {
     }
 
     fn draw_line(&self, from: RVec3, to: RVec3, color: Color) {
-        self.recorder.draw_line(from, to, color);
+        self.recorder.draw_line(one_nan!(from), one_nan!(to), color);
     }
 
     fn draw_triangle(&self, vertices: [RVec3; 3], color: Color, cast_shadow: CastShadow) {
-        self.recorder.draw_triangle(vertices, color, cast_shadow);
+        self.recorder.draw_triangle(vertices.map(|v| one_nan!(v)), color, cast_shadow);
     }
 
     fn create_triangle_batch(&self, triangles: &[Triangle]) -> Batch {
@@ -106,7 +119,13 @@ impl DebugRenderer for DrawLogger {
             self.push_f32(&[v.get_x(), v.get_y(), v.get_z()]);
         }
         self.push_f32(&[instance.lod_scale_sq]);
-        self.recorder.draw_geometry_with_bounds(instance, &normalized);
+        let mut instance = *instance;
+        let matrix = &mut instance.model_matrix;
+        for i in 0..3 {
+            matrix.set_column3(i, one_nan!(matrix.get_column3(i)));
+        }
+        matrix.set_translation(one_nan!(matrix.get_translation()));
+        self.recorder.draw_geometry_with_bounds(&instance, &normalized);
     }
 
     fn draw_text_3d(&self, position: RVec3, text: &str, color: Color, height: f32) {
