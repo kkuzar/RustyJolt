@@ -123,7 +123,8 @@ impl Runner {
         sample.process_input(context, &InputParams { delta_time: DELTA_TIME, keyboard, camera });
         draw_world(context);
         context.draw_body_labels();
-        sample.pre_physics_update(context, &PreUpdateParams { delta_time: DELTA_TIME, camera });
+        let pose_draw_settings = SkeletonPoseDrawSettings::default();
+        sample.pre_physics_update(context, &PreUpdateParams { delta_time: DELTA_TIME, camera, pose_draw_settings });
         let error = context.system.update(DELTA_TIME, 1, &context.jobs);
         sample.post_physics_update(context, DELTA_TIME);
         error
