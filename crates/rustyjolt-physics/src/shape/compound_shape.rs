@@ -67,28 +67,42 @@ pub struct SubShape {
 impl SubShape {
     fn from_settings(settings: &SubShapeSettings) -> std::result::Result<Self, ShapeError> {
         let shape = settings.shape.get().ok_or(ShapeError("Sub shape is null!".into()))??;
-        // C++ only asserts
-        if !settings.rotation.is_normalized(1.0e-5) {
-            return Err(ShapeError("Rotation needs to be normalized!".into()));
-        }
-        let mut sub_shape = Self {
-            shape,
-            position_com: Float3::default(),
-            rotation: Float3::default(),
-            user_data: settings.user_data,
-            is_rotation_identity: true,
-        };
         // The center of mass is not known yet
-        sub_shape.set_transform(settings.position, settings.rotation, Vec3::zero());
+        Self::new(shape, settings.position, settings.rotation, settings.user_data, Vec3::zero())
+    }
+
+    /// See [`Self::set_transform`].
+    pub(super) fn new(
+        shape: Shape,
+        position: Vec3,
+        rotation: Quat,
+        user_data: u32,
+        center_of_mass: Vec3,
+    ) -> std::result::Result<Self, ShapeError> {
+        let (position_com, is_rotation_identity) = (Float3::default(), true);
+        let mut sub_shape = Self { shape, position_com, rotation: Float3::default(), user_data, is_rotation_identity };
+        sub_shape.set_transform(position, rotation, center_of_mass)?;
         Ok(sub_shape)
     }
 
     /// Moves the child. `center_of_mass` is that of the compound.
-    pub(super) fn set_transform(&mut self, position: Vec3, rotation: Quat, center_of_mass: Vec3) {
+    pub(super) fn set_transform(
+        &mut self,
+        position: Vec3,
+        rotation: Quat,
+        center_of_mass: Vec3,
+    ) -> std::result::Result<(), ShapeError> {
+        // C++ only asserts
+        if !rotation.is_normalized(1.0e-5) {
+            return Err(ShapeError("Rotation needs to be normalized!".into()));
+        }
         self.position_com = (position - center_of_mass + rotation * self.shape.get_center_of_mass()).store_float3();
         self.is_rotation_identity =
             rotation.is_close(Quat::identity(), 1.0e-12) || rotation.is_close(-Quat::identity(), 1.0e-12);
         self.rotation = if self.is_rotation_identity { Float3::default() } else { rotation.store_float3() };
+        // The square of a position, because the inertia needs it
+        let valid = self.get_position_com().length_sq().is_finite();
+        if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
     }
 
     /// The shape.
@@ -105,6 +119,11 @@ impl SubShape {
     #[inline(always)]
     pub fn get_position_com(&self) -> Vec3 {
         self.position_com.into()
+    }
+
+    #[inline(always)]
+    pub(super) fn set_position_com(&mut self, position_com: Vec3) {
+        self.position_com = position_com.store_float3();
     }
 
     /// The rotation.
@@ -155,6 +174,8 @@ impl Totals {
         fn count(shape: &Shape) -> u64 {
             match shape {
                 Shape::StaticCompound(shape) => shape.data().totals.num_leaves,
+                // Empty ones count too, else shared ones have no limit
+                Shape::MutableCompound(shape) => shape.data().totals.num_leaves.max(1),
                 Shape::Custom(_) => 1,
                 _ => shape.save_sub_shape_state().iter().flatten().map(count).sum::<u64>().max(1),
             }
@@ -243,6 +264,13 @@ impl CompoundData {
             && self.inner_radius.is_finite()
             && self.sub_shapes.iter().all(|s| s.get_position_com().length_sq().is_finite());
         if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
+    }
+
+    /// Replaces the children. After an error nothing changed.
+    pub(super) fn set_sub_shapes(&mut self, sub_shapes: Vec<SubShape>) -> std::result::Result<(), ShapeError> {
+        self.totals = Totals::new(sub_shapes.iter().map(|s| &s.shape))?;
+        self.sub_shapes = sub_shapes;
+        Ok(())
     }
 
     pub(super) fn get_sub_shape_id_bits(&self) -> u32 {
@@ -649,8 +677,15 @@ impl CompoundShape {
         id2: SubShapeIDCreator,
         collector: &mut CastShapeCollector,
     ) {
-        let Shape::StaticCompound(compound) = cast.shape else { return };
-        let data = compound.data();
+        let snapshot;
+        let data: &CompoundData = match cast.shape {
+            Shape::StaticCompound(compound) => compound.data(),
+            Shape::MutableCompound(compound) => {
+                snapshot = compound.data();
+                &snapshot
+            }
+            _ => return,
+        };
         let bits = data.get_sub_shape_id_bits();
         for (index, s) in data.sub_shapes.iter().enumerate() {
             let start = cast.center_of_mass_start * s.get_local_transform_no_scale(cast.scale);

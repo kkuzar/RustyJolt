@@ -371,7 +371,10 @@ impl<F: Fn(&AABox4) -> UVec4> CompoundShapeVisitor for GetIntersectingSubShapesV
 
     #[inline(always)]
     fn visit_shape(&mut self, _: &SubShape, index: u32) {
-        self.indices[self.num_results] = index;
-        self.num_results += 1;
+        // The mutable compound does not stop at once. C++ then writes behind the end of the buffer
+        if let Some(place) = self.indices.get_mut(self.num_results) {
+            *place = index;
+            self.num_results += 1;
+        }
     }
 }

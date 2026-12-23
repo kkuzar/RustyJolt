@@ -1,0 +1,243 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! Edits, settings and saved bytes of mutable compound shapes that are wrong, and the cases that C++ does not survive.
+
+use rustyjolt_geometry::AABox;
+use rustyjolt_math::{Quat, Vec3};
+use rustyjolt_physics::*;
+use rustyjolt_stream::StreamIn;
+use rustyjolt_testkit::Random;
+use std::io::{ErrorKind, Result};
+
+fn cube() -> Shape {
+    BoxShape::new(Vec3::new(1.0, 2.0, 3.0), 0.05, None).unwrap().into()
+}
+
+/// `n` children at x = 0, 4, 8...
+fn row(n: u8) -> Shape {
+    let mut settings = MutableCompoundShapeSettings::default();
+    for i in 0..n {
+        settings.base.add_shape(4.0 * f32::from(i) * Vec3::axis_x(), Quat::identity(), cube(), i.into());
+    }
+    settings.create().unwrap()
+}
+
+fn mutable(shape: &Shape) -> &MutableCompoundShape {
+    shape.as_mutable_compound().unwrap()
+}
+
+fn add(shape: &Shape, child: &Shape) -> std::result::Result<usize, ShapeError> {
+    mutable(shape).add_shape(Vec3::zero(), Quat::identity(), child.clone(), 0, usize::MAX)
+}
+
+fn save(shape: &Shape) -> Vec<u8> {
+    let mut data = Vec::new();
+    shape.save_with_children(&mut data, &mut ShapeToIDMap::new(), &mut MaterialToIDMap::new()).unwrap();
+    data
+}
+
+fn restore(mut data: &[u8]) -> Result<Option<Shape>> {
+    Shape::restore_with_children(&mut StreamIn::without_factory(&mut data), &mut Vec::new(), &mut Vec::new())
+}
+
+#[test]
+fn cycles_are_errors() {
+    let [a, b, c] = [row(2), row(2), row(1)];
+    assert!(add(&a, &a).is_err());
+    add(&a, &b).unwrap();
+    assert!(add(&b, &a).is_err());
+    add(&b, &c).unwrap();
+    assert!(add(&c, &a).is_err());
+    // Also through other shapes, and by a replacement
+    let decorated = RotatedTranslatedShape::new(Vec3::zero(), Quat::identity(), a.clone()).unwrap().into();
+    assert!(add(&c, &decorated).is_err());
+    let compound = mutable(&c);
+    assert!(compound.modify_shape(0, Vec3::zero(), Quat::identity(), Some(a.clone())).is_err());
+    let transforms = [(Vec3::zero(), Quat::identity())];
+    assert!(compound.modify_shapes(0, &transforms, Some(std::slice::from_ref(&b))).is_err());
+    assert_eq!(compound.get_sub_shapes().len(), 1);
+    // A clone of a shape is another shape
+    add(&c, &Shape::from(mutable(&a).clone_shape())).unwrap_or_default();
+}
+
+#[test]
+fn two_threads_cannot_make_a_cycle() {
+    for _ in 0..200 {
+        let [a, b] = [row(1), row(1)];
+        let ok = std::thread::scope(|s| {
+            let other = s.spawn(|| add(&b, &a).is_ok());
+            [add(&a, &b).is_ok(), other.join().unwrap()]
+        });
+        assert_eq!(ok.iter().filter(|&&ok| ok).count(), 1);
+    }
+}
+
+/// Wrong edits change nothing.
+#[test]
+fn wrong_edits_are_errors() {
+    let shape = row(5);
+    let compound = mutable(&shape);
+    let before = save(&shape);
+    let (zero, one) = (Vec3::zero(), Quat::identity());
+    let not_normalized = Quat::new(0.0, 0.0, 0.0, 2.0);
+    for position in [Vec3::replicate(f32::NAN), Vec3::replicate(f32::INFINITY), Vec3::replicate(1.0e30)] {
+        assert!(compound.add_shape(position, one, cube(), 0, 0).is_err());
+        assert!(compound.modify_shape(1, position, one, None).is_err());
+    }
+    assert!(compound.add_shape(zero, not_normalized, cube(), 0, 0).is_err());
+    assert!(compound.modify_shape(0, zero, not_normalized, Some(cube())).is_err());
+    assert!(compound.modify_shape(5, zero, one, None).is_err());
+    assert!(compound.modify_shapes(6, &[], None).is_err());
+    assert!(compound.modify_shapes(4, &[(zero, one); 2], None).is_err());
+    assert!(compound.modify_shapes(usize::MAX, &[(zero, one)], None).is_err());
+    assert!(compound.modify_shapes(0, &[(zero, one); 2], Some(&[cube()])).is_err());
+    assert!(compound.remove_shape(5).is_err());
+    assert!(compound.set_compound_user_data(5, 1).is_err());
+    assert!(compound.get_sub_shape(5).is_none());
+    // An empty compound needs all bits of a path
+    let empty = row(0);
+    assert!(add(&shape, &empty).is_err());
+    assert_eq!(save(&shape), before);
+    add(&empty, &empty.as_mutable_compound().unwrap().clone_shape().into()).unwrap();
+
+    // Also without a change at the end
+    compound.modify_shapes(5, &[], None).unwrap();
+    assert_eq!(save(&shape), before);
+
+    let mut settings = MutableCompoundShapeSettings::default();
+    settings.base.add_shape(zero, not_normalized, cube(), 0);
+    assert!(settings.create().is_err());
+}
+
+#[test]
+fn shapes_in_shapes_have_a_limit() {
+    let mut shape = row(1);
+    let mut error = None;
+    for _ in 0..200 {
+        let outer = row(0);
+        error = add(&outer, &shape).err();
+        if error.is_some() {
+            break;
+        }
+        shape = outer;
+    }
+    assert!(error.is_some());
+    assert_eq!(shape.get_depth(), 100);
+    assert!(restore(&save(&shape)).is_ok());
+}
+
+/// A collector that edits the shape, which a query holds no lock for.
+struct Editor<'a> {
+    shape: &'a Shape,
+    num_hits: usize,
+}
+
+impl CollisionCollector<CollidePointResult, CollisionCollectorTraitsCollidePoint> for Editor<'_> {
+    fn get_early_out_fraction(&self) -> f32 {
+        f32::MAX
+    }
+
+    fn reset_early_out_fraction(&mut self, _: f32) {}
+
+    fn set_context(&mut self, _: Option<&TransformedShape>) {}
+
+    fn get_context(&self) -> Option<&TransformedShape> {
+        None
+    }
+
+    fn add_hit(&mut self, _: &CollidePointResult) {
+        self.num_hits += 1;
+        mutable(self.shape).remove_shape(0).unwrap();
+    }
+}
+
+#[test]
+fn a_collector_can_edit_the_shape() {
+    let shape = row(0);
+    for _ in 0..6 {
+        add(&shape, &cube()).unwrap();
+    }
+    let mut editor = Editor { shape: &shape, num_hits: 0 };
+    shape.collide_point(Vec3::zero(), SubShapeIDCreator::default(), &mut editor, ShapeFilterArg::default());
+    // The query sees the children that were there at the start
+    assert_eq!(editor.num_hits, 6);
+    assert!(mutable(&shape).get_sub_shapes().is_empty());
+}
+
+/// C++ writes behind the end of the buffer.
+#[test]
+fn a_full_buffer_ends_the_search() {
+    let shape = row(9);
+    let compound = mutable(&shape);
+    for length in 0..11 {
+        let mut indices = vec![u32::MAX; length];
+        let count = compound.get_intersecting_sub_shapes(&AABox::biggest(), &mut indices);
+        assert_eq!(count, length.min(9));
+        assert!(indices[..count].iter().copied().eq(0..count as u32));
+    }
+}
+
+#[test]
+fn old_paths_give_nothing() {
+    let shape = row(3);
+    let compound = mutable(&shape);
+    let last = compound.get_sub_shape_id_from_index(2, SubShapeIDCreator::default()).get_id();
+    compound.remove_shape(2).unwrap();
+    compound.remove_shape(1).unwrap();
+    compound.remove_shape(0).unwrap();
+    for id in [last, SubShapeID::default()] {
+        assert!(compound.get_sub_shape_index_from_id(id).is_none());
+        assert!(shape.get_leaf_shape(id).is_none());
+        assert_eq!(shape.get_surface_normal(id, Vec3::zero()), Vec3::zero());
+        assert_eq!(shape.get_sub_shape_user_data(id), 0);
+        shape.get_material(id);
+    }
+}
+
+/// Saved data with any byte changed or cut off is an error or a shape that can be queried and edited.
+#[test]
+fn damaged_data() {
+    let good = save(&row(6));
+    assert!(restore(&good).is_ok());
+    for length in 0..good.len() {
+        assert!(restore(&good[..length]).is_err());
+    }
+    let mut random = Random::new(1);
+    for _ in 0..5000 {
+        let mut data = good.clone();
+        for _ in 0..1 + random.bits() % 3 {
+            let at = random.bits() as usize % data.len();
+            data[at] = [0, 0x7f, 0x80, 0xff, random.bits() as u8][random.bits() as usize % 5];
+        }
+        let Ok(Some(shape)) = restore(&data) else { continue };
+        let mut hits = AllHitCollisionCollector::default();
+        shape.collide_point(Vec3::zero(), SubShapeIDCreator::default(), &mut hits, ShapeFilterArg::default());
+        let mut hit = RayCastResult::default();
+        shape.cast_ray(&RayCast { origin: Vec3::zero(), direction: Vec3::axis_x() }, Default::default(), &mut hit);
+        if let Some(compound) = shape.as_mutable_compound() {
+            // An edit of damaged values is an error or has no effect on safety
+            compound.adjust_center_of_mass().unwrap_or_default();
+            compound.remove_shape(0).unwrap_or_default();
+            add(&shape, &cube()).unwrap_or_default();
+        }
+    }
+}
+
+#[test]
+fn bounds_must_be_finite() {
+    let mut data = Vec::new();
+    row(5).save_binary_state(&mut data).unwrap();
+    let load = |data: &[u8]| Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..]));
+    assert!(load(&data).is_ok());
+    // The bounds of 2 blocks are at the end
+    for value in [f32::NAN, f32::INFINITY, -f32::INFINITY] {
+        for at in (data.len() - 2 * 96..data.len()).step_by(4) {
+            let mut wrong = data.clone();
+            wrong[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            assert_eq!(load(&wrong).unwrap_err().kind(), ErrorKind::InvalidData);
+        }
+    }
+}
