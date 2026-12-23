@@ -27,9 +27,9 @@ pub(super) fn multiply_inverse_inertia(body: BodyStep, v: Lanes) -> Lanes {
 /// Links the movement of body 1 along `n1` to that of body 2 along `n2`. As in C++, a kinematic body counts with its mass.
 #[derive(Clone, Debug, Default)]
 pub struct IndependentAxisConstraintPart {
-    /// `r1 x n1` and `ratio * r2 x n2`, 0 for a static body.
+    /// `r1 x n1` and `ratio * r2 x n2`. As in C++, a static body keeps the old value.
     r_x_n: [Lanes; 2],
-    /// The same multiplied with the inverse inertia, 0 for a static body.
+    /// The same multiplied with the inverse inertia.
     inv_i_r_x_n: [Lanes; 2],
     effective_mass: f32,
     total_lambda: f32,
@@ -61,19 +61,18 @@ impl IndependentAxisConstraintPart {
         ratio: f32,
     ) {
         debug_assert!(n1.is_normalized(1.0e-4) && n2.is_normalized(1.0e-4));
-        self.r_x_n = [r1.cross(n1).into(), (ratio * r2.cross(n2)).into()];
+        let r_x_n = [r1.cross(n1).into(), (ratio * r2.cross(n2)).into()];
         // K = J M^-1 J^T
         let mut inv_effective_mass = 0.0;
         for (i, body) in bodies.iter().enumerate() {
             if body.is_static() {
-                (self.r_x_n[i], self.inv_i_r_x_n[i]) = (Lanes::zero(), Lanes::zero());
                 continue;
             }
-            let r_x_n = self.r_x_n[i];
-            self.inv_i_r_x_n[i] = multiply_inverse_inertia(*body, r_x_n);
+            self.r_x_n[i] = r_x_n[i];
+            self.inv_i_r_x_n[i] = multiply_inverse_inertia(*body, r_x_n[i]);
             let inv_mass = body.get_inverse_mass_unchecked();
             let inv_mass = if i == 0 { inv_mass } else { square(ratio) * inv_mass };
-            inv_effective_mass += inv_mass + self.inv_i_r_x_n[i].dot(r_x_n);
+            inv_effective_mass += inv_mass + self.inv_i_r_x_n[i].dot(r_x_n[i]);
         }
         if inv_effective_mass < f32::MIN_POSITIVE {
             self.deactivate();

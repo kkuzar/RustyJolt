@@ -98,6 +98,7 @@ struct Case
 		s = { inSeed };
 		mLog.mWords.clear();
 		mValid = true;
+		mChanged = -1;
 		mPlain = s(8) == 0;
 		mOffset = s(3) == 0? 1000.0f : 0.0f;
 	}
@@ -195,6 +196,7 @@ struct Case
 
 	Script		s { 0 };
 	bool		mPlain, mValid;
+	int			mChanged; ///< The body that sPart changes, or -1
 	float		mOffset;
 	Out			mLog;
 	std::vector<Body *> mBodies;
@@ -224,6 +226,26 @@ void sRun(In &i, Out &o, int inCount, const std::function<float(Case &, int)> &i
 	c.Start(0);
 }
 
+/// Body mChanged is static for a while, and the part is then used without a new setup: it still has the values from before.
+/// Only the independent axis part can have a setup with a static body.
+template <class F1, class F3>
+void sChangeBody(Case &c, bool inStaticSetup, F1 inSetup, F3 inSolve)
+{
+	Body &body = *c.mBodies[c.mChanged];
+	body.SetMotionType(S);
+	if (inStaticSetup)
+	{
+		inSetup();
+		bool applied = inSolve();
+		c.Velocities(applied);
+	}
+	body.SetMotionType(D);
+	Vec3 v = c.s.V(3), w = c.s.V(3);
+	body.SetLinearVelocity(v);
+	body.SetAngularVelocity(w);
+	body.GetMotionProperties()->SetInverseMass(0.01f);
+}
+
 /// Two steps of a part. The functions calculate, warm start, and solve velocities and positions.
 template <class P, class F1, class F2, class F3, class F4>
 float sPart(Case &c, P &ioPart, F1 inSetup, F2 inWarm, F3 inSolve, F4 inPosition)
@@ -237,7 +259,10 @@ float sPart(Case &c, P &ioPart, F1 inSetup, F2 inWarm, F3 inSolve, F4 inPosition
 	}
 	for (int step = 0; step < 2; ++step)
 	{
-		inSetup();
+		if (step == 1 && c.mChanged >= 0)
+			sChangeBody(c, std::is_same_v<P, IndependentAxisConstraintPart>, inSetup, inSolve);
+		else
+			inSetup();
 		c.mLog(ioPart.IsActive(), ioPart.GetTotalLambda());
 		inWarm(s(3) == 0? 0.5f : 1.0f);
 		c.Velocities(false);
@@ -472,6 +497,9 @@ Register sParts("phys.gear_parts", {
 	{ "gear", [](In &i, Out &o) { sRun(i, o, 20, sGearPart<GearConstraintPart>); } },
 	{ "rack_and_pinion", [](In &i, Out &o) { sRun(i, o, 20, sGearPart<RackAndPinionConstraintPart>); } },
 	{ "independent_axis", [](In &i, Out &o) { sRun(i, o, 21, [](Case &c, int n) { return sIndependentAxisPart(c, n % 3 == 2? S : D, n % 3 == 1? S : D); }); } },
+	{ "changed_body_gear", [](In &i, Out &o) { sRun(i, o, 4, [](Case &c, int n) { c.mChanged = n % 2; return sGearPart<GearConstraintPart>(c, n); }); } },
+	{ "changed_body_rack_and_pinion", [](In &i, Out &o) { sRun(i, o, 4, [](Case &c, int n) { c.mChanged = n % 2; return sGearPart<RackAndPinionConstraintPart>(c, n); }); } },
+	{ "changed_body_independent_axis", [](In &i, Out &o) { sRun(i, o, 4, [](Case &c, int n) { c.mChanged = n % 2; return sIndependentAxisPart(c, D, D); }); } },
 });
 
 Register sConstraints("phys.constraints_gear", {
