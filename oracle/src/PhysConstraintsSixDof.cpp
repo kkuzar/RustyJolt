@@ -275,6 +275,22 @@ void sCase(In &r, Out &o, BodyInterface &inInterface, int inCombination)
 			break;
 		}
 
+		// Body 1 can become kinematic and dynamic again, or get another mass
+		if (pair < 2)
+			switch (r.Int(0, 5))
+			{
+			case 0:
+				b1.SetMotionType(b1.IsDynamic()? K : D);
+				break;
+
+			case 1:
+				b1.GetMotionPropertiesUnchecked()->SetInverseMass(0.01f);
+				break;
+
+			default:
+				break;
+			}
+
 		auto velocities = [&](bool inApplied) { o(inApplied, b1.GetLinearVelocity(), b1.GetAngularVelocity(), b2.GetLinearVelocity(), b2.GetAngularVelocity()); };
 		float delta_time = 1.0f / float(r.Int(1, 4) * 30);
 		c->SetupVelocityConstraint(delta_time);
