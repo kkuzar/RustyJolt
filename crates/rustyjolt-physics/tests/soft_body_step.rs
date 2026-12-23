@@ -154,6 +154,7 @@ fn combine_functions() {
 /// The other bodies of the calls.
 #[derive(Default)]
 struct Listener {
+    is_custom: bool,
     validated: Mutex<Vec<BodyID>>,
     sensors: Mutex<Option<Vec<BodyID>>>,
 }
@@ -161,16 +162,18 @@ struct Listener {
 impl SoftBodyContactListener for Listener {
     fn on_soft_body_contact_validate(
         &self,
-        _: Option<StepContext>,
+        context: Option<StepContext>,
         _: BodyRef,
         other_body: BodyRef,
         _: &mut SoftBodyContactSettings,
     ) -> SoftBodyValidateResult {
+        assert_eq!(context.is_none(), self.is_custom);
         self.validated.lock().unwrap().push(other_body.get_id());
         SoftBodyValidateResult::AcceptContact
     }
 
-    fn on_soft_body_contact_added(&self, _: Option<StepContext>, _: BodyRef, manifold: &SoftBodyManifold) {
+    fn on_soft_body_contact_added(&self, context: Option<StepContext>, _: BodyRef, manifold: &SoftBodyManifold) {
+        assert_eq!(context.is_none(), self.is_custom);
         let sensors = 0..manifold.get_num_sensor_contacts();
         let sensors = sensors.map(|i| manifold.get_sensor_contact_body_id(i)).collect();
         assert!(self.sensors.lock().unwrap().replace(sensors).is_none());
@@ -185,7 +188,7 @@ fn the_order_of_sensors() {
         for hits in 1..64_u32 {
             let world = World::new(is_custom);
             world.system.set_gravity(Vec3::zero());
-            let listener = Arc::new(Listener::default());
+            let listener = Arc::new(Listener { is_custom, ..Default::default() });
             world.system.set_soft_body_contact_listener(Some(listener.clone()));
             // In the middle of the cube a sensor has no vertex
             let sensors: Vec<_> = (0..6)
@@ -220,7 +223,7 @@ fn a_vertex_on_the_surface_has_no_contact() {
         for (height, has_contact) in [(0.5, false), (0.499, true)] {
             let world = World::new(is_custom);
             world.system.set_gravity(Vec3::zero());
-            let listener = Arc::new(Listener::default());
+            let listener = Arc::new(Listener { is_custom, ..Default::default() });
             world.system.set_soft_body_contact_listener(Some(listener.clone()));
             let cube = world.add_cube(height, HITS);
             world.update(cube);
@@ -239,4 +242,16 @@ fn a_custom_update_does_not_activate() {
     world.update(cube);
     assert!(bi.get_position(cube).get_y() < 2.0);
     assert!(!bi.is_active(cube));
+}
+
+#[test]
+fn the_time_before_sleep() {
+    for (time_before_sleep, is_active) in [(0.05, false), (0.5, true)] {
+        let world = World::new(false);
+        world.system.set_gravity(Vec3::zero());
+        world.system.set_physics_settings(PhysicsSettings { time_before_sleep, ..Default::default() });
+        let cube = world.add_cube(2.0, HITS);
+        (0..10).for_each(|_| world.update(cube));
+        assert_eq!(world.system.get_body_interface().is_active(cube), is_active);
+    }
 }
