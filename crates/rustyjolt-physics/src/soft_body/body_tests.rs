@@ -162,6 +162,7 @@ fn reapplied_settings() {
     let id = bodies.create_soft_body(&creation()).unwrap();
     // Other values, which the settings must replace
     bodies.set_motion_quality(id, EMotionQuality::LinearCast);
+    assert!(system.get_body_lock_interface().read(id).unwrap().body().get_allow_sleeping());
     let mut lock = system.get_body_lock_interface().write(id).unwrap();
     let mut body_mut = lock.body();
     body_mut.as_step().set_linear_velocity(Vec3::replicate(1.0));
@@ -232,11 +233,12 @@ fn a_wrong_state_changes_nothing() {
 fn a_soft_body_keeps_its_shape() {
     let system = system();
     let bodies = system.get_body_interface();
-    let id = bodies.create_soft_body(&creation()).unwrap();
+    let id = bodies.create_and_add_soft_body(&creation(), EActivation::DontActivate).unwrap();
     let before = bodies.get_shape(id).unwrap();
     let sphere = SphereShape::new(1.0, None).unwrap();
     assert!(bodies.set_shape(id, sphere.into(), true, EActivation::Activate).is_ok());
     assert!(bodies.get_shape(id).unwrap().ptr_eq(&before));
+    assert_eq!(system.get_num_active_bodies(EBodyType::SoftBody), 0);
 
     let mut body = Body::new_soft(&creation(), &Layers).unwrap();
     let before = body.as_ref().get_shape().clone();
