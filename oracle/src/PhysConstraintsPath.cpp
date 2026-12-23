@@ -229,7 +229,7 @@ void sCase(In &i, Out &o, Body *b[2], float inOffset)
 		}
 		StateRecorderImpl state;
 		c->SaveState(state);
-		sHash(log, state.GetData());
+		sHash(log, sCanonicalState(state.GetData()));
 	}
 	o(uint32(log.mWords.size()), HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
 	sResult(*c, o);
