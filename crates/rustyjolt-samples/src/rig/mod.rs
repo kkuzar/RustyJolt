@@ -5,11 +5,25 @@
 
 //! The samples of the menu "Rig".
 
+mod create_rig;
+mod load_rig;
+pub(crate) mod ragdoll_loader;
+
 use crate::registry::{Entry, Port};
 
 pub(crate) const SAMPLES: &[Entry] = &[
-    Entry::new("CreateRigTest", "Create Rig", Port::Missing, "Demonstrates how to create a ragdoll from code."),
-    Entry::new("LoadRigTest", "Load Rig", Port::Missing, "Loads a ragdoll from disc and simulates it."),
+    Entry::new(
+        "CreateRigTest",
+        "Create Rig",
+        Port::Equal(|| Box::<create_rig::CreateRigTest>::default()),
+        "Demonstrates how to create a ragdoll from code.",
+    ),
+    Entry::new(
+        "LoadRigTest",
+        "Load Rig",
+        Port::Equal(|| Box::<load_rig::LoadRigTest>::default()),
+        "Loads a ragdoll from disc and simulates it.",
+    ),
     Entry::new(
         "LoadSaveRigTest",
         "Load / Save Rig",
