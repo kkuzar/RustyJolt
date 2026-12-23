@@ -8,7 +8,7 @@
 mod soft_body_bend_constraint_test;
 mod soft_body_contact_listener_test;
 mod soft_body_cosserat_rod_constraint_test;
-mod soft_body_creator;
+pub(crate) mod soft_body_creator;
 mod soft_body_custom_update_test;
 mod soft_body_force_test;
 mod soft_body_friction_test;

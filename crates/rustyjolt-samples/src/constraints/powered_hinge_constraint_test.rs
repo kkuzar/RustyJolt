@@ -29,6 +29,15 @@ pub(super) fn choice<'a>(name: impl Into<String>, value: &'a mut usize, names: &
     Setting { name: name.into(), value: Value::Choice { value, names }, restart: false }
 }
 
+/// The slider "Damping Ratio" of C++ writes the damping of the stiffness modes, and the ratio stays 1. This fault of C++
+/// is copied.
+pub(super) fn copy_damping_ratio(slider: &mut [f32; 2], damping: &mut f32) {
+    if slider[0] != slider[1] {
+        slider[1] = slider[0];
+        *damping = slider[0];
+    }
+}
+
 /// A box that a motor turns around a hinge. The angles of the menu are in degrees.
 pub struct PoweredHingeConstraintTest {
     motor_state: usize,
@@ -38,7 +47,8 @@ pub struct PoweredHingeConstraintTest {
     max_friction_angular_acceleration: f32,
     spring_mode: usize,
     frequency: f32,
-    damping_ratio: f32,
+    /// The value of the slider "Damping Ratio" and the one that was last seen, see [`copy_damping_ratio`].
+    damping_ratio: [f32; 2],
     stiffness: f32,
     damping: f32,
     constraint: Option<ConstraintId>,
@@ -56,7 +66,7 @@ impl Default for PoweredHingeConstraintTest {
             max_friction_angular_acceleration: 0.0,
             spring_mode: 0,
             frequency: 2.0,
-            damping_ratio: 1.0,
+            damping_ratio: [1.0; 2],
             stiffness: 150.0,
             damping: 25.0,
             constraint: None,
@@ -68,6 +78,8 @@ impl Default for PoweredHingeConstraintTest {
 
 impl Sample for PoweredHingeConstraintTest {
     fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
+        self.damping_ratio = [1.0; 2]; // The menu of C++ starts from a value that never changes
+
         // Floor
         context.create_floor(200.0)?;
         let bodies = context.body_interface();
@@ -128,7 +140,7 @@ impl Sample for PoweredHingeConstraintTest {
             let spring = &mut constraint.get_motor_settings_mut().spring_settings;
             spring.mode = mode;
             (spring.frequency, spring.damping) = match mode {
-                ESpringMode::FrequencyAndDamping => (self.frequency, self.damping_ratio),
+                ESpringMode::FrequencyAndDamping => (self.frequency, 1.0),
                 // Make the stiffness mass independent to avoid having to work with really large numbers
                 ESpringMode::StiffnessAndDamping => (inertia * self.stiffness, inertia * self.damping),
                 ESpringMode::MassNormalizedStiffnessAndDamping => (self.stiffness, self.damping),
@@ -149,6 +161,10 @@ impl Sample for PoweredHingeConstraintTest {
         context.renderer.draw_text_3d(body.get_position(), &text, Color::WHITE, 1.0);
     }
 
+    fn settings_changed(&mut self, _context: &mut SampleContext) {
+        copy_damping_ratio(&mut self.damping_ratio, &mut self.damping);
+    }
+
     fn settings(&mut self) -> Vec<Setting<'_>> {
         vec![
             choice("Motor", &mut self.motor_state, &MOTOR_NAMES),
@@ -157,7 +173,7 @@ impl Sample for PoweredHingeConstraintTest {
             slider("Max Angular Acceleration (deg/s^2)", &mut self.max_angular_acceleration, 0.0, 3600.0, 10.0),
             choice("SpringMode", &mut self.spring_mode, &SPRING_NAMES),
             slider("Frequency (Hz)", &mut self.frequency, 0.0, 20.0, 0.1),
-            slider("Damping Ratio", &mut self.damping_ratio, 0.0, 2.0, 0.01),
+            slider("Damping Ratio", &mut self.damping_ratio[0], 0.0, 2.0, 0.01),
             slider("Stiffness", &mut self.stiffness, 0.0, 200.0, 0.1),
             slider("Damping", &mut self.damping, 0.0, 100.0, 0.1),
             slider(

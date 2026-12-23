@@ -47,8 +47,10 @@ static bool sWriteModule(const std::string &inPath, const std::vector<std::pair<
 	return file.good();
 }
 
+#ifndef ORACLE_DRAW
 void InstallFillAllocator(int inFill);
 int TraceScene(const std::string &inScene, int inSteps, int inThreads, const char *inPath);
+#endif
 
 int main(int inArgc, char **inArgv)
 {
@@ -61,15 +63,23 @@ int main(int inArgc, char **inArgv)
 		return 1;
 	}
 
+#ifdef ORACLE_DRAW
+	if (trace) // This build has no traces
+		return 1;
+	RegisterDefaultAllocator();
+#else
 	if (trace && inArgc > 6)
 		InstallFillAllocator(atoi(inArgv[6]));
 	else
 		RegisterDefaultAllocator();
+#endif
 	Factory::sInstance = new Factory();
 	RegisterTypes();
 
+#ifndef ORACLE_DRAW
 	if (trace)
 		return TraceScene(inArgv[2], atoi(inArgv[3]), atoi(inArgv[4]), inArgv[5]);
+#endif
 
 	uint32 seed = inArgc > 3? uint32(atoi(inArgv[3])) : 1;
 	std::filesystem::create_directories(inArgv[1]);
