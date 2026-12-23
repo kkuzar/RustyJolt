@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: MIT
 
 use crate::*;
-use rustyjolt_geometry::{IndexedTriangleList, Triangle, indexify};
+use rustyjolt_core::UnorderedSet;
+use rustyjolt_geometry::{IndexedTriangleList, Triangle, ValidationContext, indexify};
 use rustyjolt_math::VertexList;
 use rustyjolt_stream::{enum_attribute, rtti};
 
@@ -20,7 +21,7 @@ pub enum EBuildQuality {
 
 enum_attribute!(EBuildQuality { FavorRuntimePerformance, FavorBuildSpeed });
 
-/// Creates a shape of triangles. It has no volume, so a dynamic body needs its own mass.
+/// Creates a [`MeshShape`].
 #[derive(Clone)]
 pub struct MeshShapeSettings {
     /// The base class of C++.
@@ -80,7 +81,41 @@ impl MeshShapeSettings {
         indexed_triangles: IndexedTriangleList,
         materials: Vec<Option<PhysicsMaterialRef>>,
     ) -> Self {
-        // PR-065 adds `sanitize`, which needs the format of the triangle tree
-        Self { triangle_vertices, indexed_triangles, materials, ..Self::default() }
+        let mut settings = Self { triangle_vertices, indexed_triangles, materials, ..Self::default() };
+        settings.sanitize();
+        settings
+    }
+
+    /// Removes triangles that are degenerate, also after the compression in the shape, and duplicates. The constructors call
+    /// it. A triangle with a wrong vertex index stays, so that [`ShapeSettings::create`] can give the error.
+    pub fn sanitize(&mut self) {
+        let (vertices, triangles) = (&self.triangle_vertices, &mut self.indexed_triangles);
+        let context = ValidationContext::new(triangles, vertices);
+        let mut unique = UnorderedSet::default();
+        unique.reserve(triangles.len());
+        for t in (0..triangles.len()).rev() {
+            let triangle = triangles[t];
+            if triangle.idx.iter().all(|&i| (i as usize) < vertices.len())
+                && (triangle.is_degenerate(vertices)
+                    || context.is_degenerate(&triangle)
+                    || !unique.insert(triangle.get_lowest_index_first()))
+            {
+                triangles.swap_remove(t);
+            }
+        }
+    }
+}
+
+impl ShapeSettings for MeshShapeSettings {
+    fn create(&self) -> ShapeResult {
+        self.base.cached(|| MeshShape::from_settings(self).map(Shape::from))
+    }
+
+    fn base(&self) -> &ShapeSettingsBase {
+        &self.base
+    }
+
+    fn base_mut(&mut self) -> &mut ShapeSettingsBase {
+        &mut self.base
     }
 }
