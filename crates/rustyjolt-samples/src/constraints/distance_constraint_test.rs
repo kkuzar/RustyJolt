@@ -38,9 +38,11 @@ impl Sample for DistanceConstraintTest {
                 let segment = BodyCreationSettings::new(capsule()?, position, rotation, motion, layer);
                 let segment = bodies.create_and_add_body(&segment, EActivation::Activate)?;
 
-                let mut settings = DistanceConstraintSettings::default();
-                settings.point1 = position - Vec3::new(5.0 + HALF_CYLINDER_HEIGHT, 0.0, 0.0);
-                settings.point2 = position - Vec3::new(HALF_CYLINDER_HEIGHT, 0.0, 0.0);
+                let mut settings = DistanceConstraintSettings {
+                    point1: position - Vec3::new(5.0 + HALF_CYLINDER_HEIGHT, 0.0, 0.0),
+                    point2: position - Vec3::new(HALF_CYLINDER_HEIGHT, 0.0, 0.0),
+                    ..Default::default()
+                };
                 if variation == 1 {
                     // Default distance is 5, override min/max range
                     settings.min_distance = 4.0;
