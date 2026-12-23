@@ -306,6 +306,19 @@ fn soft_body_errors() {
     assert_eq!(wrong.create_bodies(&system(8)), Err(PhysicsSceneError::Constraint(2)));
 }
 
+#[test]
+fn constraint_on_a_soft_body() {
+    let system = system(8);
+    soft_scene().create_bodies(&system).unwrap();
+    // C++ and the scene do not support it, but a system takes it
+    let bodies = system.get_bodies();
+    let constraint = system.get_body_interface().create_constraint(&*pin(3), bodies[0], bodies[3]).unwrap();
+    system.add_constraint(constraint);
+    let mut copy = PhysicsScene::default();
+    assert_eq!(copy.from_physics_system(&system), Err(PhysicsSceneError::Constraint(2)));
+    assert_eq!(indices(&copy), [(0, 1, 1), (1, PhysicsScene::FIXED_TO_WORLD, 2)]);
+}
+
 /// All classes with settings. A constraint of a path has none when it is read back from a system.
 fn every_constraint() -> PhysicsScene {
     let mut path = PathConstraintPathHermite::default();
@@ -329,6 +342,8 @@ fn every_constraint() -> PhysicsScene {
     let mut scene = scene();
     scene.constraints.clear();
     all.into_iter().for_each(|settings| scene.add_constraint(settings, 0, 1));
+    // The path between two others
+    scene.constraints.swap(10, 11);
     scene
 }
 
@@ -371,8 +386,10 @@ fn every_class_of_constraint() {
     let system = system(8);
     scene.create_bodies(&system).unwrap();
     let mut copy = PhysicsScene::default();
-    assert_eq!(copy.from_physics_system(&system), Err(PhysicsSceneError::Constraint(11)));
-    assert_eq!(classes(&copy), classes(&scene)[..11]);
+    assert_eq!(copy.from_physics_system(&system), Err(PhysicsSceneError::Constraint(10)));
+    let mut with_settings = classes(&scene);
+    assert_eq!(with_settings.remove(10), "PathConstraintSettings");
+    assert_eq!(classes(&copy), with_settings);
 }
 
 /// The names of C++ for the members of a connected constraint.
