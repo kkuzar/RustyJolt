@@ -364,7 +364,20 @@ fn input_that_cpp_cannot_handle_is_an_error() {
     refused(&|s| {
         s.calculate_closest_kinematic().unwrap();
         s.vertices.push(vertex([0.0; 3], 1.0));
+        s.edge_constraints.push(Edge::new(0, 3, 0.0));
     });
+}
+
+/// C++ reads its cache only for the vertices of constraints.
+#[test]
+fn a_vertex_without_constraints_can_be_added() {
+    let mut s = small();
+    s.calculate_closest_kinematic().unwrap();
+    s.vertices.push(vertex([0.0; 3], 1.0));
+    s.lra_constraints.push(LRA::new(3, 0, 1.0));
+    s.skinned_constraints.push(Skinned::new(3, 1.0, 0.0, 0.0));
+    s.optimize().unwrap();
+    assert_eq!(s.validate(), Ok(()));
 }
 
 #[test]

@@ -79,6 +79,26 @@ impl SoftBodySharedSettings {
         Ok(())
     }
 
+    /// `Err` when `create_constraints` cannot find the closest kinematic vertices, or cannot use those of an earlier call.
+    fn check_closest_kinematic(&self) -> Result<(), SoftBodyError> {
+        let len = self.vertices.len();
+        if self.closest_kinematic.is_empty() {
+            return check_indices(self.rod_stretch_shear_constraints.iter().flat_map(|r| &r.vertex), len);
+        }
+        // The cache can be shorter than the vertices, or point after their end
+        for (v, vertex) in self.vertices.iter().enumerate() {
+            if vertex.inv_mass > 0.0 {
+                let Some(closest) = self.closest_kinematic.get(v) else {
+                    return Err(SoftBodyError("vertices added after the closest kinematic vertices were found".into()));
+                };
+                if closest.vertex != u32::MAX {
+                    check_indices(&[closest.vertex], len)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Adds an edge when one of the vertices can move and both compliances enable it.
     fn add_edge(&mut self, vertex1: u32, vertex2: u32, compliance1: f32, compliance2: f32) {
         let movable = |v: u32| self.vertices[v as usize].inv_mass > 0.0;
@@ -104,6 +124,12 @@ impl SoftBodySharedSettings {
         };
         let attr = |v: u32| vertex_attributes[(v as usize).min(last_attribute)];
         check_indices(self.faces.iter().flat_map(|f| &f.vertex), self.vertices.len())?;
+        // All errors come before the first change, so that a second call does not add constraints twice
+        let has_lra = vertex_attributes.iter().any(|a| a.lra_type != ELRAType::None);
+        check_indices(self.dihedral_bend_constraints.iter().flat_map(|b| &b.vertex), self.vertices.len())?;
+        if has_lra {
+            self.check_closest_kinematic()?;
+        }
 
         let mut edges = Vec::with_capacity(self.faces.len() * 3);
         for (face, f) in self.faces.iter().enumerate() {
@@ -189,20 +215,16 @@ impl SoftBodySharedSettings {
 
         self.calculate_bend_constraint_constants()?;
 
-        if vertex_attributes.iter().all(|a| a.lra_type == ELRAType::None) {
+        if !has_lra {
             return Ok(());
         }
         self.calculate_closest_kinematic()?;
         for v in 0..self.vertices.len() {
             if self.vertices[v].inv_mass > 0.0 {
-                // The cache of an earlier call can be shorter than the vertices, or point after their end
-                let Some(&closest) = self.closest_kinematic.get(v) else {
-                    return Err(SoftBodyError("vertices added after the closest kinematic vertices were found".into()));
-                };
+                let closest = self.closest_kinematic[v];
                 if closest.vertex == u32::MAX {
                     continue;
                 }
-                check_indices(&[closest.vertex], self.vertices.len())?;
                 let va = attr(v as u32);
                 let distance = match va.lra_type {
                     ELRAType::None => continue,
@@ -358,6 +380,7 @@ impl SoftBodySharedSettings {
 #[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
+    use crate::soft_body::shared_settings::ClosestKinematic;
     use crate::soft_body::{RodStretchShear, Skinned};
     use rustyjolt_math::Float3;
 
@@ -452,7 +475,31 @@ mod tests {
         assert!(SoftBodySharedSettings::create_cube(1626, 1.0).is_err());
     }
 
-    /// At most 255 faces can give the normal of a skinned vertex.
+    /// An error leaves the constraints as they were.
+    #[test]
+    fn an_error_adds_nothing() {
+        let lra = [VertexAttributes { lra_type: ELRAType::GeodesicDistance, ..Default::default() }];
+        let mut bad_rod = triangle();
+        bad_rod.rod_stretch_shear_constraints.push(RodStretchShear::new(0, 3, 0.0));
+        let mut added_vertex = triangle();
+        added_vertex.create_constraints(&lra, EBendType::Distance, 0.1).unwrap();
+        added_vertex.vertices.push(vertex(1.0, 1.0, 1.0));
+        let mut bad_cache = added_vertex.clone();
+        bad_cache.closest_kinematic = vec![ClosestKinematic { vertex: 4, hops: 1, distance: 1.0 }; 4];
+        let mut bad_bend = triangle();
+        bad_bend.dihedral_bend_constraints.push(DihedralBend::new(0, 1, 2, 3, 0.0));
+        for mut settings in [bad_rod, added_vertex, bad_cache, bad_bend] {
+            settings.edge_constraints = vec![Edge::new(1, 2, 0.5)];
+            let lists = |s: &SoftBodySharedSettings| {
+                (s.edge_constraints.clone(), s.dihedral_bend_constraints.len(), s.lra_constraints.len())
+            };
+            let before = lists(&settings);
+            assert!(settings.create_constraints(&lra, EBendType::Dihedral, 0.1).is_err());
+            assert_eq!(lists(&settings), before);
+        }
+    }
+
+    /// As a release build of C++, which keeps the low 8 bits of the number of faces.
     #[test]
     fn too_many_faces_at_a_skinned_vertex() {
         let mut settings = triangle();
@@ -461,6 +508,28 @@ mod tests {
         settings.calculate_skinned_constraint_normals().unwrap();
         assert_eq!(settings.skinned_constraints[2].normal_info, 2 * 255 + (255 << 24));
         settings.faces.push(Face::new(0, 1, 2, 0));
-        assert!(settings.calculate_skinned_constraint_normals().is_err());
+        settings.calculate_skinned_constraint_normals().unwrap();
+        assert_eq!(settings.skinned_constraints[2].normal_info, 2 * 256);
+        assert_eq!(settings.skinned_constraint_normals.len(), 3 * 256);
+        settings.faces.push(Face::new(0, 1, 2, 0));
+        settings.calculate_skinned_constraint_normals().unwrap();
+        assert_eq!(settings.skinned_constraints[2].normal_info, 2 * 257 + (1 << 24));
+    }
+
+    /// The start of the faces of a vertex has 24 bits. After these it goes into the number, as in C++.
+    #[test]
+    fn more_normals_than_24_bits() {
+        let mut settings = triangle();
+        settings.faces = vec![Face::new(0, 1, 2, 0); 255];
+        let constraints = (1 << 24) / 255 + 2;
+        settings.skinned_constraints = vec![Skinned::new(0, 1.0, 1.0, 1.0); constraints];
+        // A face counts when each of its vertices has a skinned constraint
+        settings.skinned_constraints[0].vertex = 1;
+        settings.skinned_constraints[1].vertex = 2;
+        settings.calculate_skinned_constraint_normals().unwrap();
+        let start = ((constraints - 1) * 255) as u32;
+        assert!(start > 1 << 24);
+        assert_eq!(settings.skinned_constraints[constraints - 1].normal_info, start.wrapping_add(255 << 24));
+        assert_eq!(settings.validate_indices(), Ok(()));
     }
 }
