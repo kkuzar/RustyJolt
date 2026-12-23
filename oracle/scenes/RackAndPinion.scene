@@ -4,13 +4,13 @@ steps 90
 add dynamic box 0.5 0.05 0.5 0.05  0 2 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 6
 add dynamic box 5 0.05 0.1 0.05  0 0 0
 add kinematic box 0.5 0.5 0.5 0.05  0 12 5  velocity 0.5 0 0 angular_velocity 0 0 0.7
-add dynamic box 0.5 0.05 0.5 0.05  0 12 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 6
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.05 0.5 0.05  0 12 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 6
 add dynamic box 3 0.05 0.1 0.05  0 10 0
 add dynamic box 0.5 0.05 0.5 0.05  0 22 0  rotation 0.70710678 0 0 0.70710678
-add dynamic box 3 0.05 0.1 0.05  0 20 0  velocity 2 0 0
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 3 0.05 0.1 0.05  0 20 0  velocity 2 0 0
 add dynamic box 0.5 0.05 0.5 0.05  0 32 0  rotation 0.70710678 0 0 0.70710678 angular_velocity 0 0 -5
 add dynamic box 3 0.05 0.1 0.05  0 30 0
-add dynamic box 0.5 0.05 0.5 0.05  0 42 0  rotation 0.70710678 0 0 0.70710678
+add dynamic offset_center_of_mass 0.1 -0.2 0.05 box 0.5 0.05 0.5 0.05  0 42 0  rotation 0.70710678 0 0 0.70710678
 add dynamic box 3 0.05 0.1 0.05  0 40 0  velocity 0.5 0 0
 constraint Hinge world 0 mPoint1 0 2 0 mPoint2 0 2 0 mHingeAxis1 0 0 1 mNormalAxis1 1 0 0 mHingeAxis2 0 0 1 mNormalAxis2 1 0 0
 constraint Slider world 1 mAutoDetectPoint true mSliderAxis1 1 0 0 mNormalAxis1 0 0 1 mSliderAxis2 1 0 0 mNormalAxis2 0 0 1 mLimitsMin -0.3 mLimitsMax 0.4
