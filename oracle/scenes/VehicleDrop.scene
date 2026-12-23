@@ -32,6 +32,15 @@ wheel -0.9 -0.18 1.5 force_point 0.8 -0.1 1.4 frequency 2.5 0.3 direction 0 -0.9
 wheel 0.9 -0.18 -1.5 frequency 3 0.1 suspension 0.3 0.3 0.2
 wheel -0.9 -0.18 -1.5 frequency 3 0.1 suspension 0.3 0.3 0.2
 vehicle 7 free ray 1
+# A body filter lets two wheels, above the body, stand on their own vehicle
+add dynamic offset_center_of_mass 0.1 -0.2 0.1 box 0.9 0.2 2 0.05  -8 1.5 0  angular_velocity 0.3 0 0.2
+wheel 0.9 -0.18 1.5
+wheel -0.5 0.55 1.2 force_point -0.4 0.3 1.0
+wheel 0.9 -0.18 -1.5
+wheel -0.6 0.6 -1.0
+anti_roll 0 1 1000
+anti_roll 2 3 2000
+vehicle 8 free own_ray 1 every 2 1 max_pitch_roll 0.2
 step 40
 vehicle_input 0 5 0.3 0
 vehicle_input 2 0 -0.4 0

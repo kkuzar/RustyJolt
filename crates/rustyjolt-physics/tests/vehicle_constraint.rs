@@ -175,23 +175,30 @@ fn settings_that_cpp_cannot_save_or_restore_are_errors() {
         let mut bytes = Vec::new();
         s.save_binary_state(&mut bytes).map(|()| bytes)
     };
-    let restore = |bytes: &[u8]| restore_constraint_settings(&mut StreamIn::new(&mut &bytes[..], &factory));
     assert!(save(&VehicleConstraintSettings { controller: None, ..settings() }).is_err());
     assert!(save(&VehicleConstraintSettings { wheels: vec![None], ..settings() }).is_err());
-    assert!(restore(&save(&settings()).unwrap()).is_err());
 
-    let empty = save(&VehicleConstraintSettings { wheels: Vec::new(), ..settings() }).unwrap();
-    assert_eq!(save_any(&*restore(&empty).unwrap()), empty);
-    // One wheel, which C++ cannot restore either, although the bytes after the number are those of the controller
-    let mut wheel = empty.clone();
-    let number = wheel.len() - 8;
-    wheel[number] = 1;
-    assert!(restore(&wheel).is_err());
-    (0..empty.len()).for_each(|end| assert!(restore(&empty[..end]).is_err(), "{end}"));
-    // Another class of controller
-    let mut unknown = empty.clone();
-    *unknown.last_mut().unwrap() ^= 1;
-    assert!(restore(&unknown).is_err());
+    assert!(factory.register(WheelSettingsBase::RTTI));
+    let restore = |bytes: &[u8]| restore_constraint_settings(&mut StreamIn::new(&mut &bytes[..], &factory));
+    for wheels in [Vec::new(), settings().wheels] {
+        let saved = save(&VehicleConstraintSettings { wheels, ..settings() }).unwrap();
+        // Nothing after the settings is read
+        let mut longer = saved.clone();
+        longer.extend([7; 100]);
+        let mut stream = &longer[..];
+        let restored = restore_constraint_settings(&mut StreamIn::new(&mut stream, &factory)).unwrap();
+        assert_eq!((save_any(&*restored), stream.len()), (saved.clone(), 100));
+        (0..saved.len()).for_each(|end| assert!(restore(&saved[..end]).is_err(), "{end}"));
+        // Another class of controller
+        let mut unknown = saved.clone();
+        *unknown.last_mut().unwrap() ^= 1;
+        assert!(restore(&unknown).is_err());
+    }
+    // A number of wheels that the stream does not have
+    let mut huge = save(&VehicleConstraintSettings { wheels: Vec::new(), ..settings() }).unwrap();
+    let number = huge.len() - 8;
+    huge[number..number + 4].fill(0xff);
+    assert!(restore(&huge).is_err());
 }
 
 fn save_any(settings: &dyn ConstraintSettings) -> Vec<u8> {
@@ -370,17 +377,17 @@ fn the_wheels_know_the_velocity_of_the_ground() {
     });
 }
 
-/// A tester that finds the body of the vehicle: C++ accepts it, and then the vehicle pushes itself.
-struct OwnBody(BodyID);
+/// A normal along the axle of the wheel, which has no longitudinal direction.
+struct Sideways(BodyID);
 
-impl VehicleCollisionTester for OwnBody {
+impl VehicleCollisionTester for Sideways {
     fn collide(&self, _: &StepListenerContext, _: &Vehicle, _: u32, origin: RVec3, _: Vec3) -> Option<WheelHit> {
         Some(WheelHit {
             body: self.0,
             sub_shape: SubShapeID::default(),
             position: origin,
-            normal: Vec3::axis_y(),
-            suspension_length: 0.1,
+            normal: Vec3::axis_x(),
+            suspension_length: 0.4,
         })
     }
 
@@ -397,10 +404,49 @@ impl VehicleCollisionTester for OwnBody {
 }
 
 #[test]
-fn a_tester_cannot_find_the_own_body() {
+fn directions_without_a_length() {
     let world = World::new(EMotionType::Static, EMotionType::Dynamic);
-    let car = world.car;
-    world.vehicle(|v| v.set_vehicle_collision_tester(Arc::new(OwnBody(car))));
-    world.step(2);
-    assert_eq!(world.contacts(), 0);
+    let floor = world.floor;
+    // The world up stays when there is no gravity
+    world.vehicle(|v| v.override_gravity(Vec3::new(1.0, 0.0, 0.0)));
+    world.step(1);
+    world.vehicle(|v| v.override_gravity(Vec3::zero()));
+    world.vehicle(|v| v.set_vehicle_collision_tester(Arc::new(Sideways(floor))));
+    world.system.get_body_interface().set_rotation(world.car, Quat::identity(), EActivation::Activate);
+    world.system.get_body_interface().set_angular_velocity(world.car, Vec3::zero());
+    world.step(1);
+    world.vehicle(|v| {
+        assert_eq!(v.get_world_up(), -Vec3::axis_x());
+        let wheel = &v.get_wheels()[0];
+        assert_eq!(wheel.get_contact_longitudinal(), wheel.get_contact_normal().get_normalized_perpendicular());
+    });
+}
+
+#[test]
+fn the_axis_of_the_pitch_roll_limit_is_restored() {
+    let world = World::new(EMotionType::Static, EMotionType::Dynamic);
+    let save = || {
+        let mut state = StateRecorder::default();
+        world.vehicle(|v| v.save_state(&mut state)).unwrap();
+        state.get_data().to_vec()
+    };
+    let mut bytes = save();
+    // The axis, then the impulse of the limit and the number of the step
+    let axis = bytes.len() - 20;
+    bytes[axis..axis + 4].copy_from_slice(&0.25_f32.to_le_bytes());
+    let mut state = StateRecorder::default();
+    std::io::Write::write_all(&mut state, &bytes).unwrap();
+    world.vehicle(|v| v.restore_state(&mut state)).unwrap();
+    assert_eq!(save(), bytes);
+}
+
+#[test]
+fn a_reset_keeps_the_gravity_of_the_override() {
+    let world = World::new(EMotionType::Static, EMotionType::Dynamic);
+    let gravity = Vec3::new(0.0, -3.0, 0.0);
+    assert_eq!(world.vehicle(|v| v.get_gravity_override()), Vec3::zero());
+    world.vehicle(|v| v.override_gravity(gravity));
+    let mut lock = world.system.get_body_lock_interface().write(world.car).unwrap();
+    world.vehicle(|v| v.reset_gravity_override(lock.body().as_step()));
+    world.vehicle(|v| assert_eq!((v.is_gravity_overridden(), v.get_gravity_override()), (false, gravity)));
 }

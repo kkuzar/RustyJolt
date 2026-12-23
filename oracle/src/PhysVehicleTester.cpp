@@ -249,7 +249,7 @@ public:
 		if (inTester == 0)
 			mTester = new VehicleCollisionTesterRay(layer, mUp, max_angle);
 		else if (inTester == 1)
-			mTester = new VehicleCollisionTesterCastSphere(layer, r % 4 == 0? 1.0e-3f : random_radius, mUp, max_angle);
+			mTester = new VehicleCollisionTesterCastSphere(layer, r % 4 == 0? (r % 8 == 0? 0.0f : 1.0e-3f) : random_radius, mUp, max_angle);
 		else
 			mTester = new VehicleCollisionTesterCastCylinder(layer, r % 4 == 0? 0.0f : (r % 4 == 1? 1.0f : random_fraction));
 		mFilter.mExcluded = mRandom();
@@ -338,6 +338,17 @@ void sTester(In &i, Out &o)
 	world.mSystem.Update(1.0f / 60.0f, 1, &allocator, &jobs);
 }
 
-Register sRegister("phys.vehicle_tester", { { "ray", sTester<0> }, { "sphere", sTester<1> }, { "cylinder", sTester<2> } });
+/// Worlds with two equal hits, of which the first must stay: the sphere and then the cylinder
+void sEqual(In &i, Out &o)
+{
+	int cylinder = i.Int(0, 1);
+	World world(cylinder != 0? 4149203141u : 36940067u, 1 + cylinder, o);
+	world.mSystem.AddStepListener(&world);
+	TempAllocatorImpl allocator(1024 * 1024);
+	JobSystemSingleThreaded jobs(cMaxPhysicsJobs);
+	world.mSystem.Update(1.0f / 60.0f, 1, &allocator, &jobs);
+}
+
+Register sRegister("phys.vehicle_tester", { { "ray", sTester<0> }, { "sphere", sTester<1> }, { "cylinder", sTester<2> }, { "equal", sEqual } });
 
 }

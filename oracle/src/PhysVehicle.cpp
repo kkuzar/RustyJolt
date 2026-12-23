@@ -190,6 +190,10 @@ static void sWheelBasis(In &i, Out &o)
 			state.replace(5 + w * wheel + 12, position + 24, position + 24, '\0');
 		sBytes(o, state);
 		sBinary(o, *vehicle->GetConstraintSettings());
+		body->SetFriction(i.Range(0, 4));
+		float longitudinal = i.Range(0, 4), lateral = i.Range(0, 4);
+		vehicle->GetCombineFriction()(0, longitudinal, lateral, *body, SubShapeID());
+		o(longitudinal, lateral);
 	}
 
 	BodyID id = body->GetID();
