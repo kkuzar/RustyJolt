@@ -17,7 +17,7 @@ use super::decorated_shape::is_finite;
 use super::unported::unported_triangles;
 use crate::shape::scale_helpers::is_inside_out;
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, Mutex, Ordering::Relaxed, RwLock};
+use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock};
 use rustyjolt_geometry::{AABox, Plane};
 use rustyjolt_math::{Mat44, Quat, Vec3};
 use rustyjolt_stream::{BinaryState, StreamIn};
@@ -30,9 +30,11 @@ unported_triangles!(HeightFieldTriangles);
 /// Terrain: a grid of heights that are stored with few bits. Only static and kinematic bodies can have it.
 ///
 /// [`Self::set_heights`] and [`Self::set_materials`] change a shape that bodies use. As in C++, a reader on another
-/// thread during [`Self::set_heights`] can see a mix of old and new heights, ranges and edges, so a query can miss or
-/// report a wrong hit; it cannot panic or hang, because no position in the data depends on the data. To prevent the mix,
-/// lock the bodies, or change a [`Self::clone_shape`] and replace the shape of the body.
+/// thread during [`Self::set_heights`] can see a mix of old and new heights, ranges and edges. Until the edit ends it
+/// can also see a height that is neither the old nor the new one, or a hole that was never there, so a query can miss or
+/// report a wrong hit; it cannot panic or hang, because no position in the data depends on the data. To prevent this,
+/// lock the bodies, or change a [`Self::clone_shape`] and replace the shape of the body. [`Self::get_heights`],
+/// [`Self::clone_shape`] and saving the shape wait for the edit.
 pub struct HeightFieldShape {
     /// The base class of C++. Change its values before the shape becomes a [`Shape`].
     pub base: ShapeBase,
@@ -117,7 +119,7 @@ impl HeightFieldShape {
 
         let error = |text: String| Err(ShapeError(text.into()));
         let materials = settings.materials.len();
-        if materials > MAX_MATERIALS || settings.materials_capacity as usize > MAX_MATERIALS {
+        if materials > MAX_MATERIALS {
             return error("Supporting max 256 materials per height field".into());
         }
         if materials == 0 {
@@ -299,9 +301,9 @@ impl HeightFieldShape {
 
     /// The offset and scale to decode the samples of a block to 16 bits. C++ calls it `GetBlockOffsetAndScale`.
     #[inline(always)]
-    fn block_offset_and_scale(&self, block_x: usize, block_y: usize) -> (f32, f32) {
+    fn block_offset_and_scale(&self, block_x: usize, block_y: usize, max_level: u32) -> (f32, f32) {
         let num_blocks = (self.sample_count / self.block_size) as usize;
-        let offset = grid_offset(max_level(num_blocks) - 1);
+        let offset = grid_offset(max_level - 1);
         let range = self.data.range_block(offset + (block_y >> 1) * num_blocks.div_ceil(2) + (block_x >> 1));
         let entry = ((block_y & 1) << 1) + (block_x & 1);
         let (min, max) = (i32::from(range[entry]), i32::from(range[4 + entry]));
@@ -336,7 +338,8 @@ impl HeightFieldShape {
         }
         let (x, y) = (x.min(self.sample_count - 1) as usize, y.min(self.sample_count - 1) as usize);
         let block = self.block_size as usize;
-        let (offset, scale) = self.block_offset_and_scale(x / block, y / block);
+        let level = max_level(self.sample_count as usize / block);
+        let (offset, scale) = self.block_offset_and_scale(x / block, y / block, level);
         // 0.5 is added to the quantized value to reduce the error, see `quantize`
         let height = offset + (0.5 + f32::from(self.sample(x, y))) * scale;
         self.offset + self.scale * Vec3::new(x as f32, height, y as f32)
@@ -405,9 +408,10 @@ impl HeightFieldShape {
         if triangle == 0 { [v1, self.get_position(x, y + 1), v2] } else { [v1, v2, self.get_position(x + 1, y)] }
     }
 
-    /// A copy that can be changed while queries use this shape. C++ calls it `Clone`.
+    /// A copy that can be changed while queries use this shape. It waits for a running [`Self::set_heights`], so that
+    /// it has the heights of before or after the edit. C++ calls it `Clone`.
     pub fn clone_shape(&self) -> Self {
-        let bytes = self.data.bytes();
+        let (bytes, min_max_sample) = self.heights_between_edits();
         let sizes = self.buffer_sizes();
         Self {
             base: ShapeBase::new(self.base.get_user_data()),
@@ -417,11 +421,22 @@ impl HeightFieldShape {
             block_size: self.block_size,
             bits_per_sample: self.bits_per_sample,
             sample_mask: self.sample_mask,
-            min_max_sample: AtomicU32::new(self.min_max_sample.load(Relaxed)),
+            min_max_sample: AtomicU32::new(min_max_sample),
             data: if self.data.is_empty() { Data::default() } else { Data::new(sizes, &bytes) },
             materials: RwLock::new(self.materials().clone()),
             edit: Mutex::new(()),
         }
+    }
+
+    /// Keeps the heights unchanged until it is dropped. Take it to keep what is read.
+    fn lock_edits(&self) -> MutexGuard<'_, ()> {
+        self.edit.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The buffer and the range of the samples, not in the middle of an edit.
+    fn heights_between_edits(&self) -> (Vec<u8>, u32) {
+        let _editor = self.lock_edits();
+        (self.data.bytes(), self.min_max_sample.load(Relaxed))
     }
 
     fn buffer_sizes(&self) -> [usize; 3] {
@@ -575,7 +590,8 @@ impl CustomShape for HeightFieldShape {
         self.sample_count.save_binary_state(stream)?;
         self.block_size.save_binary_state(stream)?;
         self.bits_per_sample.save_binary_state(stream)?;
-        let min_max = self.min_max_sample.load(Relaxed);
+        // Before the writes, which must not happen under the lock
+        let (bytes, min_max) = self.heights_between_edits();
         (min_max as u16).save_binary_state(stream)?;
         ((min_max >> 16) as u16).save_binary_state(stream)?;
         {
@@ -584,7 +600,7 @@ impl CustomShape for HeightFieldShape {
             materials.bits.save_binary_state(stream)?;
         }
         (!self.data.is_empty()).save_binary_state(stream)?;
-        u8::save_elements(&self.data.bytes(), stream)
+        u8::save_elements(&bytes, stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
@@ -611,7 +627,8 @@ impl CustomShape for HeightFieldShape {
         }
         let squares = (count - 1) * (count - 1);
         let without_indices = materials.bits == 0 && materials.indices.is_empty();
-        let with_indices = (1..=8).contains(&materials.bits)
+        // More than 8 bits come from a large `materials_capacity`
+        let with_indices = (1..=32).contains(&materials.bits)
             && materials.indices.len() == Materials::indices_len(squares, materials.bits);
         if !without_indices && !with_indices {
             return Err(invalid("Invalid material indices"));
