@@ -183,7 +183,8 @@ impl MeshShape {
         material.and_then(Option::as_ref).unwrap_or_else(|| default_physics_material())
     }
 
-    /// The block and the index in it. `None` for the ID of another shape.
+    /// The block and the index in it. A wrong ID is undefined behaviour in C++. Here it gives `None`, another triangle, or
+    /// one that only fills a group of 4 and whose normal is NaN.
     fn decode_sub_shape_id(&self, id: SubShapeID) -> Option<(TriangleBlock<'_>, usize)> {
         let tree = self.tree.as_ref()?;
         let (block_id, id) = id.pop_id(tree.get_triangle_block_id_bits());

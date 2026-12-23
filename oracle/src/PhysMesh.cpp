@@ -14,6 +14,7 @@
 #include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/TriangleShape.h>
@@ -38,13 +39,20 @@ static float sOneOf(In &i, std::initializer_list<float> inValues)
 	return sRecord(i, [&](In &raw) { return inValues.begin()[raw.Int(0, int(inValues.size()) - 1)]; });
 }
 
-/// A point, one in two times with multiples of 0.5, so that shapes touch exactly
+/// Any point, one with multiples of 0.5, so that shapes touch exactly, or one above an edge between two leaves, where the
+/// result depends on the nodes that are not visited
 static Vec3 sPoint(In &i, float inRange)
 {
 	return sRecord(i, [inRange](In &raw) {
-		if (raw.Int(0, 1) == 0)
-			return raw.V3(-inRange, inRange);
-		int r = int(2.0f * inRange), x = raw.Int(-r, r), y = raw.Int(-2, 2), z = raw.Int(-r, r);
+		int type = raw.Int(0, 2), r = int(2.0f * inRange), x = raw.Int(-r, r);
+		if (type != 0)
+		{
+			Vec3 p = raw.V3(-inRange, inRange);
+			if (type == 1)
+				p.SetX(0.5f * float(x));
+			return p;
+		}
+		int y = raw.Int(-2, 2), z = raw.Int(-r, r);
 		return 0.5f * Vec3(float(x), float(y), float(z)); });
 }
 
@@ -296,8 +304,8 @@ static void sRays(In &i, Out &o)
 	for (int n = 0; n < 8; ++n)
 	{
 		Vec3 origin = sPoint(i, 2), direction = sPoint(i, 2);
-		if (i.Int(0, 1) == 0)
-			direction = Vec3(0, -2.0f * origin.GetY(), 0); // Hits a flat mesh at exactly 0.5
+		if (int type = i.Int(0, 3); type < 2) // Hits a flat mesh at exactly 0.5, or at 1/3 with rounding
+			direction = Vec3(0, (type == 0? -2.0f : -3.0f) * origin.GetY(), 0);
 		RayCast ray { origin, direction };
 		SubShapeIDCreator id = sID(i);
 
@@ -402,12 +410,19 @@ static void sBaseSettings(In &i, CollideSettingsBase &o)
 /// A sphere, or any convex shape, and its scale
 static Ref<ConvexShape> sConvex(In &i, bool inSphere, Vec3 &outScale)
 {
-	int type = inSphere? 0 : i.Int(1, 2);
+	int type = inSphere? 0 : i.Int(1, 3);
 	outScale = sScale(i, type == 0);
 	if (type == 0)
 		return new SphereShape(sOneOf(i, { 0.25f, 0.5f, 0.7f }));
 	if (type == 1)
 		return new BoxShape(sRecord(i, [](In &raw) { return raw.Int(0, 1) == 0? Vec3::sReplicate(0.5f) : raw.V3(0.1f, 0.8f); }), 0.05f);
+	if (type == 2)
+	{
+		Array<Vec3> points;
+		for (int p = 0; p < 6; ++p)
+			points.push_back(i.V3(-0.7f, 0.7f));
+		return static_cast<ConvexShape *>(ConvexHullShapeSettings(points).Create().Get().GetPtr());
+	}
 	Vec3 v1 = sPoint(i, 1), v2 = sPoint(i, 1), v3 = sPoint(i, 1);
 	return new TriangleShape(v1, v2, v3);
 }
