@@ -5,8 +5,18 @@
 
 //! `HairTests.cpp`
 
-#[allow(dead_code)] // Remove the attribute when all tests are written
 mod common;
 mod run_tests;
 mod settings;
 mod strands;
+
+use rustyjolt_compute::cpu::ComputeSystemCPU;
+use rustyjolt_physics::hair::hair_register_shaders;
+
+// CPP: HairTests::TestHairCPU
+#[test]
+fn test_hair_cpu() {
+    let mut compute_system = ComputeSystemCPU::default();
+    hair_register_shaders(&mut compute_system);
+    run_tests::run_tests(&compute_system);
+}

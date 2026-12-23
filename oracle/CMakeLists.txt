@@ -23,3 +23,9 @@ target_link_libraries(jolt-oracle PRIVATE Jolt)
 # Without RTTI as Jolt, so that a class here can derive from any class of Jolt.
 target_compile_options(jolt-oracle PRIVATE -ffp-contract=off -fno-rtti)
 target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
+
+# The C++ side of `rustyjolt-perf --bin hair`. Only built on request: cmake --build target/oracle-f --target hair-speed
+add_executable(hair-speed EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/speed/Hair.cpp)
+target_link_libraries(hair-speed PRIVATE Jolt)
+target_compile_options(hair-speed PRIVATE -ffp-contract=off -fno-rtti)
+target_include_directories(hair-speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
