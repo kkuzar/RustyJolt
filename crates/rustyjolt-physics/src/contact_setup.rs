@@ -9,7 +9,7 @@
 use crate::*;
 use contact_constraint::*;
 use contact_solver::{
-    Points, cross, dot, effective_masses, inverse_inertia_columns, multiply, normals, select_less, sqrt, transpose,
+    Points, cross, dot, effective_masses, inverse_inertia, multiply, normals, select_less, sqrt, transpose,
 };
 use rustyjolt_math::{Vec3, std_min};
 
@@ -171,12 +171,12 @@ fn create<const A: u8, const B: u8>(
     if A == DYNAMIC {
         inv_mass1 = settings.inv_mass_scale1 * body1.get_inverse_mass();
         c.dofs1 = body1.get_allowed_dofs().0;
-        inv_inertia1 = inverse_inertia_columns(body1, &rotations[0], settings.inv_inertia_scale1, c.dofs1);
+        inv_inertia1 = inverse_inertia(body1, &rotations[0], settings.inv_inertia_scale1, c.dofs1);
     }
     if B == DYNAMIC {
         inv_mass2 = settings.inv_mass_scale2 * body2.get_inverse_mass();
         c.dofs2 = body2.get_allowed_dofs().0;
-        inv_inertia2 = inverse_inertia_columns(body2, &rotations[1], settings.inv_inertia_scale2, c.dofs2);
+        inv_inertia2 = inverse_inertia(body2, &rotations[1], settings.inv_inertia_scale2, c.dofs2);
     }
     let masses = Masses { inv_mass1, inv_mass2, inv_inertia1, inv_inertia2 };
 
