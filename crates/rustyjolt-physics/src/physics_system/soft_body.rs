@@ -121,17 +121,34 @@ fn simulate(world: &StepWorld, step: &Step, job: u32, scope: &JobScope) {
 /// Moves the soft bodies and changes the velocities of what they hit, in a fixed order. C++: `JobSoftBodyFinalize`.
 fn finalize(world: &StepWorld, step: &Step) {
     let context = world.step_listener_context(step);
-    for batch in step.soft_bodies().chunks(BODIES_BATCH) {
-        for update in batch {
-            for &(body, linear, angular) in update.get_velocity_changes() {
-                context.add_linear_and_angular_velocity(body, linear, angular);
-            }
-            world.bodies().get_step(update.body_id.get_index()).move_soft_body(update.get_delta_position());
+    let notify = |ids: &mut Vec<BodyID>| {
+        world.shared.broad_phase.notify_bodies_aabb_changed(ids, false);
+        ids.clear();
+    };
+    let deactivate = |ids: &mut Vec<BodyID>| {
+        world.active_bodies().deactivate(world.bodies().arrays(), ids);
+        ids.clear();
+    };
+    // The batches are those of C++, because a listener sees when bodies fall asleep
+    let (mut moved, mut can_sleep) = (Vec::with_capacity(BODIES_BATCH), Vec::with_capacity(BODIES_BATCH));
+    for update in step.soft_bodies() {
+        for &(body, linear, angular) in update.get_velocity_changes() {
+            context.add_linear_and_angular_velocity(body, linear, angular);
         }
-        let mut ids: Vec<_> = batch.iter().map(|update| update.body_id).collect();
-        world.shared.broad_phase.notify_bodies_aabb_changed(&mut ids, false);
-        let can_sleep = batch.iter().filter(|update| update.get_can_sleep() == ECanSleep::CanSleep);
-        let can_sleep: Vec<_> = can_sleep.map(|update| update.body_id).collect();
-        world.active_bodies().deactivate(world.bodies().arrays(), &can_sleep);
+        world.bodies().get_step(update.body_id.get_index()).move_soft_body(update.get_delta_position());
+        moved.push(update.body_id);
+        if moved.len() == BODIES_BATCH {
+            notify(&mut moved);
+        }
+        if update.get_can_sleep() == ECanSleep::CanSleep {
+            can_sleep.push(update.body_id);
+            if can_sleep.len() == BODIES_BATCH {
+                deactivate(&mut can_sleep);
+            }
+        }
     }
+    if !moved.is_empty() {
+        notify(&mut moved);
+    }
+    deactivate(&mut can_sleep);
 }

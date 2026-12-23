@@ -33,7 +33,7 @@ impl SoftBodyVertex {
     }
 }
 
-#[allow(dead_code)] // S7 and S10 use it
+#[allow(dead_code)] // S10 uses it
 impl SoftBodyVertex {
     /// A vertex without a collision.
     pub(crate) fn new(position: Vec3, velocity: Vec3, inv_mass: f32) -> Self {
