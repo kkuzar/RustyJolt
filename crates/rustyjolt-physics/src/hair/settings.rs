@@ -3,11 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)]
-
 use crate::hair::structs::{HAIR_NUM_SVERTEX_INFLUENCES, HairSkinPoint, HairSkinWeight};
 use rustyjolt_geometry::{AABox, IndexedTriangleNoMaterial};
-use rustyjolt_math::{Float3, Float4, Mat44, UVec4, Vec3};
+use rustyjolt_math::{Float3, Float4, Mat44, UVec4, Vec3, Vec4, pow, std_max, std_min};
 
 /// The number of iterations per second for which the factors of a [`Material`] are defined.
 pub const DEFAULT_ITERATIONS_PER_SECOND: u32 = 360;
@@ -130,7 +128,10 @@ impl SStrand {
 
     /// The length of all rods together.
     pub fn measure_length(&self, vertices: &[SVertex]) -> f32 {
-        todo!()
+        let strand = &vertices[self.start_vtx as usize..self.end_vtx as usize];
+        strand
+            .windows(2)
+            .fold(0.0, |length, v| length + (Vec3::from(v[1].position) - Vec3::from(v[0].position)).length())
     }
 }
 
@@ -172,7 +173,8 @@ impl Gradient {
     /// Converts factors that are applied once per default time step to another time step: `1 - (1 - k)^time_ratio`.
     /// `time_ratio` is the time step divided by the default one.
     pub fn make_step_dependent(&self, time_ratio: f32) -> Self {
-        todo!()
+        let dependent = |value| 1.0 - pow(1.0 - value, time_ratio);
+        Self::with_fractions(dependent(self.min), dependent(self.max), self.min_fraction, self.max_fraction)
     }
 }
 
@@ -188,17 +190,20 @@ pub struct GradientSampler {
 impl GradientSampler {
     /// Prepares a gradient.
     pub fn new(gradient: &Gradient) -> Self {
-        todo!()
+        let Gradient { min, max, min_fraction, max_fraction } = *gradient;
+        let multiplier = (max - min) / (max_fraction - min_fraction);
+        Self { multiplier, offset: min - min_fraction * multiplier, min: std_min(min, max), max: std_max(min, max) }
     }
 
     /// The value at a place of the strand: 0 = root, 1 = tip.
     pub fn sample(&self, fraction: f32) -> f32 {
-        todo!()
+        std_min(self.max, std_max(self.min, self.offset + fraction * self.multiplier))
     }
 
     /// The value at a vertex of `strand`. C++: `Sample`
     pub fn sample_strand(&self, strand: &SStrand, vertex: u32) -> f32 {
-        todo!()
+        let vertex = vertex.wrapping_sub(strand.start_vtx);
+        self.sample(vertex as f32 / strand.vertex_count().wrapping_sub(1) as f32)
     }
 
     /// Multiplier, offset, minimum and maximum, for the shaders.
@@ -285,17 +290,25 @@ impl Default for Material {
 impl Material {
     /// True when the grid must be calculated.
     pub fn needs_grid(&self) -> bool {
-        todo!()
+        self.grid_velocity_factor.min != 0.0
+            || self.grid_velocity_factor.max != 0.0
+            || self.grid_density_force_factor != 0.0
     }
 
     /// True when the strands only follow the modeled pose.
     pub fn global_pose_only(&self) -> bool {
-        todo!()
+        !self.enable_collision && self.global_pose.min == 1.0 && self.global_pose.max == 1.0
     }
 
     /// The bend compliance at a place of the strand: 0 = root, 1 = tip.
     pub fn get_bend_compliance(&self, strand_fraction: f32) -> f32 {
-        todo!()
+        let fraction = strand_fraction * 3.0;
+        let index = std_min(fraction as u32, 2);
+        let fraction = fraction - index as f32;
+        let Float4 { x, y, z, w } = self.bend_compliance_multiplier;
+        let m = [x, y, z, w];
+        let multiplier = m[index as usize] * (1.0 - fraction) + m[index as usize + 1] * fraction;
+        multiplier * self.bend_compliance
     }
 }
 
@@ -378,12 +391,14 @@ impl Default for HairSettings {
 impl HairSettings {
     /// The neutral density of a cell of the grid.
     pub fn get_neutral_density(&self, x: u32, y: u32, z: u32) -> f32 {
-        todo!()
+        let (size_x, size_y) = (self.grid_size.get_x(), self.grid_size.get_y());
+        debug_assert!(x < size_x && y < size_y && z < self.grid_size.get_z());
+        self.neutral_density[(x + y * size_x + z * size_x * size_y) as usize]
     }
 
     /// The number of vertices in the buffers, with the unused places of short strands.
     pub fn get_num_vertices_padded(&self) -> u32 {
-        todo!()
+        (self.sim_strands.len() as u32).wrapping_mul(self.max_vertices_per_strand)
     }
 }
 
@@ -405,16 +420,36 @@ pub struct GridSampler {
 impl GridSampler {
     /// Prepares the grid of `settings`.
     pub fn new(settings: &HairSettings) -> Self {
-        todo!()
+        let size = settings.grid_size;
+        Self {
+            grid_size_min2: size - UVec4::replicate(2),
+            grid_size_min1: Vec3::from((size - UVec4::replicate(1)).to_float()),
+            grid_stride: UVec4::new(1, size.get_x(), size.get_x().wrapping_mul(size.get_y()), 0),
+            offset: settings.simulation_bounds.min,
+            scale: Vec3::from(size.to_float()) / settings.simulation_bounds.get_size(),
+        }
     }
 
     /// The cell in which `position` is, and where in the cell.
     pub fn position_to_index_and_fraction(&self, position: Vec3) -> (UVec4, Vec3) {
-        todo!()
+        // The position in grid space
+        let grid = Vec3::min(Vec3::max(position - self.offset, Vec3::zero()) * self.scale, self.grid_size_min1);
+        let index = UVec4::min(Vec4::from(grid).to_int(), self.grid_size_min2);
+        (index, grid - Vec3::from(index.to_float()))
     }
 
     /// Calls `f` with the index in the list of cells and the weight, for the 8 cells around a position. C++: `Sample`
-    pub fn sample(&self, position: Vec3, f: impl FnMut(u32, f32)) {
-        todo!()
+    pub fn sample(&self, position: Vec3, mut f: impl FnMut(u32, f32)) {
+        let (index, fraction) = self.position_to_index_and_fraction(position);
+        let fractions = [Vec3::replicate(1.0) - fraction, fraction];
+        for z in 0..2 {
+            for y in 0..2 {
+                for x in 0..2 {
+                    let cell = self.grid_stride.dot(index + UVec4::new(x, y, z, 0));
+                    let weight = fractions[x as usize].get_x() * fractions[y as usize].get_y();
+                    f(cell, weight * fractions[z as usize].get_z());
+                }
+            }
+        }
     }
 }
