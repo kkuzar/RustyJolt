@@ -35,6 +35,7 @@ mod multithreaded;
 mod pyramid;
 mod restitution;
 mod sensor;
+mod shape_filter;
 mod sim_collide_body_vs_body;
 mod sim_shape_filter;
 mod simple;
@@ -267,7 +268,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ShapeFilterTest",
         "Shape Filter (Collision Detection)",
-        Port::Missing,
+        Port::Equal(|| Box::<shape_filter::ShapeFilterTest>::default()),
         "Demonstrates how to use a shape filter to filter out shapes during a collision query.",
     ),
     Entry::new(

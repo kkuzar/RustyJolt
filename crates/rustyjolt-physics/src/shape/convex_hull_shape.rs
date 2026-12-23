@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+#[cfg(feature = "debug-renderer")]
+mod draw;
+
 use super::base::invalid;
 use super::convex_shape::furthest;
 use super::get_triangles_context::{GetTrianglesContext, Triangles};
@@ -137,6 +140,9 @@ pub struct ConvexHullShape {
     convex_radius: f32,
     volume: f32,
     inner_radius: f32,
+    /// What was drawn: not part of a clone or of the saved data.
+    #[cfg(feature = "debug-renderer")]
+    draw_cache: super::draw::DrawCache<(), rustyjolt_debug::GeometryRef>,
 }
 
 /// The support function of a hull with its full size.
@@ -237,6 +243,8 @@ impl ConvexHullShape {
             convex_radius: 0.0,
             volume: 0.0,
             inner_radius: f32::MAX,
+            #[cfg(feature = "debug-renderer")]
+            draw_cache: Default::default(),
         }
     }
 

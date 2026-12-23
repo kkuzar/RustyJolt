@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use super::character_base_test::{CharacterBaseTest, draw_padded_character, supporting_volume};
+use super::character_base_test::{CharacterBaseTest, draw_character_shape, draw_padded_character, supporting_volume};
 use crate::{CameraState, Error, InputParams, PreUpdateParams, Sample, SampleContext, Setting, Value, layers};
 use rustyjolt_debug::{CastShadow, DebugRenderer, DrawMode};
 use rustyjolt_math::{Color, Quat, RMat44, RVec3, Vec3, degrees_to_radians};
@@ -144,14 +144,17 @@ impl Listener {
     fn added(&self, character: &CharacterVirtual, key: ContactKey) {
         if character.get_id() == self.player {
             let mut shared = self.shared();
-            assert!(!shared.active_contacts.contains(&key), "an add that should have been a persisted contact");
+            debug_assert!(!shared.active_contacts.contains(&key), "an add that should have been a persisted contact");
             shared.active_contacts.push(key);
         }
     }
 
     fn persisted(&self, character: &CharacterVirtual, key: ContactKey) {
         if character.get_id() == self.player {
-            assert!(self.shared().active_contacts.contains(&key), "a persisted contact that should have been an add");
+            debug_assert!(
+                self.shared().active_contacts.contains(&key),
+                "a persisted contact that should have been an add"
+            );
         }
     }
 
@@ -159,7 +162,10 @@ impl Listener {
         if character.get_id() == self.player {
             let mut shared = self.shared();
             let index = shared.active_contacts.iter().position(|&c| c == key);
-            shared.active_contacts.remove(index.expect("a remove of a contact that has not been added"));
+            debug_assert!(index.is_some(), "a remove of a contact that has not been added");
+            if let Some(index) = index {
+                shared.active_contacts.remove(index);
+            }
         }
     }
 }
@@ -437,10 +443,11 @@ impl Sample for CharacterVirtualTest {
         self.base.pre_physics_update(context, params, position);
         self.handle_input(context, params.delta_time);
 
-        // Draw character pre update (the sim is also drawn pre update). C++ also draws its shape
+        // Draw character pre update (the sim is also drawn pre update)
         let character = self.character.as_mut().expect("initialize made it");
         let com = character.get_center_of_mass_transform();
         let world_transform = character.get_world_transform();
+        draw_character_shape(context, character.get_shape(), com);
         draw_padded_character(context, character.get_shape(), character.get_character_padding(), com);
 
         // Remember old position
@@ -472,6 +479,24 @@ impl Sample for CharacterVirtualTest {
         let gravity = -up * system.get_gravity().length();
         character.extended_update(system, params.delta_time, gravity, &update_settings, &filters);
 
+        if cfg!(debug_assertions) {
+            // Our contact list is in sync with that of the character. A compound shape can be non convex, so we may
+            // detect more contacts than the character reports: it only reports the ones that it slides along.
+            let shared = self.listener.as_ref().expect("initialize made it").shared();
+            let mut num_contacts = 0;
+            for c in character.get_active_contacts().iter().filter(|c| c.had_collision) {
+                debug_assert!(shared.active_contacts.contains(&c.key));
+                num_contacts += 1;
+            }
+            if self.base.shape_type == 3
+            /* Compound */
+            {
+                debug_assert!(num_contacts >= shared.active_contacts.len());
+            } else {
+                debug_assert!(num_contacts == shared.active_contacts.len());
+            }
+        }
+
         // Calculate effective velocity
         let velocity = Vec3::from(character.get_position() - old_position) / params.delta_time;
 
@@ -497,6 +522,8 @@ impl Sample for CharacterVirtualTest {
         let slider = |value, min, max, step| Value::Float { value, min, max, step };
         let setting = |name: &str, value, restart| Setting { name: name.into(), value, restart };
         let mut settings = self.base.settings();
+        // The shape type is the first of the configuration, which follows the movement
+        let shape_type = settings.pop();
         settings.extend([
             setting("Enable Character Inertia", Value::Bool(&mut c.enable_character_inertia), false),
             setting(
@@ -509,6 +536,9 @@ impl Sample for CharacterVirtualTest {
                 Value::Bool(&mut c.other_characters_can_push_player),
                 false,
             ),
+        ]);
+        settings.extend(shape_type);
+        settings.extend([
             setting(
                 "Back Face Mode",
                 Value::Choice { value: &mut c.back_face_mode, names: &["Ignore", "Collide"] },
