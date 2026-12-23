@@ -63,12 +63,19 @@ fn cycles_are_errors() {
     add(&c, &Shape::from(mutable(&a).clone_shape())).unwrap_or_default();
 }
 
+/// The check for a cycle and the edit are one step, for `add_shape` and `modify_shape`.
 #[test]
 fn two_threads_cannot_make_a_cycle() {
     for _ in 0..200 {
-        let [a, b] = [row(1), row(1)];
+        // Many children make the check take some time
+        let [a, b] = [row(200), row(200)];
+        let start = std::sync::Barrier::new(2);
         let ok = std::thread::scope(|s| {
-            let other = s.spawn(|| add(&b, &a).is_ok());
+            let other = s.spawn(|| {
+                start.wait();
+                mutable(&b).modify_shape(0, Vec3::zero(), Quat::identity(), Some(a.clone())).is_ok()
+            });
+            start.wait();
             [add(&a, &b).is_ok(), other.join().unwrap()]
         });
         assert_eq!(ok.iter().filter(|&&ok| ok).count(), 1);
@@ -100,6 +107,8 @@ fn wrong_edits_are_errors() {
     // An empty compound needs all bits of a path
     let empty = row(0);
     assert!(add(&shape, &empty).is_err());
+    assert!(compound.modify_shape(0, zero, one, Some(empty.clone())).is_err());
+    assert!(compound.modify_shapes(0, &[(zero, one)], Some(&[cube(), cube()])).is_err());
     assert_eq!(save(&shape), before);
     add(&empty, &empty.as_mutable_compound().unwrap().clone_shape().into()).unwrap();
 
@@ -127,6 +136,51 @@ fn shapes_in_shapes_have_a_limit() {
     assert!(error.is_some());
     assert_eq!(shape.get_depth(), 100);
     assert!(restore(&save(&shape)).is_ok());
+}
+
+/// A child that was edited after it was added can need more bits of a path than there are.
+#[test]
+fn an_edit_that_leaves_too_many_bits_changes_nothing() {
+    let [outer, inner] = [row(0), row(1)];
+    for child in [&inner, &cube(), &cube()] {
+        add(&outer, child).unwrap();
+    }
+    add(&inner, &row(0)).unwrap_err();
+    mutable(&inner).remove_shape(0).unwrap();
+    add(&inner, &row(0)).unwrap();
+    let before = save(&outer);
+    assert!(mutable(&outer).remove_shape(1).is_err());
+    assert!(add(&outer, &cube()).is_err());
+    assert_eq!(save(&outer), before);
+}
+
+/// Shared children count as many times as they are used.
+#[test]
+fn there_can_be_too_many_leaves() {
+    let mut shape = row(100);
+    for _ in 0..2 {
+        let outer = row(0);
+        for _ in 0..100 {
+            add(&outer, &shape).unwrap();
+        }
+        shape = outer;
+    }
+    let outer = row(0);
+    let added = (0..100).take_while(|_| add(&outer, &shape).is_ok()).count();
+    assert_eq!(added, (1 << 24) / 1_000_000);
+}
+
+#[test]
+fn a_center_of_mass_too_far_from_a_child_is_an_error() {
+    let shape = row(0);
+    let compound = mutable(&shape);
+    let small: Shape = BoxShape::new(Vec3::replicate(0.1), 0.0, None).unwrap().into();
+    for (x, child) in [(1.5e19, cube()), (-1.5e19, small)] {
+        compound.add_shape(x * Vec3::axis_x(), Quat::identity(), child, 0, usize::MAX).unwrap();
+    }
+    let before = save(&shape);
+    assert!(compound.adjust_center_of_mass().is_err());
+    assert_eq!(save(&shape), before);
 }
 
 /// A collector that edits the shape, which a query holds no lock for.

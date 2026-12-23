@@ -536,7 +536,6 @@ impl CustomShape for MutableCompoundShape {
         let data = Arc::make_mut(self.data.get_mut().unwrap_or_else(PoisonError::into_inner));
         data.compound.restore_binary_state(stream)?;
         // The blocks grow with what was read
-        data.bounds.clear();
         for _ in 0..data.compound.sub_shapes.len().div_ceil(4) {
             let mut block = AABox4 { min: [Vec4::zero(); 3], max: [Vec4::zero(); 3] };
             block.min.restore_binary_state(stream)?;
