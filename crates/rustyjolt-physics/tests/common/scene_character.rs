@@ -61,7 +61,7 @@ impl SceneGroup for Group {
     fn hash(&self, mut hash: u64) -> u64 {
         for Walker { character, .. } in &self.0 {
             let mut state = StateRecorder::default();
-            character.base().save_state(&mut state).unwrap();
+            character.save_state(&mut state).unwrap();
             hash = hash_bytes(state.get_data(), hash);
             hash = hash_bytes(&character.get_ground_user_data().to_le_bytes(), hash);
         }

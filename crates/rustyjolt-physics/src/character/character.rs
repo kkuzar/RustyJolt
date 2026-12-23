@@ -11,6 +11,7 @@ use super::character_base::character_base_getters;
 use crate::*;
 use rustyjolt_geometry::Plane;
 use rustyjolt_math::{Quat, RMat44, RVec3, Vec3, acos};
+use std::io;
 
 /// The settings of a [`Character`].
 #[derive(Clone)]
@@ -48,7 +49,9 @@ impl Default for CharacterSettings {
 /// [`post_simulation`](Self::post_simulation) after each step to know what it stands on. Call
 /// [`destroy`](Self::destroy) to remove the body.
 ///
-/// Each function locks the body itself, so none can be called from a callback of a step.
+/// Each function that takes the system locks the body as [`BodyInterface`] and the queries do: it panics in a callback of
+/// a step, in a [`BodyActivationListener`] and in a thread that holds a lock of a body.
+/// [`post_simulation`](Self::post_simulation) also locks the ground body.
 pub struct Character {
     base: CharacterBase,
     body_id: BodyID,
@@ -119,6 +122,16 @@ impl Character {
         self.base.set_supporting_volume(plane);
     }
 
+    /// Saves what the character stands on. The body is in [`PhysicsSystem::save_state`], the shape in neither.
+    pub fn save_state(&self, stream: &mut StateRecorder) -> io::Result<()> {
+        self.base.save_state(stream)
+    }
+
+    /// Restores what [`save_state`](Self::save_state) saved, see [`CharacterBase::restore_state`].
+    pub fn restore_state(&mut self, stream: &mut StateRecorder) -> io::Result<()> {
+        self.base.restore_state(stream)
+    }
+
     /// The body of the character.
     pub fn get_body_id(&self) -> BodyID {
         self.body_id
@@ -129,7 +142,9 @@ impl Character {
         self.layer
     }
 
-    /// Changes the layer. After an error the body is not in the world.
+    /// Changes the layer. After an error the body is not in the world. The layer must be one that the
+    /// [`BroadPhaseLayerInterface`] knows: with another one, such as [`OBJECT_LAYER_INVALID`], it can panic, and C++
+    /// asserts.
     pub fn set_layer(&mut self, system: &PhysicsSystem, layer: ObjectLayer) -> Result<(), OutOfNodes> {
         self.layer = layer;
         system.get_body_interface().set_object_layer(self.body_id, layer)
