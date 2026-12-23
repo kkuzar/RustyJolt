@@ -161,12 +161,16 @@ public:
 		float height = mRandom.Range(0.3f, 2.0f);
 		Vec3 tilt = mRandom.Range3(-0.2f, 0.2f);
 		Quat vehicle_rotation = Quat(tilt.GetX(), tilt.GetY(), tilt.GetZ(), 1.0f).Normalized();
-		if (mRandom(4) == 0)
+		if (mRandom(2) == 0)
 			vehicle_rotation = Quat::sIdentity();
 		Body *vehicle = bodies.CreateBody(BodyCreationSettings(new BoxShape(Vec3(0.6f, 0.25f, 1.2f)), mBase + Vec3(0, height, 0), vehicle_rotation, EMotionType::Dynamic, ObjectLayer(mRandom(5))));
 		bodies.AddBody(vehicle->GetID(), EActivation::Activate);
 
 		// The ground
+		RefConst<Shape> last_shape;
+		uint32 last_kind = 0;
+		Vec3 last_position;
+		Quat last_rotation;
 		for (int b = 0; b < cNumBodies; ++b)
 		{
 			uint32 kind = mRandom(9);
@@ -182,6 +186,17 @@ public:
 				static constexpr float cDeltas[] = { -0.01f, -1.0e-6f, 0.0f, 1.0e-6f, 0.01f };
 				rotation = Quat::sRotation((r >> 2) % 2 == 0? Vec3::sAxisX() : Vec3::sAxisZ(), max_angle + cDeltas[(r >> 3) % 5]);
 			}
+			if (mRandom(8) == 0 && b > 0) // Twice the same body, so that two hits are equal
+			{
+				kind = last_kind;
+				shape = last_shape;
+				position = last_position;
+				rotation = last_rotation;
+			}
+			last_kind = kind;
+			last_shape = shape;
+			last_position = position;
+			last_rotation = rotation;
 			bool must_be_static = kind >= 5 && kind <= 7;
 			EMotionType motion = must_be_static? EMotionType::Static : EMotionType(mRandom(3));
 			BodyCreationSettings settings(shape, mBase + position, rotation, motion, ObjectLayer(mRandom(5)));
@@ -208,7 +223,7 @@ public:
 			wheel->mSuspensionMinLength = 0.0f;
 			wheel->mSuspensionMaxLength = (r >> 6) % 8 == 0? 0.0f : length;
 			wheel->mPosition = mRandom.Range3(-1, 1);
-			if ((r >> 9) % 2 == 0)
+			if ((r >> 9) % 4 == 0)
 			{
 				Quat q = mRandom.Rotation();
 				wheel->mSteeringAxis = q * Vec3::sAxisY();
@@ -222,7 +237,7 @@ public:
 		for (int w = 0; w < cNumWheels; ++w)
 		{
 			float steer = mRandom.Range(-4, 4), angle = mRandom.Range(0, 6);
-			bool straight = mRandom(4) == 0;
+			bool straight = mRandom(2) == 0;
 			mVehicle->GetWheel(w)->SetSteerAngle(straight? 0.0f : steer);
 			mVehicle->GetWheel(w)->SetRotationAngle(straight? 0.0f : angle);
 		}
