@@ -143,6 +143,18 @@ impl<'a, T: ShaderType> View<'a, T> {
         Self { words, element: PhantomData }
     }
 
+    /// The number of elements.
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.words.len() / T::WORDS
+    }
+
+    /// Whether there is no element.
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// The element `index`.
     #[inline(always)]
     pub fn get(&self, index: u32) -> T {

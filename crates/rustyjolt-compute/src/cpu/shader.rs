@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{ShaderType, View, ViewMut};
-use std::ops::Range;
 
 /// How a shader uses a buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,10 +79,14 @@ impl<'a> Slots<'a> {
 pub struct Threads(pub [u32; 3]);
 
 impl Threads {
-    /// The thread IDs of a shader that uses only x. C++: `tid.x`
+    /// The x of the thread IDs, for a shader that does not use y and z. C++: `tid.x`
+    ///
+    /// The range repeats for each y and z, as C++ runs the shader for each.
     #[inline(always)]
-    pub fn x(self) -> Range<u32> {
-        0..self.0[0]
+    pub fn x(self) -> impl Iterator<Item = u32> {
+        let [nx, ny, nz] = self.0;
+        let repeats = if nx == 0 { 0 } else { u64::from(ny) * u64::from(nz) };
+        (0..repeats).flat_map(move |_| 0..nx)
     }
 
     /// The thread IDs in the order of C++: x is the fastest, z the slowest.
@@ -244,5 +247,7 @@ mod tests {
         let ids: Vec<_> = Threads([2, 1, 2]).xyz().collect();
         assert_eq!(ids, [[0, 0, 0], [1, 0, 0], [0, 0, 1], [1, 0, 1]]);
         assert_eq!(Threads([0, 1, 1]).xyz().count(), 0);
+        assert_eq!(Threads([2, 1, 2]).x().collect::<Vec<_>>(), [0, 1, 0, 1]);
+        assert_eq!(Threads([2, 0, 1]).x().count() + Threads([0, u32::MAX, u32::MAX]).x().count(), 0);
     }
 }

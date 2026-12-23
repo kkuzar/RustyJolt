@@ -211,12 +211,22 @@ pub(super) fn update_strands(s: &mut HairUpdateStrands, threads: Threads) {
 
 #[cfg(test)]
 mod tests {
+    use super::apply_lra;
     use crate::hair::shaders::{HAIR_SHADERS, HairIntegrate, HairUpdateStrands, hair_register_shaders};
     use crate::hair::structs::{HairMaterial, HairPosition, HairUpdateContext};
     use rustyjolt_compute::cpu::{ComputeSystemCPU, EBindingType, Slot, Slots, Threads};
     use rustyjolt_compute::hlsl::{Float3, Float4, quat_decompress};
     use rustyjolt_compute::{ComputeSystem, EBufferType, ShaderType};
     use rustyjolt_testkit::{Golden, In, Out};
+
+    /// A vertex at exactly the largest distance stays. To project it would move it: `x0 + (v - x0)` is not `v` here.
+    #[test]
+    fn lra_at_the_largest_distance() {
+        let root = Float3::new(1.0e8, 0.0, 0.0);
+        let mut vertex = HairPosition { position: Float3::new(1.0, 0.0, 0.0), ..Default::default() };
+        apply_lra(root, 1.0e8, &mut vertex);
+        assert_eq!(vertex.position, Float3::new(1.0, 0.0, 0.0));
+    }
 
     /// The words of a buffer: the length, then for each 32 words a mask and the words that are not zero.
     fn buffer(i: &mut In) -> Vec<u32> {
