@@ -281,14 +281,34 @@ impl BroadPhaseLayerInterface for Layers {
     }
 }
 
+/// `oracle/src/OffsetShape.h` explains the shapes.
+pub fn offset_shape(kind: u32, half_extent: Vec3) -> Shape {
+    if kind == 2 {
+        let e = 2.0 * half_extent;
+        let (x, y, z) = (e.get_x(), e.get_y(), e.get_z());
+        let points = [Vec3::zero(), Vec3::new(x, 0.0, 0.0), Vec3::new(0.0, y, 0.0), Vec3::new(0.0, 0.0, z)];
+        return ConvexHullShapeSettings::new(points.into(), DEFAULT_CONVEX_RADIUS, None).create().unwrap();
+    }
+    let cube: Shape = BoxShape::new(half_extent, DEFAULT_CONVEX_RADIUS, None).unwrap().into();
+    if kind != 1 {
+        return cube;
+    }
+    OffsetCenterOfMassShape::new(cube, Vec3::new(0.5, -0.25, 0.75) * half_extent).unwrap().into()
+}
+
 fn body(s: &mut Script, at: bool, no_mass: bool, motion_type: EMotionType) -> Body {
     let half_extent = Vec3::replicate(1.0) + s.v(0.5);
-    let (mut position, mut rotation) = (s.center + s.special(2.0), s.rot());
+    let (mut position, mut rotation, mut shape) = (s.center + s.special(2.0), s.rot(), s.next(4));
     if at {
-        (position, rotation) = (s.center, Quat::identity());
+        (position, rotation, shape) = (s.center, Quat::identity(), 0);
     }
-    let shape = BoxShape::new(half_extent, DEFAULT_CONVEX_RADIUS, None).unwrap();
-    let mut b = BodyCreationSettings::new(shape, position.into(), rotation, motion_type, ObjectLayer(0));
+    let mut b = BodyCreationSettings::new(
+        offset_shape(shape, half_extent),
+        position.into(),
+        rotation,
+        motion_type,
+        ObjectLayer(0),
+    );
     b.allow_dynamic_or_kinematic = s.next(2) == 0;
     let (dofs, any) = (s.next(6), 1 + s.next(63));
     match dofs {

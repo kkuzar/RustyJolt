@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "Oracle.h"
+#include "OffsetShape.h"
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -87,7 +87,7 @@ inline Body *sBody(In &i, BodyInterface &inInterface, float inOffset, EMotionTyp
 	Vec3 half_extent = i.V3(0.5f, 1.5f);
 	Vec3 position = Vec3::sReplicate(inOffset) + i.V3(-1, 1);
 	Quat rotation = i.Rot();
-	BodyCreationSettings b(new BoxShape(half_extent), RVec3(position), rotation, inType, 0);
+	BodyCreationSettings b(sOffsetShape(i.Int(0, 2), half_extent), RVec3(position), rotation, inType, 0);
 	if (i.Int(0, 3) == 0)
 		b.mAllowedDOFs = EAllowedDOFs(i.Int(1, 63));
 	b.mLinearVelocity = i.V3(-3, 3);

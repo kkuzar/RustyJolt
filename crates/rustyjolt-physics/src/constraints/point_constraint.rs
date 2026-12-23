@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+use super::anchors::{Anchors, local_point, rotations};
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{Mat44, RVec3, Vec3};
@@ -12,52 +13,9 @@ use rustyjolt_stream::StreamIn;
 use std::io::Result;
 use std::sync::Arc;
 
-/// The two bodies and the position on each relative to its center of mass. For the point, fixed, distance
-/// and cone constraint.
-#[derive(Clone)]
-pub(super) struct Anchors {
-    pub(super) body1: BodyID,
-    pub(super) body2: BodyID,
-    pub(super) point1: Vec3,
-    pub(super) point2: Vec3,
-}
-
-fn local_point(space: EConstraintSpace, point: RVec3, body: BodyRef) -> Vec3 {
-    match space {
-        EConstraintSpace::WorldSpace => body.get_inverse_center_of_mass_transform() * point,
-        EConstraintSpace::LocalToBodyCOM => point,
-    }
-    .into()
-}
-
-impl Anchors {
-    pub(super) fn new(body1: BodyRef, body2: BodyRef, space: EConstraintSpace, points: [RVec3; 2]) -> Self {
-        Self {
-            body1: body1.get_id(),
-            body2: body2.get_id(),
-            point1: local_point(space, points[0], body1),
-            point2: local_point(space, points[1], body2),
-        }
-    }
-
-    /// For [`Constraint::notify_shape_changed`]. The world has an invalid ID, and its shape never changes.
-    pub(super) fn notify_shape_changed(&mut self, id: BodyID, delta_com: Vec3) {
-        if id.is_invalid() {
-            return;
-        }
-        if id == self.body1 {
-            self.point1 -= delta_com;
-        } else if id == self.body2 {
-            self.point2 -= delta_com;
-        }
-    }
-}
-
-pub(super) fn rotations(bodies: &[BodyStep; 2]) -> [Mat44; 2] {
-    bodies.map(|body| Mat44::rotation(body.get_rotation()))
-}
-
 /// Holds two bodies together at one point. It removes 3 degrees of freedom.
+///
+/// At least one of the bodies must be able to translate. If not, the result is NaN, as in C++.
 #[derive(Clone)]
 pub struct PointConstraint {
     base: ConstraintBase,

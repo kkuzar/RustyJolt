@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
-use super::point_constraint::Anchors;
+use super::anchors::Anchors;
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{Mat44, RVec3, Vec3, std_max, std_min};
