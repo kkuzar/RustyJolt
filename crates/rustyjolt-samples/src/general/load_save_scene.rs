@@ -261,18 +261,46 @@ pub(super) fn factory() -> Factory {
     factory
 }
 
+/// The scene, written as text and read back.
+fn load_scene() -> Result<PhysicsScene, Error> {
+    let mut data = Vec::new();
+    write_object(&create_scene()?, EStreamType::Text, &mut data)?;
+
+    let mut scene = Arc::unwrap_or_clone(read_object_complete::<PhysicsScene>(&data, &factory())?);
+
+    // The text does not have what `optimize` makes. Settings that bodies share stay shared.
+    let soft_bodies = &mut scene.soft_bodies;
+    for i in 0..soft_bodies.len() {
+        let mut settings = soft_bodies[i].settings.clone().ok_or("a soft body without settings")?;
+        let mut sharing = Vec::new();
+        for (j, other) in soft_bodies.iter_mut().enumerate() {
+            if other.settings.as_ref().is_some_and(|other| Arc::ptr_eq(other, &settings)) {
+                other.settings = None;
+                sharing.push(j);
+            }
+        }
+        Arc::make_mut(&mut settings).optimize()?;
+        for j in sharing {
+            soft_bodies[j].settings = Some(settings.clone());
+        }
+    }
+    Ok(scene)
+}
+
 impl Sample for LoadSaveSceneTest {
     fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
-        let mut data = Vec::new();
-        write_object(&create_scene()?, EStreamType::Text, &mut data)?;
+        Ok(load_scene()?.create_bodies(&context.system)?)
+    }
+}
 
-        let mut scene = Arc::unwrap_or_clone(read_object_complete::<PhysicsScene>(&data, &factory())?);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        for soft_body in &mut scene.soft_bodies {
-            let settings = soft_body.settings.as_mut().ok_or("a soft body without settings")?;
-            Arc::make_mut(settings).optimize()?;
-        }
-
-        Ok(scene.create_bodies(&context.system)?)
+    #[test]
+    fn soft_bodies_stay_shared_after_load() {
+        let Ok(scene) = load_scene() else { panic!("the scene does not load") };
+        let [first, second] = [0, 1].map(|i| scene.soft_bodies[i].settings.clone().unwrap());
+        assert!(Arc::ptr_eq(&first, &second));
     }
 }

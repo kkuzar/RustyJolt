@@ -33,7 +33,8 @@ fn run(entry: &Entry) -> Result<String, String> {
         .output();
     let output = output.map_err(|e| e.to_string())?;
     if output.status.success() {
-        return Ok(format!("{text}, world picture not compared"));
+        let restore = check::restore_note(entry).map(|note| format!(", {note}")).unwrap_or_default();
+        return Ok(format!("{text}{restore}, world picture not compared"));
     }
     Err(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim_end()))
 }
@@ -55,8 +56,23 @@ fn check_files(entries: &[&Entry]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let filters: Vec<String> = std::env::args().skip(1).filter(|argument| !argument.starts_with('-')).collect();
+    let (options, filters): (Vec<String>, Vec<String>) =
+        std::env::args().skip(1).partition(|argument| argument.starts_with('-'));
     let all: Vec<&Entry> = CATEGORIES.iter().flat_map(|category| category.samples).collect();
+    // The full name of a sample does not select others with a longer name
+    let matches = |entry: &Entry, filter: &String| match find(filter) {
+        Some(named) => named.class == entry.class,
+        None => entry.class.contains(filter),
+    };
+    let selected = |entry: &Entry| filters.is_empty() || filters.iter().any(|filter| matches(entry, filter));
+    // As the harness of Rust, for `cargo xtask manifest`: the names of what would run, and none of it is ignored
+    if options.iter().any(|option| option == "--list") {
+        if !options.iter().any(|option| option == "--ignored") {
+            let runs = |entry: &&&Entry| matches!(entry.port, Port::State(..) | Port::Equal(_)) && selected(entry);
+            all.iter().filter(runs).for_each(|entry| println!("{}: test", entry.class));
+        }
+        return ExitCode::SUCCESS;
+    }
     let mut failures = Vec::new();
     if let Err(error) = check_files(&all) {
         failures.push(error);
@@ -70,14 +86,8 @@ fn main() -> ExitCode {
             failures.push(format!("no sample has the name {filter}"));
         }
     }
-    // The full name of a sample does not select others with a longer name
-    let matches = |entry: &Entry, filter: &String| match find(filter) {
-        Some(named) => named.class == entry.class,
-        None => entry.class.contains(filter),
-    };
-
     let (mut not_ported, mut no_golden, mut runs) = (0, 0, Vec::new());
-    for entry in all.iter().filter(|entry| filters.is_empty() || filters.iter().any(|filter| matches(entry, filter))) {
+    for entry in all.iter().filter(|entry| selected(entry)) {
         let text = match entry.port {
             Port::State(..) | Port::Equal(_) => {
                 runs.push(entry);

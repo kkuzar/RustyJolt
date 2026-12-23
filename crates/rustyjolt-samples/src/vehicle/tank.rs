@@ -289,7 +289,6 @@ impl Sample for TankTest {
                 .system
                 .with_constraint_as(hinge?, |hinge: &mut HingeConstraint| hinge.get_constraint_to_body1_matrix())?;
             let to_world = context.body_interface().get_center_of_mass_transform(body) * matrix;
-            #[allow(clippy::useless_conversion)]
             let hit_pos = Vec3::from(to_world.inversed_rotation_translation() * hit_pos);
             Some(atan2(hit_pos.get_z(), hit_pos.get_y()))
         };
