@@ -4,10 +4,10 @@
 // SPDX-License-Identifier: MIT
 
 use super::sleep::{BodiesToSleep, check_sleep_and_update_bounds};
-use super::step_world::{BatchMemory, Step, StepWorld, lock};
+use super::step_world::{BatchMemory, Step, StepWorld};
 use crate::*;
 use rustyjolt_core::JobScope;
-use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed, thread};
+use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed, lock, thread};
 
 /// The number of constraints that a job takes at once. It is high, because few threads should do this.
 pub const SETUP_BATCH_SIZE: u32 = 256;
