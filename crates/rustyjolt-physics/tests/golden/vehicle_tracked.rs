@@ -151,6 +151,7 @@ fn vehicle_tracked_errors() {
     let error = |s| vehicle(s, 2).err();
     assert_eq!(error(settings(1, &[0], &[1])), None);
     assert_eq!(error(settings(2, &[0], &[1])), Some(VehicleError::Track(1)));
+    assert_eq!(error(settings(2, &[0, 1], &[])), None);
     assert_eq!(error(settings(1, &[0, 2], &[1])), Some(VehicleError::Track(0)));
     assert_eq!(error(settings(1, &[0], &[1, u32::MAX])), Some(VehicleError::Track(1)));
     assert_eq!(error(settings(1, &[0], &[])), Some(VehicleError::Wheel(1)));

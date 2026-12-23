@@ -181,7 +181,14 @@ static void sWheelBasis(In &i, Out &o)
 		}
 		StateRecorderImpl recorder;
 		vehicle->SaveState(recorder);
-		sBytes(o, recorder.GetData());
+		// C++ does not set the contact position, normal and lateral axis of a wheel that never had a contact, but saves them.
+		// They are zero in Rust. After the enabled flag and the value of the controller, each wheel is its angular velocity,
+		// angle, contact body, these three, its length and four impulses
+		std::string state = recorder.GetData();
+		size_t position = 3 * sizeof(Real), wheel = 12 + position + 24 + 20;
+		for (uint w = 0; w < 2; ++w)
+			state.replace(5 + w * wheel + 12, position + 24, position + 24, '\0');
+		sBytes(o, state);
 		sBinary(o, *vehicle->GetConstraintSettings());
 	}
 
