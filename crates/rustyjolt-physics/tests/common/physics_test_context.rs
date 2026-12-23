@@ -6,16 +6,17 @@
 //! `PhysicsTestContext.h`. The files in `tests/cpp` use it.
 #![allow(dead_code)] // It has the functions for all tests of C++
 
+use crate::contact_listener_tests::logging_contact_listener::LoggingContactListener;
 use crate::test_layers::{broad_phase_layers, layers};
 use rustyjolt_core::{JobSystem, JobSystemThreadPool};
 use rustyjolt_math::{Quat, RVec3, Vec3};
 use rustyjolt_physics::*;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// The filters of `Layers.h`. Layer 7 is `MOVING2`: it moves but does not collide with `MOVING`.
 struct Layers;
 
-const MOVING2: ObjectLayer = ObjectLayer(7);
+pub const MOVING2: ObjectLayer = ObjectLayer(7);
 const BROAD_PHASE_MOVING2: BroadPhaseLayer = BroadPhaseLayer(2);
 const BROAD_PHASE_UNUSED: BroadPhaseLayer = BroadPhaseLayer(4);
 
@@ -73,6 +74,13 @@ pub struct PhysicsTestContext {
     pub collision_steps: u32,
 }
 
+/// The default arguments of C++.
+impl Default for PhysicsTestContext {
+    fn default() -> Self {
+        Self::new(1.0 / 60.0, 1)
+    }
+}
+
 impl PhysicsTestContext {
     pub fn new(delta_time: f32, collision_steps: u32) -> Self {
         Self::with_limits(delta_time, collision_steps, 0, [1024, 4096, 1024])
@@ -98,6 +106,22 @@ impl PhysicsTestContext {
             delta_time,
             collision_steps,
         }
+    }
+
+    /// Sets a new logging contact listener.
+    pub fn listen(&self) -> Arc<LoggingContactListener> {
+        let listener = Arc::new(LoggingContactListener::default());
+        self.system.set_contact_listener(Some(listener.clone()));
+        listener
+    }
+
+    pub fn read<R>(&self, id: BodyID, f: impl FnOnce(BodyRef) -> R) -> R {
+        f(self.system.get_body_lock_interface().read(id).unwrap().body())
+    }
+
+    /// For the calls on a body that the body interface does with other effects.
+    pub fn step(&self, id: BodyID, f: impl FnOnce(BodyStep)) {
+        f(self.system.get_body_lock_interface().write(id).unwrap().body().as_step());
     }
 
     pub fn zero_gravity(&self) {
@@ -223,5 +247,26 @@ impl PhysicsTestContext {
             }
         }
         rotation
+    }
+}
+
+/// `LoggingBodyActivationListener.h`: `true` is an activation.
+#[derive(Default)]
+pub struct ActivationLog(Mutex<Vec<(bool, BodyID)>>);
+
+impl ActivationLog {
+    /// The calls since the last `take`.
+    pub fn take(&self) -> Vec<(bool, BodyID)> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+impl BodyActivationListener for ActivationLog {
+    fn on_body_activated(&self, id: BodyID, _: u64) {
+        self.0.lock().unwrap().push((true, id));
+    }
+
+    fn on_body_deactivated(&self, id: BodyID, _: u64) {
+        self.0.lock().unwrap().push((false, id));
     }
 }

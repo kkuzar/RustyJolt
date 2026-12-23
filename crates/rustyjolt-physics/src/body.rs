@@ -602,8 +602,11 @@ impl<'a> BodyRef<'a> {
     #[inline]
     pub fn get_inverse_inertia_for_rotation(self, rotation: Mat44) -> Mat44 {
         debug_assert!(self.is_dynamic());
-        let rotation = contact_solver::columns(rotation);
-        let [x, y, z] = contact_solver::inverse_inertia(self, &rotation, 1.0, self.cold.allowed_dofs.0);
+        let m = contact_solver::inverse_inertia(self, &rotation.into(), 1.0, self.cold.allowed_dofs.0);
+        let [x, y, z] = m.0.map(|column| {
+            let [x, y, z, w] = column.to_array();
+            Vec4::new(x, y, z, w)
+        });
         Mat44::new(x, y, z, Vec4::new(0.0, 0.0, 0.0, 1.0))
     }
 
