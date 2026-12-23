@@ -9,7 +9,11 @@
 mod character;
 mod character_base;
 mod character_id;
+mod character_virtual;
+mod character_vs_character;
 
 pub use character::*;
 pub use character_base::*;
 pub use character_id::*;
+pub use character_virtual::*;
+pub use character_vs_character::*;

@@ -14,6 +14,7 @@ use rustyjolt_math::half_float_conversion::{RoundingMode, from_float, to_float};
 use rustyjolt_math::*;
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
 use std::array::from_fn;
+use std::borrow::Cow;
 use std::io::{Result, Write};
 
 /// Creates a shape that consists of other shapes and does not change. The children are in [`CompoundShapeSettings`].
@@ -441,6 +442,10 @@ impl StaticCompoundShape {
 
 impl CustomShape for StaticCompoundShape {
     compound_functions!(StaticCompound);
+
+    fn compound_sub_shapes(&self) -> Cow<'_, [SubShape]> {
+        Cow::Borrowed(&self.data.sub_shapes)
+    }
 
     fn get_stats(&self) -> Stats {
         let size_bytes = size_of::<Self>() + size_of_val(&self.data.sub_shapes[..]) + size_of_val(&self.nodes[..]);
