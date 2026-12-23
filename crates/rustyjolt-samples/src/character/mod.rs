@@ -7,6 +7,8 @@
 
 mod character_base_test;
 mod character_gathering_test;
+mod character_planet_test;
+mod character_space_ship_test;
 mod character_test;
 mod character_virtual_test;
 
@@ -31,13 +33,19 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "CharacterSpaceShipTest",
         "Character Virtual vs Space Ship",
-        Port::Missing,
+        Port::State(
+            || Box::<character_space_ship_test::CharacterSpaceShipTest>::default(),
+            "it draws the shape of the character with `Shape::Draw`, which is not there yet",
+        ),
         "Demonstrates how a character may walk around a fast moving/accelerating sci-fi space ship that is equipped with inertial dampeners.\nNote that this is 'game physics' and not real physics, inertial dampeners only exist in the movies.\nYou can walk off the ship and remain attached to the ship. A proper implementation would detect this and detach the character.",
     ),
     Entry::new(
         "CharacterPlanetTest",
         "Character Virtual vs Planet",
-        Port::Missing,
+        Port::State(
+            || Box::<character_planet_test::CharacterPlanetTest>::default(),
+            "it draws the shape of the character with `Shape::Draw`, which is not there yet",
+        ),
         "Demonstrates how to do custom gravity to simulate a character walking on a planet.",
     ),
     Entry::new(
