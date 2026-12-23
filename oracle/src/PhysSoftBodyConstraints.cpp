@@ -240,7 +240,9 @@ void sTies(In &i, Out &o)
 			if (z + 1 < nz)
 				rods.push_back({ v, v + nx });
 		}
-	std::shuffle(rods.begin(), rods.end(), r.mRandom);
+	// Not std::shuffle: each standard library has another order
+	for (int i = int(rods.size()) - 1; i > 0; --i)
+		std::swap(rods[i], rods[r.Int(0, i)]);
 	r.Put(uint32(nx * nz));
 	for (int v = 0; v < nx * nz; ++v)
 	{
