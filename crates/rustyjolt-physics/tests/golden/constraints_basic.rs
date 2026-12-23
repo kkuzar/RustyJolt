@@ -12,7 +12,7 @@ use crate::constraints_hinge::changed_body;
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
-use rustyjolt_testkit::{Golden, In, Out};
+use rustyjolt_testkit::{Canonical, Golden, In, Out};
 use std::any::TypeId;
 use std::sync::Arc;
 
@@ -96,7 +96,7 @@ impl Log {
     }
 
     fn f32s(&mut self, values: impl IntoIterator<Item = f32>) {
-        values.into_iter().for_each(|v| self.u32(v.to_bits()));
+        values.into_iter().for_each(|v| self.u32(v.canonical().to_bits()));
     }
 
     fn velocities(&mut self, applied: bool, bodies: &[BodyStep; 2]) {
@@ -110,7 +110,7 @@ impl Log {
         self.u32(applied.into());
         for b in bodies {
             let (position, rotation) = (b.get_center_of_mass_position(), b.get_rotation());
-            (0..3).for_each(|i| self.0.extend(position[i].to_le_bytes()));
+            (0..3).for_each(|i| self.0.extend(position[i].canonical().to_le_bytes()));
             self.f32s([rotation.get_x(), rotation.get_y(), rotation.get_z(), rotation.get_w()]);
         }
     }

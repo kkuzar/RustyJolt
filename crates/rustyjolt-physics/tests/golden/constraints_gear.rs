@@ -11,7 +11,7 @@ use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::{BinaryState, StreamIn};
-use rustyjolt_testkit::{Golden, In, Out};
+use rustyjolt_testkit::{Canonical, Golden, In, Out, canonical_state};
 use std::cell::Cell;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -176,7 +176,7 @@ impl Case {
         for id in self.ids.clone() {
             let (position, rotation) =
                 self.with_bodies([id; 2], |_, [b, _]| (b.get_center_of_mass_position(), b.get_rotation().get_xyzw()));
-            (0..3).for_each(|i| self.log.write_all(&position[i].to_le_bytes()).unwrap());
+            (0..3).for_each(|i| self.log.write_all(&position[i].canonical().to_le_bytes()).unwrap());
             (0..4).for_each(|i| self.f(rotation[i]));
         }
     }
@@ -218,7 +218,7 @@ impl Case {
         }
         let mut state = StateRecorder::default();
         c.save_state(&mut state).unwrap();
-        self.bytes(state.get_data());
+        self.bytes(&canonical_state(state.get_data()));
     }
 
     fn end(&mut self, c: &dyn TwoBodyConstraint) {
