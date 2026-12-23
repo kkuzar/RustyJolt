@@ -25,6 +25,11 @@ fn car_drive() {
 }
 
 #[test]
+fn car_clutch() {
+    check("CarClutch");
+}
+
+#[test]
 fn car_differentials() {
     check("CarDifferentials");
 }
