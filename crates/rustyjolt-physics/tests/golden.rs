@@ -68,6 +68,29 @@ mod static_compound;
 #[path = "golden/triangles.rs"]
 mod triangles;
 
+#[path = "golden/character.rs"]
+mod character;
+#[path = "golden/character_contacts.rs"]
+mod character_contacts;
+#[path = "golden/character_solve.rs"]
+mod character_solve;
+#[path = "golden/ragdoll.rs"]
+mod ragdoll;
+#[path = "golden/skeleton.rs"]
+mod skeleton;
+#[path = "golden/vehicle.rs"]
+mod vehicle;
+#[path = "golden/vehicle_drive_train.rs"]
+mod vehicle_drive_train;
+#[path = "golden/vehicle_motorcycle.rs"]
+mod vehicle_motorcycle;
+#[path = "golden/vehicle_tester.rs"]
+mod vehicle_tester;
+#[path = "golden/vehicle_tracked.rs"]
+mod vehicle_tracked;
+#[path = "golden/vehicle_wheeled.rs"]
+mod vehicle_wheeled;
+
 use rustyjolt_core::Hash;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
