@@ -5,6 +5,7 @@
 
 //! The helpers of `Physics/SoftBodyTests.cpp`.
 
+mod s10;
 mod s7;
 mod s9;
 
