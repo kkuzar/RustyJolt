@@ -9,6 +9,7 @@ use crate::soft_body::shared_settings::UpdateGroup;
 use crate::soft_body::{SoftBodyCreationSettings, SoftBodySharedSettings, SoftBodySharedSettingsVertex};
 use rustyjolt_geometry::{Plane, Triangle};
 use rustyjolt_math::{Float3, Quat, RVec3};
+use rustyjolt_stream::{binary_state, rtti};
 use rustyjolt_testkit::{Golden, In, Out};
 use std::sync::{Arc, Mutex};
 
@@ -81,6 +82,28 @@ impl SoftBodyContactListener for Listener {
         }
         SoftBodyValidateResult::AcceptContact
     }
+}
+
+/// A filter that is not symmetric, to see the order of the two groups.
+#[derive(Default)]
+struct OrderFilter;
+
+rtti!(OrderFilter, "OrderFilter": dyn GroupFilter);
+binary_state!(OrderFilter {});
+
+impl GroupFilter for OrderFilter {
+    fn can_collide(&self, group1: &CollisionGroup, group2: &CollisionGroup) -> bool {
+        !group1.sub_group_id.wrapping_add(group2.sub_group_id.wrapping_mul(2)).is_multiple_of(3)
+    }
+}
+
+/// Also not symmetric.
+fn combine(body1: BodyRef, _: SubShapeID, body2: BodyRef, _: SubShapeID) -> f32 {
+    body1.get_friction() + 2.0 * body2.get_restitution()
+}
+
+fn combine_restitution(body1: BodyRef, _: SubShapeID, body2: BodyRef, _: SubShapeID) -> f32 {
+    body1.get_restitution() + 3.0 * body2.get_friction()
 }
 
 /// Rejects shapes by the user data of the body and of the shape.
@@ -237,6 +260,11 @@ fn collide(i: &mut In, o: &mut Out) {
     })
     .unwrap();
     let bodies = system.get_body_interface();
+    if int(i, 0, 1) != 0 {
+        system.set_combine_friction(combine);
+        system.set_combine_restitution(combine_restitution);
+    }
+    let order_filter: Arc<dyn GroupFilter> = Arc::new(OrderFilter);
 
     let mut table = GroupFilterTable::new(4);
     let disabled = int(i, 0, 63);
@@ -250,21 +278,31 @@ fn collide(i: &mut In, o: &mut Out) {
     let group = |i: &mut In, group: &mut CollisionGroup| {
         if int(i, 0, 2) == 0 {
             let (id, sub) = (int(i, 0, 1) as u32, int(i, 0, 3) as u32);
-            *group = CollisionGroup { group_filter: Some(table.clone()), group_id: id, sub_group_id: sub };
+            let filter = if int(i, 0, 2) == 0 { &order_filter } else { &table };
+            *group = CollisionGroup { group_filter: Some(filter.clone()), group_id: id, sub_group_id: sub };
         }
     };
 
     let base = if int(i, 0, 3) == 0 { RVec3::new(100_000.0, -100_000.0, 100_000.0) } else { RVec3::zero() };
 
     let mut shared = SoftBodySharedSettings::default();
-    let num_vertices = if int(i, 0, 15) == 0 { int(i, 64, 100) } else { int(i, 2, 16) };
+    let num_vertices = if int(i, 0, 7) == 0 { int(i, 65, 100) } else { int(i, 2, 16) };
+    let all_kinematic = int(i, 0, 5) == 0;
+    let first_batch_far = int(i, 0, 1) != 0; // Then only the later batches can touch a body
     for v in 0..num_vertices {
-        let [x, y, z] = i.f32s();
+        let mut p = vec3(i);
+        if first_batch_far && num_vertices > 64 && v < 64 {
+            p += Vec3::replicate(1000.0);
+        }
         let mut inv_mass = if int(i, 0, 7) == 0 { 0.0 } else { i.f32() };
-        if v == 0 {
+        if v == 0 || all_kinematic {
             inv_mass = 0.0; // Then the body has no inertia to decompose
         }
-        shared.vertices.push(SoftBodySharedSettingsVertex::new(Float3::new(x, y, z), Float3::default(), inv_mass));
+        shared.vertices.push(SoftBodySharedSettingsVertex::new(
+            Float3::new(p.get_x(), p.get_y(), p.get_z()),
+            Float3::default(),
+            inv_mass,
+        ));
     }
     shared.update_groups = vec![UpdateGroup::default()]; // As `optimize` without constraints
     let shared = Arc::new(shared);

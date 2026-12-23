@@ -213,7 +213,7 @@ pub(crate) fn determine_sensor_collision(sensor: &CollidingSensor, vertices: &[S
             }
             let batch = &mut batch[..chunk.len()];
             leaf.shape.collide_soft_body_vertices(leaf.transform, leaf.scale, batch, 0);
-            for v in batch.iter().filter(|v| v.largest_penetration != -f32::MAX) {
+            for v in batch.iter() {
                 largest.update_penetration(v.largest_penetration);
             }
         }
