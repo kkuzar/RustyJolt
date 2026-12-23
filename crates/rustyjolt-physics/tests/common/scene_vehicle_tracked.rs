@@ -4,3 +4,23 @@
 // SPDX-License-Identifier: MIT
 
 //! The tracked controller of the command `vehicle`, as `oracle/src/SceneVehicleTracked.h`.
+//!
+//! `settings` makes the settings of the wheels and of the controller for the command `vehicle`: `wheels` has the common
+//! values of each wheel and the words after `--`, `lines` the words of each command `controller`. `input` reads the
+//! rest of the command `vehicle_input`.
+
+use super::Line;
+use super::scene_vehicle::SceneWheel;
+use rustyjolt_physics::*;
+use std::sync::Arc;
+
+pub(super) fn settings(
+    _wheels: &[SceneWheel],
+    _lines: &[Vec<String>],
+) -> (Vec<Arc<dyn WheelSettings>>, Arc<dyn VehicleControllerSettings>) {
+    todo!("J11")
+}
+
+pub(super) fn input(_vehicle: &mut VehicleConstraint, _line: &mut Line) {
+    todo!("J11")
+}
