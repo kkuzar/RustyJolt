@@ -5,6 +5,8 @@
 
 //! Paths of the user, paths with few points, and saved paths that are wrong.
 
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `f32` to `Real`
+
 #[path = "common/physics_test_context.rs"]
 mod physics_test_context;
 #[path = "cpp/test_layers.rs"]
@@ -23,6 +25,7 @@ use std::sync::Arc;
 #[derive(Default)]
 struct Line {
     panics: bool,
+    looping: bool,
 }
 
 rtti!(Line, "Line": dyn PathConstraintPath {});
@@ -55,7 +58,7 @@ impl PathConstraintPath for Line {
     }
 
     fn is_looping(&self) -> bool {
-        false
+        self.looping
     }
 }
 
@@ -92,7 +95,7 @@ fn fraction(c: &PhysicsTestContext, id: ConstraintId) -> f32 {
 
 #[test]
 fn a_path_of_the_user() {
-    let (c, body, id) = world(Arc::new(Line { panics: false }));
+    let (c, body, id) = world(Arc::new(Line::default()));
     c.system.get_body_interface().set_linear_velocity(body, Vec3::new(20.0, 0.0, 0.0));
     c.simulate(1.0, || {});
     let position = c.system.get_body_interface().get_center_of_mass_position(body);
@@ -104,10 +107,10 @@ fn a_path_of_the_user() {
 
 #[test]
 fn a_path_that_panics_ends_the_update() {
-    let (c, _, id) = world(Arc::new(Line { panics: false }));
+    let (c, _, id) = world(Arc::new(Line::default()));
     c.simulate_single_step();
     let replace = |panics| {
-        let path: Arc<dyn PathConstraintPath> = Arc::new(Line { panics });
+        let path: Arc<dyn PathConstraintPath> = Arc::new(Line { panics, ..Default::default() });
         c.system.with_constraint_and_bodies(id, |c: &mut PathConstraint, a, b| c.set_path(Some(path), 0.0, a, b))
     };
     replace(true).unwrap();
@@ -118,7 +121,7 @@ fn a_path_that_panics_ends_the_update() {
 
 #[test]
 fn without_a_path_nothing_happens() {
-    let (c, body, id) = world(Arc::new(Line { panics: false }));
+    let (c, body, id) = world(Arc::new(Line::default()));
     c.system.with_constraint_and_bodies(id, |c: &mut PathConstraint, a, b| c.set_path(None, 2.0, a, b)).unwrap();
     c.system.get_body_interface().set_linear_velocity(body, Vec3::new(0.0, 1.0, 0.0));
     c.simulate_single_step();
@@ -204,13 +207,10 @@ fn saved(path: PathConstraintPathHermite) -> Vec<u8> {
 #[test]
 fn saved_settings() {
     assert_eq!(save(&PathConstraintSettings::default()).unwrap_err().kind(), ErrorKind::InvalidInput);
-    for (is_looping, points, ok) in [(false, 1, false), (false, 2, true), (true, 0, false), (true, 1, true)] {
+    // All that can be saved can be read, also the paths that are a point
+    for (is_looping, points) in [(false, 0), (false, 1), (false, 2), (true, 0), (true, 1)] {
         let data = saved(hermite(is_looping, points));
-        let restored = restore(&data);
-        assert_eq!(restored.is_ok(), ok, "{is_looping} {points}");
-        if let Ok(settings) = restored {
-            assert_eq!(save(&*settings).unwrap(), data);
-        }
+        assert_eq!(save(&*restore(&data).unwrap()).unwrap(), data, "{is_looping} {points}");
     }
 
     let data = saved(hermite(false, 2));
@@ -242,4 +242,110 @@ fn object_stream() {
         let restored = read_object::<PathConstraintSettings>(data.as_slice(), &factory).unwrap();
         assert_eq!(save(&*restored).unwrap(), save(&settings).unwrap());
     }
+}
+
+/// A sphere at `x` on the [`Line`].
+fn on_line(x: f32, looping: bool, priority: u32) -> (PhysicsTestContext, BodyID, ConstraintId) {
+    let c = PhysicsTestContext::new(1.0 / 60.0, 1);
+    c.zero_gravity();
+    let body = sphere(&c, RVec3::new(x.into(), 0.0, 0.0));
+    let path: Arc<dyn PathConstraintPath> = Arc::new(Line { looping, ..Default::default() });
+    let mut settings = PathConstraintSettings { path: Some(path), path_fraction: x, ..Default::default() };
+    settings.base.base.constraint_priority = priority;
+    let constraint = c.create_constraint(BodyID::INVALID, body, &settings);
+    (c, body, constraint)
+}
+
+fn sphere(c: &PhysicsTestContext, position: RVec3) -> BodyID {
+    let (motion, quality) = (EMotionType::Dynamic, EMotionQuality::Discrete);
+    c.create_sphere(position, 0.5, motion, quality, test_layers::layers::MOVING, EActivation::Activate)
+}
+
+fn velocity_x(c: &PhysicsTestContext, body: BodyID) -> f32 {
+    c.system.get_body_interface().get_linear_velocity(body).get_x()
+}
+
+#[test]
+fn a_velocity_motor_with_target_0_brakes() {
+    let (c, body, id) = on_line(5.0, false, 0);
+    c.system.with_constraint_as(id, |c: &mut PathConstraint| c.set_position_motor_state(EMotorState::Velocity));
+    c.system.get_body_interface().set_linear_velocity(body, Vec3::new(5.0, 0.0, 0.0));
+    c.simulate_single_step();
+    assert!(velocity_x(&c, body).abs() < 0.01);
+}
+
+/// At exactly half of a loop both ways are as short. As in C++, the sign of the distance stays.
+#[test]
+fn half_of_a_loop() {
+    for (x, target, forward) in [(5.0, 0.0, false), (0.0, 5.0, true)] {
+        let (c, body, id) = on_line(x, true, 0);
+        c.system.with_constraint_as(id, |c: &mut PathConstraint| {
+            c.set_position_motor_state(EMotorState::Position);
+            c.set_target_path_fraction(target);
+        });
+        c.simulate_single_step();
+        assert_eq!(velocity_x(&c, body) > 0.0, forward, "{x}");
+    }
+}
+
+/// An impulse of the end of the path makes the solver go on, so that the other constraints can react.
+#[test]
+fn the_end_of_a_path_keeps_the_velocity_solver_going() {
+    // The path constraint is solved after the point constraint
+    let (c, body, _) = on_line(10.0, false, 1);
+    let other = sphere(&c, RVec3::new(10.0, 5.0, 0.0));
+    let p = RVec3::new(10.0, 2.5, 0.0);
+    let settings = PointConstraintSettings { point1: p, point2: p, ..Default::default() };
+    c.create_constraint(body, other, &settings);
+    for id in [body, other] {
+        c.system.get_body_interface().set_linear_velocity(id, Vec3::new(5.0, 0.0, 0.0));
+    }
+    c.simulate_single_step();
+    // The spheres turn easily, so the other one loses only a little
+    assert!(velocity_x(&c, other) < 4.99, "{}", velocity_x(&c, other));
+}
+
+/// The correction of the end of the path counts, so that the second position step runs.
+#[test]
+fn the_end_of_a_path_keeps_the_position_solver_going() {
+    let (c, body, _) = on_line(10.0, false, 0);
+    c.system.get_body_interface().set_position(body, RVec3::new(10.5, 0.0, 0.0), EActivation::Activate);
+    c.simulate_single_step();
+    // Each of the 2 steps corrects 0.2 of the error
+    let x = c.system.get_body_interface().get_center_of_mass_position(body).get_x();
+    assert!((x - 10.32).abs() < 0.001, "{x}");
+}
+
+/// The bisection stops where the distance almost does not change, also when the nearest point is a bit further. C++ does
+/// the same.
+#[test]
+fn the_tolerance_of_the_midpoint() {
+    let mut path = PathConstraintPathHermite::default();
+    let end = Vec3::new(0.01, 0.0, 0.0);
+    path.add_point(Vec3::zero(), end, Vec3::axis_y());
+    path.add_point(end, end, Vec3::axis_y());
+    // The derivative of half the squared distance at the middle is 0.01 * (0.005 - x)
+    for (x, fraction) in [(0.00499, 0.5), (0.0045, 0.45)] {
+        let closest = path.get_closest_point(Vec3::new(x, 0.0, 0.0), 0.0);
+        assert!((closest - fraction).abs() < 1.0e-5, "{x} {closest}");
+    }
+}
+
+#[test]
+fn a_motor_on_an_empty_loop() {
+    let (c, body, id) = world(Arc::new(hermite(true, 0)));
+    c.system.with_constraint_as(id, |c: &mut PathConstraint| c.set_position_motor_state(EMotorState::Position));
+    c.system.get_body_interface().set_linear_velocity(body, Vec3::new(0.0, 1.0, 0.0));
+    c.simulate_single_step();
+    assert!(!c.system.get_body_interface().get_linear_velocity(body).is_nan());
+}
+
+/// The point at `t = 1` of a segment counts. Here the search ends there with a smaller distance than at the point, so
+/// the end of the loop is the nearest, not its start.
+#[test]
+fn the_end_of_a_segment_is_part_of_it() {
+    let mut path = PathConstraintPathHermite { is_looping: true, ..Default::default() };
+    path.add_point(Vec3::new(0.0, 2.0, -1.0), Vec3::new(8.0, -4.0, 2.0), Vec3::axis_z());
+    path.add_point(Vec3::new(-1.0, 1.0, 1.0), Vec3::new(4.0, -2.0, -2.0), Vec3::axis_z());
+    assert_eq!(path.get_closest_point(Vec3::new(2.5000005, 8.0, 0.9999998), 0.0), 2.0);
 }

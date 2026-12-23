@@ -6,7 +6,7 @@
 use crate::*;
 use rustyjolt_math::{Vec3, Vec4, clamp};
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
-use std::io::{Error, ErrorKind, Result, Write};
+use std::io::{Result, Write};
 
 /// A path of Hermite splines.
 #[derive(Clone, Debug, Default)]
@@ -240,10 +240,6 @@ impl BinaryState for PathConstraintPathHermite {
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.is_looping.restore_binary_state(stream)?;
-        self.points.restore_binary_state(stream)?;
-        if self.points.len() < if self.is_looping { 1 } else { 2 } {
-            return Err(Error::new(ErrorKind::InvalidData, "A path has too few points"));
-        }
-        Ok(())
+        self.points.restore_binary_state(stream)
     }
 }
