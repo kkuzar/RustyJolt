@@ -64,6 +64,9 @@ impl Positions for OneChunk<'_> {
 }
 
 /// For the last group and the serial part: all chunks, locked.
+///
+/// The chunk of the last group has the rod states from the start of its range to the last state: new settings without
+/// rods keep the old states, which `rods` does not have. C++ integrates those too.
 pub(crate) struct AllChunks<'a> {
     pub chunks: Vec<MutexGuard<'a, Chunk>>,
     pub rods: &'a [std::ops::Range<u32>],
@@ -73,7 +76,7 @@ impl AllChunks<'_> {
     /// The chunk of a rod and the place in it.
     #[inline(always)]
     fn rod(&self, rod: u32) -> (usize, usize) {
-        let chunk = self.rods.partition_point(|r| r.end <= rod);
+        let chunk = self.rods.partition_point(|r| r.end <= rod).min(self.rods.len() - 1);
         (chunk, (rod - self.rods[chunk].start) as usize)
     }
 }
