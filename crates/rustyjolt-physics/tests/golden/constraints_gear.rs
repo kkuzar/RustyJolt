@@ -94,6 +94,8 @@ struct Case {
     s: Script,
     plain: bool,
     offset: f32,
+    /// The body that `part!` changes.
+    changed: Option<usize>,
     manager: BodyManager,
     ids: Vec<BodyID>,
     log: Vec<u8>,
@@ -105,7 +107,7 @@ impl Case {
         let plain = s.next(8) == 0;
         let offset = if s.next(3) == 0 { 1000.0 } else { 0.0 };
         let manager = BodyManager::new(4, 0, Arc::new(Layers));
-        Self { s, plain, offset, manager, ids: Vec::new(), log: Vec::new() }
+        Self { s, plain, offset, changed: None, manager, ids: Vec::new(), log: Vec::new() }
     }
 
     fn add(&mut self, motion_type: EMotionType) -> BodyID {
@@ -179,6 +181,19 @@ impl Case {
         }
     }
 
+    /// Makes the changed body static, or dynamic with another velocity and mass.
+    fn change_body(&self, motion_type: EMotionType) {
+        let mut lock = self.manager.lock_all_bodies();
+        let mut body = lock.body_mut(self.ids[self.changed.unwrap()]).unwrap();
+        body.set_motion_type(motion_type);
+        if motion_type == D {
+            let (v, w) = (self.s.v(3.0), self.s.v(3.0));
+            body.as_step().set_linear_velocity(v);
+            body.as_step().set_angular_velocity(w);
+            body.set_inverse_mass(0.01);
+        }
+    }
+
     fn bytes(&mut self, bytes: &[u8]) {
         self.u(bytes.len() as u32);
         self.log.extend(hash_bytes(bytes, HASH_SEED).to_le_bytes());
@@ -236,9 +251,10 @@ fn run(i: &mut In, o: &mut Out, count: u32, f: impl Fn(&mut Case, u32) -> f32) {
     }
 }
 
-/// Two steps of a part. The functions have the same names and other arguments.
+/// Two steps of a part. The functions have the same names and other arguments. `static_setup`: a changed body also has a setup
+/// while it is static.
 macro_rules! part {
-    ($c:expr, $ids:expr, $part:expr, ($($setup:expr),*), ($($warm:expr),*), ($($solve:expr),*), ($($position:expr),*)) => {{
+    ($c:expr, $ids:expr, $part:expr, $static_setup:expr, ($($setup:expr),*), ($($warm:expr),*), ($($solve:expr),*), ($($position:expr),*)) => {{
         let (c, ids, mut part) = ($c, $ids, $part);
         if c.s.next(3) == 0 {
             let bytes = c.s.lambda().to_le_bytes();
@@ -247,8 +263,26 @@ macro_rules! part {
             part.save_state(&mut saved).unwrap();
             assert_eq!(saved, bytes);
         }
-        for _ in 0..2 {
-            c.with_bodies(ids, |_, b| part.calculate_constraint_properties(b, $($setup),*));
+        for step in 0..2 {
+            let changed = step == 1 && c.changed.is_some();
+            if changed {
+                c.change_body(S);
+            }
+            if !changed || $static_setup {
+                c.with_bodies(ids, |_, b| part.calculate_constraint_properties(b, $($setup),*));
+            }
+            if changed {
+                if $static_setup {
+                    let applied = c.with_bodies(ids, |_, b| {
+                        let mut velocities = VelocityPair::load(b);
+                        let applied = part.solve_velocity_constraint(&mut velocities, $($solve),*);
+                        velocities.store(b);
+                        applied
+                    });
+                    c.velocities(applied);
+                }
+                c.change_body(D);
+            }
             c.u(part.is_active().into());
             c.f(part.get_total_lambda());
             let ratio = if c.s.next(3) == 0 { 0.5 } else { 1.0 };
@@ -288,29 +322,40 @@ fn independent_axis_part(c: &mut Case, type1: EMotionType, type2: EMotionType) -
     let limit = c.s.f(0.0, 5.0);
     let (min, max) = [(0.0, f32::MAX), (-limit, limit), (-f32::MAX, 0.0), (-f32::MAX, f32::MAX)][kind as usize];
     let part = IndependentAxisConstraintPart::default();
-    part!(c, ids, part, (r1, n1, r2, n2, ratio), (n1, n2, ratio), (n1, n2, ratio, min, max), (n1, n2, ratio))
+    part!(c, ids, part, true, (r1, n1, r2, n2, ratio), (n1, n2, ratio), (n1, n2, ratio, min, max), (n1, n2, ratio))
+}
+
+fn gear_part(c: &mut Case) -> f32 {
+    let ids = [c.add(D), c.add(D)];
+    let (a1, a2, ratio) = (c.s.dir(), c.s.dir(), c.s.ratio());
+    part!(c, ids, GearConstraintPart::default(), false, (a1, a2, ratio), (), (a1, a2, ratio), ())
+}
+
+fn rack_and_pinion_part(c: &mut Case) -> f32 {
+    let ids = [c.add(D), c.add(D)];
+    let (a1, a2, ratio) = (c.s.dir(), c.s.dir(), c.s.ratio());
+    part!(c, ids, RackAndPinionConstraintPart::default(), false, (a1, a2, ratio), (), (a1, a2, ratio), ())
 }
 
 #[test]
 fn gear_parts() {
     let g = Golden::load("phys.gear_parts");
-    g.check("gear", |i, o| {
-        run(i, o, 20, |c, _| {
-            let ids = [c.add(D), c.add(D)];
-            let (a1, a2, ratio) = (c.s.dir(), c.s.dir(), c.s.ratio());
-            part!(c, ids, GearConstraintPart::default(), (a1, a2, ratio), (), (a1, a2, ratio), ())
-        });
-    });
-    g.check("rack_and_pinion", |i, o| {
-        run(i, o, 20, |c, _| {
-            let ids = [c.add(D), c.add(D)];
-            let (a1, a2, ratio) = (c.s.dir(), c.s.dir(), c.s.ratio());
-            part!(c, ids, RackAndPinionConstraintPart::default(), (a1, a2, ratio), (), (a1, a2, ratio), ())
-        });
-    });
+    g.check("gear", |i, o| run(i, o, 20, |c, _| gear_part(c)));
+    g.check("rack_and_pinion", |i, o| run(i, o, 20, |c, _| rack_and_pinion_part(c)));
     g.check("independent_axis", |i, o| {
         run(i, o, 21, |c, n| independent_axis_part(c, [D, D, S][n as usize % 3], [D, S, D][n as usize % 3]));
     });
+    let changed_body = |name, f: fn(&mut Case) -> f32| {
+        g.check(name, |i, o| {
+            run(i, o, 4, |c, n| {
+                c.changed = Some(n as usize % 2);
+                f(c)
+            });
+        });
+    };
+    changed_body("changed_body_gear", gear_part);
+    changed_body("changed_body_rack_and_pinion", rack_and_pinion_part);
+    changed_body("changed_body_independent_axis", |c| independent_axis_part(c, D, D));
 }
 
 /// A part that was active stops when it gets bodies that it cannot move.
