@@ -263,3 +263,32 @@ fn convex_vs_triangles() {
 fn sphere_vs_triangles() {
     test_convex_vs_triangles(collide_sphere);
 }
+
+// CPP: ConvexVsTrianglesTest::TestCapsuleVsNeedleTriangle
+#[test]
+fn capsule_vs_needle_triangle() {
+    let radius = 0.3;
+    let capsule = CapsuleShape::new(0.5, radius, None).unwrap().into();
+
+    let v0 = Vec3::new(0.252283931, -172.936920, -0.093847394);
+    let v1 = Vec3::new(0.242991686, 27.608593, -0.127187848);
+    let v2 = Vec3::new(0.228017807, 27.608591, -0.140446782);
+
+    let (one, identity, id, mut buffers) = (Vec3::one(), Mat44::identity(), SubShapeID::default(), Default::default());
+    let settings = CollideShapeSettings::default();
+    let mut collector = AllHitCollisionCollector::<CollideShapeResult, _>::default();
+    CollideConvexVsTriangles::new(&capsule, one, one, identity, identity, id, &settings, &mut collector, &mut buffers)
+        .collide(v0, v1, v2, 0b11, id);
+
+    let [hit] = &collector.hits[..] else { panic!("{} hits", collector.hits.len()) };
+
+    // Without the fix, point 2 snaps to a far vertex of the triangle, about 100 m from point 1
+    assert!(hit.penetration_depth > 0.0);
+    assert!(hit.penetration_depth < radius);
+
+    // Point 2 must be close to point 1
+    assert!((hit.contact_point_on2 - hit.contact_point_on1).length() < radius);
+
+    // The penetration axis must point from the capsule to the triangle, against its normal
+    assert!(hit.penetration_axis.dot((v1 - v0).cross(v2 - v0)) < 0.0);
+}
