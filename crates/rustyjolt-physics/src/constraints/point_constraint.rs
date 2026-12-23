@@ -3,51 +3,68 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)]
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+use super::anchors::{Anchors, local_point, rotations};
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{Mat44, RVec3, Vec3};
+use rustyjolt_stream::StreamIn;
 use std::io::Result;
 use std::sync::Arc;
 
 /// Holds two bodies together at one point. It removes 3 degrees of freedom.
+///
+/// At least one of the bodies must be able to translate. If not, the result can be NaN, as in C++.
 #[derive(Clone)]
 pub struct PointConstraint {
     base: ConstraintBase,
-    body1: BodyID,
-    body2: BodyID,
+    anchors: Anchors,
+    point_constraint_part: PointConstraintPart,
 }
 
 impl PointConstraint {
     /// Creates the constraint, see [`TwoBodyConstraintSettings::create`].
     pub fn new(body1: BodyRef, body2: BodyRef, settings: &PointConstraintSettings) -> Self {
-        todo!()
+        Self {
+            base: ConstraintBase::new(&settings.base.base),
+            anchors: Anchors::new(body1, body2, settings.space, [settings.point1, settings.point2]),
+            point_constraint_part: PointConstraintPart::default(),
+        }
     }
 
-    /// Moves the position on body 1. The constraint must be between `body1` and another body.
+    /// Moves the position on body 1. See [`PhysicsSystem::with_constraint_and_bodies`].
     pub fn set_point1(&mut self, space: EConstraintSpace, point1: RVec3, body1: BodyRef) {
-        todo!()
+        debug_assert!(body1.get_id() == self.anchors.body1);
+        self.anchors.point1 = local_point(space, point1, body1);
     }
 
     /// Moves the position on body 2.
     pub fn set_point2(&mut self, space: EConstraintSpace, point2: RVec3, body2: BodyRef) {
-        todo!()
+        debug_assert!(body2.get_id() == self.anchors.body2);
+        self.anchors.point2 = local_point(space, point2, body2);
     }
 
     /// The position on body 1 relative to its center of mass.
     pub fn get_local_space_point1(&self) -> Vec3 {
-        todo!()
+        self.anchors.point1
     }
 
     /// The position on body 2 relative to its center of mass.
     pub fn get_local_space_point2(&self) -> Vec3 {
-        todo!()
+        self.anchors.point2
     }
 
     /// The linear impulse of the last step.
     pub fn get_total_lambda_position(&self) -> Vec3 {
-        todo!()
+        self.point_constraint_part.get_total_lambda()
+    }
+
+    #[inline]
+    fn calculate_constraint_properties(&mut self, bodies: &[BodyStep; 2]) {
+        let [rotation1, rotation2] = rotations(bodies);
+        let Anchors { point1, point2, .. } = self.anchors;
+        self.point_constraint_part.calculate_constraint_properties(bodies, rotation1, point1, rotation2, point2);
     }
 }
 
@@ -55,56 +72,73 @@ impl Constraint for PointConstraint {
     two_body_constraint!(Point);
 
     fn notify_shape_changed(&mut self, id: BodyID, delta_com: Vec3) {
-        todo!()
+        self.anchors.notify_shape_changed(id, delta_com);
     }
 
     fn reset_warm_start(&mut self) {
-        todo!()
+        self.point_constraint_part.deactivate();
     }
 
-    fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
-        todo!()
+    fn setup_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) {
+        let bodies = &self.anchors.setup(bodies);
+        self.calculate_constraint_properties(bodies);
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        todo!()
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
+        self.point_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
+        velocities.store_all(bodies);
     }
 
-    fn solve_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) -> bool {
-        todo!()
+    fn solve_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) -> bool {
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
+        let applied = self.point_constraint_part.solve_velocity_constraint(velocities);
+        velocities.store_all(bodies);
+        applied
     }
 
-    fn solve_position_constraint(&mut self, bodies: Bodies, delta_time: f32, baumgarte: f32) -> bool {
-        todo!()
+    fn solve_position_constraint(&mut self, bodies: Bodies, _delta_time: f32, baumgarte: f32) -> bool {
+        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        // The bodies may have moved
+        self.calculate_constraint_properties(bodies);
+        self.point_constraint_part.solve_position_constraint(bodies, baumgarte)
     }
 
     fn save_state(&self, stream: &mut StateRecorder) -> Result<()> {
-        todo!()
+        self.base.save_state(stream)?;
+        self.point_constraint_part.save_state(stream)
     }
 
     fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
-        todo!()
+        self.base.restore_state(stream)?;
+        self.point_constraint_part.restore_state(&mut StreamIn::without_factory(stream))
     }
 
     fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>> {
-        todo!()
+        Some(Arc::new(PointConstraintSettings {
+            base: TwoBodyConstraintSettingsBase { base: self.base.to_constraint_settings() },
+            space: EConstraintSpace::LocalToBodyCOM,
+            point1: self.anchors.point1.into(),
+            point2: self.anchors.point2.into(),
+        }))
     }
 }
 
 impl TwoBodyConstraint for PointConstraint {
     fn get_body1(&self) -> BodyID {
-        self.body1
+        self.anchors.body1
     }
 
     fn get_body2(&self) -> BodyID {
-        self.body2
+        self.anchors.body2
     }
 
     fn get_constraint_to_body1_matrix(&self) -> Mat44 {
-        todo!()
+        Mat44::translation(self.anchors.point1)
     }
 
     fn get_constraint_to_body2_matrix(&self) -> Mat44 {
-        todo!()
+        // The rotation is not right, but this constraint does not limit it
+        Mat44::translation(self.anchors.point2)
     }
 }
