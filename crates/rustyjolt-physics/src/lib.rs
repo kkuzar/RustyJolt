@@ -22,6 +22,7 @@ mod broad_phase_layer;
 mod calculate_solver_steps;
 mod cast_convex_vs_triangles;
 mod cast_sphere_vs_triangles;
+mod character;
 mod cold_body;
 mod collide_convex_vs_triangles;
 mod collide_shape;
@@ -62,11 +63,13 @@ mod shape;
 mod shape_cast;
 mod shape_filter;
 mod sim_shape_filter;
+mod skeleton;
 mod sort_reverse_and_store;
 mod state_recorder;
 mod sub_shape_id;
 mod transformed_shape;
 mod two_body_constraint;
+mod vehicle;
 
 pub use active_bodies::{ActiveBodies, BodyActivationListener};
 pub use bodies::{Bodies, ColdShards, Shard};
@@ -81,6 +84,7 @@ pub use body_manager::{BodiesLock, BodyManager, BodyStats};
 pub use broad_phase::*;
 pub use broad_phase_layer::*;
 pub use calculate_solver_steps::CalculateSolverSteps;
+pub use character::*;
 pub use cold_body::{ColdBody, Inertia};
 pub use collide_shape::*;
 pub use collide_soft_body_vertex::CollideSoftBodyVertex;
@@ -117,6 +121,10 @@ pub use state_recorder::{EStateRecorderState, StateRecorder, StateRecorderFilter
 pub use sub_shape_id::{SubShapeID, SubShapeIDCreator, SubShapeIDPair};
 pub use transformed_shape::TransformedShape;
 pub use two_body_constraint::*;
+
+// Empty until their packages are merged. Remove the attribute after stage 6
+#[allow(unused_imports)]
+pub use {skeleton::*, vehicle::*};
 
 // Empty until their packages are merged. Remove the attribute after stage 4
 #[allow(unused_imports)]

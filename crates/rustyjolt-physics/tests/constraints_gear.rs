@@ -5,8 +5,15 @@
 
 //! Gear, rack and pinion, and pulley constraints with results that are known without C++, which has no test for them.
 
+#[path = "common/logging_contact_listener.rs"]
+#[allow(dead_code)]
+mod logging_contact_listener;
 #[path = "common/physics_test_context.rs"]
 mod physics_test_context;
+// The path by which the context uses the listener
+mod contact_listener_tests {
+    pub(crate) use crate::logging_contact_listener;
+}
 #[path = "cpp/test_layers.rs"]
 #[allow(dead_code)]
 mod test_layers;
