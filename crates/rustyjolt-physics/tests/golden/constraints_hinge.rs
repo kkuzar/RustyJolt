@@ -221,8 +221,8 @@ pub fn with_constraint<C: Case>(
     f(&mut C::create(*bodies[0], *bodies[1], settings), lock.bodies(), bodies);
 }
 
-/// Body 1 becomes kinematic and dynamic again, then with another mass.
-pub fn changed_body<C: Case>(i: &mut In, o: &mut Out) {
+/// Body 1 becomes kinematic and dynamic again, then with another mass, and a velocity that the constraint must change.
+pub fn changed_body<C: TwoBodyConstraint>(i: &mut In, o: &mut Out, create: fn(BodyRef, BodyRef) -> C) {
     let manager = BodyManager::new(2, 0, Arc::new(Layers));
     let ids = [(); 2].map(|()| {
         let body = plain_body(vec3(i), vec3(i), EAllowedDOFs::ALL);
@@ -235,9 +235,10 @@ pub fn changed_body<C: Case>(i: &mut In, o: &mut Out) {
         body1.set_motion_type(if step == 1 { EMotionType::Kinematic } else { EMotionType::Dynamic });
         if step == 2 {
             body1.set_inverse_mass(0.01);
+            body1.as_step().set_linear_velocity(Vec3::new(1.0, 2.0, 3.0));
         }
         let bodies = ids.map(|id| lock.bodies().get_step(id.get_index()));
-        let c = constraint.get_or_insert_with(|| C::create(*bodies[0], *bodies[1], &C::Settings::default()));
+        let c = constraint.get_or_insert_with(|| create(*bodies[0], *bodies[1]));
         c.setup_velocity_constraint(lock.bodies(), 1.0 / 60.0);
         c.solve_velocity_constraint(lock.bodies(), 1.0 / 60.0);
         for body in bodies {
@@ -342,7 +343,7 @@ fn constraints_hinge() {
     let golden = Golden::load("phys.constraints_hinge");
     golden.check("solve", cases::<HingeConstraint>);
     golden.check("opposite", opposite);
-    golden.check("changed_body", changed_body::<HingeConstraint>);
+    golden.check("changed_body", |i, o| changed_body(i, o, |b1, b2| HingeConstraint::new(b1, b2, &Default::default())));
 }
 
 /// The solver has a copy of the velocities of each body.

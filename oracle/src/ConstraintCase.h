@@ -181,7 +181,7 @@ struct World
 	}
 };
 
-/// Body 1 becomes kinematic and dynamic again, then with another mass
+/// Body 1 becomes kinematic and dynamic again, then with another mass, and a velocity that the constraint must change
 template <class T>
 void sChangedBody(In &i, Out &o)
 {
@@ -194,7 +194,10 @@ void sChangedBody(In &i, Out &o)
 	{
 		b1.SetMotionType(step == 1? EMotionType::Kinematic : EMotionType::Dynamic);
 		if (step == 2)
+		{
 			b1.GetMotionProperties()->SetInverseMass(0.01f);
+			b1.SetLinearVelocity(Vec3(1, 2, 3));
+		}
 		c->SetupVelocityConstraint(1.0f / 60.0f);
 		c->SolveVelocityConstraint(1.0f / 60.0f);
 		o(b1.GetLinearVelocity(), b1.GetAngularVelocity(), b2.GetLinearVelocity(), b2.GetAngularVelocity());

@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `Vec3` to `RVec3`
 
+use crate::constraints_hinge::changed_body;
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
@@ -412,4 +413,14 @@ fn constraints_basic() {
     g.check("fixed", cases::<FixedConstraint>);
     g.check("distance", cases::<DistanceConstraint>);
     g.check("cone", cases::<ConeConstraint>);
+    g.check("point_changed_body", |i, o| {
+        changed_body(i, o, |b1, b2| PointConstraint::new(b1, b2, &Default::default()))
+    });
+    g.check("fixed_changed_body", |i, o| {
+        changed_body(i, o, |b1, b2| FixedConstraint::new(b1, b2, &Default::default()))
+    });
+    g.check("distance_changed_body", |i, o| {
+        changed_body(i, o, |b1, b2| DistanceConstraint::new(b1, b2, &Default::default()))
+    });
+    g.check("cone_changed_body", |i, o| changed_body(i, o, |b1, b2| ConeConstraint::new(b1, b2, &Default::default())));
 }
