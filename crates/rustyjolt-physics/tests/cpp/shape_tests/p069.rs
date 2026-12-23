@@ -9,6 +9,7 @@ use crate::physics_step_listener_tests::physics_test_context::PhysicsTestContext
 use crate::test_layers::layers;
 use rustyjolt_geometry::{Plane, Support};
 use rustyjolt_math::{JPH_PI, Mat44, Quat, RVec3, Vec3, cos, degrees_to_radians, sin, std_max};
+use rustyjolt_physics::scale_helpers::MIN_SCALE;
 use rustyjolt_physics::*;
 
 // CPP: ShapeTests::TestCapsuleVsConvexHullInertia
@@ -215,6 +216,203 @@ fn capsule_shape_penetrating_floor() {
             // A capsule with a cylinder that is shorter than cCapsuleProjectionSlop, and a regular one
             capsule_penetrating_floor(0.005, 0.1, degrees_to_radians(angle), floor_is_plane);
             capsule_penetrating_floor(0.3, 0.1, degrees_to_radians(angle), floor_is_plane);
+        }
+    }
+}
+
+/// `IsValidScale` is `valid` for the first scales and not for the others. A scale of zero is never valid.
+fn check_scales(shape: &Shape, valid: &[[f32; 3]], invalid: &[[f32; 3]]) {
+    assert!(!shape.is_valid_scale(Vec3::zero()));
+    for (scales, expected) in [(valid, true), (invalid, false)] {
+        for &[x, y, z] in scales {
+            assert_eq!(shape.is_valid_scale(Vec3::new(x, y, z)), expected, "{x} {y} {z}");
+        }
+    }
+}
+
+/// `MakeScaleValid` gives exactly the second scale for the first.
+fn check_made_valid(shape: &Shape, cases: &[[[f32; 3]; 2]]) {
+    for &[from, to] in cases {
+        let [from, to] = [from, to].map(|[x, y, z]| Vec3::new(x, y, z));
+        assert_eq!(shape.make_scale_valid(from), to, "{from:?}");
+    }
+}
+
+/// `MakeScaleValid` of zero is [`MIN_SCALE`].
+fn check_zero_made_valid(shape: &Shape) {
+    // Averaging can cause a slight error
+    let tolerance = (1.0e-6 * MIN_SCALE) * (1.0e-6 * MIN_SCALE);
+    assert!(shape.make_scale_valid(Vec3::zero()).is_close(Vec3::replicate(MIN_SCALE), tolerance));
+}
+
+type Children = Vec<(Vec3, Quat, Shape)>;
+
+fn static_compound(children: &Children) -> Shape {
+    let mut settings = StaticCompoundShapeSettings::default();
+    children.iter().for_each(|(p, r, s)| settings.base.add_shape(*p, *r, s.clone(), 0));
+    settings.create().unwrap()
+}
+
+fn mutable_compound(children: &Children) -> Shape {
+    let mut settings = MutableCompoundShapeSettings::default();
+    children.iter().for_each(|(p, r, s)| settings.base.add_shape(*p, *r, s.clone(), 0));
+    settings.create().unwrap()
+}
+
+// CPP: ShapeTests::TestIsValidScale
+#[test]
+fn is_valid_scale() {
+    let v = Vec3::new;
+    let uniform = [[2.0, 2.0, 2.0], [-1.0, 1.0, -1.0]];
+    let one_and_two = [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]];
+    let not_uniform = [[2.0, 1.0, 1.0], [1.0, 2.0, 1.0], [1.0, 1.0, 2.0]];
+    let any = [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0], [2.0, 1.0, 1.0], [1.0, 2.0, 1.0], [1.0, 1.0, 2.0]];
+    let flat = [[0.0, 1.0, 0.0], [1.0, 0.0, 1.0]];
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    // Simple shapes
+    let sphere: Shape = SphereShape::new(2.0, None).unwrap().into();
+    check_scales(&sphere, &uniform, &not_uniform);
+    check_zero_made_valid(&sphere);
+    check_made_valid(&sphere, &[[[-2.0, 3.0, 4.0], [-3.0, 3.0, 3.0]]]);
+
+    let capsule: Shape = CapsuleShape::new(2.0, 0.5, None).unwrap().into();
+    check_scales(&capsule, &uniform, &[&flat[..], &not_uniform].concat());
+    check_zero_made_valid(&capsule);
+    check_made_valid(&capsule, &[[[-2.0, 3.0, 4.0], [-3.0, 3.0, 3.0]]]);
+
+    let tapered_capsule = TaperedCapsuleShapeSettings::new(2.0, 0.5, 0.7, None).create().unwrap();
+    check_scales(&tapered_capsule, &uniform, &not_uniform);
+    check_zero_made_valid(&tapered_capsule);
+    check_made_valid(&tapered_capsule, &[[[2.0, -3.0, 4.0], [3.0, -3.0, 3.0]]]);
+
+    // Cylinders: Y can differ from X and Z
+    let cylinder: Shape = CylinderShape::new(0.5, 2.0, DEFAULT_CONVEX_RADIUS, None).unwrap().into();
+    let tapered = TaperedCylinderShapeSettings::new(0.5, 2.0, 3.0, DEFAULT_CONVEX_RADIUS, None).create().unwrap();
+    for shape in [cylinder, tapered] {
+        let valid = [[2.0, 2.0, 2.0], [-1.0, 1.0, -1.0], [1.0, 2.0, 1.0]];
+        check_scales(&shape, &valid, &[flat[0], flat[1], [2.0, 1.0, 1.0], [1.0, 1.0, 2.0]]);
+        check_zero_made_valid(&shape);
+        check_made_valid(
+            &shape,
+            &[[[-1.0e-10, 1.0, 1.0e-10], [-MIN_SCALE, 1.0, MIN_SCALE]], [[2.0, 5.0, -4.0], [3.0, 5.0, -3.0]]],
+        );
+    }
+
+    let [t1, t2, t3] = [v(1.0, 2.0, 3.0), v(4.0, 5.0, 6.0), v(7.0, 8.0, 9.0)];
+    let triangle: Shape = TriangleShape::new(t1, t2, t3, 0.0, None).unwrap().into();
+    check_scales(&triangle, &[&uniform[..], &not_uniform].concat(), &axes);
+    check_zero_made_valid(&triangle);
+    check_made_valid(&triangle, &[[[2.0, 5.0, -4.0], [2.0, 5.0, -4.0]]]);
+
+    // With a convex radius
+    let triangle2: Shape = TriangleShape::new(t1, t2, t3, 0.01, None).unwrap().into();
+    check_scales(&triangle2, &uniform, &[&axes[..], &not_uniform].concat());
+    check_zero_made_valid(&triangle2);
+    check_made_valid(&triangle2, &[[[2.0, 6.0, -4.0], [4.0, 4.0, -4.0]]]);
+
+    // Scaled shapes
+    let scaled: Shape = ScaledShape::new(sphere.clone(), v(1.0, 2.0, 1.0)).unwrap().into();
+    let invalid = [[1.0, 1.0, 1.0], [2.0, 1.0, 1.0], [1.0, 2.0, 1.0], [1.0, 1.0, 2.0]];
+    check_scales(&scaled, &[[1.0, 0.5, 1.0], [-1.0, 0.5, 1.0]], &invalid);
+    check_made_valid(&scaled, &[[[3.0, 3.0, 3.0], [4.0, 2.0, 4.0]], [[4.0, 2.0, 4.0], [4.0, 2.0, 4.0]]]);
+    let scaled2: Shape = ScaledShape::new(scaled, v(1.0, 0.5, 1.0)).unwrap().into();
+    check_scales(&scaled2, &uniform, &not_uniform);
+    check_made_valid(&scaled2, &[[[3.0, 3.0, 3.0], [3.0, 3.0, 3.0]], [[5.0, 2.0, 5.0], [4.0, 4.0, 4.0]]]);
+
+    let scaled_triangle: Shape = ScaledShape::new(triangle.clone(), v(10.0, 11.0, 12.0)).unwrap().into();
+    let turn = |axis, angle: f32| Quat::rotation(axis, angle * JPH_PI);
+    let (p1, p2, none) = (v(1.0, 2.0, 3.0), v(4.0, 5.0, 6.0), Quat::identity());
+    // Around Z, so that only X and Y must be equal
+    let sheared = [[2.0, 1.0, 1.0], [1.0, 2.0, 1.0]];
+    let along_z = [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0], [1.0, 1.0, 2.0]];
+    let cylinder: Shape = CylinderShape::new(1.0, 0.5, DEFAULT_CONVEX_RADIUS, None).unwrap().into();
+    // A cylinder turned by 90 degrees around Z, so that Y and Z must be equal
+    let turned = (p1, turn(Vec3::axis_z(), -0.5), cylinder);
+    let check_turned = |shape: &Shape, averaged: Vec3| {
+        for scale in [[2.0, 2.0, 2.0], [1.0, 2.0, 2.0], [1.0, 2.0, -2.0]] {
+            let [x, y, z] = scale;
+            assert!(shape.is_valid_scale(v(x, y, z)));
+        }
+        assert!(!shape.is_valid_scale(v(2.0, 1.0, 2.0)));
+        assert!(!shape.is_valid_scale(v(2.0, 2.0, 1.0)));
+        for scale in [Vec3::replicate(2.0), Vec3::replicate(-2.0), v(1.0, 2.0, 2.0), v(1.0, 2.0, -2.0)] {
+            assert!(shape.make_scale_valid(scale).is_close(scale, 1.0e-12), "{scale:?}");
+        }
+        for scale in [v(2.0, 1.0, 2.0), v(2.0, 2.0, 1.0)] {
+            assert!(shape.make_scale_valid(scale).is_close(averaged, 1.0e-12), "{scale:?}");
+        }
+    };
+
+    // Compounds
+    for compound in [static_compound as fn(&Children) -> Shape, mutable_compound] {
+        // Shapes that can only be scaled uniformly
+        let shape = compound(&vec![
+            (p1, turn(Vec3::axis_x(), 0.1), sphere.clone()),
+            (p2, turn(Vec3::axis_y(), 0.1), capsule.clone()),
+        ]);
+        check_scales(&shape, &one_and_two, &not_uniform);
+
+        // Triangles can be scaled in any way, also after turns of 90 degrees
+        for rotations in [[none, none], [turn(Vec3::axis_z(), -0.5), turn(Vec3::axis_z(), 0.5)]] {
+            let shape =
+                compound(&vec![(p1, rotations[0], triangle.clone()), (p2, rotations[1], scaled_triangle.clone())]);
+            check_scales(&shape, &any, &[]);
+        }
+
+        // Other turns would shear, which a diagonal scale cannot express
+        let shape = compound(&vec![
+            (p1, turn(Vec3::axis_z(), 0.25), triangle.clone()),
+            (p1, turn(Vec3::axis_z(), -0.25), triangle.clone()),
+        ]);
+        check_scales(&shape, &along_z, &sheared);
+    }
+    // Not the best solution, but there is no logic to average over YZ only
+    check_turned(&mutable_compound(&vec![turned.clone()]), Vec3::replicate(5.0 / 3.0));
+
+    // Rotated translated shapes
+    let rotated = |position, rotation, inner: &Shape| -> Shape {
+        RotatedTranslatedShapeSettings::new(position, rotation, inner.clone()).create().unwrap()
+    };
+    let shape = rotated(p1, turn(Vec3::axis_x(), 0.1), &sphere);
+    check_scales(&shape, &one_and_two, &not_uniform);
+    check_scales(&rotated(p2, none, &scaled_triangle), &any, &[]);
+    check_scales(&rotated(p1, turn(Vec3::axis_z(), -0.5), &triangle), &any, &[]);
+    check_scales(&rotated(p1, turn(Vec3::axis_z(), 0.25), &triangle), &along_z, &sheared);
+    // Y and Z are averaged here
+    check_turned(&rotated(turned.0, turned.1, &turned.2), v(2.0, 1.5, 1.5));
+}
+
+// CPP: ShapeTests::TestOutOfSubShapeIDBits
+#[test]
+fn out_of_sub_shape_id_bits() {
+    const SAMPLES: u32 = 1024;
+    const BITS_PER_COMPOUND: u32 = 4;
+
+    let samples = vec![0.0; (SAMPLES * SAMPLES) as usize];
+    let settings = HeightFieldShapeSettings::new(samples, Vec3::zero(), Vec3::one(), SAMPLES, Vec::new(), Vec::new());
+    let mut previous_shape = settings.create().unwrap();
+
+    // The bits for all triangles of the height field
+    let mut num_bits = 32 - ((SAMPLES - 1) * (SAMPLES - 1) * 2).leading_zeros();
+
+    loop {
+        assert_eq!(previous_shape.get_sub_shape_id_bits_recursive(), num_bits);
+
+        let mut compound_settings = StaticCompoundShapeSettings::default();
+        for i in 0..1 << BITS_PER_COMPOUND {
+            let position = Vec3::new(i as f32, 0.0, 0.0);
+            compound_settings.base.add_shape(position, Quat::identity(), previous_shape.clone(), 0);
+        }
+        let result = compound_settings.create();
+        num_bits += BITS_PER_COMPOUND;
+
+        if num_bits < SubShapeID::MAX_BITS {
+            previous_shape = result.unwrap();
+        } else {
+            // We ran out of bits
+            assert!(result.is_err());
+            break;
         }
     }
 }
