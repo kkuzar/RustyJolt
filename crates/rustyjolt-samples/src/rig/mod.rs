@@ -13,6 +13,7 @@ mod load_save_binary_rig;
 mod load_save_rig;
 mod powered_rig;
 pub(crate) mod ragdoll_loader;
+mod rig_pile;
 mod skeleton_mapper;
 
 use crate::registry::{Entry, Port};
@@ -66,7 +67,12 @@ pub(crate) const SAMPLES: &[Entry] = &[
         Port::State(|| Box::<skeleton_mapper::SkeletonMapperTest>::default(), "SkeletonPose::Draw is not ported"),
         "Shows how you can map a high detail animation skeleton on a low detail physics skeleton and back.",
     ),
-    Entry::new("RigPileTest", "Rig Pile", Port::Missing, "Tests the performance of a pile of ragdolls on a terrain."),
+    Entry::new(
+        "RigPileTest",
+        "Rig Pile",
+        Port::Equal(|| Box::<rig_pile::RigPileTest>::default()),
+        "Tests the performance of a pile of ragdolls on a terrain.",
+    ),
     Entry::new(
         "BigWorldTest",
         "Big World",
