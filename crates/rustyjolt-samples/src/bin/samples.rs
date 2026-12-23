@@ -49,7 +49,12 @@ fn dump(class: &str, frames: &str, threads: &str, state_path: &str, drawing_path
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let result = match arguments[..] {
+    // It loads what `SimpleTest` leaves
+    let snapshot = match arguments[..] {
+        ["check" | "dump", "LoadSnapshotTest", ..] => check::write_snapshot(),
+        _ => Ok(()),
+    };
+    let result = snapshot.and_then(|()| match arguments[..] {
         ["list"] => {
             list();
             Ok(())
@@ -58,7 +63,7 @@ fn main() -> ExitCode {
         ["dump", class, frames, threads, state] => dump(class, frames, threads, state, None),
         ["dump", class, frames, threads, state, drawing] => dump(class, frames, threads, state, Some(drawing)),
         _ => Err(USAGE.into()),
-    };
+    });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
