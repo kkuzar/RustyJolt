@@ -173,7 +173,11 @@ fn collision_tester(kind: &str, line: &mut Line) -> Arc<dyn VehicleCollisionTest
     let layer = ObjectLayer(line.get());
     match kind {
         "ray" => Arc::new(VehicleCollisionTesterRay::new(layer, Vec3::axis_y(), degrees_to_radians(80.0))),
-        _ => panic!("no {kind} tester yet"),
+        "sphere" => Arc::new(
+            VehicleCollisionTesterCastSphere::new(layer, line.get(), Vec3::axis_y(), degrees_to_radians(80.0)).unwrap(),
+        ),
+        "cylinder" => Arc::new(VehicleCollisionTesterCastCylinder::new(layer, line.get()).unwrap()),
+        _ => panic!("no {kind} tester"),
     }
 }
 

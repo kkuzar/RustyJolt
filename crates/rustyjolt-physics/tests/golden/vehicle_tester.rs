@@ -356,7 +356,7 @@ fn run(seed: u32, kind: u32) -> Out {
             wheel.wheel_up = q * Vec3::axis_y();
             wheel.wheel_forward = q * Vec3::axis_z();
         }
-        Arc::new(wheel) as Arc<dyn WheelSettings>
+        Some(Arc::new(wheel) as Arc<dyn WheelSettings>)
     });
     let settings = VehicleConstraintSettings {
         wheels: wheels.collect(),
