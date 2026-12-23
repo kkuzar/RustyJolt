@@ -402,7 +402,7 @@ fn collide(i: &mut In, o: &mut Out) {
     let mut scale2 = scale(i, false);
     let (shape1, scale1) = convex(i);
     let shape2 = decorate(i, soft.shape(), &mut scale2);
-    for _ in 0..2 {
+    for _ in 0..8 {
         let transform2 = transform(i);
         let rotation = quat(i);
         let translation = scale2 * point(i);
@@ -435,7 +435,7 @@ fn cast(i: &mut In, o: &mut Out) {
     let mut scale2 = scale(i, false);
     let (shape1, scale1) = convex(i);
     let shape2 = decorate(i, soft.shape(), &mut scale2);
-    for _ in 0..2 {
+    for _ in 0..8 {
         let transform2 = transform(i);
         let mut start = transform(i);
         let (target, direction) = (scale2 * point(i), 2.0 * point(i));
