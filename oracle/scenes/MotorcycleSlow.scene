@@ -1,0 +1,123 @@
+# Motorcycles that stand, lean or cannot balance: at rest, forward that is up, a kinematic body and locked rotations,
+# a lean spring without force, one wheel over an edge, and saving and restoring with an integral that is not saved.
+steps 300
+hashes
+add static box 100 1 100 0.05  0 -1 0
+add static box 1 0.5 1 0.05  50 0.5 -1
+add dynamic box 1 0.1 2 0.05  30 0.1 0
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  0 1 0  rotation 0 0 0.1736482 0.9848078
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  10 1 0
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  20 3 0
+add kinematic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  30 1.1 0
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  40 1 0  dofs 55
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  50 2 0.2
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  60 1 0  rotation 0 0 -0.1305262 0.9914449
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  70 4 0  rotation -0.7071068 0 0 0.7071068
+add dynamic offset_center_of_mass 0 -0.3 0 box 0.2 0.3 0.4 0.05  80 1 0  dofs 7
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 0 4 0.8
+vehicle 3 motorcycle ray 1 max_pitch_roll 1.0471976
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 500 4 0.8
+vehicle 4 motorcycle ray 1 every 3 3
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 0 4 0.8
+vehicle 5 motorcycle ray 1 vehicle_forward 0 1 0 max_pitch_roll 3.1415927
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 stiffness 30000 3000 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 stiffness 30000 3000 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 0 4 0.8
+vehicle 6 motorcycle ray 1 max_pitch_roll 1.0471976
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 0 4 0.8
+vehicle 7 motorcycle ray 1 max_pitch_roll 1.0471976
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 0 4 0.8
+vehicle 8 motorcycle ray 1 max_pitch_roll 1.0471976
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 1.2 3000 500 300 2 0
+vehicle 9 motorcycle ray 1 max_pitch_roll 1.0471976
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 100 4 0.8
+vehicle 10 motorcycle ray 1 max_pitch_roll 1.0471976
+wheel 0 -0.27 0.75 direction 0 -0.8660254 0.5 steering_axis 0 0.8660254 -0.5 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 1.5 0.5 -- steer 0.5235988 brake 500
+wheel 0 -0.27 -0.75 radius 0.31 width 0.05 suspension 0.3 0.5 0 frequency 2 0.5 -- steer 0 brake 250
+controller engine 150 1000 10000 0.5 0.2
+controller transmission auto 0.5 0.3 0.5 8000 2000 2
+controller gears 6 2.27 1.63 1.3 1.09 0.96 0.88
+controller reverse 1 -4
+controller differential -1 1 4.825 0.5 1.4 1
+controller lean 0.7853982 5000 1000 0 4 0.8
+vehicle 11 motorcycle ray 1 max_pitch_roll 1.0471976
+vehicle_input 0 0 1 0 0
+vehicle_input 1 0.1 -1 0 0
+vehicle_input 2 0.2 0.5 0 0
+vehicle_input 3 0.3 0.5 0 0
+vehicle_input 4 0.5 1 0 0
+vehicle_input 8 0.5 1 0 0
+step 50
+save
+vehicle_input 0 0 -1 0 0
+velocity 4 1 0 0
+vehicle_input 1 1 1 0 0
+vehicle_input 6 0.2 0 0 0
+step 90
+vehicle_input 5 spring 0 0 0 4 0.8
+vehicle_input 5 0.5 0.3 0 0
+step 120
+restore
+step 150
+vehicle_input 0 0.05 -0 0 0
+vehicle_input 1 spring 2000 100 0 4 1
+vehicle_input 6 spring 8000 100 1000 -3 0.5
+step 200
+vehicle_input 5 spring 5000 1000 0 4 0.8
+vehicle_input 3 0 -1 0.5 0
+vehicle_input 2 lean 0 0
+vehicle_input 0 -0.5 0.3 0 0
