@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::contact_solver::{Points, transpose};
+use crate::contact_solver::Points;
 use crate::{BodyID, BodyPair, Lanes, SubShapeID, SubShapeIDPair};
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{KeyValue, StaticArray};
@@ -131,7 +131,7 @@ impl NewManifold {
         let [x, y, z, _] = self.contact_normal.to_array().map(f32::to_bits);
         store(words, [self.next_with_same_body_pair, x, y, z, 0, 0, 0, (self.num_points as u32) << 16]);
         let [[x1, y1, z1], [x2, y2, z2]] = self.local;
-        let (a, b) = (transpose([x1, y1, z1, x2]), transpose([y2, z2, Lanes::zero(), Lanes::zero()]));
+        let (a, b) = (Lanes::transpose([x1, y1, z1, x2]), Lanes::transpose([y2, z2, Lanes::zero(), Lanes::zero()]));
         let (points, _) = words[HEAD_WORDS..].as_chunks::<POINT_WORDS>();
         for (words, (a, b)) in points.iter().zip(a.into_iter().zip(b)) {
             let ([x1, y1, z1, x2], [y2, z2, _, _]) = (a.to_array(), b.to_array());
@@ -220,7 +220,7 @@ impl<'a> MKeyValue<'a> {
             None => [Lanes::zero(); 2],
         };
         let [[a, e], [b, f], [c, g], [d, h]] = [row(0), row(1), row(2), row(3)];
-        let ([x1, y1, z1, x2], [y2, z2, lambdas, _]) = (transpose([a, b, c, d]), transpose([e, f, g, h]));
+        let ([x1, y1, z1, x2], [y2, z2, lambdas, _]) = (Lanes::transpose([a, b, c, d]), Lanes::transpose([e, f, g, h]));
         ([[x1, y1, z1], [x2, y2, z2]], lambdas)
     }
 

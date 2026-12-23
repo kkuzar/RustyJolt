@@ -8,9 +8,7 @@
 
 use crate::*;
 use contact_constraint::*;
-use contact_solver::{
-    Points, cross, dot, effective_masses, inverse_inertia, multiply, normals, select_less, sqrt, transpose,
-};
+use contact_solver::{Points, cross, dot, effective_masses, inverse_inertia, multiply, normals};
 use rustyjolt_math::{Vec3, std_min};
 
 /// The values of the step for a new contact.
@@ -22,8 +20,8 @@ pub struct ContactSetup<'a> {
     pub delta_time: f32,
 }
 
-/// The contact points with their impulses of the last step. A quad has a value of each point, so that all are calculated
-/// together. What is behind the last point is not used.
+/// The contact points with their impulses of the last step. Each lane is a point, so that all are calculated together.
+/// What is behind the last point is not used.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ContactSetupPoints {
     pub num_points: usize,
@@ -77,7 +75,7 @@ impl Masses {
 /// Four vectors with W, from their X, Y, Z and W.
 #[inline(always)]
 fn rows(&[x, y, z]: &Points, w: Lanes) -> [Lanes; 4] {
-    transpose([x, y, z, w])
+    Lanes::transpose([x, y, z, w])
 }
 
 /// The parts of a contact from the values in lanes.
@@ -204,7 +202,7 @@ fn create<const A: u8, const B: u8>(
     // Without penetration the bodies can come closer until they touch: `std_max(0.0, -penetration / delta_time)`.
     // See: GDC 2013: "Physics for Game Programmers; Continuous Collision" - Erin Catto
     let speed = -points.penetration / Lanes::splat(setup.delta_time);
-    let mut bias = select_less(Lanes::zero(), speed, speed, Lanes::zero());
+    let mut bias = Lanes::select_less(Lanes::zero(), speed, speed, Lanes::zero());
     if settings.combined_restitution > 0.0 {
         let mut biases = bias.to_array();
         for i in 0..num_points {
@@ -226,7 +224,7 @@ fn create<const A: u8, const B: u8>(
     ];
     // An impulse without mass is 0, here and below. No mass is negative, and this is the smallest positive number
     let smallest = Lanes::splat(f32::from_bits(1));
-    let lambdas = select_less(masses1, smallest, Lanes::zero(), points.lambdas);
+    let lambdas = Lanes::select_less(masses1, smallest, Lanes::zero(), points.lambdas);
     c.lambdas[POINTS..POINTS + MAX_CONTACT_POINTS].copy_from_slice(&lambdas.to_array());
 
     // Without friction all of it is 0
@@ -243,14 +241,14 @@ fn create<const A: u8, const B: u8>(
         let delta = [r1[0] - middle[0], r1[1] - middle[1], r1[2] - middle[2]];
         let along = dot(&delta, &axis);
         let across = [delta[0] - along * axis[0], delta[1] - along * axis[1], delta[2] - along * axis[2]];
-        c.distances = sqrt(dot(&across, &across)).into();
+        c.distances = dot(&across, &across).sqrt().into();
 
         // The lanes: along both tangents, and around the normal
         let angular_velocity = settings.relative_angular_surface_velocity;
         let surface_velocity = settings.relative_linear_surface_velocity + angular_velocity.cross(friction1.into());
         let (angular_velocity, surface_velocity) = (Lanes::from(angular_velocity), Lanes::from(surface_velocity));
         let column = |a: Lanes, b: Lanes, c: Lanes| {
-            let [x, y, z, _] = transpose([a, b, c, Lanes::zero()]);
+            let [x, y, z, _] = Lanes::transpose([a, b, c, Lanes::zero()]);
             [x, y, z]
         };
         let axes = column(tangent1, tangent2, normal4);
@@ -323,6 +321,28 @@ mod tests {
         Body::new(&settings, &Layers).unwrap()
     }
 
+    fn create(contact: &mut Contact, bodies: [&Body; 2], num_points: usize, combined_friction: f32, penetration: f32) {
+        let physics_settings = PhysicsSettings::default();
+        let setup = ContactSetup { settings: &physics_settings, gravity: Vec3::new(0.0, -9.8, 0.0), delta_time: 0.1 };
+        let r = [Lanes::new(1.0, 1.0, -1.0, -1.0), Lanes::splat(-1.0), Lanes::new(1.0, -1.0, 1.0, -1.0)];
+        let (penetration, lambdas) = (Lanes::splat(penetration), Lanes::new(1.0, 2.0, 3.0, 4.0));
+        let points = ContactSetupPoints { num_points, r: [r; 2], penetration, local: [r; 2], lambdas };
+        let settings = ContactSettings { combined_friction, ..ContactSettings::default() };
+        let (rotations, bodies) = ([Mat44::identity().into(); 2], bodies.map(Body::as_ref));
+        setup.create(contact, bodies, &rotations, Vec3::axis_y(), &points, [5.0, 6.0, 7.0], &settings);
+    }
+
+    /// `max(0, -penetration / delta_time)` of C++ is 0 for NaN.
+    #[test]
+    fn bias_without_a_penetration_is_zero() {
+        let [body1, body2] = [(); 2].map(|()| body(EMotionType::Dynamic, EAllowedDOFs::ALL));
+        for (penetration, bias) in [(f32::NAN, 0.0_f32), (0.0, 0.0), (0.1, 0.0), (-0.1, 1.0)] {
+            let mut contact = Contact::default();
+            create(&mut contact, [&body1, &body2], 4, 0.0, penetration);
+            assert_eq!(contact.points.map(|p| p.r2.0[3].to_bits()), [bias.to_bits(); 4], "{penetration}");
+        }
+    }
+
     /// The memory of a contact is used again, and nothing of the old contact may stay.
     #[test]
     fn reused_contact_is_like_a_new_one() {
@@ -331,32 +351,13 @@ mod tests {
         let locked = body(EMotionType::Dynamic, EAllowedDOFs(dofs));
         let free = body(EMotionType::Dynamic, EAllowedDOFs::ALL);
         let fixed = body(EMotionType::Static, EAllowedDOFs::ALL);
-        let physics_settings = PhysicsSettings::default();
-        let setup = ContactSetup { settings: &physics_settings, gravity: Vec3::new(0.0, -9.8, 0.0), delta_time: 0.1 };
-        let create = |contact: &mut Contact, bodies: [&Body; 2], num_points, combined_friction| {
-            let r = [Lanes::new(1.0, 1.0, -1.0, -1.0), Lanes::splat(-1.0), Lanes::new(1.0, -1.0, 1.0, -1.0)];
-            let lambdas = Lanes::new(1.0, 2.0, 3.0, 4.0);
-            let points =
-                ContactSetupPoints { num_points, r: [r; 2], penetration: Lanes::splat(0.1), local: [r; 2], lambdas };
-            let settings = ContactSettings { combined_friction, ..ContactSettings::default() };
-            let bodies = bodies.map(Body::as_ref);
-            setup.create(
-                contact,
-                bodies,
-                &[Mat44::identity().into(); 2],
-                Vec3::axis_y(),
-                &points,
-                [5.0, 6.0, 7.0],
-                &settings,
-            );
-        };
         for bodies in [[&free, &fixed], [&fixed, &free], [&free, &free]] {
             for (num_points, friction) in [(4, 0.0), (1, 0.0), (1, 0.5), (4, 0.5)] {
                 let (mut reused, mut new) = (Contact::default(), Contact::default());
-                create(&mut reused, [&locked, &locked], 4, 0.8);
+                create(&mut reused, [&locked, &locked], 4, 0.8, 0.1);
                 assert!(reused.flags == 7 && reused.dofs1 == dofs && reused.dofs2 == dofs);
-                create(&mut reused, bodies, num_points, friction);
-                create(&mut new, bodies, num_points, friction);
+                create(&mut reused, bodies, num_points, friction, 0.1);
+                create(&mut new, bodies, num_points, friction, 0.1);
                 assert_eq!(format!("{reused:?}"), format!("{new:?}"), "{num_points} points, friction {friction}");
             }
         }
