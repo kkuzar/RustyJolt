@@ -18,8 +18,8 @@ const MASK_BITS_XY: u32 = (1 << NUM_BITS_XY) - 1;
 const LEVEL_SHIFT: u32 = 2 * NUM_BITS_XY;
 /// The bounds of a range without collision are inside out with this value. C++ calls it `cLargeFloat`.
 const LARGE_FLOAT: f32 = 1.0e15;
-/// The samples of a block of 8 and one row and column of the next blocks.
-const MAX_VERTICES: usize = 9 * 9;
+/// The samples of a block of 8 and one row and column of the next blocks are 81. A power of 2 makes an index cheap.
+const MAX_VERTICES: usize = 128;
 
 /// The visitors of C++. Mark each function as `#[inline(always)]`.
 pub(super) trait HeightFieldVisitor {
@@ -165,11 +165,17 @@ impl Block {
         let columns = size + usize::from(has_next[0]);
         let bits = u32::from(shape.bits_per_sample);
 
+        // Of this block and of the one to the right, in the given row of blocks
+        let scales = |block_y: usize| {
+            let own = shape.block_offset_and_scale(block_x, block_y, max_level);
+            let next = if has_next[0] { shape.block_offset_and_scale(block_x + 1, block_y, max_level) } else { own };
+            (own, next)
+        };
+        let (mut own, mut next) = scales(block_y);
         for row in 0..size + usize::from(has_next[1]) {
-            let below = row / size;
-            let own = shape.block_offset_and_scale(block_x, block_y + below, max_level);
-            let next =
-                if has_next[0] { shape.block_offset_and_scale(block_x + 1, block_y + below, max_level) } else { own };
+            if row == size {
+                (own, next) = scales(block_y + 1);
+            }
             let sample_x = block_x * size;
             let sample_y = block_y * size + row;
             let z = sample_y as f32;
@@ -197,8 +203,8 @@ impl Block {
         let mut min = [Vec3::replicate(LARGE_FLOAT); 4];
         let mut max = [Vec3::replicate(-LARGE_FLOAT); 4];
         for (part, &([first_x, first_y], [num_x, num_y])) in parts.iter().enumerate() {
-            for row in first_y..=first_y + num_y {
-                for i in row * pitch + first_x..=row * pitch + first_x + num_x {
+            for row in first_y..first_y + num_y + 1 {
+                for i in row * pitch + first_x..row * pitch + first_x + num_x + 1 {
                     if !self.is_hole[i % MAX_VERTICES] {
                         min[part] = Vec3::min(min[part], self.vertices[i % MAX_VERTICES]);
                         max[part] = Vec3::max(max[part], self.vertices[i % MAX_VERTICES]);
