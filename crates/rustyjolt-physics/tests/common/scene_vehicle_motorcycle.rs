@@ -24,7 +24,8 @@ pub(super) fn settings(
     wheels: &[SceneWheel],
     lines: &[Vec<String>],
 ) -> (Vec<Arc<dyn WheelSettings>>, Arc<dyn VehicleControllerSettings>) {
-    let wheels = wheels.iter().map(|wheel| Arc::new(wheeled::wheel_settings(wheel)) as Arc<dyn WheelSettings>).collect();
+    let wheels =
+        wheels.iter().map(|wheel| Arc::new(wheeled::wheel_settings(wheel)) as Arc<dyn WheelSettings>).collect();
     let (lean, other): (Vec<_>, Vec<_>) = lines.iter().cloned().partition(|words| words[0] == "lean");
     let mut settings =
         MotorcycleControllerSettings { base: wheeled::controller_settings(&other), ..Default::default() };
