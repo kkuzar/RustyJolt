@@ -204,10 +204,8 @@ impl HeightFieldShape {
             for x in 0..size {
                 let (mut min, mut max) = (0xffff, 0);
                 // With one row more for the triangles that connect to the next block
-                let rows = if y == size - 1 { block } else { block + 1 };
-                let columns = if x == size - 1 { block } else { block + 1 };
-                for sy in (y * block..y * block + rows).take_while(|&s| s < count) {
-                    for sx in (x * block..x * block + columns).take_while(|&s| s < count) {
+                for sy in (y * block..=(y + 1) * block).take_while(|&s| s < count) {
+                    for sx in (x * block..=(x + 1) * block).take_while(|&s| s < count) {
                         let h = quantized[sy * count + sx];
                         if h != NO_COLLISION_VALUE16 {
                             (min, max) = (u16::min(min, h), u16::max(max, h + 1));

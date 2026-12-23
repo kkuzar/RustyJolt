@@ -120,6 +120,22 @@ fn bad_settings() {
     assert!(is_error(HeightFieldShapeSettings { height_samples: vec![0.0; 99], ..settings() }));
     assert!(is_error(HeightFieldShapeSettings { material_indices: vec![0; 80], ..settings() }));
     assert!(is_error(HeightFieldShapeSettings { materials_capacity: 257, ..settings() }));
+    let many: Vec<_> = (0..257).map(|_| material()).collect();
+    assert!(is_error(HeightFieldShapeSettings { materials: many.clone(), ..settings() }));
+    assert!(HeightFieldShape::from_settings(&settings()).unwrap().restore_material_state(&many).is_err());
+    let materials = vec![material(), material()];
+    assert!(is_error(HeightFieldShapeSettings { materials, material_indices: vec![0; 80], ..settings() }));
+    // 16385 blocks, which is one more than the sub shape ID can hold, with few bits
+    let error = HeightFieldShape::from_settings(&HeightFieldShapeSettings {
+        sample_count: 2 * ((1 << 14) + 1),
+        block_size: 2,
+        bits_per_sample: 1,
+        ..Default::default()
+    });
+    assert_eq!(error.err().unwrap().0, "HeightFieldShape: Sample count too high!");
+    // A flat field has no error at 1 bit
+    let flat = HeightFieldShapeSettings { height_samples: vec![0.0; 100], ..settings() };
+    assert_eq!(flat.calculate_bits_per_sample_for_error(0.0), 1);
     // C++ calculates the size of 32768 * 32768 samples of 16 bits in 32 bits
     let error = HeightFieldShape::from_settings(&HeightFieldShapeSettings {
         sample_count: 32768,
