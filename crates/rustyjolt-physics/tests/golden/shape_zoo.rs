@@ -338,10 +338,12 @@ fn pair(kind1: &Kind, kind2: &Kind, seed: u32) -> [u64; 3] {
         rays.f32(hit.fraction);
         rays.u32(hit.sub_shape_id2.get_value());
 
-        let mut s = RayCastSettings::default();
-        s.back_face_mode_triangles = back_faces(r);
-        s.back_face_mode_convex = back_faces(r);
-        s.treat_convex_as_solid = r.one_in(2);
+        // The order of the fields is the order of the draws
+        let s = RayCastSettings {
+            back_face_mode_triangles: back_faces(r),
+            back_face_mode_convex: back_faces(r),
+            treat_convex_as_solid: r.one_in(2),
+        };
         let mut all = AllHitCollisionCollector::default();
         shape2.cast_ray_all(&ray, &s, id, &mut all, ShapeFilterArg::default());
         rays.u32(all.hits.len() as u32);

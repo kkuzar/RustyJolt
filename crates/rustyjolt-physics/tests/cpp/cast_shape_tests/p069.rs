@@ -87,8 +87,7 @@ fn cast_shape_cylinder_vs_capsule() {
     let capsule = CapsuleShape::new(2.03114343, 7.19732189, None).unwrap();
     static_body(&c, capsule, RVec3::zero(), Quat::identity());
 
-    let mut settings = ShapeCastSettings::default();
-    settings.use_shrunken_shape_and_convex_radius = true;
+    let settings = ShapeCastSettings { use_shrunken_shape_and_convex_radius: true, ..Default::default() };
 
     let cylinder = CylinderShape::new(0.3, 0.4975, DEFAULT_CONVEX_RADIUS, None).unwrap().into();
     let start = RMat44::translation(RVec3::new(-0.951660156, -2.09155273, -7.63574218));
