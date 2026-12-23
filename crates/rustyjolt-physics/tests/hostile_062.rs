@@ -80,6 +80,16 @@ fn a_file_that_ends_too_early_is_an_error() {
     }
 }
 
+/// As in C++, a debug build asserts when a query uses a rotation that is not normalized. A release build must not panic.
+fn asserts(shape: &Shape) -> bool {
+    let is_inexact = |rotation: Quat| !rotation.is_normalized(1.0e-5);
+    cfg!(debug_assertions)
+        && (match shape {
+            Shape::RotatedTranslated(shape) => is_inexact(shape.get_rotation()),
+            _ => false,
+        } || shape.save_sub_shape_state().iter().flatten().any(asserts))
+}
+
 /// Wrong bytes give an error or another shape that works.
 #[test]
 fn wrong_bytes_do_not_panic() {
@@ -89,7 +99,9 @@ fn wrong_bytes_do_not_panic() {
         let test = |data: &[u8]| {
             if let Ok(Some(shape)) = restore(data) {
                 assert_eq!(save(&restore(&save(&shape)).unwrap().unwrap()), save(&shape));
-                query(&shape);
+                if !asserts(&shape) {
+                    query(&shape);
+                }
             }
         };
         for at in 0..data.len() {
