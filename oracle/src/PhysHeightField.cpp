@@ -182,8 +182,10 @@ void sEdit(In &i, Out &o)
 	for (int edit = 0; edit < 6; ++edit)
 	{
 		int kind = i.Int(0, 2);
-		// C++ casts (height - offset) / scale to int, which overflows for a (nearly) flat field and gives other values on x86
-		if (kind < 2 && shape->GetStats().mNumTriangles > 0 && abs(shape->GetMaxHeightValue() - shape->GetMinHeightValue()) > 0.1f)
+		// C++ casts (height - offset) / scale of a block to int, which overflows for a height far above the range of the
+		// shape and then gives the bottom on x86 and the top on arm64. So the heights stay near the range.
+		float low = shape->GetMinHeightValue(), high = shape->GetMaxHeightValue();
+		if (kind < 2 && shape->GetStats().mNumTriangles > 0 && abs(high - low) > 0.1f)
 		{
 			// Heights, some outside of the range of the shape
 			int bx = i.Int(0, blocks - 1), by = i.Int(0, blocks - 1);
@@ -191,12 +193,13 @@ void sEdit(In &i, Out &o)
 			int stride = sx + i.Int(0, 2);
 			bool flip = i.Int(0, 1) == 0;
 			Array<float> heights(size_t(stride * sy + 1), 0.0f);
-			int grow = i.Int(0, 2);
-			float new_range = grow == 0? 3.0f * range + 1.0f : range;
 			bool all_holes = i.Int(0, 7) == 0;
 			for (int y = 0; y < sy; ++y)
 				for (int x = 0; x < sx; ++x)
-					heights[y * stride + x] = all_holes? HeightFieldShapeConstants::cNoCollisionValue : sHeight(i, new_range);
+				{
+					float part = all_holes? HeightFieldShapeConstants::cNoCollisionValue : sHeight(i, 0.75f);
+					heights[y * stride + x] = part == HeightFieldShapeConstants::cNoCollisionValue? part : low + (0.5f + part) * (high - low);
+				}
 			float threshold = i.Int(0, 1) == 0? i.Range(-0.1f, 1.0f) : 0.996195f;
 			const float *first = flip && sy > 0? heights.data() + (sy - 1) * stride : heights.data();
 			shape->SetHeights(uint(block * bx), uint(block * by), uint(sx), uint(sy), first, flip? -stride : stride, allocator, threshold);
