@@ -33,7 +33,7 @@ fn run(entry: &Entry) -> Result<String, String> {
         .output();
     let output = output.map_err(|e| e.to_string())?;
     if output.status.success() {
-        return Ok(format!("{text}, world picture not compared"));
+        return Ok(text);
     }
     Err(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim_end()))
 }

@@ -852,7 +852,7 @@ impl Constraint for VehicleConstraint {
     #[cfg(feature = "debug-renderer")]
     fn draw_constraint(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, bodies: Bodies) {
         if let Some(body) = bodies.try_get(self.vehicle.body) {
-            self.draw(renderer, body);
+            self.controller.draw(renderer, &self.vehicle, body, self.base.draw_constraint_size);
         }
     }
 }

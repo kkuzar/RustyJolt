@@ -75,6 +75,7 @@ fn the_state_has_the_bodies_of_the_broad_phase() {
         || Box::new(Bodies),
         1,
         1,
+        false,
         |_, state, _| {
             let numbers = state.as_chunks::<4>().0.iter().map(|bytes| u32::from_le_bytes(*bytes)).collect::<Vec<_>>();
             // The error and the number of bodies, then for each body its ID, the flag and the bounds
@@ -112,6 +113,7 @@ fn the_bounds_of_a_mesh_have_no_negative_zero() {
         || Box::new(Mesh),
         1,
         1,
+        false,
         |_, _, mut drawing| {
             let mut last = None;
             while let Some(command) = Command::read(&mut drawing).unwrap() {

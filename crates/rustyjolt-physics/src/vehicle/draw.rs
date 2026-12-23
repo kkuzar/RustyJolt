@@ -255,10 +255,3 @@ impl TrackedVehicleController {
         }
     }
 }
-
-impl VehicleConstraint {
-    /// Draws the vehicle with its body, for [`Constraint::draw_constraint`].
-    pub fn draw(&self, renderer: &dyn DebugRenderer, body: BodyRef) {
-        self.get_controller().draw(renderer, self, body, self.base().draw_constraint_size);
-    }
-}

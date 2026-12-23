@@ -417,6 +417,8 @@ impl<'a> BodyRef<'a> {
         // Relative to the body, for precision
         let point = surface_position - self.get_center_of_mass_position();
         let surface = Plane::from_point_and_normal_r(point, surface_normal);
+        #[cfg(feature = "debug-renderer")]
+        crate::draw::set_base_offset(self.get_center_of_mass_position());
         self.cold.shape.get_submerged_volume(Mat44::rotation(self.get_rotation()), Vec3::one(), &surface)
     }
 
@@ -529,6 +531,21 @@ impl<'a> BodyRef<'a> {
         let shape = Some(self.cold.shape.clone());
         let (position, rotation) = (self.get_center_of_mass_position(), self.get_rotation());
         TransformedShape::new(position, rotation, shape, self.cold.id, SubShapeIDCreator::default())
+    }
+
+    /// The sleep timer, and the centers and radii of the spheres of the sleep test.
+    #[cfg(feature = "debug-renderer")]
+    pub(crate) fn get_sleep_state(self) -> (f32, [(RVec3, f32); 3]) {
+        let index = self.motion_index();
+        let spheres = std::array::from_fn(|i| {
+            let sphere = self.arrays.get_sleep_sphere(index, i);
+            #[cfg(feature = "double-precision")]
+            let center = self.arrays.get_sleep_offset(index) + sphere.get_center();
+            #[cfg(not(feature = "double-precision"))]
+            let center = sphere.get_center();
+            (center, sphere.get_radius())
+        });
+        (self.arrays.get_sleep_timer(index), spheres)
     }
 
     /// The points that decide if the body can sleep: the center of mass, and one on each of the two
@@ -1065,6 +1082,13 @@ impl<'a> BodyStep<'a> {
         if submerged_volume.is_nan() || submerged_volume <= 0.0 {
             return false;
         }
+        #[cfg(feature = "debug-renderer")]
+        crate::draw::submerged(|renderer, _| {
+            let center = self.get_center_of_mass_position() + center_of_buoyancy;
+            renderer.draw_marker(center, rustyjolt_math::Color::WHITE, 2.0);
+            let text = format!("{submerged_volume:.3} / {total_volume:.3}");
+            renderer.draw_text_3d(center, &text, rustyjolt_math::Color::WHITE, 0.5);
+        });
 
         // From 'Game Programming Gems 6' 2.5 Exact Buoyancy for Polyhedra. All values are in world space.
         // With a buoyancy of 1 the density of the fluid is that of the body.

@@ -34,7 +34,7 @@ void sWheel(In &i, int inIndex, EKind inKind, WheelSettings &outWheel)
 	outWheel.mSuspensionDirection = (Vec3(0, -1, 0) + i.V3(-0.2f, 0.2f)).Normalized();
 	outWheel.mSteeringAxis = (Vec3(0, 1, 0) + i.V3(-0.2f, 0.2f)).Normalized();
 	outWheel.mSuspensionMinLength = i.Range(0.1f, 0.3f);
-	outWheel.mSuspensionMaxLength = outWheel.mSuspensionMinLength + i.Range(0.0f, 0.4f);
+	outWheel.mSuspensionMaxLength = outWheel.mSuspensionMinLength + (i.Int(0, 3) == 0? 0.0f : i.Range(0.0f, 0.4f)); // Without a contact it can be equal to the minimum
 	outWheel.mRadius = i.Range(0.2f, 0.5f);
 	outWheel.mWidth = i.Range(0.05f, 0.4f);
 }

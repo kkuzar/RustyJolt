@@ -30,7 +30,7 @@ fn wheel(i: &mut In, index: usize, kind: Kind) -> WheelSettingsBase {
     let suspension_direction = (Vec3::new(0.0, -1.0, 0.0) + vec3(i)).normalized();
     let steering_axis = (Vec3::new(0.0, 1.0, 0.0) + vec3(i)).normalized();
     let suspension_min_length = i.f32();
-    let suspension_max_length = suspension_min_length + i.f32();
+    let suspension_max_length = suspension_min_length + if i.i32() == 0 { 0.0 } else { i.f32() };
     let (radius, width) = (i.f32(), i.f32());
     WheelSettingsBase {
         position,
@@ -149,8 +149,6 @@ fn draw(i: &mut In, o: &mut Out, kind: Kind) {
         assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
     }
 
-    let lock = system.get_body_lock_interface().read(body).unwrap();
-    let logger = DrawLogger::new();
     system.with_constraint_as(id, |vehicle: &mut VehicleConstraint| {
         let meter = (i.i32() == 0).then(|| (vec3(i), i.f32()));
         let rpm = (i.i32() == 0).then(|| i.f32());
@@ -163,8 +161,12 @@ fn draw(i: &mut In, o: &mut Out, kind: Kind) {
             meter.into_iter().for_each(|(position, size)| controller.set_rpm_meter(position, size));
             rpm.into_iter().for_each(|rpm| controller.get_engine_mut().set_current_rpm(rpm));
         }
-        vehicle.draw(logger.dynamic(), lock.body());
-        logger.result(o);
+    });
+    let logger = DrawLogger::new();
+    system.draw_constraints(logger.dynamic());
+    system.draw_constraint_limits(logger.dynamic());
+    logger.result(o);
+    system.with_constraint_as(id, |vehicle: &mut VehicleConstraint| {
         for wheel in vehicle.get_wheels() {
             o.f32s(&[wheel.get_angular_velocity(), wheel.get_rotation_angle(), wheel.get_suspension_length()]);
         }
