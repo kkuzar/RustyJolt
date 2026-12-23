@@ -76,7 +76,7 @@ impl WheelSettings for WheelSettingsWV {
     }
 
     fn save_binary_state(&self, mut stream: &mut dyn Write) -> Result<()> {
-        self.base.save_binary_state(stream)?;
+        WheelSettings::save_binary_state(&self.base, stream)?;
         self.inertia.save_binary_state(&mut stream)?;
         self.angular_damping.save_binary_state(&mut stream)?;
         self.max_steer_angle.save_binary_state(&mut stream)?;
@@ -87,7 +87,7 @@ impl WheelSettings for WheelSettingsWV {
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        self.base.restore_binary_state(stream)?;
+        WheelSettings::restore_binary_state(&mut self.base, stream)?;
         self.inertia.restore_binary_state(stream)?;
         self.angular_damping.restore_binary_state(stream)?;
         self.max_steer_angle.restore_binary_state(stream)?;
