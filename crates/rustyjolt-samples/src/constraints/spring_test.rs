@@ -38,9 +38,8 @@ impl Sample for SpringTest {
             let body = bodies.create_and_add_body(&body, EActivation::Activate)?;
 
             // Attach spring
-            let mut settings = DistanceConstraintSettings::default();
-            settings.point1 = attachment_point;
-            settings.point2 = body_position;
+            let mut settings =
+                DistanceConstraintSettings { point1: attachment_point, point2: body_position, ..Default::default() };
             settings.limits_spring_settings.frequency = frequency;
             if let Some(damping) = damping {
                 settings.limits_spring_settings.damping = damping;

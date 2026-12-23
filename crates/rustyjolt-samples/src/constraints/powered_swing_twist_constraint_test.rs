@@ -88,9 +88,11 @@ impl Sample for PoweredSwingTwistConstraintTest {
         body2.allow_sleeping = false;
         let body2 = bodies.create_and_add_body(&body2, EActivation::Activate)?;
 
-        let mut settings = SwingTwistConstraintSettings::default();
-        settings.normal_half_cone_angle = degrees_to_radians(self.normal_half_cone_angle);
-        settings.plane_half_cone_angle = degrees_to_radians(self.plane_half_cone_angle);
+        let mut settings = SwingTwistConstraintSettings {
+            normal_half_cone_angle: degrees_to_radians(self.normal_half_cone_angle),
+            plane_half_cone_angle: degrees_to_radians(self.plane_half_cone_angle),
+            ..Default::default()
+        };
         settings.twist_min_angle = degrees_to_radians(self.twist_min_angle);
         settings.twist_max_angle = degrees_to_radians(self.twist_max_angle);
         (settings.position1, settings.position2) = (constraint_position, constraint_position);
