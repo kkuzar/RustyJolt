@@ -325,13 +325,43 @@ struct World
 			CharacterVirtual::Constraint constraint;
 			constraint.mContact = &c;
 			Vec3 velocity = s.V(5);
-			// Not pushed at all. C++ divides 0 by 0 when such a body has no translation.
-			if (s(8) == 0 && c.mBodyB != mBodies[5])
+			// Not pushed at all
+			if (s(8) == 0)
 				velocity = c.mLinearVelocity;
 			float dt = s(2) == 0? 1.0f / 60.0f : s.F(0.001f, 0.1f);
 			o(mCharacter->HandleContact(velocity, constraint, dt));
 			Flags(o, &c, 1);
 			Bodies(o);
+		}
+		mCharacter->mListenerContacts.clear();
+	}
+
+	/// A body that only turns: the effective mass at its center is 0, so a push that is 0 divides 0 by 0
+	void		NoMass(Out &o)
+	{
+		BodyInterface &bi = mSystem.GetBodyInterface();
+		BodyCreationSettings settings(new BoxShape(Vec3::sReplicate(0.5f)), RVec3::sZero(), Quat::sIdentity(), EMotionType::Dynamic, 0);
+		settings.mAllowedDOFs = EAllowedDOFs(8 * (1 + s(7)));
+		BodyID body = bi.CreateBody(settings)->GetID();
+		bi.AddBody(body, EActivation::DontActivate);
+		mCharacter->StartTrackingContactChanges();
+		// Pushed, separating, and not pushed
+		for (float speed : { -1.0f, 1.0f, 0.0f })
+		{
+			CharacterContact c;
+			c.mBodyB = body;
+			c.mPosition = RVec3(0, -0.5f, 0);
+			c.mContactNormal = c.mSurfaceNormal = Vec3::sAxisY();
+			c.mMotionTypeB = EMotionType::Dynamic;
+			c.mLinearVelocity = Vec3::sZero();
+			c.mDistance = 0.0f;
+			c.mIsSensorB = false;
+			c.mUserData = 0;
+			c.mMaterial = PhysicsMaterial::sDefault;
+			CharacterVirtual::Constraint constraint;
+			constraint.mContact = &c;
+			o(mCharacter->HandleContact(Vec3(0, speed, 0), constraint, 1.0f / 60.0f));
+			o(bi.GetLinearVelocity(body), bi.GetAngularVelocity(body), bi.IsActive(body));
 		}
 		mCharacter->mListenerContacts.clear();
 	}
@@ -545,6 +575,7 @@ static void sScenarios(In &i, Out &o)
 static Register sCharacterSolve("phys.character_solve", {
 	{ "determine", sScenarios<&World::Determine> },
 	{ "handle", sScenarios<&World::Handle> },
+	{ "no_mass", sScenarios<&World::NoMass> },
 	{ "solve", sScenarios<&World::Solve> },
 	{ "update", sScenarios<&World::Update> },
 });
