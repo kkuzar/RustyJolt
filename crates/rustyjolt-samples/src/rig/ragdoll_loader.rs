@@ -47,6 +47,11 @@ pub fn factory() -> Factory {
     factory
 }
 
+/// Reads a skeleton or an animation of `legacy/Assets/Human`.
+pub fn read_human<T: 'static>(name: &str) -> Result<Arc<T>, Error> {
+    Ok(read_object(&read_asset(&format!("Human/{name}.tof"))?, &factory())?)
+}
+
 /// The skeleton of a file does not have the indices of the parents.
 pub fn calculate_parent_joint_indices(skeleton: &mut Option<Arc<Skeleton>>) {
     if let Some(skeleton) = skeleton {
