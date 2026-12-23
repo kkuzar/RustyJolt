@@ -5,8 +5,8 @@
 
 //! Edits, settings and saved bytes of mutable compound shapes that are wrong, and the cases that C++ does not survive.
 
-use rustyjolt_geometry::AABox;
-use rustyjolt_math::{Quat, Vec3};
+use rustyjolt_geometry::{AABox, Plane};
+use rustyjolt_math::{Mat44, Quat, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
 use rustyjolt_testkit::Random;
@@ -319,4 +319,20 @@ fn stats_count_the_values() {
     let block = size(1) - size(0);
     assert_eq!(size(5) - size(4), block);
     assert!(size(4) > size(3) && size(4) - size(3) < block);
+}
+
+#[test]
+fn a_child_that_is_not_rotated_is_scaled_under_water() {
+    let mut settings = StaticCompoundShapeSettings::default();
+    for x in [-4.0, 4.0] {
+        settings.base.add_shape(x * Vec3::axis_x(), Quat::identity(), cube(), 0);
+    }
+    let water = Plane::new(Vec3::axis_y(), -100.0);
+    for shape in [settings.create().unwrap(), row(2)] {
+        let volume = shape.get_submerged_volume(Mat44::identity(), Vec3::new(2.0, 3.0, 4.0), &water);
+        // 2 boxes of 2 x 4 x 6, scaled by 24
+        for v in [volume.total_volume, volume.submerged_volume] {
+            assert!((v - 2304.0).abs() < 0.1, "{v}");
+        }
+    }
 }
