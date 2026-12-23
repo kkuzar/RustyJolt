@@ -63,9 +63,12 @@ impl ScaledShape {
     }
 
     fn validate(&self) -> std::result::Result<(), ShapeError> {
-        // Also an error for NaN and infinity, unlike C++
-        if is_zero_scale(self.scale) || !is_finite(self.scale) {
+        if is_zero_scale(self.scale) {
             return Err(ShapeError("Can't use zero scale!".into()));
+        }
+        // C++ has no test. This is also false for a scale that is not finite
+        if !is_finite(self.get_center_of_mass()) {
+            return Err(ShapeError("Invalid scale".into()));
         }
         Ok(())
     }

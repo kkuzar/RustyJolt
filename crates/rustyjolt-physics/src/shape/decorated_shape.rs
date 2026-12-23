@@ -56,7 +56,7 @@ impl ShapeSource {
     /// The shape, created from its settings if necessary. `None` when there is neither.
     ///
     /// An error when there are more than [`StreamIn::MAX_DEPTH`] settings in settings. All settings on the way keep this
-    /// error, as every result of `create`.
+    /// error, as every result of `create`: later they also fail alone, until `clear_cached_result`.
     pub fn get(&self) -> Option<ShapeResult> {
         if let Some(shape) = &self.shape {
             return Some(Ok(shape.clone()));
@@ -142,6 +142,7 @@ macro_rules! decorated_settings {
 /// - `to_inner`: a scale and the transform of the center of mass
 /// - `ray_to_inner` and `point_to_inner`
 /// - `cast_to_inner`: a shape cast against this shape, which has a scale
+/// - `validate`: tests the values, also with a new inner shape
 macro_rules! decorated_functions {
     ($sub_type:ident) => {
         fn get_type(&self) -> EShapeType {
@@ -257,7 +258,7 @@ macro_rules! decorated_functions {
         fn restore_sub_shape_state(&mut self, sub_shapes: &[Option<Shape>]) -> Result<()> {
             let [Some(inner)] = sub_shapes else { return Err(invalid("The shape needs one child")) };
             self.base.inner = inner.clone();
-            Ok(())
+            self.validate().map_err(invalid)
         }
     };
 }
