@@ -37,7 +37,7 @@ impl SceneConstraints {
             }
             "chain" => {
                 let (class, first, count) = (words.word(), words.get::<usize>(), words.get::<usize>());
-                let options = words.0.clone();
+                let options = std::mem::take(&mut words.0);
                 for pair in bodies[first..=first + count].windows(2) {
                     let ids = [pair[0], pair[1]];
                     let [p1, p2] = ids.map(|id| system.get_body_interface().get_center_of_mass_position(id));
