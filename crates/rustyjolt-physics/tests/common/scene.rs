@@ -319,6 +319,27 @@ pub struct SceneFile {
 }
 
 impl SceneFile {
+    /// A scene without commands.
+    pub fn new(system: PhysicsSystem) -> Self {
+        Self {
+            system,
+            max_threads: usize::MAX,
+            change_contacts: false,
+            delta_time: 1.0 / 60.0,
+            collision_steps: 1,
+            commands: Vec::new(),
+            bodies: Vec::new(),
+            soft: Default::default(),
+            constraints: Default::default(),
+            groups: vec![
+                Box::<scene_character::Group>::default(),
+                Box::<scene_character_virtual::Group>::default(),
+                Box::<scene_ragdoll::Group>::default(),
+                Box::<scene_vehicle::Group>::default(),
+            ],
+        }
+    }
+
     /// Reads the file and makes the world, without bodies.
     pub fn load(name: &str) -> Self {
         let (mut max_threads, mut limits, mut change_contacts) = (usize::MAX, [1024; 3], false);
@@ -340,23 +361,16 @@ impl SceneFile {
         }
         let system = system(limits);
         system.set_physics_settings(settings);
-        Self {
-            system,
-            max_threads,
-            change_contacts,
-            delta_time: 1.0 / 60.0,
-            collision_steps: 1,
-            commands,
-            bodies: Vec::new(),
-            soft: Default::default(),
-            constraints: Default::default(),
-            groups: vec![
-                Box::<scene_character::Group>::default(),
-                Box::<scene_character_virtual::Group>::default(),
-                Box::<scene_ragdoll::Group>::default(),
-                Box::<scene_vehicle::Group>::default(),
-            ],
-        }
+        Self { max_threads, change_contacts, commands, ..Self::new(system) }
+    }
+
+    /// Executes the commands before this step, and the step.
+    pub fn update(&mut self, step: usize, jobs: &Jobs) -> EPhysicsUpdateError {
+        self.execute(Some(step));
+        self.groups.iter_mut().for_each(|group| group.before_update(&self.system, self.delta_time));
+        let error = self.system.update(self.delta_time, self.collision_steps, jobs);
+        self.groups.iter_mut().for_each(|group| group.after_update(&self.system));
+        error
     }
 
     /// Executes the commands before this step, or with `None` those at the start.
@@ -414,10 +428,7 @@ pub fn trace(name: &str, num_threads: usize, golden: &Trace) -> Trace {
     let jobs = jobs(num_threads.min(scene.max_threads));
     let mut trace = Trace::default();
     for step in 0..golden.num_steps() {
-        scene.execute(Some(step));
-        scene.groups.iter_mut().for_each(|group| group.before_update(&scene.system, scene.delta_time));
-        let error = scene.system.update(scene.delta_time, scene.collision_steps, &jobs);
-        scene.groups.iter_mut().for_each(|group| group.after_update(&scene.system));
+        let error = scene.update(step, &jobs);
         let callbacks = std::mem::take(&mut *log.entries.lock().unwrap());
         let hash = scene.groups.iter().fold(HASH_SEED, |hash, group| group.hash(hash));
         trace.push(&record(&scene.system, error, callbacks, hash));
