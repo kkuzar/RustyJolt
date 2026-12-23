@@ -5,6 +5,7 @@
 // range and all conversions to integers are defined, so every system records the same bits.
 
 #include "Oracle.h"
+#include <atomic> // HLSLToCPP.h does not include it
 #include <Jolt/Compute/CPU/ComputeSystemCPU.h>
 #include <Jolt/Physics/Hair/HairSettings.h>
 #include <Jolt/Shaders/HairWrapper.h>
