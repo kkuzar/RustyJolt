@@ -63,3 +63,58 @@ fn soft_many() {
 fn soft_save_restore() {
     check("SoftSaveRestore");
 }
+
+#[test]
+fn soft_bend() {
+    check("SoftBend");
+}
+
+#[test]
+fn soft_lra() {
+    check("SoftLra");
+}
+
+#[test]
+fn soft_rods() {
+    check("SoftRods");
+}
+
+#[test]
+fn soft_skinned() {
+    check("SoftSkinned");
+}
+
+#[test]
+fn soft_skinned_nan() {
+    check("SoftSkinnedNan");
+}
+
+#[test]
+fn soft_kinematic() {
+    check("SoftKinematic");
+}
+
+#[test]
+fn soft_force() {
+    check("SoftForce");
+}
+
+#[test]
+fn soft_update_position() {
+    check("SoftUpdatePosition");
+}
+
+#[test]
+fn soft_vertex_radius() {
+    check("SoftVertexRadius");
+}
+
+#[test]
+fn soft_listener() {
+    check("SoftListener");
+}
+
+#[test]
+fn soft_sensor() {
+    check("SoftSensor");
+}
