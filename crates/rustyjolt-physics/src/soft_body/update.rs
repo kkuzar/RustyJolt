@@ -5,8 +5,6 @@
 
 //! The update of one soft body. C++: `SoftBodyUpdateContext`, `ParallelUpdate` and `CustomUpdate`.
 
-#![allow(dead_code)] // S9 uses it
-
 mod states;
 #[cfg(all(test, not(loom)))]
 mod tests;
@@ -39,7 +37,7 @@ pub(crate) struct SoftBodyUpdate {
     pub body_id: BodyID,
     /// At the start of the update.
     motion: Arc<SoftBodyMotionProperties>,
-    center_of_mass_transform: RMat44,
+    pub center_of_mass_transform: RMat44,
     forces: Forces,
     displacement_due_to_gravity: Vec3,
     delta_time: f32,
@@ -125,8 +123,10 @@ impl SoftBodyUpdate {
         }
     }
 
-    /// The result of [`determine_colliding_shapes`]. Before the first [`Self::parallel_update`].
-    pub fn set_colliding_bodies(&self, bodies: CollidingBodies) {
+    /// Finds the bodies that the soft body can hit, see [`determine_colliding_shapes`]. Before the first
+    /// [`Self::parallel_update`].
+    pub fn determine_colliding_shapes(&self, search: &CollisionSearch, read: &mut ReadBodies) {
+        let bodies = determine_colliding_shapes(search, &self.motion, read);
         self.states.set_num_sensors(bodies.sensors.len() as u32);
         *self.bodies.write().unwrap_or_else(PoisonError::into_inner) = bodies;
     }
@@ -157,8 +157,8 @@ impl SoftBodyUpdate {
 
     /// After [`EStatus::Done`]: what to add to the linear and angular velocity of the bodies that were hit, in world
     /// space, in the order of the broad phase. C++: `UpdateRigidBodyVelocities`.
-    pub fn get_velocity_changes(&self) -> Vec<(BodyID, Vec3, Vec3)> {
-        self.output().velocity_changes.clone()
+    pub fn get_velocity_changes(&self) -> &[(BodyID, Vec3, Vec3)] {
+        &self.output().velocity_changes
     }
 
     /// After [`EStatus::Done`]: how far the body moves, in world space.
@@ -422,13 +422,12 @@ impl PhysicsSystem {
             combine_restitution: self.get_combine_restitution(),
             listener: listener.as_deref(),
         };
-        let bodies = determine_colliding_shapes(&search, &update.motion, &mut |other, f| {
+        update.determine_colliding_shapes(&search, &mut |other, f| {
             let lock = locks.read_multi_for(NAME, &[id, other]);
             if let (Some(soft_body), Some(body)) = (lock.body(0), lock.body(1)) {
                 f(soft_body, body);
             }
         });
-        update.set_colliding_bodies(bodies);
 
         // The body is locked only for the result
         let settings = self.get_physics_settings();
