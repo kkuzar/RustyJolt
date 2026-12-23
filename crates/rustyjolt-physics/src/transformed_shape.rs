@@ -58,10 +58,12 @@ impl TransformedShape {
     /// Finds the closest hit of a ray that is closer than `hit.fraction`. Returns false and does not change `hit` when
     /// there is none. Convex shapes are solid, and the back of triangles also gives hits.
     pub fn cast_ray(&self, ray: &RRayCast, hit: &mut RayCastResult) -> bool {
-        let is_hit = self
-            .shape
-            .as_ref()
-            .is_some_and(|shape| shape.cast_ray(&self.get_local_ray(ray), self.sub_shape_id_creator, hit));
+        self.shape.as_ref().is_some_and(|shape| self.cast_ray_at(shape, ray, hit))
+    }
+
+    /// As [`Self::cast_ray`], for a shape that is not in `self`.
+    pub(crate) fn cast_ray_at(&self, shape: &Shape, ray: &RRayCast, hit: &mut RayCastResult) -> bool {
+        let is_hit = shape.cast_ray(&self.get_local_ray(ray), self.sub_shape_id_creator, hit);
         if is_hit {
             hit.body_id = self.body_id;
         }
