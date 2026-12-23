@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: MIT
 
 //! The order in which a walk visits the 4 children of a node. The walk takes the last one first.
-#![allow(dead_code, reason = "for the compounds and the height field")]
 
 use rustyjolt_math::{UVec4, Vec4};
 
