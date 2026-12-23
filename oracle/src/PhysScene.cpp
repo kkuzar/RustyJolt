@@ -7,6 +7,7 @@
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/ObjectStream/ObjectStreamIn.h>
+#include <Jolt/ObjectStream/ObjectStreamOut.h>
 #include <Jolt/Physics/Collision/CollisionGroup.h>
 #include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
@@ -548,6 +549,19 @@ void sMixedBytes(In &i, Out &o)
 	}
 }
 
+/// The ObjectStream files of the same scenes
+void sMixedObjectStream(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sMixed(i, true);
+	for (ObjectStream::EStreamType type : { ObjectStream::EStreamType::Text, ObjectStream::EStreamType::Binary })
+	{
+		std::stringstream data;
+		if (!ObjectStreamOut::sWriteObject(data, type, *scene))
+			abort();
+		sHash(o, data.str());
+	}
+}
+
 void sMixedCreate(In &i, Out &o)
 {
 	Ref<PhysicsScene> scene = sMixed(i, false);
@@ -559,6 +573,35 @@ void sMixedCreate(In &i, Out &o)
 	copy->FromPhysicsSystem(&system.mSystem);
 	o(uint32(copy->GetNumBodies()), uint32(copy->GetNumSoftBodies()), uint32(copy->GetNumConstraints()));
 	sHash(o, sSave(*copy));
+}
+
+/// A state that is not finite can come from random constraints. C++ creates such a body again, Rust refuses it
+bool sFinite(const PhysicsSystem &inSystem)
+{
+	BodyIDVector ids;
+	inSystem.GetBodies(ids);
+	bool finite = true;
+	auto check = [&finite](float inValue) { finite &= std::isfinite(inValue); };
+	for (BodyID id : ids)
+	{
+		BodyLockRead lock(inSystem.GetBodyLockInterface(), id);
+		const Body &body = lock.GetBody();
+		for (int a = 0; a < 3; ++a)
+		{
+			check(Vec3(body.GetPosition())[a]);
+			check(body.GetLinearVelocity()[a]);
+			check(body.GetAngularVelocity()[a]);
+		}
+		check(body.GetRotation().LengthSq());
+		if (body.IsSoftBody())
+			for (const SoftBodyVertex &v : static_cast<const SoftBodyMotionProperties *>(body.GetMotionProperties())->GetVertices())
+				for (int a = 0; a < 3; ++a)
+				{
+					check(v.mPosition[a]);
+					check(v.mVelocity[a]);
+				}
+	}
+	return finite;
 }
 
 /// As sSimulate
@@ -574,6 +617,10 @@ void sMixedSimulate(In &i, Out &o)
 		if (!scene->CreateBodies(&system.mSystem))
 			abort();
 		system.Step(60);
+		bool finite = sFinite(system.mSystem);
+		o(finite);
+		if (!finite)
+			break;
 		sVertices(o, system.mSystem);
 		Ref<PhysicsScene> copy = new PhysicsScene;
 		copy->FromPhysicsSystem(&system.mSystem);
@@ -582,6 +629,6 @@ void sMixedSimulate(In &i, Out &o)
 	}
 }
 
-Register sRegister("phys.scene", { { "bytes", sBytes }, { "create", sCreate }, { "simulate", sSimulate }, { "terrain", sTerrain }, { "mixed_bytes", sMixedBytes }, { "mixed_create", sMixedCreate }, { "mixed_simulate", sMixedSimulate } });
+Register sRegister("phys.scene", { { "bytes", sBytes }, { "create", sCreate }, { "simulate", sSimulate }, { "terrain", sTerrain }, { "mixed_bytes", sMixedBytes }, { "mixed_create", sMixedCreate }, { "mixed_simulate", sMixedSimulate }, { "mixed_object_stream", sMixedObjectStream } });
 
 }

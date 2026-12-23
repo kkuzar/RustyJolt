@@ -52,15 +52,16 @@ fn physics_constraint_user_data() {
     let c = PhysicsTestContext::new(1.0 / 60.0, 1);
 
     // Create a body
-    let cube = BoxShape::new(Vec3::one(), DEFAULT_CONVEX_RADIUS, None).unwrap();
-    let settings =
-        BodyCreationSettings::new(cube, RVec3::zero(), Quat::identity(), EMotionType::Dynamic, layers::MOVING);
-    let body = c.system.get_body_interface().create_body_without_id(&settings).unwrap();
+    let (position, rotation) = (RVec3::zero(), Quat::identity());
+    let (motion_type, quality) = (EMotionType::Dynamic, EMotionQuality::Discrete);
+    let body =
+        c.create_box(position, rotation, motion_type, quality, layers::MOVING, Vec3::one(), EActivation::Activate);
 
     // Create constraint with user data
     let mut constraint_settings = PointConstraintSettings::default();
     constraint_settings.base.base.user_data = 0x1234567887654321;
-    let mut constraint = constraint_settings.create(body.as_ref(), Body::fixed_to_world());
+    let lock = c.system.get_body_lock_interface().read(body).unwrap();
+    let mut constraint = constraint_settings.create(lock.body(), Body::fixed_to_world());
     assert_eq!(constraint.base().user_data, 0x1234567887654321);
 
     // Change the user data
