@@ -13,7 +13,7 @@ use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::save_object;
-use rustyjolt_testkit::{Golden, In, Out};
+use rustyjolt_testkit::{Canonical, Golden, In, Out, canonical_state};
 use std::sync::Arc;
 
 fn quat(i: &mut In) -> Quat {
@@ -141,7 +141,7 @@ impl Log {
     fn velocities(&mut self, applied: bool, bodies: &[BodyStep; 2]) {
         self.0.extend(u32::from(applied).to_le_bytes());
         for v in bodies.iter().flat_map(|b| [b.get_linear_velocity(), b.get_angular_velocity()]) {
-            (0..3).for_each(|i| self.0.extend(v[i].to_le_bytes()));
+            (0..3).for_each(|i| self.0.extend(v[i].canonical().to_le_bytes()));
         }
     }
 
@@ -149,9 +149,9 @@ impl Log {
         self.0.extend(u32::from(applied).to_le_bytes());
         for b in bodies {
             let (position, rotation) = (b.get_center_of_mass_position(), b.get_rotation());
-            (0..3).for_each(|i| self.0.extend(position[i].to_le_bytes()));
+            (0..3).for_each(|i| self.0.extend(position[i].canonical().to_le_bytes()));
             let rotation = [rotation.get_x(), rotation.get_y(), rotation.get_z(), rotation.get_w()];
-            rotation.into_iter().for_each(|v| self.0.extend(v.to_le_bytes()));
+            rotation.into_iter().for_each(|v| self.0.extend(v.canonical().to_le_bytes()));
         }
     }
 }
@@ -264,7 +264,7 @@ fn case(i: &mut In, o: &mut Out, manager: &BodyManager, ids: [BodyID; 2], offset
         let mut state = StateRecorder::default();
         c.save_state(&mut state).unwrap();
         log.0.extend((state.get_data().len() as u32).to_le_bytes());
-        log.0.extend(hash_bytes(state.get_data(), HASH_SEED).to_le_bytes());
+        log.0.extend(hash_bytes(&canonical_state(state.get_data()), HASH_SEED).to_le_bytes());
     }
     o.u32(log.0.len() as u32 / 4);
     o.u64(hash_bytes(&log.0, HASH_SEED));
