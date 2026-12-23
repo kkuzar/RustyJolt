@@ -55,6 +55,9 @@ mod transformed_shape;
 mod collision_response;
 #[path = "golden/decorators.rs"]
 mod decorators;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_shapes.rs"]
+mod draw_shapes;
 #[path = "golden/height_field.rs"]
 mod height_field;
 #[path = "golden/height_field_query.rs"]

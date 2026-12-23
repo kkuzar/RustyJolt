@@ -403,6 +403,52 @@ pub trait CustomShape: Any + Send + Sync {
         make_non_zero_scale(scale)
     }
 
+    /// Draws the shape. The default draws nothing. C++: `Draw`.
+    #[cfg(feature = "debug-renderer")]
+    fn draw(
+        &self,
+        _renderer: &dyn rustyjolt_debug::DebugRenderer,
+        _center_of_mass_transform: RMat44,
+        _scale: Vec3,
+        _settings: &ShapeDrawSettings,
+    ) {
+    }
+
+    /// The default draws the support function of a convex shape. C++: `DrawGetSupportFunction`.
+    #[cfg(feature = "debug-renderer")]
+    fn draw_get_support_function(
+        &self,
+        renderer: &dyn rustyjolt_debug::DebugRenderer,
+        center_of_mass_transform: RMat44,
+        scale: Vec3,
+        color: rustyjolt_math::Color,
+        draw_support_direction: bool,
+    ) {
+        if self.get_type() != EShapeType::Convex {
+            return;
+        }
+        let mut buffer = SupportBuffer::default();
+        if let Some(support) = self.get_support_function(ESupportMode::ExcludeConvexRadius, &mut buffer, scale) {
+            let com = center_of_mass_transform;
+            super::draw::convex_support_function(renderer, com, support, color, draw_support_direction);
+        }
+    }
+
+    /// The default draws the supporting faces of a convex shape. C++: `DrawGetSupportingFace`.
+    #[cfg(feature = "debug-renderer")]
+    fn draw_get_supporting_face(
+        &self,
+        renderer: &dyn rustyjolt_debug::DebugRenderer,
+        center_of_mass_transform: RMat44,
+        scale: Vec3,
+    ) {
+        if self.get_type() == EShapeType::Convex {
+            super::draw::convex_supporting_face(renderer, center_of_mass_transform, &|direction, face| {
+                self.get_supporting_face(SubShapeID::default(), direction, scale, Mat44::identity(), face);
+            });
+        }
+    }
+
     /// Saves the shape without its materials and children. It starts with [`ShapeBase::save_binary_state`].
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
         self.base().save_binary_state(self.get_sub_type(), stream)

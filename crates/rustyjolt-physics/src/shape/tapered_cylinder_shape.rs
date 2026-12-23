@@ -83,8 +83,8 @@ pub struct TaperedCylinderShape {
     /// The base class of C++. Change its values before the shape becomes a [`Shape`].
     pub base: ConvexShape,
     /// The Y of the top, relative to the center of mass.
-    top: f32,
-    bottom: f32,
+    pub(super) top: f32,
+    pub(super) bottom: f32,
     top_radius: f32,
     bottom_radius: f32,
     convex_radius: f32,
