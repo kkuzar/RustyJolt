@@ -28,6 +28,10 @@ pub fn find_collisions(world: &Arc<StepWorld>, step: &Step, job: u32, scope: &Jo
         manifolds: Manifolds::default(),
         early_out_fraction: CollisionCollectorTraitsCollideShape::INITIAL_EARLY_OUT_FRACTION,
     };
+    #[cfg(feature = "debug-renderer")]
+    {
+        pairs.writer.draw = world.options.debug_draw.as_deref();
+    }
     // Without bodies the job starts with the pairs of the next job
     let mut read_queue = (job + 1) % step.body_pairs.num_queues();
     loop {

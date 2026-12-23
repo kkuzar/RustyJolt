@@ -6,5 +6,7 @@
 //! What the physics draws with a [`DebugRenderer`](rustyjolt_debug::DebugRenderer).
 
 mod bodies;
+mod step;
 
 pub use bodies::{BodyDrawFilter, BodyDrawSettings, EShapeColor};
+pub(crate) use step::{DrawnContact, StepDraw};

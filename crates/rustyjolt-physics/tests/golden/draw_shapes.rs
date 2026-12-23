@@ -22,7 +22,7 @@ fn no_negative_zero(b: &AABox) -> AABox {
 }
 
 /// The `Logger` of the oracle: a recorder, and beside its bytes what it does not record.
-struct Logger {
+pub(super) struct Logger {
     base: DebugRendererBase,
     recorder: DebugRendererRecorder,
     extra: Mutex<Vec<u32>>,
@@ -31,7 +31,7 @@ struct Logger {
 }
 
 impl Logger {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let logger = Self {
             base: DebugRendererBase::default(),
             recorder: DebugRendererRecorder::new(),
@@ -47,7 +47,7 @@ impl Logger {
         self
     }
 
-    fn result(&self, o: &mut Out) {
+    pub(super) fn result(&self, o: &mut Out) {
         self.recorder.end_frame();
         let bytes = self.recorder.take_bytes();
         o.u32(bytes.len() as u32);
