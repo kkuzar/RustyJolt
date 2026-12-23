@@ -174,7 +174,7 @@ struct Case
 		}
 		StateRecorderImpl state;
 		ioConstraint.SaveState(state);
-		Bytes(state.GetData());
+		Bytes(sCanonicalState(state.GetData()));
 	}
 
 	void		End(const TwoBodyConstraint &inConstraint)
