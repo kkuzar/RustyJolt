@@ -6,9 +6,10 @@
 //! See `oracle/src/PhysHull.cpp`.
 
 use super::{put, vec3};
-use rustyjolt_geometry::{AABox, Plane};
+use rustyjolt_geometry::{AABox, Plane, Support};
 use rustyjolt_math::*;
 use rustyjolt_physics::{Face, *};
+use rustyjolt_stream::StreamIn;
 use rustyjolt_testkit::{Golden, In, Out};
 use std::array::from_fn;
 use std::sync::OnceLock;
@@ -98,16 +99,54 @@ fn create(i: &mut In, o: &mut Out) {
         }
         settings
     };
-    let result = settings.create();
+    put_result(o, &settings.create());
+}
+
+fn put_bytes(o: &mut Out, shape: &Shape) {
+    let mut bytes = Vec::new();
+    shape.save_binary_state(&mut bytes).unwrap();
+    o.u32s(&[bytes.len() as u32, hash(&bytes)]);
+}
+
+/// The bytes of the shape, or the error.
+fn put_result(o: &mut Out, result: &ShapeResult) {
     o.bool(result.is_ok());
     match result {
-        Ok(shape) => {
-            let mut bytes = Vec::new();
-            shape.save_binary_state(&mut bytes).unwrap();
-            o.u32s(&[bytes.len() as u32, hash(&bytes)]);
-        }
+        Ok(shape) => put_bytes(o, shape),
         Err(e) => o.u32(hash(e.0.as_bytes())),
     }
+}
+
+/// Support points without the convex radius.
+fn put_shrunk(i: &mut In, o: &mut Out, shape: &Shape, scale: Vec3) {
+    let mut buffer = SupportBuffer::default();
+    let support = shape.get_support_function(ESupportMode::ExcludeConvexRadius, &mut buffer, scale).unwrap();
+    o.f32(support.get_convex_radius());
+    (0..4).for_each(|_| put(o, support.get_support(vec3(i))));
+}
+
+fn limits(i: &mut In, o: &mut Out) {
+    i.u32();
+    for _ in 0..4 {
+        let points = (0..i.u32()).map(|_| vec3(i)).collect();
+        let mut settings = ConvexHullShapeSettings::new(points, 0.05, None);
+        settings.hull_tolerance = i.f32();
+        let result = settings.create();
+        put_result(o, &result);
+        if let Ok(shape) = result {
+            put_shrunk(i, o, &shape, Vec3::one());
+        }
+    }
+}
+
+fn restore(i: &mut In, o: &mut Out) {
+    i.u32();
+    let length = i.u32() as usize;
+    let bytes: Vec<u8> = (0..length.div_ceil(4)).flat_map(|_| i.u32().to_le_bytes()).collect();
+    let shape = Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &bytes[..length])).unwrap();
+    put_bytes(o, &shape);
+    put_shrunk(i, o, &shape, Vec3::one());
+    put_shrunk(i, o, &shape, Vec3::new(1.0, -1.5, 0.5));
 }
 
 fn queries(i: &mut In, o: &mut Out) {
@@ -139,7 +178,6 @@ fn queries(i: &mut In, o: &mut Out) {
         put_face(o, &face);
     }
     for mode in [ESupportMode::ExcludeConvexRadius, ESupportMode::IncludeConvexRadius, ESupportMode::Default] {
-        use rustyjolt_geometry::Support;
         let mut buffer = SupportBuffer::default();
         let support = shape.get_support_function(mode, &mut buffer, scale).unwrap();
         o.f32(support.get_convex_radius());
@@ -308,6 +346,8 @@ fn collide(i: &mut In, o: &mut Out) {
 fn hulls() {
     let g = Golden::load("phys.hull");
     g.check("create", create);
+    g.check("limits", limits);
+    g.check("restore", restore);
     g.check("queries", queries);
     g.check("rays", |i, o| {
         let (shape, _) = any_hull(i);

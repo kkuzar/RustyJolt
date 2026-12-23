@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::base::invalid;
+use super::convex_shape::furthest;
 use super::get_triangles_context::{GetTrianglesContext, Triangles};
 use crate::shape::scale_helpers::{is_inside_out, is_not_scaled, scale_convex_radius};
 use crate::*;
@@ -80,20 +81,23 @@ struct Point {
     /// How many of its faces, 1 to 3, set where the corner goes when the hull shrinks by the convex radius.
     num_faces_for_shrinking: u32,
     num_faces: u32,
+    /// The fourth float of the position in the file. It has no meaning, but a restored hull saves the same bytes again.
+    w: f32,
 }
 
-/// C++ saves the whole struct. That includes the fourth float of `position`, which has no meaning and is Z for points that
-/// were made from three numbers, and a number that is not used.
+/// C++ saves the whole struct. For a new hull the fourth float of the position is what C++ has for points from
+/// `Vec3(x, y, z)`: Z. Points that C++ calculated, for example with `Mat44 * Vec3`, can have another value there. The last
+/// number is not used.
 impl BinaryState for Point {
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
         self.position.save_binary_state(stream)?;
-        self.position.get_z().save_binary_state(stream)?;
+        self.w.save_binary_state(stream)?;
         [self.first_face, self.num_faces_for_shrinking, self.num_faces, 0].save_binary_state(stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.position.restore_binary_state(stream)?;
-        0.0_f32.restore_binary_state(stream)?;
+        self.w.restore_binary_state(stream)?;
         let mut numbers = [0; 4];
         numbers.restore_binary_state(stream)?;
         [self.first_face, self.num_faces_for_shrinking, self.num_faces, _] = numbers;
@@ -146,27 +150,7 @@ pub struct HullWithConvexScaled<'a>(&'a [Point], Vec3);
 /// The point that is furthest in `direction`, zero if none is further than `-f32::MAX`.
 #[inline(always)]
 fn get_support(points: &[Point], direction: Vec3, scaled: impl Fn(Vec3) -> Vec3) -> Vec3 {
-    // The index instead of the point, so that the compiler does not make a branch that is hard to predict. The points with
-    // an even and an odd index are separate, so that the processor does not wait for the comparison before.
-    let mut best = [(points.len(), -f32::MAX); 2];
-    let mut test = |lane: usize, i: usize, point: &Point| {
-        let dot = scaled(point.position).dot(direction);
-        if dot > best[lane].1 {
-            best[lane] = (i, dot);
-        }
-    };
-    let (pairs, last) = points.as_chunks::<2>();
-    for (i, [even, odd]) in pairs.iter().enumerate() {
-        test(0, 2 * i, even);
-        test(1, 2 * i + 1, odd);
-    }
-    if let [last] = last {
-        test(0, points.len() - 1, last);
-    }
-    // C++ takes the first point of those with the same distance
-    let [even, odd] = best;
-    let best = if odd.1 > even.1 || (odd.1 == even.1 && odd.0 < even.0) { odd.0 } else { even.0 };
-    points.get(best).map_or(Vec3::zero(), |point| scaled(point.position))
+    furthest(points, |point| scaled(point.position).dot(direction)).map_or(Vec3::zero(), |point| scaled(point.position))
 }
 
 impl HullWithConvex<'_> {
@@ -333,7 +317,7 @@ impl ConvexHullShape {
                 let new_index = *new_indices[i].get_or_insert_with(|| {
                     let position = settings.points[i] - center_of_mass;
                     shape.local_bounds.encapsulate(position);
-                    shape.points.push(Point { position, ..Default::default() });
+                    shape.points.push(Point { position, w: position.get_z(), ..Default::default() });
                     shape.points.len() - 1
                 });
                 shape.vertex_idx.push(new_index as u8);
@@ -507,15 +491,16 @@ impl ConvexHullShape {
         if !valid {
             return error("Invalid convex hull");
         }
+        // The squares of the points too, because the queries calculate with them
         let vectors = [self.center_of_mass, self.local_bounds.min, self.local_bounds.max];
-        let mut numbers = (vectors.into_iter().chain(self.points.iter().map(|p| p.position)))
-            .flat_map(|v| [v.get_x(), v.get_y(), v.get_z()])
+        let mut numbers = (vectors.into_iter().flat_map(|v| [v.get_x(), v.get_y(), v.get_z()]))
+            .chain(self.points.iter().map(|p| p.position.length_sq()))
             .chain(self.planes.iter().map(Plane::get_constant))
             .chain([self.volume, self.convex_radius, self.inner_radius]);
         if !numbers.all(f32::is_finite) {
+            // Also for a new hull that is so thin or large that a face has no normal and its plane is NaN. C++ accepts it.
             return error("The convex hull is not finite");
         }
-        // Without a normal the size of the hull was too large for a float
         if !self.planes.iter().all(|p| p.get_normal().is_normalized(1.0e-3)) {
             return error("The convex hull has an invalid plane");
         }
@@ -1098,9 +1083,23 @@ impl HullTriangles<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::format_g;
+    use super::*;
 
     /// The results of `printf`.
+    /// The builder gives no such hull.
+    #[test]
+    fn a_point_with_one_face_is_an_error() {
+        let mut shape = ConvexHullShape::empty();
+        shape.points = vec![Point::default(); 3];
+        shape.vertex_idx = vec![0, 1, 2, 0, 2, 1];
+        shape.planes = vec![Plane::new(Vec3::axis_x(), 0.0); 2];
+        shape.faces = vec![HullFace { first_vertex: 0, num_vertices: 3 }];
+        let text = "A point must be connected to 2 or more faces!";
+        assert_eq!(shape.add_faces_of_point(0).map_err(|e| e.to_string()), Err(text.into()));
+        shape.faces.push(HullFace { first_vertex: 3, num_vertices: 3 });
+        assert_eq!(shape.add_faces_of_point(0), Ok(()));
+    }
+
     #[test]
     fn numbers_as_in_c() {
         for (v, text) in [

@@ -137,6 +137,7 @@ fn restored_values_are_tested() {
         }
         (0..3).for_each(|i| assert_eq!(error(CONVEX_RADIUS + 4 * i, &v), not_finite()));
     }
+    assert_eq!(error(POINTS + 4, &f32::MAX.to_le_bytes()), not_finite());
     for v in [f32::NAN, 2.0] {
         assert_eq!(error(PLANES + 4, &v.to_le_bytes()), Some("The convex hull has an invalid plane".into()));
     }
@@ -157,6 +158,20 @@ fn restored_values_are_tested() {
     assert_eq!(error(face + 2, &u16::MAX.to_le_bytes()), invalid());
     assert_eq!(error(VERTEX_IDX + 4, &[4]), invalid());
     assert_eq!(error(FACE_IDX + 4, &4_u16.to_le_bytes()), invalid());
+
+    // The last point with fewer faces, as (for shrinking, all)
+    let last_point = |for_shrinking: u32, all: usize| {
+        let mut data = data.clone();
+        let point = POINTS + 4 + 3 * 32;
+        data[point + 20..point + 24].copy_from_slice(&for_shrinking.to_le_bytes());
+        data[point + 24..point + 28].copy_from_slice(&(all as u32).to_le_bytes());
+        data[FACE_IDX..FACE_IDX + 4].copy_from_slice(&(9 + all as u32).to_le_bytes());
+        data.drain(CONVEX_RADIUS - 2 * (3 - all)..CONVEX_RADIUS);
+        restore(&data).err().map(|e| e.to_string())
+    };
+    assert_eq!(last_point(2, 2), None);
+    assert_eq!(last_point(3, 2), invalid());
+    assert_eq!(last_point(1, 1), invalid());
 
     // Without points and faces
     let empty = [&data[..POINTS], &[0; 5 * 4], &data[CONVEX_RADIUS..]].concat();
