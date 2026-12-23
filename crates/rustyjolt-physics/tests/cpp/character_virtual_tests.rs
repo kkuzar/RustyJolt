@@ -5,6 +5,8 @@
 
 //! `CharacterVirtualTests`.
 
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
+
 use crate::common::{Approx, assert_approx};
 use crate::logging_character_contact_listener::{EType, LoggingCharacterContactListener};
 use crate::physics_step_listener_tests::physics_test_context::PhysicsTestContext;
@@ -548,8 +550,7 @@ fn walk_stairs() {
         character.update_settings.walk_stairs_step_up = Vec3::new(0.0, 0.4, 0.0);
 
         // Calculate time it should take to move up the stairs at constant speed
-        let movement_time =
-            (NUM_STEPS as f32 * STEP_HEIGHT + radius_and_padding) / character.horizontal_speed.get_z();
+        let movement_time = (NUM_STEPS as f32 * STEP_HEIGHT + radius_and_padding) / character.horizontal_speed.get_z();
         // In practice there is a bit of slowdown while stair stepping, so add a bit of slack
         let max_steps = (1.5 * (movement_time / time_step).round()) as u32;
 
@@ -590,8 +591,7 @@ fn rotating_platform() {
     let c = PhysicsTestContext::default();
 
     let half_extent = Vec3::new(FLOOR_HALF_WIDTH, FLOOR_HALF_HEIGHT, FLOOR_HALF_WIDTH);
-    let platform =
-        create_box(&c, RVec3::zero(), Quat::identity(), EMotionType::Kinematic, layers::MOVING, half_extent);
+    let platform = create_box(&c, RVec3::zero(), Quat::identity(), EMotionType::Kinematic, layers::MOVING, half_extent);
     c.step(platform, |b| b.set_allow_sleeping(false));
 
     // Create character so that it is touching the box
@@ -628,8 +628,7 @@ fn moving_platform_up() {
     let c = PhysicsTestContext::default();
 
     let half_extent = Vec3::new(FLOOR_HALF_WIDTH, FLOOR_HALF_HEIGHT, FLOOR_HALF_WIDTH);
-    let platform =
-        create_box(&c, RVec3::zero(), Quat::identity(), EMotionType::Kinematic, layers::MOVING, half_extent);
+    let platform = create_box(&c, RVec3::zero(), Quat::identity(), EMotionType::Kinematic, layers::MOVING, half_extent);
     c.step(platform, |b| b.set_allow_sleeping(false));
 
     // Create character so that it is touching the box
@@ -849,8 +848,7 @@ fn initially_intersecting2() {
     const SIZE: f32 = 1.0;
     const THICKNESS: f32 = 0.1;
     let slope_angle = degrees_to_radians(75.0);
-    let shape: Shape =
-        BoxShape::new(Vec3::new(SIZE, THICKNESS, SIZE), DEFAULT_CONVEX_RADIUS, None).unwrap().into();
+    let shape: Shape = BoxShape::new(Vec3::new(SIZE, THICKNESS, SIZE), DEFAULT_CONVEX_RADIUS, None).unwrap().into();
     for angle in [slope_angle, -slope_angle] {
         static_body(&c, shape.clone(), RVec3::zero(), Quat::rotation(Vec3::axis_z(), angle));
     }
@@ -878,8 +876,7 @@ fn initially_intersecting2() {
     for _ in 0..NUM_STEPS {
         character.step();
     }
-    let mut expected_position =
-        starting_position + character.horizontal_speed * NUM_STEPS as f32 * c.delta_time;
+    let mut expected_position = starting_position + character.horizontal_speed * NUM_STEPS as f32 * c.delta_time;
     expected_position.set_y(0.0);
     assert_approx!(character.position(), expected_position, 0.05);
 }
@@ -962,8 +959,7 @@ fn character_vs_character() {
     character1.step();
 
     // Expect that it ends up at the box
-    let expected_colliding_with_box =
-        box_position - Vec3::new(character1_radius + box_extent.get_x(), 0.0, 0.0);
+    let expected_colliding_with_box = box_position - Vec3::new(character1_radius + box_extent.get_x(), 0.0, 0.0);
     assert_approx!(character1.position(), expected_colliding_with_box);
     assert_eq!(character1.num_contacts(), 2);
     assert!(character1.has_collided_with(floor_id));
