@@ -541,8 +541,15 @@ impl World {
         }
         let mut recorder = StateRecorder::default();
         system.contacts.save_state(&mut recorder, None).unwrap();
-        self.log.u(recorder.get_data().len() as u32);
-        self.log.u64(hash_bytes(recorder.get_data(), HASH_SEED));
+        // The sign of a NaN differs per CPU and compiler. The floats are not aligned.
+        let mut data = recorder.get_data().to_vec();
+        let mut at = 0;
+        while let Some(i) = data[at..].windows(4).position(|bytes| bytes == [0, 0, 0xc0, 0xff]) {
+            data[at + i + 3] = 0x7f;
+            at += i + 4;
+        }
+        self.log.u(data.len() as u32);
+        self.log.u64(hash_bytes(&data, HASH_SEED));
         self.log.hash(o);
 
         let sleep = self.s.next(2 * ids.len() as u32) as usize;
@@ -566,11 +573,6 @@ fn contact_solver() {
             if w == 0 { o.u32s(&log.0) } else { o.u64(log.get_hash()) }
         }
     });
-    // Without the hash of the saved state
-    let hash = |log: &mut Log| {
-        log.0.truncate(log.0.len() - 3);
-        log.get_hash()
-    };
     golden.check("not_a_number", |i, o| {
         let mut world = World::new(i.u32(), None);
         let mut log = Log::default();
@@ -579,16 +581,21 @@ fn contact_solver() {
             world.reset_velocities = n == 2;
             world.step(&mut log);
         }
-        o.u64(hash(&mut log));
+        o.u64(log.get_hash());
     });
     golden.check("overflow", |i, o| {
-        let (seed, scale) = (i.u32(), i.f32());
-        for w in 0..8 {
-            let mut world = World::new(seed.wrapping_add(0x9e3779b9_u32.wrapping_mul(w)), Some(scale));
+        let mut run = |seed: u32, scale: f32| {
+            let mut world = World::new(seed, Some(scale));
             world.reset_velocities = true;
             let mut log = Log::default();
             world.step(&mut log);
-            o.u64(hash(&mut log));
+            o.u64(log.get_hash());
+        };
+        let (seed, scale) = (i.u32(), i.f32());
+        for w in 0..8 {
+            run(seed.wrapping_add(0x9e3779b9_u32.wrapping_mul(w)), scale);
         }
+        // Friction with mass in one direction only
+        run(i.u32(), i.f32());
     });
 }
