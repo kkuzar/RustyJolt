@@ -90,7 +90,7 @@ impl Characters {
     pub fn update(&mut self, system: &PhysicsSystem, delta_time: f32) {
         // Change direction every 2 seconds
         self.time += delta_time;
-        let mut count = (self.time / 2.0) as u64 * u64::from(NUM_CHARACTERS_X) * u64::from(NUM_CHARACTERS_Y);
+        let first = (self.time / 2.0) as u64 * u64::from(NUM_CHARACTERS_X) * u64::from(NUM_CHARACTERS_Y);
 
         let broad_phase_layer = system.get_default_broad_phase_layer_filter(MOVING);
         let object_layer = system.get_default_layer_filter(MOVING);
@@ -100,7 +100,7 @@ impl Characters {
             ..Default::default()
         };
         let gravity = system.get_gravity();
-        for character in &mut self.characters {
+        for (count, character) in (first..).zip(&mut self.characters) {
             // The new vertical velocity: zero on the ground and not moving away from it
             let mut velocity = if character.get_ground_state() == EGroundState::OnGround
                 && character.get_linear_velocity().get_y() < 0.1
@@ -115,14 +115,15 @@ impl Characters {
             let hash = count.get_hash();
             let (x, y, speed) = (hash % 10, (hash / 10) % 10, (hash / 100) % 10);
             let target = RVec3::new(4.0 * x as Real - 20.0, 5.0, 4.0 * y as Real - 20.0);
-            let mut direction = Vec3::from(target - character.get_position()).normalized_or(Vec3::zero());
+            #[allow(clippy::useless_conversion)] // RVec3 is Vec3 in single precision
+            let to_target = Vec3::from(target - character.get_position());
+            let mut direction = to_target.normalized_or(Vec3::zero());
             direction.set_y(0.0);
             velocity += (5.0 + 0.5 * speed as f32) * direction;
             character.set_linear_velocity(velocity);
 
             let settings = ExtendedUpdateSettings::default();
             character.extended_update(system, delta_time, gravity, &settings, &filters);
-            count += 1;
         }
     }
 

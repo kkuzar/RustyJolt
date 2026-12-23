@@ -64,12 +64,12 @@ fn large_mesh() {
 fn ragdoll() {
     // 500 steps: legacy/.github/workflows/determinism_check.yml
     let release = ["0xc1238c2304dda19", "0x3567084826df4c15"];
-    check_scene("Ragdoll", (30, ["@RD_f", "@RD_d"]), release);
+    check_scene("Ragdoll", (30, ["0x505af9ef4effd198", "0x63696962bb2f1842"]), release);
 }
 
 #[test]
 fn character_virtual() {
     // 500 steps: legacy/.github/workflows/determinism_check.yml
     let release = ["0xf32f89985ee2bd80", "0x29959eb211cb7e43"];
-    check_scene("CharacterVirtual", (100, ["@CV_f", "@CV_d"]), release);
+    check_scene("CharacterVirtual", (100, ["0xa866ae2d978246b6", "0x9a9013a299be26db"]), release);
 }
