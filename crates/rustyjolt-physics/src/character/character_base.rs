@@ -137,7 +137,6 @@ impl CharacterBase {
     }
 
     /// If the system of slopes is off: the maximum angle is close to 0.
-    #[allow(dead_code)] // For the ground of `CharacterVirtual`
     pub(crate) fn has_no_max_slope(&self) -> bool {
         self.cos_max_slope_angle > NO_MAX_SLOPE_ANGLE
     }

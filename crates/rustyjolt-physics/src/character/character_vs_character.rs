@@ -3,10 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)]
-
 use crate::*;
 use rustyjolt_core::sync::RwLock;
+use rustyjolt_geometry::ray_aabox_hits_direction;
 use rustyjolt_math::{Quat, RMat44, RVec3, Vec3};
 use std::sync::Arc;
 
@@ -118,19 +117,32 @@ pub trait CharacterVsCharacterCollision: Send + Sync {
 /// Tests all characters of a list, in the order in which they were added.
 #[derive(Default)]
 pub struct CharacterVsCharacterCollisionSimple {
-    #[allow(dead_code)] // Until the functions are ported
     characters: RwLock<Vec<Arc<CharacterHandle>>>,
 }
 
 impl CharacterVsCharacterCollisionSimple {
     /// Adds a character, see [`CharacterVirtual::get_handle`].
     pub fn add(&self, character: Arc<CharacterHandle>) {
-        todo!()
+        self.characters.write().unwrap().push(character);
     }
 
     /// Removes a character, the others keep their order.
     pub fn remove(&self, character: &CharacterHandle) {
-        todo!()
+        let mut characters = self.characters.write().unwrap();
+        if let Some(i) = characters.iter().position(|c| std::ptr::eq(c.as_ref(), character)) {
+            characters.remove(i);
+        }
+    }
+
+    /// The living characters other than `character`. A copy, so that no lock is held during a callback, which can
+    /// change the list.
+    fn others(&self, character: &CharacterVirtual) -> impl Iterator<Item = (Arc<CharacterHandle>, CharacterState)> {
+        let own = Arc::as_ptr(character.get_handle());
+        let characters = self.characters.read().unwrap().clone();
+        characters.into_iter().filter(move |c| Arc::as_ptr(c) != own).filter_map(|c| {
+            let state = c.get_state();
+            state.is_alive.then_some((c, state))
+        })
     }
 }
 
@@ -143,7 +155,40 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple {
         base_offset: RVec3,
         collector: &mut dyn CharacterCollideShapeCollector,
     ) {
-        todo!()
+        // Relative to the base offset. The shapes have no padding, the character corrects for that
+        let transform1 = center_of_mass_transform.post_translated(-base_offset).to_mat44();
+        let shape1 = character.get_shape();
+        let bounds1 = shape1.get_world_space_bounds(transform1, Vec3::one());
+
+        for (other, state) in self.others(character) {
+            if collector.should_early_out() {
+                break;
+            }
+            let transform2 = state.get_center_of_mass_transform().post_translated(-base_offset).to_mat44();
+            // With the padding of the other one, to find its outer shell
+            let mut settings2 = *settings;
+            settings2.max_separation_distance = settings.max_separation_distance + state.character_padding;
+            let mut bounds2 = state.shape.get_world_space_bounds(transform2, Vec3::one());
+            bounds2.expand_by(Vec3::replicate(settings2.max_separation_distance));
+            if !bounds1.overlaps(&bounds2) {
+                continue;
+            }
+            collector.set_other_character(Some(&other));
+            CollisionDispatch::collide_shape_vs_shape(
+                shape1,
+                &state.shape,
+                Vec3::one(),
+                Vec3::one(),
+                &transform1,
+                &transform2,
+                SubShapeIDCreator::default(),
+                SubShapeIDCreator::default(),
+                &settings2,
+                collector,
+                ShapeFilterArg::default(),
+            );
+        }
+        collector.set_other_character(None);
     }
 
     fn cast_character(
@@ -155,6 +200,36 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple {
         base_offset: RVec3,
         collector: &mut dyn CharacterCastShapeCollector,
     ) {
-        todo!()
+        let transform1 = center_of_mass_transform.post_translated(-base_offset).to_mat44();
+        let shape_cast = ShapeCast::new(character.get_shape(), Vec3::one(), transform1, direction);
+        let origin = shape_cast.shape_world_bounds.get_center();
+        let extents = shape_cast.shape_world_bounds.get_extent() + Vec3::replicate(settings.extra_convex_radius);
+
+        for (other, state) in self.others(character) {
+            if collector.should_early_out() {
+                break;
+            }
+            let transform2 = state.get_center_of_mass_transform().post_translated(-base_offset).to_mat44();
+            let mut settings2 = *settings;
+            settings2.extra_convex_radius = settings.extra_convex_radius + state.character_padding;
+            let mut bounds2 = state.shape.get_world_space_bounds(transform2, Vec3::one());
+            bounds2.expand_by(extents + Vec3::replicate(state.character_padding));
+            if !ray_aabox_hits_direction(origin, direction, &bounds2) {
+                continue;
+            }
+            collector.set_other_character(Some(&other));
+            CollisionDispatch::cast_shape_vs_shape_world_space(
+                &shape_cast,
+                &settings2,
+                &state.shape,
+                Vec3::one(),
+                ShapeFilterArg::default(),
+                &transform2,
+                SubShapeIDCreator::default(),
+                SubShapeIDCreator::default(),
+                collector,
+            );
+        }
+        collector.set_other_character(None);
     }
 }

@@ -99,7 +99,6 @@ impl Default for CharacterVirtualSettings {
 
 /// What the listener knows about a contact.
 #[derive(Clone, Copy, Default)]
-#[allow(dead_code)] // Until `tracking.rs` is ported
 struct ListenerContactValue {
     settings: CharacterContactSettings,
     count: i32,
@@ -107,7 +106,6 @@ struct ListenerContactValue {
 
 /// A character without a body in the world. The user owns it and moves it with [`update`](Self::update). Call
 /// [`destroy`](Self::destroy) to remove its inner body.
-#[allow(dead_code)] // Until all functions are ported
 pub struct CharacterVirtual {
     base: CharacterBase,
     shared: Arc<CharacterHandle>,

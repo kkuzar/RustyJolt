@@ -6,6 +6,7 @@
 use super::ListenerContactValue;
 use crate::*;
 use rustyjolt_math::Vec3;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 impl CharacterVirtual {
     /// Asks the listener if the character can touch this.
@@ -61,6 +62,22 @@ impl CharacterVirtual {
         for c in self.active_contacts.iter().filter(|c| c.had_collision) {
             self.listener_contacts.try_emplace(c.key, ListenerContactValue::default());
         }
+    }
+
+    /// Runs `f` between start and finish. After a panic of a callback or a filter the tracking starts again, else no
+    /// contact would get a callback any more.
+    pub(super) fn tracked<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.start_tracking_contact_changes();
+            let result = f(self);
+            self.finish_tracking_contact_changes();
+            result
+        }));
+        result.unwrap_or_else(|panic| {
+            self.tracking_contact_changes = 0;
+            self.listener_contacts.clear_and_keep_memory();
+            resume_unwind(panic)
+        })
     }
 
     /// Calls "removed" for the contacts that are gone.

@@ -3,8 +3,6 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)]
-
 use crate::*;
 use rustyjolt_math::{Quat, RVec3, Vec3};
 
@@ -17,12 +15,28 @@ impl CharacterVirtual {
         max_penetration_depth: f32,
         filters: &CharacterFilters,
     ) -> bool {
-        todo!()
+        if shape.ptr_eq(&self.base.shape) {
+            return true;
+        }
+        if max_penetration_depth < f32::MAX {
+            let movement_direction = self.linear_velocity.normalized_or(Vec3::zero());
+            let mut contacts = Vec::new();
+            self.get_contacts_at_position(system, self.position, movement_direction, shape, &mut contacts, filters);
+            if contacts.iter().any(|c| c.distance < -max_penetration_depth && !c.is_sensor_b) {
+                return false;
+            }
+            // Before the shape changes, so the listener still sees the old one
+            self.store_active_contacts(system, contacts);
+        }
+        self.base.shape = shape.clone();
+        self.publish();
+        true
     }
 
     /// Changes the shape of the inner body.
     pub fn set_inner_body_shape(&self, system: &PhysicsSystem, shape: &Shape) {
-        todo!()
+        // Without a change of the mass this cannot fail
+        system.get_body_interface().set_shape(self.inner_body_id, shape.clone(), false, EActivation::DontActivate).ok();
     }
 
     fn update_inner_body_transform(&self, system: &PhysicsSystem) {
