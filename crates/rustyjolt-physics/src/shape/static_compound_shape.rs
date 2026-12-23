@@ -6,6 +6,7 @@
 use super::base::invalid;
 use super::compound_shape::*;
 use super::compound_shape_visitors::*;
+use super::rotated_translated_shape::ROTATION_TOLERANCE;
 use crate::sort_reverse_and_store::{count_and_sort_trues, sort_reverse_and_store};
 use crate::*;
 use rustyjolt_geometry::{AABox, AABox4, OrientedBox, RayInvDirection, aabox4_vs_box, aabox4_vs_oriented_box};
@@ -29,14 +30,7 @@ rtti!(StaticCompoundShapeSettings, "StaticCompoundShapeSettings": dyn ShapeSetti
 
 impl ShapeSettings for StaticCompoundShapeSettings {
     fn create(&self) -> ShapeResult {
-        self.base.base.cached(|| match &self.base.sub_shapes[..] {
-            [] => Err(ShapeError("Compound needs a sub shape!".into())),
-            [s] if s.position == Vec3::zero() && s.rotation == Quat::identity() => {
-                s.shape.get().unwrap_or(Err(ShapeError("Sub shape is null!".into())))
-            }
-            [s] => RotatedTranslatedShapeSettings::new(s.position, s.rotation, s.shape.clone()).create(),
-            _ => StaticCompoundShape::from_settings(self).map(Shape::from),
-        })
+        self.base.base.cached(|| self.create_with_tolerance(ROTATION_TOLERANCE))
     }
 
     fn base(&self) -> &ShapeSettingsBase {
@@ -45,6 +39,23 @@ impl ShapeSettings for StaticCompoundShapeSettings {
 
     fn base_mut(&mut self) -> &mut ShapeSettingsBase {
         &mut self.base.base
+    }
+}
+
+impl StaticCompoundShapeSettings {
+    /// [`ShapeSettings::create`] for rotations that are not exact, see [`Shape::scale_shape`].
+    pub(super) fn create_with_tolerance(&self, tolerance: f32) -> ShapeResult {
+        match &self.base.sub_shapes[..] {
+            [] => Err(ShapeError("Compound needs a sub shape!".into())),
+            [s] if s.position == Vec3::zero() && s.rotation == Quat::identity() => {
+                s.shape.get().unwrap_or(Err(ShapeError("Sub shape is null!".into())))
+            }
+            [s] => {
+                let settings = RotatedTranslatedShapeSettings::new(s.position, s.rotation, s.shape.clone());
+                RotatedTranslatedShape::with_tolerance(&settings, tolerance).map(Shape::from)
+            }
+            _ => StaticCompoundShape::with_tolerance(self, tolerance).map(Shape::from),
+        }
     }
 }
 
@@ -221,12 +232,16 @@ impl StaticCompoundShape {
     /// The errors that C++ does not have: a rotation that is not normalized, numbers that overflow, more than 100 shapes in
     /// shapes or 2^24 shapes in total, and children that are so unequal in distance that the tree gets too many levels.
     pub fn from_settings(settings: &StaticCompoundShapeSettings) -> std::result::Result<Self, ShapeError> {
+        Self::with_tolerance(settings, ROTATION_TOLERANCE)
+    }
+
+    fn with_tolerance(settings: &StaticCompoundShapeSettings, tolerance: f32) -> std::result::Result<Self, ShapeError> {
         if settings.base.sub_shapes.len() < 2 {
             return Err(ShapeError(
                 "Compound needs at least 2 sub shapes, otherwise you should use a RotatedTranslatedShape!".into(),
             ));
         }
-        let mut data = CompoundData::from_settings(&settings.base)?;
+        let mut data = CompoundData::from_settings(&settings.base, tolerance)?;
         let bounds = |(s, i): (&SubShape, u32)| {
             let transform = Mat44::rotation_translation(s.get_rotation(), s.get_position_com());
             (s.shape.get_world_space_bounds(transform, Vec3::one()), i)
@@ -251,7 +266,7 @@ impl StaticCompoundShape {
         &self.data.sub_shapes
     }
 
-    /// Sets [`SubShape::get_user_data`] of a child.
+    /// Sets [`SubShape::get_user_data`] of a child. Panics when there is no child with this number.
     pub fn set_compound_user_data(&mut self, index: usize, user_data: u32) {
         self.data.sub_shapes[index].user_data = user_data;
     }
@@ -501,6 +516,8 @@ impl CustomShape for StaticCompoundShape {
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.base.restore_binary_state(stream)?;
         self.data.restore_binary_state(stream)?;
+        // Not so for a mutable compound, whose edits can make bounds that are not finite, as in C++
+        self.data.validate().map_err(invalid)?;
         self.nodes.restore_binary_state(stream)?;
         if self.data.sub_shapes.len() < 2 || !is_valid_tree(&self.nodes, self.data.sub_shapes.len()) {
             return Err(invalid("The tree of the compound is damaged"));

@@ -17,6 +17,7 @@ mod eigen_value_symmetric;
 mod float;
 mod gaussian_elimination;
 mod half_float;
+pub mod lanes;
 mod mat44;
 mod math;
 mod matrix;

@@ -10,7 +10,7 @@ use rustyjolt_math::{Quat, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
 use rustyjolt_testkit::Random;
-use std::io::{ErrorKind, Result};
+use std::io::Result;
 
 fn cube() -> Shape {
     BoxShape::new(Vec3::new(1.0, 2.0, 3.0), 0.05, None).unwrap().into()
@@ -236,6 +236,14 @@ fn a_full_buffer_ends_the_search() {
 
 #[test]
 fn old_paths_give_nothing() {
+    // One too high, with the same number of bits
+    let shape = row(7);
+    let compound = mutable(&shape);
+    let id = compound.get_sub_shape_id_from_index(6, SubShapeIDCreator::default()).get_id();
+    compound.remove_shape(6).unwrap();
+    assert!(compound.get_sub_shape_index_from_id(id).is_none());
+    assert!(shape.get_leaf_shape(id).is_none());
+
     let shape = row(3);
     let compound = mutable(&shape);
     let last = compound.get_sub_shape_id_from_index(2, SubShapeIDCreator::default()).get_id();
@@ -249,6 +257,11 @@ fn old_paths_give_nothing() {
         assert_eq!(shape.get_sub_shape_user_data(id), 0);
         shape.get_material(id);
     }
+}
+
+fn is_inexact(shape: &Shape) -> bool {
+    let is_inexact = |s: &SubShape| !s.get_rotation().is_normalized(1.0e-5);
+    shape.as_mutable_compound().is_some_and(|c| c.get_sub_shapes().iter().any(is_inexact))
 }
 
 /// Saved data with any byte changed or cut off is an error or a shape that can be queried and edited.
@@ -267,6 +280,10 @@ fn damaged_data() {
             data[at] = [0, 0x7f, 0x80, 0xff, random.bits() as u8][random.bits() as usize % 5];
         }
         let Ok(Some(shape)) = restore(&data) else { continue };
+        // As in C++, a debug build asserts when it uses a rotation that is not normalized
+        if cfg!(debug_assertions) && is_inexact(&shape) {
+            continue;
+        }
         let mut hits = AllHitCollisionCollector::default();
         shape.collide_point(Vec3::zero(), SubShapeIDCreator::default(), &mut hits, ShapeFilterArg::default());
         let mut hit = RayCastResult::default();
@@ -280,18 +297,26 @@ fn damaged_data() {
     }
 }
 
+/// As C++, a restore takes each bound, because an edit can make ones that are not finite.
 #[test]
-fn bounds_must_be_finite() {
+fn a_shape_with_bounds_that_are_not_finite_can_be_restored() {
+    let large: Shape = BoxShape::new(Vec3::replicate(3.0e38), 0.0, None).unwrap().into();
+    let shape = row(0);
+    let turn = Quat::rotation(Vec3::axis_z(), 0.7);
+    mutable(&shape).add_shape(Vec3::zero(), turn, large.clone(), 0, 0).unwrap();
     let mut data = Vec::new();
-    row(5).save_binary_state(&mut data).unwrap();
-    let load = |data: &[u8]| Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..]));
-    assert!(load(&data).is_ok());
-    // The bounds of 2 blocks are at the end
-    for value in [f32::NAN, f32::INFINITY, -f32::INFINITY] {
-        for at in (data.len() - 2 * 96..data.len()).step_by(4) {
-            let mut wrong = data.clone();
-            wrong[at..at + 4].copy_from_slice(&value.to_le_bytes());
-            assert_eq!(load(&wrong).unwrap_err().kind(), ErrorKind::InvalidData);
-        }
-    }
+    shape.save_binary_state(&mut data).unwrap();
+    let mut restored = Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..])).unwrap();
+    restored.restore_sub_shape_state(&[Some(large)]).unwrap();
+    assert_eq!(save(&restored), save(&shape));
+}
+
+/// The size is that of the values, without nodes.
+#[test]
+fn stats_count_the_values() {
+    let size = |n| row(n).get_stats().size_bytes;
+    assert_eq!(size(0), size_of::<MutableCompoundShape>());
+    let block = size(1) - size(0);
+    assert_eq!(size(5) - size(4), block);
+    assert!(size(4) > size(3) && size(4) - size(3) < block);
 }

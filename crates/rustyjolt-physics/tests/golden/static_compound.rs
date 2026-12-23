@@ -7,7 +7,7 @@
 
 use super::{put, put_result, vec3};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
-use rustyjolt_geometry::{AABox, OrientedBox, Plane};
+use rustyjolt_geometry::{AABox, IndexedTriangle, OrientedBox, Plane};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
@@ -45,6 +45,14 @@ pub(super) fn rotation(i: &mut In) -> Quat {
 
 fn shape(i: &mut In, depth: u32) -> Shape {
     let mut shape: Shape = match i.u32() {
+        u32::MAX => {
+            let vertex = |v: u8| Float3::new(1.5 * (f32::from(v % 3) - 1.0), i.f32(), 1.5 * (f32::from(v / 3) - 1.0));
+            let vertices = (0..9).map(vertex).collect();
+            let triangle = |a, b, c| IndexedTriangle::new(a, b, c, 0, 0);
+            let square = |v| [triangle(v, v + 3, v + 4), triangle(v, v + 4, v + 1)];
+            let triangles = [0, 1, 3, 4].into_iter().flat_map(square).collect();
+            MeshShapeSettings::from_indexed(vertices, triangles, Vec::new()).create().unwrap()
+        }
         0 => PlaneShape::new(Plane::new(vec3(i), i.f32()), None, i.f32()).unwrap().into(),
         1..=3 => BoxShape::new(vec3(i), DEFAULT_CONVEX_RADIUS, None).unwrap().into(),
         4 | 5 => SphereShape::new(i.f32(), None).unwrap().into(),
@@ -57,6 +65,7 @@ fn shape(i: &mut In, depth: u32) -> Shape {
             ConvexHullShapeSettings::new(points.collect(), DEFAULT_CONVEX_RADIUS, None).create().unwrap()
         }
         7 => EmptyShape::new(vec3(i)).unwrap().into(),
+        8 => CapsuleShape::new(i.f32(), i.f32(), None).unwrap().into(),
         _ => compound(i, depth - 1),
     };
     match i.u32() {
@@ -290,9 +299,9 @@ pub(super) fn save(shape: &Shape) -> Vec<u8> {
 }
 
 /// `sWrite` of the oracle.
-fn put_shape(o: &mut Out, result: ShapeResult, hash: bool) {
+fn put_shape(o: &mut Out, result: ShapeResult) {
     let is_valid = result.is_ok();
-    let mut bytes = match result {
+    let bytes = match result {
         Ok(shape) => {
             let bytes = save(&shape);
             let (mut data, mut shapes, mut materials) = (&bytes[..], Vec::new(), Vec::new());
@@ -305,12 +314,7 @@ fn put_shape(o: &mut Out, result: ShapeResult, hash: bool) {
     };
     o.bool(is_valid);
     o.u32(bytes.len() as u32);
-    if hash {
-        o.u64(hash_bytes(&bytes, HASH_SEED));
-    } else {
-        bytes.resize(bytes.len().next_multiple_of(4), 0);
-        bytes.as_chunks().0.iter().for_each(|&word| o.u32(u32::from_le_bytes(word)));
-    }
+    o.u64(hash_bytes(&bytes, HASH_SEED));
 }
 
 fn create(i: &mut In, o: &mut Out) {
@@ -335,7 +339,7 @@ fn create(i: &mut In, o: &mut Out) {
             settings.base.add_shape(position, rotation, shape, i.u32());
         }
         settings.base.base.user_data = i.u32().into();
-        put_shape(o, settings.create(), false);
+        put_shape(o, settings.create());
         if level == 0 {
             children[0] = Arc::new(settings);
         }
@@ -353,7 +357,7 @@ fn tree(i: &mut In, o: &mut Out) {
         settings.base.add_shape(position, Quat::identity(), sphere.clone(), 0);
     }
     let shape = settings.create().unwrap();
-    put_shape(o, Ok(shape.clone()), true);
+    put_shape(o, Ok(shape.clone()));
     let (bounds, mut indices) = (AABox::new(Vec3::replicate(-2.0), Vec3::replicate(3.0)), [0; 40]);
     let count = as_compound(&shape).get_intersecting_sub_shapes(&bounds, &mut indices);
     put_indices(o, &indices[..count]);
@@ -370,7 +374,7 @@ fn scale_shape(i: &mut In, o: &mut Out) {
             2 => scale = Vec3::one(),
             _ => {}
         }
-        put_shape(o, shape.scale_shape(scale), true);
+        put_shape(o, shape.scale_shape(scale));
     }
 }
 

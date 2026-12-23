@@ -122,6 +122,36 @@ fn restore_state_continues_the_same_simulation() {
     assert!(system.restore_body_state(id, &mut StateRecorder::default()).is_err());
 }
 
+/// The delta time of the last step (for the warm start) and the sleep timers are part of the state.
+#[test]
+fn restore_state_goes_to_sleep_like_the_first_run() {
+    let (system, jobs) = (scene::system([3, 10, 10]), scene::jobs(1));
+    let bodies = system.get_body_interface();
+    let [_, _, top] = [(-1.0, 0), (0.5, 1), (1.5, 1)].map(|(y, layer)| {
+        let shape = BoxShape::new(Vec3::replicate(if layer == 0 { 1.0 } else { 0.5 }), 0.05, None).unwrap();
+        let motion = if layer == 0 { EMotionType::Static } else { EMotionType::Dynamic };
+        let (position, rotation) = (RVec3::new(0.0, y, 0.0), Quat::identity());
+        let settings = BodyCreationSettings::new(shape, position, rotation, motion, ObjectLayer(layer));
+        bodies.create_and_add_body(&settings, EActivation::Activate).unwrap()
+    });
+    let step = |delta_time| assert_eq!(system.update(delta_time, 1, &jobs), EPhysicsUpdateError::NONE);
+    let run = || -> Vec<StateRecorder> { (0..30).map(|_| (step(1.0 / 60.0), state(&system)).1).collect() };
+
+    (0..20).for_each(|_| step(1.0 / 60.0));
+    let mut start = state(&system);
+    assert_eq!(system.get_num_active_bodies(EBodyType::RigidBody), 2);
+    let first = run();
+    assert_eq!(system.get_num_active_bodies(EBodyType::RigidBody), 0);
+
+    // Another delta time, and a push that starts the sleep timer again
+    bodies.set_linear_velocity(top, Vec3::new(1.0, 0.0, 0.0));
+    (0..30).for_each(|_| step(1.0 / 240.0));
+    system.restore_state(&mut start, None).unwrap();
+    for (i, (first, again)) in first.iter().zip(run()).enumerate() {
+        assert!(again.is_equal(first), "step {i}");
+    }
+}
+
 #[test]
 fn an_update_without_time_or_bodies_changes_nothing() {
     let (system, jobs) = (falling_bodies(), scene::jobs(2));
