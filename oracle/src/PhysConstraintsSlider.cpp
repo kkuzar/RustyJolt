@@ -76,6 +76,6 @@ void sNoMass(In &i, Out &o)
 	o(c->GetConstraintToBody1Matrix(), c->GetConstraintToBody2Matrix());
 }
 
-Register sRegister("phys.constraints_slider", { { "solve", ConstraintCase::sCases<SliderCase> }, { "at_maximum", sAtMaximum }, { "no_mass", sNoMass } });
+Register sRegister("phys.constraints_slider", { { "solve", ConstraintCase::sCases<SliderCase> }, { "at_maximum", sAtMaximum }, { "no_mass", sNoMass }, { "changed_body", ConstraintCase::sChangedBody<SliderCase> } });
 
 } // namespace

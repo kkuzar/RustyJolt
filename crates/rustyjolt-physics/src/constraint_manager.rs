@@ -155,43 +155,6 @@ impl ConstraintList {
         active.iter().for_each(|&i| self.lock(i).setup_velocity_constraint(bodies, delta_time));
     }
 
-    /// See [`Constraint::warm_start_velocity_constraint`].
-    pub fn warm_start_velocity_constraints(
-        &self,
-        constraints: &[AtomicU32],
-        bodies: Bodies,
-        warm_start_impulse_ratio: f32,
-        mut steps: Option<&mut CalculateSolverSteps>,
-    ) {
-        for c in constraints {
-            let mut constraint = self.lock(c.load(Relaxed));
-            if let Some(steps) = &mut steps {
-                steps.add_constraint(constraint.base());
-            }
-            constraint.warm_start_velocity_constraint(bodies, warm_start_impulse_ratio);
-        }
-    }
-
-    /// See [`Constraint::solve_velocity_constraint`].
-    pub fn solve_velocity_constraints(&self, constraints: &[AtomicU32], bodies: Bodies, delta_time: f32) -> bool {
-        constraints.iter().fold(false, |applied, c| {
-            self.lock(c.load(Relaxed)).solve_velocity_constraint(bodies, delta_time) | applied
-        })
-    }
-
-    /// See [`Constraint::solve_position_constraint`].
-    pub fn solve_position_constraints(
-        &self,
-        constraints: &[AtomicU32],
-        bodies: Bodies,
-        delta_time: f32,
-        baumgarte: f32,
-    ) -> bool {
-        constraints.iter().fold(false, |applied, c| {
-            self.lock(c.load(Relaxed)).solve_position_constraint(bodies, delta_time, baumgarte) | applied
-        })
-    }
-
     /// See [`Constraint::build_island_splits`].
     pub fn build_island_split(&self, constraint: u32, bodies: Bodies, masks: &SplitMasks) -> u32 {
         self.lock(constraint).build_island_splits(bodies, masks)
