@@ -127,12 +127,17 @@ impl Sample for BigWorldTest {
     }
 
     fn get_status_string(&self) -> String {
-        "Use the feature double-precision for an accurate simulation!".into()
+        if cfg!(feature = "double-precision") {
+            String::new()
+        } else {
+            "Use the feature double-precision for an accurate simulation!".into()
+        }
     }
 
     fn settings(&mut self) -> Vec<Setting<'_>> {
         let setting = |name: String, value, restart| Setting { name, value, restart };
-        // Draw in wireframe?
+        // Draw in wireframe? C++ draws the shapes of the distant piles with this, which the engine cannot do, so it has
+        // no effect here
         let wireframe = Value::Bool(&mut self.draw_wireframe);
         let mut settings = vec![setting("Draw distant scenes in wireframe".into(), wireframe, false)];
 
