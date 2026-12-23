@@ -47,6 +47,10 @@ void sCollision(In &i, Out &o)
 	settings.SetEmbedded();
 	mp.mVertexRadius = i.Int(0, 1) != 0? i.Range(0, 0.2f) : 0.0f;
 
+	SoftBodyUpdateContext context;
+	context.mGravity = i.Int(0, 3) == 0? Vec3::sZero() : i.V3(-10, 10);
+	context.mSubStepDeltaTime = i.Range(0.001f, 0.02f);
+
 	int num_shapes = i.Int(1, 3);
 	for (int s = 0; s < num_shapes; ++s)
 	{
@@ -65,6 +69,8 @@ void sCollision(In &i, Out &o)
 		cs.mInvInertia = rotation.Multiply3x3(Mat44::sScale(diagonal)).Multiply3x3RightTransposed(rotation);
 		cs.mLinearVelocity = i.V3(-2, 2);
 		cs.mAngularVelocity = i.V3(-2, 2);
+		if (i.Int(0, 2) == 0)
+			cs.mLinearVelocity = cs.mAngularVelocity = Vec3::sZero();
 		cs.mOriginalLinearVelocity = cs.mLinearVelocity;
 		cs.mOriginalAngularVelocity = cs.mAngularVelocity;
 		mp.mCollidingShapes.push_back(cs);
@@ -77,11 +83,13 @@ void sCollision(In &i, Out &o)
 		v.ResetCollision();
 		v.mPosition = i.V3(-0.5f, 0.5f);
 		v.mPreviousPosition = i.Int(0, 7) == 0? v.mPosition : v.mPosition + i.V3(-0.05f, 0.05f);
-		float speed = n % 2 == 0? 3.0f : 0.2f; // Also near the threshold of the restitution
-		v.mVelocity = i.V3(-speed, speed);
+		v.mVelocity = i.V3(-3, 3);
 		v.mInvMass = i.Int(0, 7) == 0? 0.0f : i.Range(0.1f, 2);
 		Vec3 normal = i.Dir();
 		v.mCollisionPlane = Plane(normal, i.Range(-0.3f, 0.3f));
+		float threshold = i.Range(-3, 0);
+		if (n % 2 != 0) // Near the threshold of the restitution
+			v.mVelocity = normal * (threshold * context.mGravity.Length() * context.mSubStepDeltaTime);
 		int kind = i.Int(0, 7);
 		if (kind == 0)
 			v.MarkCCDContact(BodyID(uint32(n)), v.mCollisionPlane);
@@ -99,9 +107,6 @@ void sCollision(In &i, Out &o)
 		mp.mRodStates.push_back(state);
 	}
 
-	SoftBodyUpdateContext context;
-	context.mGravity = i.Int(0, 3) == 0? Vec3::sZero() : i.V3(-10, 10);
-	context.mSubStepDeltaTime = i.Range(0.001f, 0.02f);
 	mp.ApplyCollisionConstraintsAndUpdateVelocities(context);
 
 	for (const SoftBodyVertex &v : mp.mVertices)
@@ -303,7 +308,7 @@ void sCustom(In &i, Out &o)
 			}
 			shape = compound.Create().Get();
 		}
-		Vec3 p = i.V3(-0.8f, 0.8f);
+		Vec3 p = i.V3(-0.6f, 0.6f);
 		Quat q = i.Rot();
 		BodyCreationSettings other(shape, base + p, q, EMotionType(i.Int(0, 2)), 0);
 		if (other.mMotionType != EMotionType::Static)
