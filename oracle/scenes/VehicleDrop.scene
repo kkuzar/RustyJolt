@@ -20,13 +20,13 @@ wheel 0.9 -0.18 1.5 stiffness 30000 3000
 wheel -0.9 -0.18 1.5 stiffness 30000 3000
 wheel 0.9 -0.18 -1.5 stiffness 20000 2000
 wheel -0.9 -0.18 -1.5 stiffness 20000 2000
-vehicle 5 free ray 1
+vehicle 5 free sphere 1 0.25 every 3 1
 wheel 0.9 -0.18 1.5 mass_stiffness 90 9 suspension 0.2 0.6 0.1
 wheel -0.9 -0.18 1.5 mass_stiffness 90 9 suspension 0.2 0.6 0.1
 wheel 0.9 -0.18 -1.5 mass_stiffness 90 9 radius 0.45 width 0.2
 wheel -0.9 -0.18 -1.5 mass_stiffness 90 9 radius 0.45 width 0.2
 anti_roll 1 0 4000
-vehicle 6 free ray 1
+vehicle 6 free cylinder 1 0.1 every 2 1
 wheel 0.9 -0.18 1.5 force_point 0.8 -0.1 1.4 frequency 2.5 0.3 direction 0 -0.9848078 0.1736482 steering_axis 0 0.9848078 -0.1736482
 wheel -0.9 -0.18 1.5 force_point 0.8 -0.1 1.4 frequency 2.5 0.3 direction 0 -0.9848078 0.1736482 steering_axis 0 0.9848078 -0.1736482
 wheel 0.9 -0.18 -1.5 frequency 3 0.1 suspension 0.3 0.3 0.2
