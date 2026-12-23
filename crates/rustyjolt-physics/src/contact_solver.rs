@@ -23,7 +23,7 @@ use std::hint::black_box;
 
 /// The compiler does not know that W is 0, so it keeps instructions with four lanes.
 #[inline(always)]
-fn v4(q: &Quad) -> Vec4 {
+pub(crate) fn v4(q: &Quad) -> Vec4 {
     let [x, y, z, w] = q.0;
     Vec4::new(x, y, z, w)
 }
@@ -40,11 +40,11 @@ fn sum(v: Vec4) -> f32 {
 }
 
 /// The velocities of both bodies. W is +0.
-struct Velocities {
-    linear1: Vec4,
-    angular1: Vec4,
-    linear2: Vec4,
-    angular2: Vec4,
+pub(crate) struct Velocities {
+    pub linear1: Vec4,
+    pub angular1: Vec4,
+    pub linear2: Vec4,
+    pub angular2: Vec4,
 }
 
 impl Velocities {
@@ -129,7 +129,7 @@ impl ContactPart {
 
     /// C++ `SolveVelocityConstraintGetTotalLambda`.
     #[inline(always)]
-    fn get_total_lambda<const A: u8, const B: u8>(&self, v: &Velocities, axis: Vec4, lambda: f32) -> f32 {
+    pub(crate) fn get_total_lambda<const A: u8, const B: u8>(&self, v: &Velocities, axis: Vec4, lambda: f32) -> f32 {
         // For a static body C++ has `axis * v1` or `axis * -v2`. The difference to 0 has other signs of zeros, which `sum`
         // removes.
         let mut acc = axis * (v.linear1 - v.linear2);
@@ -144,7 +144,7 @@ impl ContactPart {
 
     /// C++ `SolveVelocityConstraintApplyLambda`.
     #[inline(always)]
-    fn apply_total_lambda<const A: u8, const B: u8>(
+    pub(crate) fn apply_total_lambda<const A: u8, const B: u8>(
         &self,
         v: &mut Velocities,
         c: &Contact,
@@ -176,7 +176,7 @@ impl AngularPart {
 
     /// C++ `SolveVelocityConstraint`.
     #[inline(always)]
-    fn solve_velocity<const A: u8, const B: u8>(
+    pub(crate) fn solve_velocity<const A: u8, const B: u8>(
         &self,
         v: &mut Velocities,
         axis: Vec4,

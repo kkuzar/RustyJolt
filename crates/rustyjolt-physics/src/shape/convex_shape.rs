@@ -604,15 +604,32 @@ impl Support for ConvexSupport<'_> {
 
 /// The point that is furthest in `direction`.
 fn get_support_of_points(points: &[Vec3], direction: Vec3) -> Vec3 {
-    // The index instead of the point, so that the compiler does not make a branch that is hard to predict
-    let (mut best, mut best_dot) = (points.len(), -f32::MAX);
-    for (i, point) in points.iter().enumerate() {
-        let dot = point.dot(direction);
-        if dot > best_dot {
-            (best, best_dot) = (i, dot);
+    furthest(points, |point| point.dot(direction)).copied().unwrap_or(Vec3::zero())
+}
+
+/// The first point with the largest `distance`, none if no distance is larger than `-f32::MAX`.
+#[inline(always)]
+pub(super) fn furthest<T>(points: &[T], distance: impl Fn(&T) -> f32) -> Option<&T> {
+    // The index instead of the point, so that the compiler does not make a branch that is hard to predict. The points with
+    // an even and an odd index are separate, so that the processor does not wait for the comparison before.
+    let mut best = [(points.len(), -f32::MAX); 2];
+    let mut test = |lane: usize, i: usize, point: &T| {
+        let distance = distance(point);
+        if distance > best[lane].1 {
+            best[lane] = (i, distance);
         }
+    };
+    let (pairs, last) = points.as_chunks::<2>();
+    for (i, [even, odd]) in pairs.iter().enumerate() {
+        test(0, 2 * i, even);
+        test(1, 2 * i + 1, odd);
     }
-    points.get(best).copied().unwrap_or(Vec3::zero())
+    if let [last] = last {
+        test(0, points.len() - 1, last);
+    }
+    // The first one of those with the same distance
+    let [even, odd] = best;
+    points.get(if odd.1 > even.1 || (odd.1 == even.1 && odd.0 < even.0) { odd.0 } else { even.0 })
 }
 
 #[cfg(test)]

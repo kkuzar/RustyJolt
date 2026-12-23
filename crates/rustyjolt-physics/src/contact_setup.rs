@@ -36,7 +36,7 @@ pub(crate) struct ContactSetupPoints {
 }
 
 #[inline(always)]
-fn quad(v: Vec3, w: f32) -> Quad {
+pub(crate) fn quad(v: Vec3, w: f32) -> Quad {
     Quad([v.get_x(), v.get_y(), v.get_z(), w])
 }
 
@@ -49,7 +49,7 @@ struct Masses {
 }
 
 #[inline(always)]
-fn effective_mass(inverse: f32) -> f32 {
+pub(crate) fn effective_mass(inverse: f32) -> f32 {
     if inverse < f32::MIN_POSITIVE { 0.0 } else { 1.0 / inverse }
 }
 
