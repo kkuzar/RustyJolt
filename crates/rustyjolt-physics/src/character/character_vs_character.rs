@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
+#![allow(clippy::useless_conversion)] // `RVec3` to `Vec3`, or `Real` to `f64`, by the precision
 
 use crate::*;
 use rustyjolt_core::sync::{AtomicU32, AtomicU64, Ordering, RwLock};
@@ -78,7 +78,8 @@ enum Reach {
 
 impl Reach {
     fn of(state: &CharacterState) -> Self {
-        if !has_movable_bounds(&state.shape) {
+        // A rotation that is not of unit length is an error that the query reports
+        if !has_movable_bounds(&state.shape) || !state.rotation.is_normalized(1.0e-5) {
             return Self::Unknown;
         }
         let transform = state.get_center_of_mass_transform();
