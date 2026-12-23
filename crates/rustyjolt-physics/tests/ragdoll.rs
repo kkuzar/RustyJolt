@@ -289,3 +289,59 @@ fn a_ragdoll_without_parts() {
     ragdoll.remove_from_physics_system(&system);
     ragdoll.destroy(&system);
 }
+
+fn collide(settings: &RagdollSettings) -> bool {
+    let filter = settings.parts[0].body.collision_group.group_filter.clone().unwrap();
+    dynamic_cast::<GroupFilterTable>(filter.as_object()).unwrap().is_collision_enabled(0, 1)
+}
+
+#[test]
+fn collisions_of_parts_that_are_not_parent_and_child() {
+    // Each shape gets the scale of its own matrix: the small sphere is scaled and does not reach the big one
+    let mut settings = ragdoll_settings(&[-1, -1]);
+    settings.parts[0].body.set_shape(SphereShape::new(0.1, None).unwrap());
+    settings.parts[1].body.set_shape(SphereShape::new(1.0, None).unwrap());
+    let matrices = [Mat44::scale(Vec3::replicate(3.0)), Mat44::translation(Vec3::new(2.0, 0.0, 0.0))];
+    settings.disable_parent_child_collisions(Some(&matrices), 0.0);
+    assert!(collide(&settings));
+}
+
+/// The bodies in the order of their activation.
+#[derive(Default)]
+struct Activations(std::sync::Mutex<Vec<BodyID>>);
+
+impl BodyActivationListener for Activations {
+    fn on_body_activated(&self, id: BodyID, _: u64) {
+        self.0.lock().unwrap().push(id);
+    }
+
+    fn on_body_deactivated(&self, _: BodyID, _: u64) {}
+}
+
+#[test]
+fn activation_and_motors() {
+    let system = scene::system([16, 16, 16]);
+    let activations = Arc::new(Activations::default());
+    system.set_body_activation_listener(Some(activations.clone()));
+    let settings = Arc::new(ragdoll_settings(&[-1, 0, 1]));
+    let mut ragdoll = settings.create_ragdoll(0, 0, &system).unwrap();
+    ragdoll.add_to_physics_system(&system, EActivation::Activate).unwrap();
+    // The add shuffles the ids, which keeps the order of these three bodies
+    assert_eq!(*activations.0.lock().unwrap(), ragdoll.get_body_ids());
+
+    let mut previous = SkeletonPose::default();
+    previous.set_skeleton(settings.skeleton.clone().unwrap());
+    previous.calculate_joint_matrices();
+    let mut pose = previous.clone();
+    pose.joints[1].rotation = Quat::rotation(Vec3::axis_z(), 0.1);
+    ragdoll.drive_to_pose_using_motors_with_velocity(&system, &previous, &pose, 0.5);
+    let velocity = ragdoll.with_constraint_as(&system, 0, |c: &mut HingeConstraint| c.get_target_angular_velocity());
+    assert!((velocity.unwrap() - 0.2).abs() < 1.0e-3, "{velocity:?}");
+
+    // A pose does not wake the bodies
+    system.get_body_interface().deactivate_bodies(ragdoll.get_body_ids());
+    ragdoll.set_pose(&system, &pose);
+    assert!(!ragdoll.is_active(&system));
+    ragdoll.remove_from_physics_system(&system);
+    ragdoll.destroy(&system);
+}
