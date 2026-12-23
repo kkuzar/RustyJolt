@@ -12,7 +12,7 @@ use crate::hair::{
 use rustyjolt_core::quick_sort;
 use rustyjolt_geometry::closest_point::{get_bary_centric_coordinates_triangle, get_closest_point_on_triangle};
 use rustyjolt_geometry::{AABBTreeBuilder, AABox, Content, IndexedTriangle, TriangleSplitter};
-use rustyjolt_math::{Float3, Mat44, Quat, Vec3, Vec4, asin, std_max};
+use rustyjolt_math::{Float3, Float4, Mat44, Quat, Vec3, Vec4, asin, std_max};
 
 impl HairSettings {
     /// Calculates all other members from the strands, the scalp and the materials. Returns the largest squared distance of
@@ -31,7 +31,7 @@ impl HairSettings {
         self.init_strands()?;
         self.init_skin_points()?;
         self.init_grid(repeat);
-        self.init_render_vertices(repeat)?;
+        self.init_render_vertices(repeat);
         Ok(max_dist_sq)
     }
 
@@ -342,7 +342,7 @@ impl HairSettings {
     }
 
     /// Places each render vertex in the frames of its simulated vertices.
-    fn init_render_vertices(&mut self, repeat: bool) -> Result<(), HairError> {
+    fn init_render_vertices(&mut self, repeat: bool) {
         for v in &mut self.render_vertices {
             let render_pos = Vec3::from(v.position);
 
@@ -353,12 +353,7 @@ impl HairSettings {
                 if inf.vertex_index != NO_INFLUENCE {
                     let simulated_vertex = &self.sim_vertices[inf.vertex_index as usize];
                     let simulated_pos = Vec3::from(simulated_vertex.position);
-                    let bishop = Quat::from(simulated_vertex.bishop);
-                    // Only the frame of a vertex that is in no strand can be anything
-                    if !bishop.is_normalized(1.0e-5) {
-                        return Err(invalid("An influence refers to a vertex without a frame"));
-                    }
-                    let local_position = bishop.inverse_rotate(render_pos - simulated_pos);
+                    let local_position = to_frame(simulated_vertex.bishop, render_pos - simulated_pos);
                     inf.relative_position = local_position.store_float3();
 
                     // Weigh according to inverse distance to the simulated vertex
@@ -389,7 +384,6 @@ impl HairSettings {
             // Order so that largest weight comes first
             quick_sort(&mut v.influences, |lhs, rhs| lhs.weight > rhs.weight);
         }
-        Ok(())
     }
 }
 
@@ -400,6 +394,16 @@ fn invalid(message: &'static str) -> HairError {
 /// The matrix with these three columns.
 fn frame(x: Vec3, y: Vec3, z: Vec3) -> Mat44 {
     Mat44::new(Vec4::from_vec3(x, 0.0), Vec4::from_vec3(y, 0.0), Vec4::from_vec3(z, 0.0), Vec4::new(0.0, 0.0, 0.0, 1.0))
+}
+
+/// `Quat::inverse_rotate`, also for a frame that is no rotation. `init` does not calculate the frame of a vertex that is in no
+/// strand, so it can be anything, and C++ uses it. `init_compute` refuses an influence of such a vertex.
+fn to_frame(bishop: Float4, v: Vec3) -> Vec3 {
+    let bishop = Vec4::from(bishop);
+    let xyz = Vec3::from(bishop);
+    let q_cross_p = v.cross(xyz);
+    let r = bishop.splat_w3() * q_cross_p + q_cross_p.cross(xyz);
+    v + (r + r)
 }
 
 /// The length and the direction of a rod. A rod that is very short has a direction without unit length, as in C++.
