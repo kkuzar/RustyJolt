@@ -6,13 +6,19 @@
 //! The samples of the menu "Constraints".
 
 mod cone_constraint_test;
+mod constraint_priority_test;
+mod constraint_singularity_test;
 mod distance_constraint_test;
+mod fixed_constraint_test;
 mod hinge_constraint_test;
 mod point_constraint_test;
 mod powered_hinge_constraint_test;
 mod powered_slider_constraint_test;
+mod powered_swing_twist_constraint_test;
 mod slider_constraint_test;
 mod spring_test;
+mod swing_twist_constraint_friction_test;
+mod swing_twist_constraint_test;
 
 use crate::registry::{Entry, Port};
 
@@ -53,16 +59,36 @@ pub(crate) const SAMPLES: &[Entry] = &[
         Port::Equal(|| Box::<powered_slider_constraint_test::PoweredSliderConstraintTest>::default()),
         "",
     ),
-    Entry::new("FixedConstraintTest", "Fixed Constraint", Port::Missing, ""),
+    Entry::new(
+        "FixedConstraintTest",
+        "Fixed Constraint",
+        Port::Equal(|| Box::<fixed_constraint_test::FixedConstraintTest>::default()),
+        "",
+    ),
     Entry::new(
         "ConeConstraintTest",
         "Cone Constraint",
         Port::Equal(|| Box::<cone_constraint_test::ConeConstraintTest>::default()),
         "",
     ),
-    Entry::new("SwingTwistConstraintTest", "Swing Twist Constraint", Port::Missing, ""),
-    Entry::new("PoweredSwingTwistConstraintTest", "Powered Swing Twist Constraint", Port::Missing, ""),
-    Entry::new("SwingTwistConstraintFrictionTest", "Swing Twist Constraint Friction", Port::Missing, ""),
+    Entry::new(
+        "SwingTwistConstraintTest",
+        "Swing Twist Constraint",
+        Port::Equal(|| Box::<swing_twist_constraint_test::SwingTwistConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "PoweredSwingTwistConstraintTest",
+        "Powered Swing Twist Constraint",
+        Port::Equal(|| Box::<powered_swing_twist_constraint_test::PoweredSwingTwistConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "SwingTwistConstraintFrictionTest",
+        "Swing Twist Constraint Friction",
+        Port::Equal(|| Box::<swing_twist_constraint_friction_test::SwingTwistConstraintFrictionTest>::default()),
+        "",
+    ),
     Entry::new("SixDOFConstraintTest", "Six DOF Constraint", Port::Missing, ""),
     Entry::new("PathConstraintTest", "Path Constraint", Port::Missing, ""),
     Entry::new("RackAndPinionConstraintTest", "Rack And Pinion Constraint", Port::Missing, ""),
@@ -72,7 +98,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ConstraintSingularityTest",
         "Constraint Singularity",
-        Port::Missing,
+        Port::Equal(|| Box::<constraint_singularity_test::ConstraintSingularityTest>::default()),
         "Starts constraints in a configuration where there are multiple directions to move in to satisfy the constraint.",
     ),
     Entry::new(
@@ -84,7 +110,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ConstraintPriorityTest",
         "Constraint Priority",
-        Port::Missing,
+        Port::Equal(|| Box::<constraint_priority_test::ConstraintPriorityTest>::default()),
         "Tests constraint priority system to demonstrate that the order of solving can have an effect on the simulation.\nSolving the root first will make the system stiffer.",
     ),
 ];
