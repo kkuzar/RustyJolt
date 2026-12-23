@@ -43,7 +43,7 @@ fn put_constraints(o: &mut Out, settings: &SoftBodySharedSettings) {
 #[test]
 fn soft_body_constraints() {
     let g = Golden::load("phys.soft_body_constraints");
-    g.check("create", |i, o| {
+    let create = |i: &mut In, o: &mut Out| {
         i.u32(); // The seed of the oracle
         let mut settings = SoftBodySharedSettings::default();
         let tolerance = i.f32();
@@ -64,7 +64,10 @@ fn soft_body_constraints() {
                 v.position = (scale * rustyjolt_math::Vec3::from(v.position)).store_float3();
             }
         }
-    });
+    };
+    for function in ["create", "ties", "boundary"] {
+        g.check(function, create);
+    }
     g.check("lengths", |i, o| {
         i.u32();
         let mut settings = SoftBodySharedSettings::default();
