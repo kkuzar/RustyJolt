@@ -613,3 +613,46 @@ fn wheeled_speed_at_clutch_and_settings() {
         assert_eq!(controller.get_wheel_speed_at_clutch(v), 0.0);
     });
 }
+
+/// Without contact a wheel has no slip and no friction. A vehicle with any forward input does not sleep, also when the
+/// input is too small to speed up the engine.
+#[test]
+fn wheeled_no_contact_and_no_sleep() {
+    let c = PhysicsTestContext::default();
+    c.create_floor();
+    let settings = VehicleSettings::default();
+    let car = add_vehicle(&c, &settings);
+    c.simulate(1.0, || {});
+
+    // In neutral nothing turns the wheels, so that only the input keeps the car awake
+    car.with(&c, |v| {
+        let controller = v.get_controller_as_mut::<WheeledVehicleController>().unwrap();
+        controller.get_transmission_mut().mode = ETransmissionMode::Manual;
+        controller.get_transmission_mut().set(0, 1.0);
+    });
+    car.set_driver_input(&c, 1.0e-4, 0.0, 0.0, 0.0);
+    c.system.get_body_interface().activate_body(car.body);
+    c.simulate(6.0, || {});
+    assert!(state(&c, car.body).4);
+
+    let slips = |c: &PhysicsTestContext| {
+        car.controller(c, |controller| {
+            controller
+                .get_wheels()
+                .iter()
+                .map(|w| {
+                    [w.longitudinal_slip, w.lateral_slip, w.combined_longitudinal_friction, w.combined_lateral_friction]
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    car.set_driver_input(&c, 0.0, 1.0, 0.0, 0.0);
+    c.system.get_body_interface().activate_body(car.body);
+    c.system.get_body_interface().set_linear_velocity(car.body, Vec3::new(3.0, 0.0, 10.0));
+    c.simulate_single_step();
+    assert!(slips(&c).iter().flatten().all(|&value| value > 0.0));
+
+    c.system.get_body_interface().set_position(car.body, RVec3::new(0.0, 10.0, 0.0), EActivation::Activate);
+    c.simulate_single_step();
+    assert_eq!(slips(&c), [[0.0; 4]; 4]);
+}
