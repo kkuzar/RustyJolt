@@ -56,6 +56,10 @@ impl TwoBodyConstraintSettings for PullSettings {
     fn create(&self, body1: BodyRef, body2: BodyRef) -> Box<dyn TwoBodyConstraint> {
         Box::new(Pull::new(self, [body1.get_id(), body2.get_id()]))
     }
+
+    fn clone_settings(&self) -> Arc<dyn TwoBodyConstraintSettings> {
+        Arc::new(self.clone())
+    }
 }
 
 /// Makes the velocities of two bodies more equal. The result depends on the order of the constraints.
