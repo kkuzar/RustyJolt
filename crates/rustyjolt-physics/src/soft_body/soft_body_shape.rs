@@ -77,7 +77,10 @@ impl SoftBodyShape {
         sub_shape_id_bits(&self.read())
     }
 
-    /// The face of a sub shape. An ID that is not from this shape can give a number that is not a face.
+    /// The face of a sub shape.
+    ///
+    /// The ID must be of the faces that the body has now. An ID from before new settings with fewer faces asserts in a
+    /// debug build, as in C++. Without the assert it gives the number in its low bits: a face, or no face.
     pub fn get_face_index(&self, id: SubShapeID) -> u32 {
         face_index(&self.read(), id)
     }
@@ -280,7 +283,7 @@ fn triangles(motion: &SoftBodyMotionProperties) -> impl Iterator<Item = (u32, [V
     (0..).zip(faces)
 }
 
-/// The corners of the face of a sub shape, `None` when the ID has the number of no face. C++ does not test this.
+/// The corners of the face of a sub shape, `None` when the number of the ID is that of no face. C++ reads past the faces.
 fn triangle(motion: &SoftBodyMotionProperties, id: SubShapeID) -> Option<[Vec3; 3]> {
     let face = motion.get_faces().get(face_index(motion, id) as usize)?;
     Some(face.vertex.map(|v| motion.get_vertex(v).position))
@@ -362,14 +365,14 @@ impl CustomShape for SoftBodyShape {
         Stats { size_bytes: size_of::<Self>(), num_triangles: self.read().get_faces().len() as u32 }
     }
 
-    /// The default material for an ID of no face.
+    /// The default material when the number of the ID is that of no face. See [`SoftBodyShape::get_face_index`].
     fn get_material(&self, id: SubShapeID) -> PhysicsMaterialRef {
         let motion = self.snapshot();
         let face = motion.get_faces().get(face_index(&motion, id) as usize);
         face.map(|f| material(&motion, f.material_index)).unwrap_or(default_physics_material()).clone()
     }
 
-    /// The Y axis for a face without area and for an ID of no face.
+    /// The Y axis for a face without area and when the number of the ID is that of no face.
     fn get_surface_normal(&self, id: SubShapeID, _local_surface_position: Vec3) -> Vec3 {
         triangle(&self.read(), id)
             .map_or(Vec3::axis_y(), |[x1, x2, x3]| (x2 - x1).cross(x3 - x1).normalized_or(Vec3::axis_y()))
