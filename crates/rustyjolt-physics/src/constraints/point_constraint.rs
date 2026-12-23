@@ -5,6 +5,10 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+#[cfg(feature = "debug-renderer")]
+#[path = "draw/point.rs"]
+mod draw;
+
 use super::anchors::{Anchors, local_point};
 use super::two_body_constraint;
 use crate::*;

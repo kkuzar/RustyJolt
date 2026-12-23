@@ -42,6 +42,14 @@ pub use six_dof_constraint::*;
 pub use slider_constraint::*;
 pub use swing_twist_constraint::*;
 
+/// What a constraint between two bodies draws. The bodies are its own.
+#[cfg(feature = "debug-renderer")]
+pub(crate) trait DrawTwoBody: crate::TwoBodyConstraint {
+    fn draw(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, body1: crate::BodyRef, body2: crate::BodyRef);
+
+    fn draw_limits(&self, _: &dyn rustyjolt_debug::DebugRenderer, _: crate::BodyRef, _: crate::BodyRef) {}
+}
+
 /// The functions of [`Constraint`](crate::Constraint) that are the same for all constraints between two bodies. With `@` the
 /// constraint has its own `is_active`.
 macro_rules! two_body_constraint {
@@ -59,6 +67,27 @@ macro_rules! two_body_constraint {
 
         fn base_mut(&mut self) -> &mut $crate::ConstraintBase {
             &mut self.base
+        }
+
+        #[cfg(feature = "debug-renderer")]
+        fn draw_constraint(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, bodies: $crate::Bodies) {
+            let [body1, body2] = (self as &dyn $crate::TwoBodyConstraint).bodies(bodies);
+            $crate::constraints::DrawTwoBody::draw(self, renderer, *body1, *body2);
+        }
+
+        #[cfg(feature = "debug-renderer")]
+        fn draw_constraint_limits(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, bodies: $crate::Bodies) {
+            let [body1, body2] = (self as &dyn $crate::TwoBodyConstraint).bodies(bodies);
+            $crate::constraints::DrawTwoBody::draw_limits(self, renderer, *body1, *body2);
+        }
+
+        #[cfg(feature = "debug-renderer")]
+        fn draw_constraint_reference_frame(
+            &self,
+            renderer: &dyn rustyjolt_debug::DebugRenderer,
+            bodies: $crate::Bodies,
+        ) {
+            (self as &dyn $crate::TwoBodyConstraint).draw_reference_frame_two_bodies(renderer, bodies);
         }
 
         fn get_type(&self) -> $crate::EConstraintType {
