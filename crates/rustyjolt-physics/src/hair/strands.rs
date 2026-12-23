@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::hair::validate::check;
 use crate::hair::{HairError, HairSettings, Material, RStrand, RVertex, SStrand, SVertex};
 use rustyjolt_core::quick_sort;
 use rustyjolt_math::Vec3;
@@ -19,12 +20,10 @@ impl HairSettings {
         vertices: &[SVertex],
         strands: &[SStrand],
     ) -> Result<(), HairError> {
-        check((1..=256).contains(&self.materials.len()), "The number of materials must be 1 to 256")?;
-        check(!strands.is_empty(), "There are no strands")?;
         check(u32::try_from(vertices.len()).is_ok(), "Too many vertices")?;
         check(u32::try_from(strands.len()).is_ok(), "Too many strands")?;
         let mut num_vertices = 0_u64;
-        let mut strands_of_material = [0_u32; 256];
+        let mut strands_of_material = vec![0_u32; self.materials.len()];
         for strand in strands {
             check_range(vertices, strand)?;
             let material = strand.material_index as usize;
@@ -221,10 +220,6 @@ fn num_simulated(material: &Material, count: u32) -> f64 {
     (f64::from(material.simulation_strands_fraction) * f64::from(count)).ceil()
 }
 
-fn check(condition: bool, message: &'static str) -> Result<(), HairError> {
-    if condition { Ok(()) } else { Err(HairError::Invalid(message.into())) }
-}
-
 fn check_range(vertices: &[SVertex], strand: &SStrand) -> Result<(), HairError> {
     check(
         strand.start_vtx <= strand.end_vtx && strand.end_vtx as usize <= vertices.len(),
@@ -404,7 +399,7 @@ mod tests {
         for fraction in [-0.5, 1.000_000_1, f32::NAN, f32::INFINITY] {
             assert!(refused(fraction, &v, &two), "{fraction}");
         }
-        assert!(refused(1.0, &v, &[]));
+        assert!(!refused(1.0, &v, &[]));
         let end = v.len() as u32;
         for bad in [(0, end + 1), (3, 2)] {
             assert!(refused(1.0, &v, &[SStrand::new(bad.0, bad.1, 0)]), "{bad:?}");
@@ -419,7 +414,8 @@ mod tests {
         s.materials[255] = settings(1.0).materials[0].clone();
         assert!(s.init_render_and_simulation_strands(&v, &[SStrand::new(0, 2, 255)]).is_ok());
         s.materials.push(settings(1.0).materials[0].clone());
-        assert!(s.init_render_and_simulation_strands(&v, &[SStrand::new(0, 2, 255)]).is_err());
+        // C++ has no limit here
+        assert!(s.init_render_and_simulation_strands(&v, &[SStrand::new(0, 2, 256)]).is_ok());
     }
 
     #[test]

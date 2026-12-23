@@ -6,10 +6,10 @@
 //! C++: `HairUpdateStrands.hlsl`
 
 use crate::hair::shaders::HairUpdateStrands;
+use crate::hair::shaders::common::load_materials;
 use crate::hair::shaders::common::{
     get_strand_material_index, get_strand_vertex_count, get_vertex_inv_mass, get_vertex_strand_fraction,
 };
-use crate::hair::shaders::integrate::load_materials;
 use crate::hair::structs::{HairMaterial, HairPosition};
 use rustyjolt_compute::cpu::Threads;
 use rustyjolt_compute::hlsl::{

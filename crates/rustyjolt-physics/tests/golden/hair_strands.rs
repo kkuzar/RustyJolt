@@ -129,3 +129,27 @@ fn an_empty_strand_is_the_closest() {
     let influences: Vec<_> = settings.render_vertices.iter().map(|v| v.influences[0].vertex_index).collect();
     assert_eq!(influences, [NO_INFLUENCE, NO_INFLUENCE, 0, 1, 2, 3]);
 }
+
+/// C++ then only copies the vertices to the render vertices. It needs no material for that.
+#[test]
+fn no_strands() {
+    let mut settings = HairSettings::default();
+    settings.init_render_and_simulation_strands(&[SVertex::new(Float3::new(1.0, 2.0, 3.0), 1.0)], &[]).unwrap();
+    assert_eq!(settings.render_vertices.len(), 1);
+    assert_eq!(settings.render_vertices[0].position, Float3::new(1.0, 2.0, 3.0));
+    assert_eq!(settings.render_vertices[0].influences[0].vertex_index, NO_INFLUENCE);
+    assert!(settings.render_strands.is_empty() && settings.sim_strands.is_empty() && settings.sim_vertices.is_empty());
+}
+
+/// C++ has no limit here, only in `InitCompute` and only for the materials of strands.
+#[test]
+fn more_than_256_materials() {
+    let vertices = [0.0, 1.0].map(|y| SVertex::new(Float3::new(0.0, y, 0.0), 1.0));
+    for material_index in [255, 256] {
+        let mut settings = HairSettings { materials: vec![Material::default(); 257], ..Default::default() };
+        settings.init_render_and_simulation_strands(&vertices, &[SStrand::new(0, 2, material_index)]).unwrap();
+        settings.init().unwrap();
+        assert_eq!(settings.sim_strands[0].material_index, material_index);
+        assert_eq!(settings.validate().is_ok(), material_index == 255);
+    }
+}

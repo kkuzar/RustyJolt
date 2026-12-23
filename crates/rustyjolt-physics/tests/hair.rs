@@ -276,13 +276,17 @@ fn too_many_iterations() {
 /// A time step without iterations moves the hair, but simulates nothing.
 #[test]
 fn no_iterations() {
-    let run = |delta_time| {
-        let mut test = Test::new(no_change).init();
+    let run_with = |configure, delta_time| {
+        let mut test = Test::new(configure).init();
         test.update();
         test.hair.set_position(RVec3::new(0.0, 0.1, 0.0));
         test.try_update(delta_time, None).unwrap();
         test.state()
     };
+    let run = |delta_time| run_with(no_change, delta_time);
+    // Also when the limit rounds to no iteration
+    let limit: Configure = |settings| settings.max_delta_time = -1.0e-3;
+    assert!(run_with(limit, DELTA_TIME) == run_with(limit, 0.0));
     assert!(
         run(0.0) == run(1.0e-3) && run(0.0) == run(-0.0) && run(0.0) == run(-1.0e-3) && run(0.0) != run(DELTA_TIME)
     );

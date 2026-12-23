@@ -11,7 +11,6 @@ mod apply_delta_transform;
 mod apply_global_pose;
 mod calculate_collision_planes;
 mod calculate_render_positions;
-#[allow(dead_code)] // Remove the attribute when all shaders are written
 mod common;
 mod grid;
 mod integrate;
