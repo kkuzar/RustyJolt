@@ -1,0 +1,54 @@
+# Vehicles fall on bumps and on a light box, then brake and steer. Each has another kind of suspension spring.
+steps 180
+hashes
+add static box 40 1 40 0.05  0 -1 0
+add static box 0.5 0.15 0.5 0.05  0.9 0.1 1.5
+add static box 3 0.2 1 0.05  8 0 1.5  rotation 0 0 0.1305262 0.9914449
+add dynamic box 0.4 0.15 0.4 0.05  15.1 0.15 -1.5
+add dynamic offset_center_of_mass 0.1 -0.2 0.2 box 0.9 0.2 2 0.05  0 1.5 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  8 1.6 0  rotation 0 0 0.0871557 0.9961947
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  16 2 0  velocity 0 0 3
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  24 4 0  angular_velocity 0.5 0.3 0.2
+wheel 0.9 -0.18 1.5 direction 0 -0.9848078 0.1736482
+wheel -0.9 -0.18 1.5 direction 0 -0.9848078 0.1736482
+wheel 0.9 -0.18 -1.5 direction 0 -0.9848078 0.1736482
+wheel -0.9 -0.18 -1.5 direction 0 -0.9848078 0.1736482
+anti_roll 0 1 1000
+anti_roll 2 3 500
+vehicle 4 free ray 1
+wheel 0.9 -0.18 1.5 stiffness 30000 3000
+wheel -0.9 -0.18 1.5 stiffness 30000 3000
+wheel 0.9 -0.18 -1.5 stiffness 20000 2000
+wheel -0.9 -0.18 -1.5 stiffness 20000 2000
+vehicle 5 free sphere 1 0.25 every 3 1
+wheel 0.9 -0.18 1.5 mass_stiffness 90 9 suspension 0.2 0.6 0.1
+wheel -0.9 -0.18 1.5 mass_stiffness 90 9 suspension 0.2 0.6 0.1
+wheel 0.9 -0.18 -1.5 mass_stiffness 90 9 radius 0.45 width 0.2
+wheel -0.9 -0.18 -1.5 mass_stiffness 90 9 radius 0.45 width 0.2
+anti_roll 1 0 4000
+vehicle 6 free cylinder 1 0.1 every 2 1
+wheel 0.9 -0.18 1.5 force_point 0.8 -0.1 1.4 frequency 2.5 0.3 direction 0 -0.9848078 0.1736482 steering_axis 0 0.9848078 -0.1736482
+wheel -0.9 -0.18 1.5 force_point 0.8 -0.1 1.4 frequency 2.5 0.3 direction 0 -0.9848078 0.1736482 steering_axis 0 0.9848078 -0.1736482
+wheel 0.9 -0.18 -1.5 frequency 3 0.1 suspension 0.3 0.3 0.2
+wheel -0.9 -0.18 -1.5 frequency 3 0.1 suspension 0.3 0.3 0.2
+vehicle 7 free ray 1
+# A body filter lets two wheels, above the body, stand on their own vehicle
+add dynamic offset_center_of_mass 0.1 -0.2 0.1 box 0.9 0.2 2 0.05  -8 1.5 0  angular_velocity 0.3 0 0.2
+wheel 0.9 -0.18 1.5
+wheel -0.5 0.55 1.2 force_point -0.4 0.3 1.0
+wheel 0.9 -0.18 -1.5
+wheel -0.6 0.6 -1.0
+anti_roll 0 1 1000
+anti_roll 2 3 2000
+vehicle 8 free own_ray 1 every 2 1 max_pitch_roll 0.2
+step 40
+vehicle_input 0 5 0.3 0
+vehicle_input 2 0 -0.4 0
+velocity 4 0 0 4
+velocity 6 1 0 4
+step 90
+vehicle_input 0 0 0.3 1
+vehicle_input 1 -3 0 0.5
+vehicle_input 3 20 0.1 0.2
+step 120
+vehicle_input 0 0 0 0

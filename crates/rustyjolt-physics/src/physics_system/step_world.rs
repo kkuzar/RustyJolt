@@ -6,8 +6,9 @@
 //! What the jobs of an update share. C++ calls it `PhysicsUpdateContext`.
 
 use super::{Options, SystemShared};
+use crate::soft_body::SoftBodyUpdate;
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard};
+use rustyjolt_core::sync::{AtomicU32, Mutex, Ordering::Relaxed, RwLock, RwLockReadGuard, lock};
 use rustyjolt_core::{JobHandle, JobScope};
 use rustyjolt_math::{RVec3, Vec3};
 use std::ops::Range;
@@ -67,6 +68,17 @@ impl StepWorld {
         StepContext::new(self.bodies(), &*self.shared.broad_phase, &self.shared.contacts)
     }
 
+    pub fn step_listener_context(&self, step: &Step) -> StepListenerContext<'_> {
+        StepListenerContext::new(
+            self.context(),
+            (self.step_delta_time, self.options.gravity),
+            (step.is_first, step.is_last),
+            self.active_bodies(),
+            &self.constraints,
+            (&*self.shared.object_vs_broad_phase_layer_filter, &*self.shared.object_layer_pair_filter),
+        )
+    }
+
     pub fn contact_context(&self) -> ContactContext<'_> {
         ContactContext {
             step: self.context(),
@@ -96,9 +108,11 @@ impl Padded {
     }
 }
 
-/// Locks, also after a panic in a job.
-pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// The memory of a batch of a large island.
+#[derive(Default)]
+pub struct BatchMemory {
+    pub solver: ContactSolver,
+    pub constraints: BatchConstraints,
 }
 
 /// One collision step.
@@ -121,6 +135,7 @@ pub struct Step {
     pub solve_velocity_next_island: Padded,
     pub solve_position_next_island: Padded,
     pub next_ccd_body: Padded,
+    pub next_soft_body: Padded,
 
     /// Places in [`StepWorld::constraints`], from the jobs that find them. [`Self::active_constraints`] takes them.
     pub found_active_constraints: Mutex<Vec<u32>>,
@@ -140,7 +155,7 @@ pub struct Step {
     /// Not set when the settings do not want it.
     pub splitter: OnceLock<LargeIslandSplitter>,
     /// By batch of the splitter: the memory of the batch between two iterations.
-    batches: OnceLock<Box<[Mutex<ContactSolver>]>>,
+    batches: OnceLock<Box<[Mutex<BatchMemory>]>>,
 
     /// The bodies for continuous collision detection, found by the jobs that integrate.
     pub found_ccd_bodies: Mutex<Vec<CCDBody>>,
@@ -149,6 +164,9 @@ pub struct Step {
     /// By place in the list of active bodies: the place in [`Self::ccd_bodies`], or [`Self::NO_CCD_BODY`]. Not set when no
     /// active body has [`EMotionQuality::LinearCast`].
     pub active_body_to_ccd_body: OnceLock<Box<[AtomicU32]>>,
+
+    /// The soft bodies, in the order of their IDs. The job that prepares them sets it.
+    pub soft_bodies: OnceLock<Vec<SoftBodyUpdate>>,
 
     pub jobs: StepJobs,
 }
@@ -187,6 +205,10 @@ impl Step {
         self.islands.get().expect("the islands are made before the jobs that use them")
     }
 
+    pub fn soft_bodies(&self) -> &[SoftBodyUpdate] {
+        self.soft_bodies.get().expect("the soft bodies are prepared before the jobs that use them")
+    }
+
     pub fn contacts(&self) -> RwLockReadGuard<'_, Contacts> {
         self.contacts.read().unwrap_or_else(PoisonError::into_inner)
     }
@@ -196,8 +218,13 @@ impl Step {
         std::mem::take(&mut self.contacts.write().unwrap_or_else(PoisonError::into_inner))
     }
 
-    pub fn batches(&self, splitter: &LargeIslandSplitter) -> &[Mutex<ContactSolver>] {
+    pub fn batches(&self, splitter: &LargeIslandSplitter) -> &[Mutex<BatchMemory>] {
         self.batches.get_or_init(|| (0..splitter.max_batches()).map(|_| Mutex::default()).collect())
+    }
+
+    /// Gives the constraints back that the batches still have after a panic.
+    pub fn put_constraints(&self, constraints: &ConstraintList) {
+        self.batches.get().into_iter().flatten().for_each(|batch| constraints.put_batch(&mut lock(batch).constraints));
     }
 }
 
@@ -288,6 +315,10 @@ pub struct StepJobs {
     pub solve_position_constraints: Jobs,
     pub contact_removed_callbacks: Jobs,
     pub soft_body_prepare: Jobs,
+    /// Made by the job before it, when a soft body is active.
+    pub soft_body_simulate: Jobs,
+    /// The same.
+    pub soft_body_finalize: Jobs,
     /// Empty in the last step.
     pub start_next_step: Jobs,
 }

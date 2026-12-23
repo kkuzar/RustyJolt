@@ -18,7 +18,7 @@ use rustyjolt_core::{
     quick_sort,
     sync::{AtomicU32, Ordering::Relaxed},
 };
-use rustyjolt_math::{Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square};
+use rustyjolt_math::{UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square};
 use std::hint::black_box;
 
 /// The velocities of both bodies. W has no meaning.
@@ -68,8 +68,9 @@ fn lock_translation_slow(v: &Quad, dofs: u8) -> Quad {
     and(*v, dofs_mask(dofs, UVec4::new(1, 2, 4, 0)))
 }
 
+/// Clears the locked directions of a velocity.
 #[inline(always)]
-fn lock_translation(v: Lanes, dofs: u8) -> Lanes {
+pub(crate) fn lock_translation(v: Lanes, dofs: u8) -> Lanes {
     if dofs & 7 == 7 { v } else { lock_translation_slow(&v.into(), dofs).into() }
 }
 
@@ -514,7 +515,8 @@ fn solve_position<const A: u8, const B: u8>(c: &Contact, bodies: Bodies, setting
     let (index1, index2) = (c.body1.get_index(), c.body2.get_index());
     let arrays = bodies.arrays();
     let delta = Vec3::from(arrays.get_center_of_mass_position(index1) - arrays.get_center_of_mass_position(index2));
-    let rotations = [Columns::rotation(arrays.get_rotation(index1)), Columns::rotation(arrays.get_rotation(index2))];
+    let rotations =
+        [Columns::rotation(arrays.get_rotation_lanes(index1)), Columns::rotation(arrays.get_rotation_lanes(index2))];
     let r = [
         multiply(&rotations[0], &load_points(&c.local_points[0])),
         multiply(&rotations[1], &load_points(&c.local_points[1])),
@@ -548,7 +550,7 @@ fn correct_position<const A: u8, const B: u8>(
     let arrays = bodies.arrays();
     let (mut position1, mut position2) =
         (arrays.get_center_of_mass_position(index1), arrays.get_center_of_mass_position(index2));
-    let (mut rotation1, mut rotation2) = (arrays.get_rotation(index1), arrays.get_rotation(index2));
+    let (mut rotation1, mut rotation2) = (arrays.get_rotation_lanes(index1), arrays.get_rotation_lanes(index2));
 
     let mut inverse = Lanes::zero();
     // The steps of the rotations for an impulse of 1, by point
@@ -577,34 +579,57 @@ fn correct_position<const A: u8, const B: u8>(
         let lambda = -effective_masses[i] * baumgarte * separations[i];
         if A == DYNAMIC {
             position1 -= Vec3::from(lock_translation((lambda * c.inv_mass1) * normal, c.dofs1));
+            debug_assert!(!position1.is_nan());
             rotation1 = rotation_step(rotation1, lambda * i1[i], -1.0);
         }
         if B == DYNAMIC {
             position2 += Vec3::from(lock_translation((lambda * c.inv_mass2) * normal, c.dofs2));
+            debug_assert!(!position2.is_nan());
             rotation2 = rotation_step(rotation2, lambda * i2[i], 1.0);
         }
     }
     if A == DYNAMIC {
         arrays.set_center_of_mass_position(index1, position1);
-        arrays.set_rotation(index1, rotation1);
+        arrays.set_rotation_lanes(index1, rotation1);
     }
     if B == DYNAMIC {
         arrays.set_center_of_mass_position(index2, position2);
-        arrays.set_rotation(index2, rotation2);
+        arrays.set_rotation_lanes(index2, rotation2);
     }
 }
 
-/// [`BodyStep::add_rotation_step`] for a rotation in a register.
+/// The bits of [`Vec4::sin_cos`]. Most steps are small: the quadrant is then 0, and what depends on it changes nothing.
+/// Not for an angle of 0, because the sine of -0 has another sign here.
 #[inline(always)]
-fn rotation_step(rotation: Quat, step: Lanes, sign: f32) -> Quat {
+fn sin_cos(angle: f32) -> (f32, f32) {
+    debug_assert!(angle != 0.0);
+    if angle.abs() < 0.78 {
+        let x2 = angle * angle;
+        let c =
+            ((2.443315711809948e-5 * x2 - 1.388731625493765e-3) * x2 + 4.166664568298827e-2) * x2 * x2 - 0.5 * x2 + 1.0;
+        let s = ((-1.9515295891e-4 * x2 + 8.3321608736e-3) * x2 - 1.6666654611e-1) * x2 * angle + angle;
+        (s, c)
+    } else {
+        let (s, c) = Vec4::replicate(angle).sin_cos();
+        (s.get_x(), c.get_x())
+    }
+}
+
+/// Rotates by the angle `sign * |step|` around `step`.
+#[inline(always)]
+pub(crate) fn rotation_step(rotation: Lanes, step: Lanes, sign: f32) -> Lanes {
+    // The first order approximation R(t + dt) = R(t) + 1/2 * w(t) * R(t) * dt is not good enough for kinematic bodies
+    // that go to a new pose, so make a quaternion from the axis and the angle. Shorter steps than 1.0e-15 are skipped:
+    // above that, components whose square is denormal do not matter for the length of the axis.
     let len = step.dot(step).sqrt();
     if len > 1.0e-15 {
         // `Quat::rotation(step / len, sign * len)`
-        let (s, c) = Vec4::replicate(0.5 * (sign * len)).sin_cos();
-        let [x, y, z, _] = (step / Lanes::splat(len) * s.get_x()).to_array();
-        let rotation = Lanes::new(x, y, z, c.get_x()).multiply_quat(rotation.get_xyzw().into());
-        let [x, y, z, w] = rotation.normalized_quat().to_array();
-        Quat::new(x, y, z, w)
+        let (s, c) = sin_cos(0.5 * (sign * len));
+        let [x, y, z, _] = (step / Lanes::splat(len) * s).to_array();
+        let rotation = Lanes::new(x, y, z, c).multiply_quat(rotation).normalized_quat();
+        // Before the body has it: the cleanup after the panic calculates the bounding box
+        debug_assert!(!rotation.is_nan());
+        rotation
     } else {
         rotation
     }
@@ -646,7 +671,21 @@ impl Contacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustyjolt_math::Mat44;
+    use rustyjolt_math::{Mat44, Quat};
+
+    /// Small and large angles, with both signs.
+    #[test]
+    fn sin_cos_has_the_bits_of_the_math_library() {
+        for i in 1..200_000 {
+            let angle = f32::from_bits(i * 5387);
+            for angle in [angle, -angle] {
+                let (s, c) = sin_cos(angle);
+                let (expected_s, expected_c) = Vec4::replicate(angle).sin_cos();
+                assert_eq!(s.to_bits(), expected_s.get_x().to_bits(), "sin {angle}");
+                assert_eq!(c.to_bits(), expected_c.get_x().to_bits(), "cos {angle}");
+            }
+        }
+    }
 
     /// `std_max(-0, 0)` is -0 and `std_max(NaN, 0)` is NaN. `fmaxnm` of arm64 gives 0 for both.
     #[test]
@@ -701,6 +740,34 @@ mod tests {
         }
     }
 
+    /// With a lever that is almost 0, the angle is too large for `sin_cos`.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_pose_that_is_nan_does_not_reach_the_body() {
+        let manager = BodyManager::new(2, 0, std::sync::Arc::new(Layers));
+        let [body1, body2] = [EMotionType::Static, EMotionType::Dynamic].map(|motion_type| {
+            let shape = SphereShape::new(1.0, None).unwrap();
+            let (position, rotation) = (rustyjolt_math::RVec3::zero(), Quat::identity());
+            let settings = BodyCreationSettings::new(shape, position, rotation, motion_type, ObjectLayer(0));
+            manager.add_body(Body::new(&settings, &Layers).unwrap()).ok().unwrap()
+        });
+        let lock = manager.lock_all_bodies();
+        let mut c =
+            Contact { body1, body2, kind: 2, num_points: 1, dofs2: 63, inv_inertia_scale2: 1.0, ..Contact::default() };
+        c.normal = Quad([0.0, 1.0, 0.0, 0.0]);
+        c.local_points[1][0] = Quad([1.0e-15, 0.0, 0.0, 0.0]);
+        let settings = PhysicsSettings { penetration_slop: -0.1, ..PhysicsSettings::default() };
+        // The second makes only the position NaN
+        for inv_mass2 in [0.0, f32::INFINITY] {
+            c.inv_mass2 = inv_mass2;
+            let solve = || solve_position::<STATIC, DYNAMIC>(&c, lock.bodies(), &settings);
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(solve)).is_err(), "{inv_mass2}");
+            let body = lock.bodies().get(body2.get_index());
+            assert_eq!(body.get_rotation(), Quat::identity());
+            assert_eq!(body.get_center_of_mass_position(), rustyjolt_math::RVec3::zero());
+        }
+    }
+
     /// The functions for four points give the bits of the math library, also the sign of 0.
     #[test]
     fn points_have_the_bits_of_the_math_library() {
@@ -716,7 +783,7 @@ mod tests {
                 let m = Mat44::rotation(q);
                 let (rotated, crossed) = (multiply(&Columns::rotation(q), &points), cross(&points, &normals(v)));
                 let dots = dot(&points, &normals(v));
-                let steps = [1.0, -1.0].map(|sign| (sign, p[n % 4], rotation_step(q, p[n % 4].into(), sign)));
+                let steps = [1.0, -1.0].map(|sign| (sign, p[n % 4], rotation_step(q.into(), p[n % 4].into(), sign)));
                 for i in 0..4 {
                     assert_eq!(bits(point(&points, i)), bits(p[i]));
                     assert_eq!(bits(point(&rotated, i)), bits(m.multiply_3x3(p[i])), "multiply {q:?} {:?}", p[i]);
@@ -727,8 +794,8 @@ mod tests {
                     let len = step.length();
                     let expected =
                         if len > 1.0e-15 { (Quat::rotation(step / len, sign * len) * q).normalized() } else { q };
-                    let bits = |q: Quat| Lanes::from(q.get_xyzw()).to_array().map(f32::to_bits);
-                    assert_eq!(bits(result), bits(expected), "rotation_step {q:?} {step:?} {sign}");
+                    let bits = |q: Lanes| q.to_array().map(f32::to_bits);
+                    assert_eq!(bits(result), bits(expected.into()), "rotation_step {q:?} {step:?} {sign}");
                 }
             }
         }

@@ -10,6 +10,6 @@ mod golden;
 mod random;
 mod trace;
 
-pub use golden::{Golden, In, Out};
+pub use golden::{Canonical, Golden, In, Out, canonical_state};
 pub use random::Random;
 pub use trace::{Trace, scene};

@@ -56,6 +56,10 @@ impl TwoBodyConstraintSettings for PullSettings {
     fn create(&self, body1: BodyRef, body2: BodyRef) -> Box<dyn TwoBodyConstraint> {
         Box::new(Pull::new(self, [body1.get_id(), body2.get_id()]))
     }
+
+    fn clone_settings(&self) -> Arc<dyn TwoBodyConstraintSettings> {
+        Arc::new(self.clone())
+    }
 }
 
 /// Makes the velocities of two bodies more equal. The result depends on the order of the constraints.
@@ -168,9 +172,9 @@ impl Constraint for Pull {
         self.impulse.restore_binary_state(&mut StreamIn::without_factory(stream))
     }
 
-    fn get_constraint_settings(&self) -> Arc<dyn ConstraintSettings> {
+    fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>> {
         let base = TwoBodyConstraintSettingsBase { base: self.base.to_constraint_settings() };
-        Arc::new(PullSettings { base, factor: self.factor })
+        Some(Arc::new(PullSettings { base, factor: self.factor }))
     }
 }
 
@@ -424,6 +428,46 @@ fn sorted_by_priority_and_place() {
     }
 }
 
+/// The sort uses the priority of the last setup, or of the last change by the user.
+#[test]
+fn priority_that_changes() {
+    let (bodies, ids) = world([EMotionType::Dynamic; 2].into_iter());
+    let lock = bodies.lock_all_bodies();
+    let manager = constraints();
+    let constraint_ids = manager.add((0..3).map(|i| Pull::boxed(i, 1, [ids[0], ids[1]])).collect());
+    let list = manager.lock_all();
+    let sorted = || {
+        let indices = atomics(0..3);
+        list.sort_constraints(&[0, 1, 2], &indices);
+        load(&indices)
+    };
+    assert_eq!(sorted(), [0, 1, 2]);
+    list.with_constraint(constraint_ids[0], |c| c.base_mut().constraint_priority = 2).unwrap();
+    assert_eq!(sorted(), [1, 2, 0]);
+    list.lock(2).base_mut().constraint_priority = 0;
+    list.setup_velocity_constraints(&[2], lock.bodies(), 0.1);
+    assert_eq!(sorted(), [2, 1, 0]);
+}
+
+/// The warm start scales the impulses of all three motors.
+#[test]
+fn warm_start_ratio_of_swing_twist_motors() {
+    let (manager, ids) = world([EMotionType::Dynamic; 2].into_iter());
+    let lock = manager.lock_all_bodies();
+    let bodies = lock.bodies();
+    let [body1, body2] = [0, 1].map(|i| bodies.get(ids[i].get_index()));
+    let mut constraint = SwingTwistConstraint::new(body1, body2, &SwingTwistConstraintSettings::default());
+    constraint.set_swing_motor_state(EMotorState::Velocity);
+    constraint.set_twist_motor_state(EMotorState::Velocity);
+    constraint.set_target_angular_velocity_cs(Vec3::new(1.0, 2.0, 3.0));
+    constraint.setup_velocity_constraint(bodies, 0.1);
+    constraint.solve_velocity_constraint(bodies, 0.1);
+    let impulse = constraint.get_total_lambda_motor();
+    assert!((0..3).all(|i| impulse[i] != 0.0), "{impulse:?}");
+    constraint.warm_start_velocity_constraint(bodies, 0.25);
+    assert_eq!(constraint.get_total_lambda_motor(), impulse * 0.25);
+}
+
 #[test]
 fn solver_calls_all_in_order() {
     let (manager, ids) = world([EMotionType::Dynamic; 2].into_iter());
@@ -443,17 +487,14 @@ fn solver_calls_all_in_order() {
 
     list.setup_velocity_constraints(&[1, 2, 4], bodies, 0.1);
     assert_eq!(calls(), [1, 2, 4]);
-    let mut steps = CalculateSolverSteps::new(&PhysicsSettings::default());
-    list.warm_start_velocity_constraints(&atomics([4, 1]), bodies, 1.0, Some(&mut steps));
-    list.warm_start_velocity_constraints(&atomics([2]), bodies, 1.0, None);
-    steps.finalize();
-    assert_eq!((calls(), steps.get_num_velocity_steps()), (vec![4, 1, 2], 14));
-    // Number 2 applies an impulse, and the others are still solved
-    assert!(list.solve_velocity_constraints(&atomics([3, 2, 0]), bodies, 0.1));
-    assert!(!list.solve_velocity_constraints(&atomics([3, 0]), bodies, 0.1));
-    assert!(list.solve_position_constraints(&atomics([2, 1]), bodies, 0.1, 0.2));
-    assert!(!list.solve_position_constraints(&[], bodies, 0.1, 0.2));
-    assert_eq!(calls(), [3, 2, 0, 3, 0, 2, 1]);
+    let mut batch = BatchConstraints::default();
+    for order in [[3, 2, 0], [0, 3, 4]] {
+        list.take_batch(&atomics(order), &mut batch);
+        batch.iter_mut().for_each(|c| _ = c.solve_position_constraint(bodies, 0.1, 0.2));
+        list.put_batch(&mut batch);
+        assert_eq!(calls(), order.map(u64::from));
+    }
+    assert_eq!(batch.iter_mut().count(), 0);
 }
 
 /// A step takes the list out of the manager.
@@ -569,7 +610,7 @@ fn settings() {
     let constraint = settings.create(Body::fixed_to_world(), Body::fixed_to_world());
     assert_eq!(constraint.get_type(), EConstraintType::TwoBodyConstraint);
     assert_eq!([constraint.get_body1(), constraint.get_body2()], [WORLD; 2]);
-    let again = constraint.get_constraint_settings();
+    let again = constraint.get_constraint_settings().unwrap();
     assert_eq!(format!("{:?}", again.base()), format!("{:?}", settings.base()));
 
     let mut bytes = Vec::new();
@@ -686,18 +727,24 @@ fn solve(batch_size: u32, num_threads: u32) -> (Vec<[f32; 3]>, StateRecorder) {
         load(indices).iter().map(|&i| (i, list.build_island_split(i, bodies, splitter.masks()))).collect();
     splitter.split_island(0, &[], &splits, 8, 0, 0);
     let max_batch = AtomicU32::new(0);
+    let batches: Vec<_> = (0..splitter.max_batches()).map(|_| Mutex::<BatchConstraints>::default()).collect();
     thread::scope(|s| {
         for _ in 0..num_threads {
             s.spawn(|| {
                 loop {
                     match splitter.fetch_next_batch() {
                         Fetch::Batch(batch) => {
-                            assert!(batch.batch < splitter.max_batches());
+                            let mut constraints = batches[batch.batch as usize].lock().unwrap();
                             if batch.iteration == 0 {
-                                list.warm_start_velocity_constraints(batch.constraints, bodies, 1.0, None);
+                                list.take_batch(batch.constraints, &mut constraints);
+                                constraints.iter_mut().for_each(|c| c.warm_start_velocity_constraint(bodies, 1.0));
                             } else {
-                                list.solve_velocity_constraints(batch.constraints, bodies, 0.1);
+                                constraints.iter_mut().for_each(|c| _ = c.solve_velocity_constraint(bodies, 0.1));
                             }
+                            if batch.is_last_iteration {
+                                list.put_batch(&mut constraints);
+                            }
+                            drop(constraints);
                             max_batch.fetch_max(batch.constraints.len() as u32, Relaxed);
                             let _ = splitter.mark_batch_processed(batch);
                         }

@@ -80,10 +80,14 @@ impl<'a> Bodies<'a> {
     }
 
     /// For the bodies of a constraint: an invalid ID is [`Body::fixed_to_world`]. Panics when the body was destroyed.
+    /// A gear or rack and pinion also uses the bodies of its hinges and slider: `set_constraints(None, None)` removes those.
     pub fn get_or_fixed_to_world(self, id: BodyID) -> BodyStep<'a> {
         if id.is_invalid() {
             return BodyStep::new(Body::fixed_to_world());
         }
-        BodyStep::new(self.try_get(id).expect("a body of a constraint was destroyed: remove or disable the constraint"))
+        BodyStep::new(self.try_get(id).expect(
+            "a body of a constraint was destroyed: remove or disable the constraint, or call `set_constraints(None, None)` of \
+             the gear or rack and pinion that refers to it",
+        ))
     }
 }

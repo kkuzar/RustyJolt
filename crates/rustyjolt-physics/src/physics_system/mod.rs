@@ -13,17 +13,19 @@ mod integrate;
 mod process_body_pair;
 mod save_state;
 mod sleep;
+mod soft_body;
 mod solve;
 mod step_world;
 mod update;
 
+use crate::soft_body::SoftBodyContactListener;
 use crate::*;
 use physics_lock::EPhysicsLockTypes;
-use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
+use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, lock};
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Mat44, Vec3};
+use std::any::Any;
 use std::sync::{Arc, PoisonError};
-use step_world::lock;
 
 /// Finds the collisions of two bodies during a step, see [`PhysicsSystem::set_sim_collide_body_vs_body`]. The
 /// transforms are relative to body 1.
@@ -97,6 +99,7 @@ pub(crate) struct Options {
     pub previous_step_delta_time: f32,
     pub sim_shape_filter: Option<Arc<dyn SimShapeFilter>>,
     pub sim_collide_body_vs_body: SimCollideBodyVsBody,
+    pub soft_body_contact_listener: Option<Arc<dyn SoftBodyContactListener>>,
     #[cfg(test)]
     pub before_job: Option<Arc<dyn Fn(u32, &'static str) + Send + Sync>>,
 }
@@ -133,6 +136,7 @@ impl PhysicsSystem {
                     previous_step_delta_time: 0.0,
                     sim_shape_filter: None,
                     sim_collide_body_vs_body: Arc::new(Self::default_sim_collide_body_vs_body),
+                    soft_body_contact_listener: None,
                     #[cfg(test)]
                     before_job: None,
                 }),
@@ -186,6 +190,16 @@ impl PhysicsSystem {
     /// The listener.
     pub fn get_contact_listener(&self) -> Option<Arc<dyn ContactListener>> {
         self.shared.contacts.get_callbacks().listener
+    }
+
+    /// Sets the listener for the contacts of soft bodies.
+    pub fn set_soft_body_contact_listener(&self, listener: Option<Arc<dyn SoftBodyContactListener>>) {
+        let _old = self.change_options(|options| std::mem::replace(&mut options.soft_body_contact_listener, listener));
+    }
+
+    /// The listener.
+    pub fn get_soft_body_contact_listener(&self) -> Option<Arc<dyn SoftBodyContactListener>> {
+        self.options().soft_body_contact_listener.clone()
     }
 
     /// Sets how the friction of a contact is calculated. The default is `sqrt(f1 * f2)`.
@@ -280,6 +294,10 @@ impl PhysicsSystem {
     }
 
     /// Adds a constraint.
+    ///
+    /// # Panics
+    /// When a constraint has the same body twice, before anything is added. C++ does not check this. Two times
+    /// [`Body::fixed_to_world`] is allowed, such a constraint is never active.
     pub fn add_constraint(&self, constraint: Box<dyn Constraint>) -> ConstraintId {
         self.add_constraints(vec![constraint])[0]
     }
@@ -290,6 +308,10 @@ impl PhysicsSystem {
     }
 
     /// Adds constraints.
+    ///
+    /// # Panics
+    /// When a constraint has the same body twice, before anything is added. C++ does not check this. Two times
+    /// [`Body::fixed_to_world`] is allowed, such a constraint is never active.
     pub fn add_constraints(&self, constraints: Vec<Box<dyn Constraint>>) -> Vec<ConstraintId> {
         self.shared.constraints.add(constraints)
     }
@@ -310,6 +332,26 @@ impl PhysicsSystem {
         // `f` must not lock
         let _step_scope = self.shared.bodies.lock_context().enter_step();
         constraints.with_constraint(id, f)
+    }
+
+    /// As [`with_constraint`](Self::with_constraint) for a constraint of the class `C`, `None` when it has another class.
+    pub fn with_constraint_as<C: Constraint, R>(&self, id: ConstraintId, f: impl FnOnce(&mut C) -> R) -> Option<R> {
+        self.with_constraint(id, |constraint| (constraint as &mut dyn Any).downcast_mut().map(f))?
+    }
+
+    /// As [`with_constraint_as`](Self::with_constraint_as), also with body 1 and 2 for the functions that need their
+    /// position, `None` when one does not exist. The bodies are locked for reading during the call.
+    pub fn with_constraint_and_bodies<C: TwoBodyConstraint, R>(
+        &self,
+        id: ConstraintId,
+        f: impl FnOnce(&mut C, BodyRef, BodyRef) -> R,
+    ) -> Option<R> {
+        // The bodies of a constraint never change, and they must be locked before the constraints
+        let ids = self.with_constraint_as(id, |constraint: &mut C| [constraint.get_body1(), constraint.get_body2()])?;
+        let bodies = self.get_body_lock_interface().read_multi_for("PhysicsSystem::with_constraint_and_bodies", &ids);
+        let body = |i: usize| if ids[i].is_invalid() { Some(Body::fixed_to_world()) } else { bodies.body(i) };
+        let (body1, body2) = (body(0)?, body(1)?);
+        self.with_constraint_as(id, |constraint| f(constraint, body1, body2))
     }
 
     /// Makes queries faster after many bodies were added. Do not call it in each update.

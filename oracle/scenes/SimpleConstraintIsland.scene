@@ -1,0 +1,42 @@
+# One island of more than 128 constraints with dynamic bodies, which is split: 12 chains of 14 boxes that hang on one long
+# box, 3 of each kind. The chains fall on a floor.
+steps 60
+hashes
+add static box 30 1 30 0.05  0 -1 0
+add dynamic box 0.5 0.5 15 0.05  0 2.5 0  gravity_factor 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 -11  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 -9  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 -7  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 -5  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 -3  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 -1  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 1  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 3  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 5  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 7  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 9  grid 14 1 1 1 0 0
+add dynamic box 0.4 0.1 0.3 0.05  1 2.5 11  grid 14 1 1 1 0 0
+constraint Point 1 2 mPoint1 0.5 2.5 -11 mPoint2 0.5 2.5 -11
+chain Point 2 13
+constraint Fixed 1 16 mPoint1 0.5 2.5 -9 mPoint2 0.5 2.5 -9
+chain Fixed 16 13
+constraint Distance 1 30 mPoint1 0.5 2.5 -7 mPoint2 0.5 2.5 -7 mMinDistance 0 mMaxDistance 0.1
+chain Distance 30 13 mMinDistance 0 mMaxDistance 0.1
+constraint Cone 1 44 mPoint1 0.5 2.5 -5 mPoint2 0.5 2.5 -5 mHalfConeAngle 0.3
+chain Cone 44 13 mHalfConeAngle 0.3
+constraint Point 1 58 mPoint1 0.5 2.5 -3 mPoint2 0.5 2.5 -3
+chain Point 58 13
+constraint Fixed 1 72 mPoint1 0.5 2.5 -1 mPoint2 0.5 2.5 -1
+chain Fixed 72 13
+constraint Distance 1 86 mPoint1 0.5 2.5 1 mPoint2 0.5 2.5 1 mMinDistance 0 mMaxDistance 0.1 mSpringMode 0 mFrequency 5 mDamping 0.3
+chain Distance 86 13 mMinDistance 0 mMaxDistance 0.1 mSpringMode 0 mFrequency 5 mDamping 0.3
+constraint Cone 1 100 mPoint1 0.5 2.5 3 mPoint2 0.5 2.5 3 mHalfConeAngle 0.3
+chain Cone 100 13 mHalfConeAngle 0.3
+constraint Point 1 114 mPoint1 0.5 2.5 5 mPoint2 0.5 2.5 5
+chain Point 114 13
+constraint Fixed 1 128 mPoint1 0.5 2.5 7 mPoint2 0.5 2.5 7
+chain Fixed 128 13
+constraint Distance 1 142 mPoint1 0.5 2.5 9 mPoint2 0.5 2.5 9 mMinDistance 0.3 mMaxDistance 0.3
+chain Distance 142 13 mMinDistance 0.3 mMaxDistance 0.3
+constraint Cone 1 156 mPoint1 0.5 2.5 11 mPoint2 0.5 2.5 11 mHalfConeAngle 0.3
+chain Cone 156 13 mHalfConeAngle 0.3

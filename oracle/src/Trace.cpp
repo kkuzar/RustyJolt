@@ -9,6 +9,8 @@
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/SoftBody/SoftBodyContactListener.h>
+#include <Jolt/Physics/SoftBody/SoftBodyManifold.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 #include <algorithm>
 #include <cstdlib>
@@ -62,9 +64,57 @@ void InstallFillAllocator(int inFill)
 /// - body activated (4), deactivated (5): body, user data
 /// - contact solved (6): body 1, sub shape 1, body 2, sub shape 2, friction point, normal, linear impulse, angular
 ///   impulse on 1 and on 2, friction impulse, angular friction impulse, points with impulse, 1 if active for each body
-class CallbackLog : public ContactListener, public BodyActivationListener
+/// - soft body contact validate (7): soft body, other body
+/// - soft body contact added (8): soft body; per vertex in contact: index, body, point, normal; the sensors
+class CallbackLog : public ContactListener, public BodyActivationListener, public SoftBodyContactListener
 {
 public:
+	SoftBodyValidateResult OnSoftBodyContactValidate(const Body &inSoftBody, const Body &inOtherBody, SoftBodyContactSettings &ioSettings) override
+	{
+		Out o;
+		o(7, ToWord(inSoftBody.GetID()), ToWord(inOtherBody.GetID()));
+		Add(o);
+
+		int mode = 0;
+		for (const SoftScene::Pair &pair : *mSoftModes)
+			if (pair.mSoftBody == inSoftBody.GetID() && pair.mOtherBody == inOtherBody.GetID())
+			{
+				mode = pair.mMode;
+				break;
+			}
+		// The cases of SoftBodyContactListenerTest
+		switch (mode)
+		{
+		case 1: ioSettings.mInvMassScale2 = ioSettings.mInvInertiaScale2 = 0.1f; break;
+		case 2: ioSettings.mInvMassScale1 = 0.1f; break;
+		case 3: ioSettings.mInvMassScale2 = ioSettings.mInvInertiaScale2 = 0.0f; break;
+		case 4:
+		case 8: ioSettings.mInvMassScale1 = 0.0f; break;
+		case 5:
+		case 9: ioSettings.mIsSensor = true; break;
+		case 0:
+		case 7: break;
+		default: return SoftBodyValidateResult::RejectContact;
+		}
+		return SoftBodyValidateResult::AcceptContact;
+	}
+
+	void				OnSoftBodyContactAdded(const Body &inSoftBody, const SoftBodyManifold &inManifold) override
+	{
+		Out o;
+		o(8, ToWord(inSoftBody.GetID()));
+		uint32 index = 0;
+		for (const SoftBodyVertex &v : inManifold.GetVertices())
+		{
+			if (inManifold.HasContact(v))
+				o(index, ToWord(inManifold.GetContactBodyID(v)), inManifold.GetLocalContactPoint(v), inManifold.GetContactNormal(v));
+			++index;
+		}
+		for (uint i = 0; i < inManifold.GetNumSensorContacts(); ++i)
+			o(ToWord(inManifold.GetSensorContactBodyID(i)));
+		Add(o);
+	}
+
 	ValidateResult		OnContactValidate(const Body &inBody1, const Body &inBody2, RVec3Arg inBaseOffset, const CollideShapeResult &inResult) override
 	{
 		Out o;
@@ -129,6 +179,7 @@ public:
 
 	std::vector<Words>	mEntries;
 	bool				mChangeContacts = false;
+	const std::vector<SoftScene::Pair> *mSoftModes = nullptr;
 
 private:
 	/// Asks for the impulses and changes the masses, see `change_contacts` in oracle/scenes/README.md
@@ -230,6 +281,12 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 	system.SetContactListener(&log);
 	system.SetBodyActivationListener(&log);
 	scene->StartTest(system, quality);
+	// Only for these scenes: with a listener, sensors are handled differently
+	if (scene_file != nullptr && !scene_file->mSoft.mListener.empty())
+	{
+		log.mSoftModes = &scene_file->mSoft.mListener;
+		system.SetSoftBodyContactListener(&log);
+	}
 	system.OptimizeBroadPhase();
 
 	bool only_hashes = filesystem::path(inPath).extension() == ".jgh";
