@@ -5,20 +5,26 @@
 
 //! The samples of the menu "General".
 
+mod activate_during_update;
 mod active_edges;
+mod allowed_dofs;
+mod big_vs_small;
 mod center_of_mass;
 mod change_motion_quality;
 mod change_motion_type;
 mod change_object_layer;
 mod change_shape;
+mod contact_listener;
 mod contact_manifold;
 mod conveyor_belt;
 mod damping;
 mod dynamic_mesh;
+mod enhanced_internal_edge_removal;
 mod friction;
 mod friction_per_triangle;
 mod funnel;
 mod gravity_factor;
+mod gyroscopic_force;
 mod heavy_on_light;
 mod island;
 mod kinematic;
@@ -26,6 +32,7 @@ mod manifold_reduction;
 mod modify_mass;
 mod pyramid;
 mod restitution;
+mod sim_collide_body_vs_body;
 mod simple;
 mod stack;
 mod two_d_funnel;
@@ -187,7 +194,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "BigVsSmallTest",
         "Big vs Small",
-        Port::Missing,
+        Port::Equal(|| Box::<big_vs_small::BigVsSmallTest>::default()),
         "A small box falling on a big triangle to test for numerical precision errors.",
     ),
     Entry::new(
@@ -199,7 +206,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "EnhancedInternalEdgeRemovalTest",
         "Enhanced Internal Edge Removal",
-        Port::Missing,
+        Port::Equal(|| Box::<enhanced_internal_edge_removal::EnhancedInternalEdgeRemovalTest>::default()),
         "Shows bodies using enhanced edge removal vs bodies that don't.",
     ),
     Entry::new(
@@ -214,7 +221,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ContactListenerTest",
         "Contact Listener",
-        Port::Missing,
+        Port::Equal(|| Box::<contact_listener::ContactListenerTest>::default()),
         "Demonstrates how to listen for contact events.\nLeftmost box ignores contacts with the 2nd box and overrides the restitution to 1 for non-persisted contacts.\nRightmost box contains an inner and an outer shape, the outer shape acts as a sensor.\nThe TTY will output estimated post collision velocities and impulses and compare them with the actual velocities and impulses.",
     ),
     Entry::new(
@@ -226,7 +233,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ActivateDuringUpdateTest",
         "Activate During Update",
-        Port::Missing,
+        Port::Equal(|| Box::<activate_during_update::ActivateDuringUpdateTest>::default()),
         "Three initially colliding boxes where only 1 is awake and has a high velocity.\nThe 2nd and 3rd box should wake up at the same time and not pass through each other.",
     ),
     Entry::new(
@@ -238,7 +245,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "SimCollideBodyVsBodyTest",
         "Override Body Vs Body Collision",
-        Port::Missing,
+        Port::Equal(|| Box::<sim_collide_body_vs_body::SimCollideBodyVsBodyTest>::default()),
         "Overrides the collide body vs body function on the simulation to reduce the number of contact points generated between sensors and other objects in the simulation.\nThis can be useful to improve performance if you don't need to know about all contact points and are only interested in an overlap/no-overlap result.\nThe static world consists of a single compound shape with many pyramid sub shapes.",
     ),
     Entry::new(
@@ -250,7 +257,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "AllowedDOFsTest",
         "Allowed Degrees of Freedom",
-        Port::Missing,
+        Port::Equal(|| Box::<allowed_dofs::AllowedDOFsTest>::default()),
         "Shows all permutations of allowed degrees of freedom for a body (see EAllowedDOFs).\nThe boxes are constrained to the world using a distance constraint, press C to show it.",
     ),
     Entry::new(
@@ -268,7 +275,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "GyroscopicForceTest",
         "Gyroscopic Force",
-        Port::Missing,
+        Port::Equal(|| Box::<gyroscopic_force::GyroscopicForceTest>::default()),
         "Shows how to enable gyroscopic forces to create the Dzhanibekov effect.",
     ),
 ];
