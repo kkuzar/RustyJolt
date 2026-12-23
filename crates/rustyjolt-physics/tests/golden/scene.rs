@@ -229,21 +229,18 @@ fn physics_scene() {
             scene = restore(&save(&copy, true, true), &factory);
         }
     });
-    let terrain = OnceCell::new();
+    let terrains = [OnceCell::new(), OnceCell::new()];
     g.check("terrain", |i, o| {
-        i.u32();
-        o.u32s(terrain.get_or_init(|| terrain1(&factory)));
+        let file = i.u32() as usize;
+        o.u32s(terrains[file].get_or_init(|| terrain(["terrain1.bof", "terrain2.bof"][file], &factory)));
     });
 }
 
 /// The words of `sTerrain` of the oracle.
-fn terrain1(factory: &Factory) -> Vec<u32> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../legacy/Assets/terrain1.bof");
+fn terrain(name: &str, factory: &Factory) -> Vec<u32> {
+    let path = format!("{}/../../legacy/Assets/{name}", env!("CARGO_MANIFEST_DIR"));
     let loaded: Arc<PhysicsScene> = read_object_complete(&std::fs::read(path).unwrap(), factory).unwrap();
     let mut scene = Arc::unwrap_or_clone(loaded);
-    // Its height field is not ported yet; the oracle leaves it out too
-    assert!(scene.bodies.iter().any(|b| b.get_shape().is_err()));
-    scene.bodies.retain(|b| b.get_shape().is_ok());
     let mut words = Vec::new();
     let hash = |words: &mut Vec<u32>, data: Vec<u8>| {
         let hash = hash_bytes(&data, HASH_SEED);
