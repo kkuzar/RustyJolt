@@ -44,13 +44,13 @@ impl WheelSettings for WheelSettingsTV {
     }
 
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
-        self.base.save_binary_state(stream)?;
+        BinaryState::save_binary_state(&self.base, stream)?;
         self.longitudinal_friction.save_binary_state(stream)?;
         self.lateral_friction.save_binary_state(stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        self.base.restore_binary_state(stream)?;
+        BinaryState::restore_binary_state(&mut self.base, stream)?;
         self.longitudinal_friction.restore_binary_state(stream)?;
         self.lateral_friction.restore_binary_state(stream)
     }
@@ -461,8 +461,7 @@ impl VehicleController for TrackedVehicleController {
             if data.brake_impulse != 0.0 {
                 // Never an impulse that accelerates the vehicle
                 let brake_impulse = std_min(data.brake_impulse, max_friction_impulse);
-                let (min, max) =
-                    if relative_velocity >= 0.0 { (-brake_impulse, 0.0) } else { (0.0, brake_impulse) };
+                let (min, max) = if relative_velocity >= 0.0 { (-brake_impulse, 0.0) } else { (0.0, brake_impulse) };
                 impulse |= wheel.solve_longitudinal_constraint_part(bodies, min, max);
             } else {
                 // The impulse that makes track and ground equally fast, limited by the friction
@@ -470,8 +469,7 @@ impl VehicleController for TrackedVehicleController {
                 let linear_impulse =
                     (track.angular_velocity - desired_angular_velocity) * track.settings.inertia / radius;
                 let previous_lambda = wheel.get_longitudinal_lambda();
-                let lambda =
-                    clamp(previous_lambda + linear_impulse, -max_friction_impulse, max_friction_impulse);
+                let lambda = clamp(previous_lambda + linear_impulse, -max_friction_impulse, max_friction_impulse);
                 impulse |= wheel.solve_longitudinal_constraint_part(bodies, lambda, lambda);
 
                 let applied = wheel.get_longitudinal_lambda() - previous_lambda;

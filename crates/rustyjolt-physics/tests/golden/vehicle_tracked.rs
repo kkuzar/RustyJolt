@@ -131,7 +131,7 @@ fn vehicle_tracked_settings() {
 fn vehicle(settings: TrackedVehicleControllerSettings, wheels: usize) -> Result<VehicleConstraint, VehicleError> {
     let wheel: Arc<dyn WheelSettings> = Arc::new(WheelSettingsTV::default());
     let settings = VehicleConstraintSettings {
-        wheels: vec![wheel; wheels],
+        wheels: vec![Some(wheel); wheels],
         controller: Some(Arc::new(settings)),
         ..Default::default()
     };
@@ -157,7 +157,7 @@ fn vehicle_tracked_errors() {
     assert_eq!(error(settings(1, &[1], &[1])), Some(VehicleError::Wheel(0)));
 
     let other = VehicleConstraintSettings {
-        wheels: vec![Arc::new(WheelSettingsTV::default()), Arc::new(WheelSettingsBase::default())],
+        wheels: vec![Some(Arc::new(WheelSettingsTV::default())), Some(Arc::new(WheelSettingsBase::default()))],
         controller: Some(Arc::new(settings(1, &[0], &[1]))),
         ..Default::default()
     };
