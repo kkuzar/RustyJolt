@@ -53,6 +53,10 @@ impl TwoBodyConstraintSettings for PinSettings {
         let base = ConstraintBase::new(self.base());
         Box::new(Pin { base, settings: self.clone(), bodies: [body1.get_id(), body2.get_id()] })
     }
+
+    fn clone_settings(&self) -> Arc<dyn TwoBodyConstraintSettings> {
+        Arc::new(self.clone())
+    }
 }
 
 struct Pin {
@@ -112,8 +116,8 @@ impl Constraint for Pin {
         self.base.restore_state(stream)
     }
 
-    fn get_constraint_settings(&self) -> Arc<dyn ConstraintSettings> {
-        Arc::new(self.settings.clone())
+    fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>> {
+        Some(Arc::new(self.settings.clone()))
     }
 }
 
