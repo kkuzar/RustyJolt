@@ -6,7 +6,7 @@
 use crate::layers::Layers;
 use crate::{CameraState, Create, Error, InputParams, Keyboard, PreUpdateParams, Sample, SampleContext, Setting};
 use rustyjolt_core::JobSystem;
-use rustyjolt_debug::DebugRenderer;
+use rustyjolt_debug::{DebugRenderer, DrawSwitches};
 use rustyjolt_math::{RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use std::io::Result;
@@ -21,6 +21,8 @@ pub const DELTA_TIME: f32 = 1.0 / 60.0;
 pub struct Runner {
     /// The camera relative to the pivot of the sample. The golden files are for the camera of the start.
     pub camera: CameraState,
+    /// What the characters draw while they move. `restart` keeps it.
+    pub draw_switches: DrawSwitches,
     create: Create,
     // Before the world, so that it is dropped first
     sample: Box<dyn Sample>,
@@ -55,7 +57,13 @@ impl Runner {
             object_layer_pair_filter: layers,
         })?;
         let context = SampleContext::new(system, jobs, renderer);
-        let mut runner = Self { camera: CameraState::default(), create, sample: create(), context };
+        let mut runner = Self {
+            camera: CameraState::default(),
+            draw_switches: DrawSwitches::default(),
+            create,
+            sample: create(),
+            context,
+        };
         let (sample, context) = (&mut runner.sample, &mut runner.context);
         let mut settings = sample.settings();
         for (i, setting) in settings.iter().enumerate() {
@@ -84,9 +92,12 @@ impl Runner {
     pub fn restart(mut self) -> std::result::Result<Self, Error> {
         let values: Vec<_> =
             self.sample.settings().into_iter().filter_map(|s| Some((s.name, s.value.get()?))).collect();
+        let draw_switches = self.draw_switches;
         let (create, jobs, renderer) = (self.create, self.context.jobs.clone(), self.context.renderer.clone());
         drop(self);
-        Self::with_settings(create, jobs, renderer, &values)
+        let mut runner = Self::with_settings(create, jobs, renderer, &values)?;
+        runner.draw_switches = draw_switches;
+        Ok(runner)
     }
 
     /// The world.
@@ -124,7 +135,9 @@ impl Runner {
         draw_world(context);
         context.draw_body_labels();
         let pose_draw_settings = SkeletonPoseDrawSettings::default();
-        sample.pre_physics_update(context, &PreUpdateParams { delta_time: DELTA_TIME, camera, pose_draw_settings });
+        let draw_switches = self.draw_switches;
+        let params = PreUpdateParams { delta_time: DELTA_TIME, camera, pose_draw_settings, draw_switches };
+        sample.pre_physics_update(context, &params);
         let error = context.system.update(DELTA_TIME, 1, &context.jobs);
         sample.post_physics_update(context, DELTA_TIME);
         error

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{CameraState, Error, Keyboard, SampleContext, Setting};
+use rustyjolt_debug::DrawSwitches;
 use rustyjolt_math::{RMat44, RVec3};
 use rustyjolt_physics::{ContactListener, SkeletonPoseDrawSettings, StateRecorder};
 use std::io::Result;
@@ -31,6 +32,8 @@ pub struct PreUpdateParams {
     pub camera: CameraState,
     /// The settings to draw a pose.
     pub pose_draw_settings: SkeletonPoseDrawSettings,
+    /// What the characters draw while they move.
+    pub draw_switches: DrawSwitches,
 }
 
 /// A scene with its own behaviour. C++: `Test`.
