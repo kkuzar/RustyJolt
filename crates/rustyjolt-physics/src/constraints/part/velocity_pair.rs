@@ -57,14 +57,6 @@ impl SolverBodies {
     }
 }
 
-/// Clears the locked directions. Few bodies have some.
-#[cold]
-#[inline(never)]
-fn lock_translation(v: Lanes, dofs: u8) -> Lanes {
-    let Quad([x, y, z, w]) = contact_solver::lock_translation_slow(&Quad(v.to_array()), dofs);
-    Lanes::new(x, y, z, w)
-}
-
 /// The velocities of the two bodies of a constraint during one call of the solver. C++ changes them in the bodies.
 #[derive(Clone, Copy, Debug)]
 pub struct VelocityPair {
@@ -109,8 +101,7 @@ impl VelocityPair {
     #[inline(always)]
     fn apply_linear(&mut self, body: usize, velocity: Lanes) {
         if self.bodies.motion_type[body] == EMotionType::Dynamic {
-            let dofs = self.bodies.allowed_dofs[body];
-            self.linear[body] = if dofs & 7 == 7 { velocity } else { lock_translation(velocity, dofs) };
+            self.linear[body] = contact_solver::lock_translation(velocity, self.bodies.allowed_dofs[body]);
         }
     }
 

@@ -271,14 +271,13 @@ impl BodyArrays {
         [[a[0], a[1], b[0], b[1]], [c[0], c[1], d[0], d[1]]]
     }
 
-    /// See [`get_velocities`](Self::get_velocities). W must be +0.
+    /// See [`get_velocities`](Self::get_velocities). W is not used.
     pub fn set_velocities(&self, index: u32, [l, a]: [[f32; 4]; 2]) {
-        debug_assert!(l[3].to_bits() == 0 && a[3].to_bits() == 0);
         let words = &self.velocity[index as usize].0;
         store2(&words[0], [l[0], l[1]]);
-        store2(&words[1], [l[2], l[3]]);
+        store2(&words[1], [l[2], 0.0]);
         store2(&words[2], [a[0], a[1]]);
-        store2(&words[3], [a[2], a[3]]);
+        store2(&words[3], [a[2], 0.0]);
     }
 
     /// As [`get_velocities`](Self::get_velocities).

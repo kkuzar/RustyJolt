@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use rustyjolt_math::{DVec3, Vec3};
+use rustyjolt_math::{DVec3, Mat44, Quat, Vec3};
 
 /// `CHECK_APPROX_EQUAL` of `UnitTestFramework.h`.
 pub trait Approx {
@@ -25,6 +25,20 @@ impl Approx for Vec3 {
 impl Approx for DVec3 {
     fn approx(self, rhs: Self, tolerance: f32) -> bool {
         (self - rhs).length() <= tolerance.into()
+    }
+}
+
+/// Also equal with the other sign.
+impl Approx for Quat {
+    fn approx(self, rhs: Self, tolerance: f32) -> bool {
+        let max = tolerance * tolerance;
+        self.is_close(rhs, max) || self.is_close(-rhs, max)
+    }
+}
+
+impl Approx for Mat44 {
+    fn approx(self, rhs: Self, tolerance: f32) -> bool {
+        self.is_close(rhs, tolerance * tolerance)
     }
 }
 

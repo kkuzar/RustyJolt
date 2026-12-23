@@ -57,20 +57,24 @@ impl World {
         Self { bodies, ids, contacts, islands, settings: PhysicsSettings::default() }
     }
 
-    /// Returns the errors and the number of contacts. With a `batch_size` the threads also solve the island in batches.
-    fn step(&self, num_threads: u32, batch_size: Option<u32>) -> (u32, u32) {
-        let lock = self.bodies.lock_all_bodies();
-        let bodies = lock.bodies();
-        let callbacks = self.contacts.get_callbacks();
-        let context = ContactContext {
+    fn context<'a>(&'a self, bodies: Bodies<'a>, callbacks: &'a ContactCallbacks) -> ContactContext<'a> {
+        ContactContext {
             step: StepContext::new(bodies, &NoBroadPhase, &self.contacts),
-            callbacks: &callbacks,
+            callbacks,
             settings: &self.settings,
             gravity: Vec3::new(0.0, -9.81, 0.0),
             delta_time: 1.0 / 60.0,
             active_bodies: self.bodies.active_bodies(),
             islands: &self.islands,
-        };
+        }
+    }
+
+    /// Returns the errors and the number of contacts. With a `batch_size` the threads also solve the island in batches.
+    fn step(&self, num_threads: u32, batch_size: Option<u32>) -> (u32, u32) {
+        let lock = self.bodies.lock_all_bodies();
+        let bodies = lock.bodies();
+        let callbacks = self.contacts.get_callbacks();
+        let context = self.context(bodies, &callbacks);
         let find = |thread: u32| {
             let mut job = self.contacts.begin_job(Some(thread));
             let mut writer = job.writer(context);
@@ -80,7 +84,7 @@ impl World {
                 for (other, normal) in [(0, Vec3::new(0.0, -1.0, 0.0)), (i - 1, Vec3::new(-1.0, 0.0, 0.0))] {
                     let other = bodies.get(self.ids[other].get_index());
                     if other.is_static() && normal.get_x() != 0.0
-                        || writer.get_contacts_from_cache(body, other)
+                        || self.settings.use_body_pair_contact_cache && writer.get_contacts_from_cache(body, other)
                         || !writer.add_body_pair(body, other)
                     {
                         continue;
@@ -248,4 +252,56 @@ fn too_many_contacts_and_pairs_are_errors() {
     for _ in 0..3 {
         assert_ne!(world.step(4, None).0 & pairs_full, 0);
     }
+}
+
+/// A point keeps its impulse also when its distance is equal to the maximum.
+#[test]
+fn a_point_that_did_not_move_keeps_its_impulse() {
+    let run = |max_dist_sq| {
+        let mut world = World::new(3, 100, 100);
+        world.settings.use_body_pair_contact_cache = false;
+        world.settings.contact_point_preserve_lambda_max_dist_sq = max_dist_sq;
+        (0..2).for_each(|_| assert_eq!(world.step(1, None), (0, 5)));
+        world.state()
+    };
+    let expected = run(1.0e-4);
+    assert!(run(0.0) == expected);
+    assert!(run(-1.0) != expected);
+}
+
+/// `Mat44::inverse_rotation_translation` has the translation `0 - v`, so a point of -0 becomes 0.
+#[test]
+fn points_in_the_cache_have_no_negative_zero() {
+    let save = |zero: f32| {
+        let world = World::new(1, 10, 10);
+        let lock = world.bodies.lock_all_bodies();
+        let callbacks = world.contacts.get_callbacks();
+        let context = world.context(lock.bodies(), &callbacks);
+        let [body1, body2] = [0, 1].map(|i| lock.bodies().get(world.ids[i].get_index()));
+        let mut job = world.contacts.begin_job(Some(0));
+        let mut writer = job.writer(context);
+        assert!(writer.add_body_pair(body1, body2));
+        let manifold = ContactManifold {
+            base_offset: body1.get_center_of_mass_position(),
+            world_space_normal: Vec3::axis_y(),
+            penetration_depth: 0.0,
+            sub_shape_id1: SubShapeID::default(),
+            sub_shape_id2: SubShapeID::default(),
+            relative_contact_points_on1: [Vec3::replicate(zero)].into_iter().collect(),
+            relative_contact_points_on2: [Vec3::replicate(zero)].into_iter().collect(),
+        };
+        writer.add_contact_constraint(&mut true, body1, body2, &manifold);
+        let counts = writer.finish();
+        drop(job);
+        world.contacts.finalize_cache_and_call_contact_removed(
+            context.step,
+            &callbacks,
+            counts.num_body_pairs,
+            counts.num_manifolds,
+        );
+        let mut recorder = StateRecorder::default();
+        world.contacts.save_state(&mut recorder, None).unwrap();
+        recorder.get_data().to_vec()
+    };
+    assert_eq!(save(-0.0), save(0.0));
 }
