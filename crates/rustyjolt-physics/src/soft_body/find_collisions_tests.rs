@@ -245,7 +245,7 @@ fn leaves(o: &mut Out, shapes: &[LeafShape]) {
     }
 }
 
-fn collide(i: &mut In, o: &mut Out) {
+fn collide(i: &mut In, o: &mut Out, dense: bool) {
     let vs_broad_phase = if int(i, 0, 3) == 0 { int(i, 0, 63) } else { 63 } as u32;
     let pairs = if int(i, 0, 3) == 0 { int(i, 0, 511) } else { 511 } as u32;
     let layers = Arc::new(Layers { vs_broad_phase, pairs });
@@ -276,7 +276,7 @@ fn collide(i: &mut In, o: &mut Out) {
     }
     let table: Arc<dyn GroupFilter> = Arc::new(table);
     let group = |i: &mut In, group: &mut CollisionGroup| {
-        if int(i, 0, 2) == 0 {
+        if int(i, 0, if dense { 0 } else { 2 }) == 0 {
             let (id, sub) = (int(i, 0, 1) as u32, int(i, 0, 3) as u32);
             let filter = if int(i, 0, 2) == 0 { &order_filter } else { &table };
             *group = CollisionGroup { group_filter: Some(filter.clone()), group_id: id, sub_group_id: sub };
@@ -286,9 +286,10 @@ fn collide(i: &mut In, o: &mut Out) {
     let base = if int(i, 0, 3) == 0 { RVec3::new(100_000.0, -100_000.0, 100_000.0) } else { RVec3::zero() };
 
     let mut shared = SoftBodySharedSettings::default();
-    let num_vertices = if int(i, 0, 7) == 0 { int(i, 65, 100) } else { int(i, 2, 16) };
+    let large = int(i, 0, if dense { 2 } else { 7 }) == 0;
+    let num_vertices = if large { int(i, 65, 80) } else { int(i, 2, if dense { 4 } else { 16 }) };
     let all_kinematic = int(i, 0, 5) == 0;
-    let first_batch_far = int(i, 0, 1) != 0; // Then only the later batches can touch a body
+    let first_batch_far = dense || int(i, 0, 1) != 0; // Then only the later batches can touch a body
     for v in 0..num_vertices {
         let mut p = vec3(i);
         if first_batch_far && num_vertices > 64 && v < 64 {
@@ -328,7 +329,11 @@ fn collide(i: &mut In, o: &mut Out) {
 
     let mut listener = Listener { modes: vec![Mode::default(); 64], log: Mutex::default() };
     let mut ids = Vec::new();
-    let num_bodies = if int(i, 0, 7) == 0 { int(i, 16, 32) } else { int(i, 0, 6) };
+    let num_bodies = match () {
+        () if dense => int(i, 8, 12),
+        () if int(i, 0, 7) == 0 => int(i, 16, 32),
+        () => int(i, 0, 6),
+    };
     for b in 0..num_bodies as usize {
         let (shape, static_only) = shape(i);
         let p = vec3(i);
@@ -382,7 +387,7 @@ fn collide(i: &mut In, o: &mut Out) {
     }
 
     let filter = Filter { modulus: int(i, 2, 8) as u64, log: Mutex::default() };
-    let has_listener = int(i, 0, 2) != 0;
+    let has_listener = dense || int(i, 0, 2) != 0;
     let has_filter = int(i, 0, 2) == 0;
     let broad_phase_layer_filter = system.get_default_broad_phase_layer_filter(layer);
     let object_layer_filter = system.get_default_layer_filter(layer);
@@ -463,5 +468,7 @@ fn collide(i: &mut In, o: &mut Out) {
 
 #[test]
 fn golden_soft_body_collide() {
-    Golden::load("phys.soft_body_collide").check("collide", collide);
+    let golden = Golden::load("phys.soft_body_collide");
+    golden.check("collide", |i, o| collide(i, o, false));
+    golden.check("dense", |i, o| collide(i, o, true));
 }

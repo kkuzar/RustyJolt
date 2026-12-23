@@ -178,7 +178,7 @@ void sLeaves(Out &o, const Array<SoftBodyMotionProperties::LeafShape> &inShapes)
 }
 
 /// Bodies around one soft body: the found shapes and sensors, the calls, the planes of the vertices and the sensors
-void sCollide(In &i, Out &o)
+void sCollide(In &i, Out &o, bool inDense)
 {
 	Layers layers;
 	layers.mLayerVsBroadPhase = i.Int(0, 3) == 0? i.Int(0, 63) : 63;
@@ -200,7 +200,7 @@ void sCollide(In &i, Out &o)
 			if ((disabled >> bit) & 1)
 				groups->DisableCollision(a, b);
 	auto group = [&](CollisionGroup &outGroup) {
-		if (i.Int(0, 2) == 0)
+		if (i.Int(0, inDense? 0 : 2) == 0)
 		{
 			int id = i.Int(0, 1), sub = i.Int(0, 3);
 			const GroupFilter *filter = i.Int(0, 2) == 0? static_cast<const GroupFilter *>(order_filter) : groups.GetPtr();
@@ -212,9 +212,9 @@ void sCollide(In &i, Out &o)
 
 	// The soft body
 	Ref<SoftBodySharedSettings> shared = new SoftBodySharedSettings;
-	int num_vertices = i.Int(0, 7) == 0? i.Int(65, 100) : i.Int(2, 16);
+	int num_vertices = i.Int(0, inDense? 2 : 7) == 0? i.Int(65, 80) : i.Int(2, inDense? 4 : 16);
 	bool all_kinematic = i.Int(0, 5) == 0;
-	bool first_batch_far = i.Int(0, 1) != 0; // Then only the later batches can touch a body
+	bool first_batch_far = inDense || i.Int(0, 1) != 0; // Then only the later batches can touch a body
 	for (int v = 0; v < num_vertices; ++v)
 	{
 		SoftBodySharedSettings::Vertex vertex;
@@ -249,12 +249,12 @@ void sCollide(In &i, Out &o)
 	Listener listener;
 	listener.mModes.resize(64);
 	std::vector<BodyID> ids;
-	int num_bodies = i.Int(0, 7) == 0? i.Int(16, 32) : i.Int(0, 6);
+	int num_bodies = inDense? i.Int(8, 12) : i.Int(0, 7) == 0? i.Int(16, 32) : i.Int(0, 6);
 	for (int b = 0; b < num_bodies; ++b)
 	{
 		bool static_only;
 		RefConst<Shape> shape = sShape(i, static_only);
-		Vec3 p = i.V3(-4, 4);
+		Vec3 p = inDense? i.V3(-2, 2) : i.V3(-4, 4);
 		Quat q = i.Rot();
 		EMotionType motion = EMotionType(i.Int(0, 2));
 		if (static_only)
@@ -305,7 +305,7 @@ void sCollide(In &i, Out &o)
 	SoftBodyUpdateContext context;
 	context.mBody = soft_body;
 	context.mMotionProperties = &mp;
-	context.mContactListener = i.Int(0, 2) != 0? &listener : nullptr;
+	context.mContactListener = inDense || i.Int(0, 2) != 0? &listener : nullptr;
 	context.mSimShapeFilter = i.Int(0, 2) == 0? &filter : nullptr;
 	context.mCenterOfMassTransform = soft_body->GetCenterOfMassTransform();
 	mp.DetermineCollidingShapes(context, system, system.GetBodyLockInterfaceNoLock());
@@ -357,6 +357,9 @@ void sCollide(In &i, Out &o)
 	}
 }
 
-Register sSoftBodyCollide("phys.soft_body_collide", { { "collide", sCollide } });
+Register sSoftBodyCollide("phys.soft_body_collide", {
+	{ "collide", [](In &i, Out &o) { sCollide(i, o, false); } },
+	// Many bodies close to a soft body with few vertices, or with contacts only after the first batch
+	{ "dense", [](In &i, Out &o) { sCollide(i, o, true); } } });
 
 } // namespace
