@@ -624,9 +624,15 @@ fn wheeled_no_contact_and_no_sleep() {
     let car = add_vehicle(&c, &settings);
     c.simulate(1.0, || {});
 
-    car.set_driver_input(&c, 1.0e-4, 1.0, 0.0, 0.0);
+    // In neutral nothing turns the wheels, so that only the input keeps the car awake
+    car.with(&c, |v| {
+        let controller = v.get_controller_as_mut::<WheeledVehicleController>().unwrap();
+        controller.get_transmission_mut().mode = ETransmissionMode::Manual;
+        controller.get_transmission_mut().set(0, 1.0);
+    });
+    car.set_driver_input(&c, 1.0e-4, 0.0, 0.0, 0.0);
     c.system.get_body_interface().activate_body(car.body);
-    c.simulate(3.0, || {});
+    c.simulate(6.0, || {});
     assert!(state(&c, car.body).4);
 
     let slips = |c: &PhysicsTestContext| {
@@ -640,6 +646,8 @@ fn wheeled_no_contact_and_no_sleep() {
                 .collect::<Vec<_>>()
         })
     };
+    car.set_driver_input(&c, 0.0, 1.0, 0.0, 0.0);
+    c.system.get_body_interface().activate_body(car.body);
     c.system.get_body_interface().set_linear_velocity(car.body, Vec3::new(3.0, 0.0, 10.0));
     c.simulate_single_step();
     assert!(slips(&c).iter().flatten().all(|&value| value > 0.0));
