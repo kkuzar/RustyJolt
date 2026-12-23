@@ -9,7 +9,12 @@ mod box_shape;
 mod capsule_shape;
 mod convex_hull_shape;
 mod cylinder_shape;
+mod deformed_height_field_shape;
 mod empty_shape;
+mod height_field_shape;
+mod mesh_shape;
+mod mesh_shape_user_data;
+mod mutable_compound_shape;
 mod offset_center_of_mass_shape;
 mod plane_shape;
 mod rotated_translated_shape;
@@ -54,18 +59,23 @@ pub(crate) const SAMPLES: &[Entry] = &[
         Port::Equal(|| Box::<convex_hull_shape::ConvexHullShapeTest>::default()),
         "",
     ),
-    Entry::new("MeshShapeTest", "Mesh Shape", Port::Missing, ""),
+    Entry::new("MeshShapeTest", "Mesh Shape", Port::Equal(|| Box::<mesh_shape::MeshShapeTest>::default()), ""),
     Entry::new(
         "MeshShapeUserDataTest",
         "Mesh Shape Per Triangle User Data",
-        Port::Missing,
+        Port::Equal(|| Box::<mesh_shape_user_data::MeshShapeUserDataTest>::default()),
         "Shows how to store per triangle user data in a mesh shape and how to retrieve it.",
     ),
-    Entry::new("HeightFieldShapeTest", "Height Field Shape", Port::Missing, ""),
+    Entry::new(
+        "HeightFieldShapeTest",
+        "Height Field Shape",
+        Port::Equal(|| Box::<height_field_shape::HeightFieldShapeTest>::default()),
+        "",
+    ),
     Entry::new(
         "DeformedHeightFieldShapeTest",
         "Deformed Height Field Shape",
-        Port::Missing,
+        Port::Equal(|| Box::<deformed_height_field_shape::DeformedHeightFieldShapeTest>::default()),
         "Shows how to deform a height field shape after it has been created.",
     ),
     Entry::new(
@@ -74,7 +84,12 @@ pub(crate) const SAMPLES: &[Entry] = &[
         Port::Equal(|| Box::<static_compound_shape::StaticCompoundShapeTest>::default()),
         "",
     ),
-    Entry::new("MutableCompoundShapeTest", "Mutable Compound Shape", Port::Missing, ""),
+    Entry::new(
+        "MutableCompoundShapeTest",
+        "Mutable Compound Shape",
+        Port::Equal(|| Box::<mutable_compound_shape::MutableCompoundShapeTest>::default()),
+        "",
+    ),
     Entry::new(
         "TriangleShapeTest",
         "Triangle Shape",
