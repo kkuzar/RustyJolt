@@ -87,6 +87,26 @@ fn compound(r: &mut Draw, child: Shape) -> Shape {
     settings.create().unwrap()
 }
 
+/// 8 x 8 heights with holes, from -2 to 2 in X and Z
+fn height_field(r: &mut Draw) -> Shape {
+    let mut sample = || if r.one_in(16) { HeightFieldShape::NO_COLLISION_VALUE } else { r.f(-0.5, 0.5) };
+    let samples = (0..64).map(|_| sample()).collect();
+    let (offset, scale) = (Vec3::new(-2.0, 0.0, -2.0), Vec3::new(4.0 / 7.0, 1.0, 4.0 / 7.0));
+    HeightFieldShapeSettings::new(samples, offset, scale, 8, Vec::new(), Vec::new()).create().unwrap()
+}
+
+fn mutable_compound(r: &mut Draw) -> Shape {
+    let mut settings = MutableCompoundShapeSettings::default();
+    let position1 = r.v(-1.0, 1.0);
+    let rotation1 = r.rot();
+    let cube = BoxShape::new(r.v(0.2, 1.0), DEFAULT_CONVEX_RADIUS, None).unwrap();
+    settings.base.add_shape(position1, rotation1, Shape::from(cube), 0);
+    let position2 = r.v(-1.5, 1.5);
+    let sphere = SphereShape::new(r.f(0.2, 0.6), None).unwrap();
+    settings.base.add_shape(position2, Quat::identity(), Shape::from(sphere), 0);
+    settings.create().unwrap()
+}
+
 /// A kind of shape. Two shapes that are not convex (`is_static`) have no functions against each other.
 struct Kind {
     name: &'static str,
@@ -140,6 +160,8 @@ const KINDS: &[Kind] = &[
         let child = BoxShape::new(half_extent, DEFAULT_CONVEX_RADIUS, None).unwrap();
         compound(r, child.into())
     }),
+    kind("mutable_compound", mutable_compound),
+    static_kind("height_field", height_field),
 ];
 
 /// A scale that the shape can have.

@@ -186,7 +186,12 @@ fn a_save_of_a_too_deep_shape_is_an_error() {
     let (root, _) = outside_in(99);
     restore(&save(&root)).unwrap().unwrap();
     assert!(refused(&outside_in(100).0));
-    assert!(refused(&outside_in(20_000).0));
+    let (mut shape, _) = outside_in(20_000);
+    assert!(refused(&shape));
+    // A drop of the whole chain recurses once for each level, as in C++: free it from the outermost shape
+    while let Some(child) = mutable(&shape).get_sub_shape(0) {
+        shape = child.get_shape().clone();
+    }
 
     // Decorators count too
     let (root, mut inner) = outside_in(0);
