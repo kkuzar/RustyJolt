@@ -220,6 +220,32 @@ pub fn with_constraint<C: Case>(
     f(&mut C::create(*bodies[0], *bodies[1], settings), lock.bodies(), bodies);
 }
 
+/// Body 1 becomes kinematic and dynamic again, then with another mass.
+pub fn changed_body<C: Case>(i: &mut In, o: &mut Out) {
+    let manager = BodyManager::new(2, 0, Arc::new(Layers));
+    let ids = [(); 2].map(|()| {
+        let body = plain_body(vec3(i), vec3(i), EAllowedDOFs::ALL);
+        manager.add_body(body).ok().unwrap()
+    });
+    let mut lock = manager.lock_all_bodies();
+    let mut constraint = None;
+    for step in 0..3 {
+        let mut body1 = lock.body_mut(ids[0]).unwrap();
+        body1.set_motion_type(if step == 1 { EMotionType::Kinematic } else { EMotionType::Dynamic });
+        if step == 2 {
+            body1.set_inverse_mass(0.01);
+        }
+        let bodies = ids.map(|id| lock.bodies().get_step(id.get_index()));
+        let c = constraint.get_or_insert_with(|| C::create(*bodies[0], *bodies[1], &C::Settings::default()));
+        c.setup_velocity_constraint(lock.bodies(), 1.0 / 60.0);
+        c.solve_velocity_constraint(lock.bodies(), 1.0 / 60.0);
+        for body in bodies {
+            put(o, body.get_linear_velocity());
+            put(o, body.get_angular_velocity());
+        }
+    }
+}
+
 /// Each pair of motion types, `None` for the world.
 pub fn cases<C: Case>(i: &mut In, o: &mut Out) {
     use EMotionType::{Dynamic, Kinematic, Static};
@@ -315,6 +341,19 @@ fn constraints_hinge() {
     let golden = Golden::load("phys.constraints_hinge");
     golden.check("solve", cases::<HingeConstraint>);
     golden.check("opposite", opposite);
+    golden.check("changed_body", changed_body::<HingeConstraint>);
+}
+
+/// The solver has a copy of the velocities of each body.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "bodies[0].get_id() != bodies[1].get_id()")]
+fn same_body_twice() {
+    let manager = BodyManager::new(1, 0, Arc::new(Layers));
+    let id = manager.add_body(plain_body(Vec3::zero(), Vec3::zero(), EAllowedDOFs::ALL)).ok().unwrap();
+    let lock = manager.lock_all_bodies();
+    let body = lock.bodies().get(id.get_index());
+    HingeConstraint::new(body, body, &Default::default()).setup_velocity_constraint(lock.bodies(), 0.1);
 }
 
 /// Below 2^27 the result is that of the loop of C++. From there C++ never returns: 2π is too small to change the angle.
