@@ -107,13 +107,16 @@ impl SoftBodyMotionProperties {
             self.local_bounds.encapsulate(position);
         }
 
-        // C++ keeps the old states when the new settings have no rods or no skinned vertices
-        let rotation = rotation.get_quaternion();
-        let angular_velocity = Vec3::zero();
-        let rods = settings.rod_stretch_shear_constraints.iter();
-        self.rod_states = rods.map(|r| RodState { rotation: rotation * r.bishop, angular_velocity }).collect();
-        let num_skin_states = if settings.skinned_constraints.is_empty() { 0 } else { settings.vertices.len() };
-        self.skin_state.resize(num_skin_states, SkinState::default());
+        // As C++, new settings without rods or without skinned vertices keep the old states
+        if !settings.rod_stretch_shear_constraints.is_empty() {
+            let rotation = rotation.get_quaternion();
+            let rods = settings.rod_stretch_shear_constraints.iter();
+            let angular_velocity = Vec3::zero();
+            self.rod_states = rods.map(|r| RodState { rotation: rotation * r.bishop, angular_velocity }).collect();
+        }
+        if !settings.skinned_constraints.is_empty() {
+            self.skin_state.resize(settings.vertices.len(), SkinState::default());
+        }
 
         self.local_predicted_bounds = self.local_bounds;
         self.settings = settings;
