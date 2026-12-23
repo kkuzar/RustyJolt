@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -131,8 +132,35 @@ void sStep(In &i, Out &o)
 	PhysicsSystem::sDrawMotionQualityLinearCast = false;
 }
 
+/// What the buoyancy draws of the submerged volumes
+void sSubmerged(In &i, Out &o)
+{
+	Logger renderer;
+	Layers layers;
+	ObjectVsBroadPhaseLayerFilter object_vs_broad_phase;
+	ObjectLayerPairFilter pairs;
+	PhysicsSystem system;
+	system.Init(8, 0, 8, 8, layers, object_vs_broad_phase, pairs);
+	Ref<Shape> shape = sBodyShape(i);
+	if (i.Int(0, 2) == 0) // Inside out
+		shape = new ScaledShape(shape, Vec3(-1, 1, 1));
+	Vec3 position = i.V3(-1, 1);
+	BodyCreationSettings settings(shape, RVec3(position), i.Rot(), EMotionType::Dynamic, 1);
+	Body &body = *system.GetBodyInterface().CreateBody(settings);
+	Shape::sDrawSubmergedVolumes = true;
+	for (int n = 0; n < 4; ++n)
+	{
+		float height = i.Range(-2, 2);
+		Vec3 normal = i.Int(0, 1) == 0? Vec3::sAxisY() : i.Dir();
+		body.ApplyBuoyancyImpulse(body.GetCenterOfMassPosition() + height * normal, normal, 1.1f, 0.3f, 0.05f, Vec3::sZero(), Vec3(0, -9.81f, 0), 1.0f / 60.0f);
+		renderer.Result(o);
+	}
+	Shape::sDrawSubmergedVolumes = false;
+}
+
 Register sRegister("phys.draw_step", {
 	{ "step", sStep },
+	{ "submerged", sSubmerged },
 });
 
 } // namespace

@@ -7,6 +7,9 @@
 
 mod bodies;
 mod step;
+mod submerged;
 
 pub use bodies::{BodyDrawFilter, BodyDrawSettings, EShapeColor};
 pub(crate) use step::{DrawnContact, StepDraw};
+pub use submerged::draw_submerged_volumes;
+pub(crate) use submerged::{set_base_offset, submerged, submerged_center, submerged_cut};

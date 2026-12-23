@@ -417,6 +417,8 @@ impl<'a> BodyRef<'a> {
         // Relative to the body, for precision
         let point = surface_position - self.get_center_of_mass_position();
         let surface = Plane::from_point_and_normal_r(point, surface_normal);
+        #[cfg(feature = "debug-renderer")]
+        crate::draw::set_base_offset(self.get_center_of_mass_position());
         self.cold.shape.get_submerged_volume(Mat44::rotation(self.get_rotation()), Vec3::one(), &surface)
     }
 
@@ -1080,6 +1082,13 @@ impl<'a> BodyStep<'a> {
         if submerged_volume.is_nan() || submerged_volume <= 0.0 {
             return false;
         }
+        #[cfg(feature = "debug-renderer")]
+        crate::draw::submerged(|renderer, _| {
+            let center = self.get_center_of_mass_position() + center_of_buoyancy;
+            renderer.draw_marker(center, rustyjolt_math::Color::WHITE, 2.0);
+            let text = format!("{submerged_volume:.3} / {total_volume:.3}");
+            renderer.draw_text_3d(center, &text, rustyjolt_math::Color::WHITE, 0.5);
+        });
 
         // From 'Game Programming Gems 6' 2.5 Exact Buoyancy for Polyhedra. All values are in world space.
         // With a buoyancy of 1 the density of the fluid is that of the body.
