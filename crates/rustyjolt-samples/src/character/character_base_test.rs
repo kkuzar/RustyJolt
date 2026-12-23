@@ -865,6 +865,17 @@ pub(super) fn camera_behind(position: RVec3, heading: f32, pitch: f32) -> RMat44
     RMat44::translation(position + Vec3::new(0.0, HEIGHT_STANDING + RADIUS_STANDING, 0.0) - 5.0 * forward)
 }
 
+/// Draws the shape of a character as C++ does before the update.
+pub(super) fn draw_character_shape(context: &SampleContext, shape: &Shape, center_of_mass: RMat44) {
+    let settings = ShapeDrawSettings {
+        color: Color::GREEN,
+        use_material_colors: false,
+        wireframe: true,
+        switches: Default::default(),
+    };
+    shape.draw(&*context.renderer, center_of_mass, Vec3::one(), &settings);
+}
+
 /// `DrawPaddedCharacter`.
 pub(super) fn draw_padded_character(context: &SampleContext, shape: &Shape, padding: f32, center_of_mass: RMat44) {
     let renderer = &context.renderer;
