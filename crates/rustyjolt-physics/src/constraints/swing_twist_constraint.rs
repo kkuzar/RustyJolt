@@ -15,6 +15,10 @@ use std::sync::Arc;
 /// Holds two bodies together at one point and limits the swing and the twist. It is for the joints of humans.
 ///
 /// The saved state has the motors and their targets, but not the limits, the friction and the settings of the motors.
+///
+/// The swing motor and the friction need a rotation around both swing axes or around none. If
+/// [`BodyCreationSettings::allowed_dofs`] of the bodies leave only one, such as with `PLANE_2D`, a debug build panics in the
+/// step, as an assertion of C++ does.
 #[derive(Clone)]
 pub struct SwingTwistConstraint {
     base: ConstraintBase,
