@@ -259,14 +259,26 @@ impl ConvexShape {
             let Some(support2) = shape2.get_support_function(mode, &mut buffer2, scale2) else { return };
 
             // Perform GJK step in the space of shape 1
-            pen_depth.get_penetration_depth_step_gjk(
-                &support1,
-                support1.get_convex_radius() + max_separation_distance,
-                &TransformedConvexObject { transform: transform_2_to_1, object: &support2 },
-                support2.get_convex_radius(),
-                settings.base.collision_tolerance,
-                &mut penetration_axis,
-            )
+            if let (ConvexSupport::CapsuleNoConvex(a), ConvexSupport::CapsuleNoConvex(b)) = (&support1, &support2) {
+                // The same with the type of the supports: for two capsules GJK is so short that the match in it takes time
+                pen_depth.get_penetration_depth_step_gjk(
+                    a,
+                    support1.get_convex_radius() + max_separation_distance,
+                    &TransformedConvexObject { transform: transform_2_to_1, object: b },
+                    support2.get_convex_radius(),
+                    settings.base.collision_tolerance,
+                    &mut penetration_axis,
+                )
+            } else {
+                pen_depth.get_penetration_depth_step_gjk(
+                    &support1,
+                    support1.get_convex_radius() + max_separation_distance,
+                    &TransformedConvexObject { transform: transform_2_to_1, object: &support2 },
+                    support2.get_convex_radius(),
+                    settings.base.collision_tolerance,
+                    &mut penetration_axis,
+                )
+            }
         };
         let (mut point1, mut point2) = match status {
             PenetrationStatus::Colliding(point1, point2) => (point1, point2),
@@ -599,6 +611,13 @@ impl Support for ConvexSupport<'_> {
             Self::Points { points, .. } => get_support_of_points(points, direction),
             Self::Custom { shape, mode, scale } => shape.get_support(mode, scale, direction),
         }
+    }
+}
+
+impl Support for CapsuleNoConvex {
+    #[inline(always)]
+    fn get_support(&self, direction: Vec3) -> Vec3 {
+        self.get_support(direction)
     }
 }
 
