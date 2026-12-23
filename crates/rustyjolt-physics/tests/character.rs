@@ -66,7 +66,7 @@ fn a_restored_character_takes_the_same_steps() {
     character.add_to_physics_system(&system, EActivation::Activate).unwrap();
     let jobs = scene::jobs(1);
     let step = |character: &mut Character| {
-        system.update(1.0 / 60.0, 1, &jobs);
+        assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
         character.post_simulation(&system, 0.05);
     };
     let save = |character: &Character| {
