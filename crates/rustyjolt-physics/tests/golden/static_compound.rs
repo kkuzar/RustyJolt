@@ -5,8 +5,6 @@
 
 //! See `oracle/src/PhysStaticCompound.cpp`.
 
-#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
-
 use super::{put, put_result, vec3};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_geometry::{AABox, OrientedBox, Plane};
@@ -176,6 +174,7 @@ fn queries(i: &mut In, o: &mut Out) {
     o.bool(shape.is_valid_scale(scale));
     o.bool(shape.is_valid_scale(any_scale));
     put(o, shape.make_scale_valid(any_scale));
+    put(o, shape.make_scale_valid(any_scale * Vec3::new(1.0, 0.0, 1.0)));
     o.bool(shape.is_valid_scale(Vec3::new(1.0, 0.0, 1.0)));
 
     let (position, rotation) = (transform.get_translation(), transform.get_quaternion());
@@ -233,12 +232,14 @@ fn rays(i: &mut In, o: &mut Out) {
             treat_convex_as_solid: i.u32() != 0,
             ..Default::default()
         };
-        let mut all = AllHitCollisionCollector::default();
-        all.set_context(Some(&context()));
+        let (mut all, mut one) = (AllHitCollisionCollector::default(), ClosestHitCollisionCollector::default());
+        let collector: &mut CastRayCollector = if i.u32() != 0 { &mut one } else { &mut all };
+        collector.set_context(Some(&context()));
         if i.u32() == 0 {
-            all.reset_early_out_fraction(0.0);
+            collector.reset_early_out_fraction(0.0);
         }
-        filtered(o, |filter| shape.cast_ray_all(&ray, &settings, id, &mut all, filter));
+        filtered(o, |filter| shape.cast_ray_all(&ray, &settings, id, collector, filter));
+        all.hits.extend(one.hit);
         o.u32(all.hits.len() as u32);
         for hit in all.hits {
             o.u32(hit.body_id.get_index_and_sequence_number());
@@ -418,25 +419,19 @@ fn per_leaf(i: &mut In, o: &mut Out) {
     let (scale1, scale2, transform1, transform2) = (raw_vec3(i), raw_vec3(i), transform(i), transform(i));
     let settings = CollideShapeSettings { max_separation_distance: i.f32(), ..Default::default() };
     let (id1, id2) = (id(i), id(i));
-    let (any, closest) = (i.u32() != 0, i.u32() != 0);
-    let collide = |o: &mut Out, collector: &mut CollideShapeCollector| {
-        collector.set_context(Some(&context()));
-        let collide = if any {
-            collide_shape_vs_shape_per_leaf::<AnyHitCollisionCollector<_, _>>
-        } else {
-            collide_shape_vs_shape_per_leaf::<ClosestHitCollisionCollector<_, _>>
-        };
-        filtered(o, |filter| {
-            collide(&shape1, &shape2, scale1, scale2, &transform1, &transform2, id1, id2, &settings, collector, filter);
-        });
-    };
+    let any = i.u32() != 0;
     let (mut all, mut one) = (AllHitCollisionCollector::default(), ClosestHitCollisionCollector::default());
-    if closest {
-        collide(o, &mut one);
-        all.hits.extend(one.hit);
+    let collector: &mut CollideShapeCollector = if i.u32() != 0 { &mut one } else { &mut all };
+    collector.set_context(Some(&context()));
+    let collide = if any {
+        collide_shape_vs_shape_per_leaf::<AnyHitCollisionCollector<_, _>>
     } else {
-        collide(o, &mut all);
-    }
+        collide_shape_vs_shape_per_leaf::<ClosestHitCollisionCollector<_, _>>
+    };
+    filtered(o, |filter| {
+        collide(&shape1, &shape2, scale1, scale2, &transform1, &transform2, id1, id2, &settings, collector, filter);
+    });
+    all.hits.extend(one.hit);
     o.u32(all.hits.len() as u32);
     all.hits.iter().for_each(|hit| put_result(o, hit));
 }
@@ -452,10 +447,11 @@ fn cast(i: &mut In, o: &mut Out) {
     settings.return_deepest_point = i.u32() != 0;
     settings.extra_convex_radius = 0.1 * i.u32() as f32;
     let (id1, id2) = (id(i), id(i));
-    let mut all = AllHitCollisionCollector::default();
-    all.set_context(Some(&context()));
+    let (mut all, mut one) = (AllHitCollisionCollector::default(), ClosestHitCollisionCollector::default());
+    let collector: &mut CastShapeCollector = if i.u32() != 0 { &mut one } else { &mut all };
+    collector.set_context(Some(&context()));
     if let Some(&fraction) = [0.3, -4.0].get(i.u32() as usize) {
-        all.reset_early_out_fraction(fraction);
+        collector.reset_early_out_fraction(fraction);
     }
     let cast = ShapeCast::new(&shape1, scale1, start, direction);
     filtered(o, |filter| {
@@ -468,9 +464,10 @@ fn cast(i: &mut In, o: &mut Out) {
             &transform2,
             id1,
             id2,
-            &mut all,
+            collector,
         );
     });
+    all.hits.extend(one.hit);
     o.u32(all.hits.len() as u32);
     for hit in &all.hits {
         put_result(o, &hit.base);
