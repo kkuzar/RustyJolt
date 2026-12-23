@@ -5,6 +5,7 @@
 
 //! `check` must find each difference, and the state has all bodies that C++ writes.
 
+use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_debug::*;
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::*;
@@ -126,4 +127,28 @@ fn the_bounds_of_a_mesh_have_no_negative_zero() {
         },
     );
     assert_eq!(run, Ok(()));
+}
+
+/// The switches of the menu "Draw Character Virtual" reach each character, also after `restart`.
+#[test]
+fn the_characters_draw_their_supporting_volumes() {
+    // The bytes of the first frame, and of the start after it
+    let drawn = |class, supporting_volume| {
+        let create = find(class).unwrap().create().unwrap();
+        let pool = JobSystemThreadPool::new(Some(0)).unwrap();
+        let renderer = Arc::new(DebugRendererRecorder::new());
+        let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string()).unwrap();
+        runner.draw_switches.supporting_volume = supporting_volume;
+        runner.step(Keyboard::default(), |_| ());
+        renderer.end_frame();
+        let runner = runner.restart().map_err(|e| e.to_string()).unwrap();
+        assert_eq!(runner.draw_switches.supporting_volume, supporting_volume);
+        renderer.take_bytes().len()
+    };
+    let growth = |class| drawn(class, true) - drawn(class, false);
+    let one = growth("CharacterPlanetTest");
+    assert!(one > 0);
+    for (class, count) in [("CharacterSpaceShipTest", 1), ("CharacterTest", 2), ("CharacterVirtualTest", 3)] {
+        assert_eq!(growth(class), count * one, "{class}");
+    }
 }
