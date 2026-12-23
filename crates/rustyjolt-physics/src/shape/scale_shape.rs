@@ -5,16 +5,18 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+use super::scale_helpers::is_zero_scale;
 use crate::*;
 use rustyjolt_math::{Mat44, Vec3};
 
 impl Shape {
     /// A shape with this scale, also for a scale that [`Self::is_valid_scale`] does not allow: the scale then goes to the
     /// children, and each gets the closest one that it can have. The result is then a compound without the user data of this
-    /// shape. A scale that is almost 0 in one direction is then an error.
+    /// shape. A scale that is 0 in one direction or not finite is an error. When the directions differ very much, about 1 to
+    /// 1000, a rotation can be inexact: as in C++, debug builds assert, and others return a shape that is not exact.
     pub fn scale_shape(&self, scale: Vec3) -> ShapeResult {
         let is_unit = |scale: Vec3| scale.is_close(Vec3::one(), 1.0e-12);
-        if scale.is_near_zero(1.0e-12) {
+        if is_zero_scale(scale) {
             return Err(ShapeError("Can't use zero scale!".into()));
         }
         if self.is_valid_scale(scale) {
@@ -27,8 +29,8 @@ impl Shape {
         for leaf in leaves.hits {
             let (scale, rotation) = (leaf.get_shape_scale(), leaf.shape_rotation);
             let Some(mut shape) = leaf.shape else { continue };
-            // When the scale is not finite or almost 0 in one direction, the transforms have no exact rotation. C++ only asserts.
-            if !rotation.is_normalized(1.0e-5) {
+            // The scale is not finite, or the transform overflows
+            if !rotation.is_normalized(f32::MAX) {
                 return Err(ShapeError("Invalid scale".into()));
             }
             if !is_unit(scale) {
@@ -37,6 +39,6 @@ impl Shape {
             let position = Vec3::from(leaf.shape_position_com) - rotation * shape.get_center_of_mass();
             compound.base.add_shape(position, rotation, shape, 0);
         }
-        compound.create()
+        compound.create_with_tolerance(f32::MAX) // C++ only asserts
     }
 }

@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use super::base::invalid;
 use super::compound_shape::*;
 use super::compound_shape_visitors::*;
+use super::rotated_translated_shape::ROTATION_TOLERANCE;
 use crate::*;
 use rustyjolt_core::sync::{Mutex, RwLock};
 use rustyjolt_geometry::{AABox, AABox4, OrientedBox, RayInvDirection, aabox4_vs_box, aabox4_vs_oriented_box};
@@ -137,7 +137,10 @@ impl MutableCompoundShape {
     /// The errors that C++ does not have: a rotation that is not normalized, numbers that overflow, more than 100 shapes in
     /// shapes or 2^24 shapes in total.
     pub fn from_settings(settings: &MutableCompoundShapeSettings) -> std::result::Result<Self, ShapeError> {
-        let mut data = MutableData { compound: CompoundData::from_settings(&settings.base)?, bounds: Vec::new() };
+        let mut data = MutableData {
+            compound: CompoundData::from_settings(&settings.base, ROTATION_TOLERANCE)?,
+            bounds: Vec::new(),
+        };
         data.update(0, data.sub_shapes.len());
         data.validate()?;
         Ok(Self::new(settings.base.base.user_data, data))
@@ -197,7 +200,8 @@ impl MutableCompoundShape {
         self.check_cycle(&shape)?;
         self.edit(|data| {
             let index = index.min(data.sub_shapes.len());
-            let sub_shape = SubShape::new(shape, position, rotation, user_data, data.center_of_mass)?;
+            let sub_shape =
+                SubShape::new(shape, position, rotation, user_data, data.center_of_mass, ROTATION_TOLERANCE)?;
             data.compound.sub_shapes.insert(index, sub_shape);
             if let Err(error) = data.compound.update_totals() {
                 data.compound.sub_shapes.remove(index);
@@ -259,7 +263,7 @@ impl MutableCompoundShape {
             let end = start.checked_add(transforms.len()).filter(|&end| end <= data.sub_shapes.len());
             let end = end.ok_or_else(no_sub_shape)?;
             for &(position, rotation) in transforms {
-                SubShape::check_transform(position, rotation, data.center_of_mass)?;
+                SubShape::check_transform(position, rotation, data.center_of_mass, ROTATION_TOLERANCE)?;
             }
             if let Some(shapes) = shapes {
                 let old = data.sub_shapes[start..end].to_vec();
@@ -294,7 +298,7 @@ impl MutableCompoundShape {
                 center_of_mass /= mass;
             }
             for s in &data.sub_shapes {
-                SubShape::check_transform(s.get_position_com(), Quat::identity(), center_of_mass)?;
+                SubShape::check_transform(s.get_position_com(), Quat::identity(), center_of_mass, ROTATION_TOLERANCE)?;
             }
 
             let compound = &mut data.compound;
@@ -540,10 +544,6 @@ impl CustomShape for MutableCompoundShape {
             let mut block = AABox4 { min: [Vec4::zero(); 3], max: [Vec4::zero(); 3] };
             block.min.restore_binary_state(stream)?;
             block.max.restore_binary_state(stream)?;
-            // Also the invalid box of an empty child is finite
-            if block.min.iter().chain(&block.max).any(|v| !(0..4).all(|i| v[i].is_finite())) {
-                return Err(invalid("The bounds of the compound are damaged"));
-            }
             data.bounds.push(block);
         }
         Ok(())

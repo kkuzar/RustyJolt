@@ -65,10 +65,10 @@ pub struct SubShape {
 }
 
 impl SubShape {
-    fn from_settings(settings: &SubShapeSettings) -> std::result::Result<Self, ShapeError> {
+    fn from_settings(settings: &SubShapeSettings, tolerance: f32) -> std::result::Result<Self, ShapeError> {
         let shape = settings.shape.get().ok_or(ShapeError("Sub shape is null!".into()))??;
         // The center of mass is not known yet
-        Self::new(shape, settings.position, settings.rotation, settings.user_data, Vec3::zero())
+        Self::new(shape, settings.position, settings.rotation, settings.user_data, Vec3::zero(), tolerance)
     }
 
     /// A child at this place, see [`Self::check_transform`].
@@ -78,10 +78,11 @@ impl SubShape {
         rotation: Quat,
         user_data: u32,
         center_of_mass: Vec3,
+        tolerance: f32,
     ) -> std::result::Result<Self, ShapeError> {
         let (position_com, is_rotation_identity) = (Float3::default(), true);
         let mut sub_shape = Self { shape, position_com, rotation: Float3::default(), user_data, is_rotation_identity };
-        Self::check_transform(position, rotation, center_of_mass)?;
+        Self::check_transform(position, rotation, center_of_mass, tolerance)?;
         sub_shape.set_transform(position, rotation, center_of_mass);
         Ok(sub_shape)
     }
@@ -91,8 +92,9 @@ impl SubShape {
         position: Vec3,
         rotation: Quat,
         center_of_mass: Vec3,
+        tolerance: f32,
     ) -> std::result::Result<(), ShapeError> {
-        if !rotation.is_normalized(1.0e-5) {
+        if !rotation.is_normalized(tolerance) {
             return Err(ShapeError("Rotation needs to be normalized!".into()));
         }
         // The square of a position, because the inertia needs it
@@ -233,9 +235,13 @@ impl CompoundData {
     }
 
     /// The children, moved so that the center of mass is the origin. The bounds are still those of [`Self::empty`].
-    pub(super) fn from_settings(settings: &CompoundShapeSettings) -> std::result::Result<Self, ShapeError> {
-        let sub_shapes: Vec<_> =
-            settings.sub_shapes.iter().map(SubShape::from_settings).collect::<std::result::Result<_, _>>()?;
+    /// `tolerance` is that of the rotations.
+    pub(super) fn from_settings(
+        settings: &CompoundShapeSettings,
+        tolerance: f32,
+    ) -> std::result::Result<Self, ShapeError> {
+        let sub_shapes = settings.sub_shapes.iter().map(|s| SubShape::from_settings(s, tolerance));
+        let sub_shapes: Vec<_> = sub_shapes.collect::<std::result::Result<_, _>>()?;
         let mut data = Self { totals: Totals::new(sub_shapes.iter().map(|s| &s.shape))?, sub_shapes, ..Self::empty() };
 
         let mut mass = 0.0;
@@ -462,7 +468,7 @@ impl CompoundData {
         Ok(())
     }
 
-    /// Restores the children as empty shapes until [`Self::restore_sub_shape_state`].
+    /// Restores the children as empty shapes until [`Self::restore_sub_shape_state`]. The caller can [`Self::validate`].
     pub(super) fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.center_of_mass.restore_binary_state(stream)?;
         self.local_bounds.min.restore_binary_state(stream)?;
@@ -479,7 +485,8 @@ impl CompoundData {
             user_data.restore_binary_state(stream)?;
             transform.restore_binary_state(stream)?;
             let [position_com, rotation] = transform;
-            if !Quat::load_float3(rotation).is_normalized(1.0e-5) {
+            // Only a test for finite values: as in C++, it can be inexact, because `Shape::scale_shape` makes such shapes
+            if !Quat::load_float3(rotation).is_normalized(f32::MAX) {
                 return Err(invalid("Rotation needs to be normalized!"));
             }
             let is_rotation_identity = rotation == Float3::default();
@@ -492,7 +499,7 @@ impl CompoundData {
             });
         }
         self.totals = Totals::new(self.sub_shapes.iter().map(|s| &s.shape)).map_err(invalid)?;
-        self.validate().map_err(invalid)
+        Ok(())
     }
 
     pub(super) fn save_sub_shape_state(&self) -> Vec<Option<Shape>> {
