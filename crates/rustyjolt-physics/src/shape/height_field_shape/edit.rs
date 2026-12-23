@@ -51,12 +51,13 @@ impl HeightFieldShape {
     fn read_heights(&self, [x, y, size_x, size_y]: [usize; 4], mut set: impl FnMut(usize, usize, f32)) {
         let block = self.block_size as usize;
         let offset_y = self.offset.get_y();
+        let level = max_level(self.sample_count as usize / block);
         for block_y in 0..size_y / block {
             for block_x in 0..size_x / block {
                 let (mut offset, mut scale) = (offset_y, 0.0);
                 if !self.data.is_empty() {
                     let (block_offset, block_scale) =
-                        self.block_offset_and_scale(x / block + block_x, y / block + block_y);
+                        self.block_offset_and_scale(x / block + block_x, y / block + block_y, level);
                     // The math of `get_position`, written out to reduce the calculations per sample
                     scale = block_scale * self.scale.get_y();
                     offset = offset_y + self.scale.get_y() * block_offset + 0.5 * scale;
@@ -78,7 +79,8 @@ impl HeightFieldShape {
     }
 
     /// The heights of a region, row by row, `stride` apart. They differ a little from the heights of the settings;
-    /// [`Self::NO_COLLISION_VALUE`] is a hole. The region consists of whole blocks. C++ calls it `GetHeights`.
+    /// [`Self::NO_COLLISION_VALUE`] is a hole. The region consists of whole blocks. It waits for a running
+    /// [`Self::set_heights`]. C++ calls it `GetHeights`.
     ///
     /// The slice starts at the lowest address: with a negative stride the first row is the last one in memory.
     pub fn get_heights(
@@ -95,6 +97,7 @@ impl HeightFieldShape {
         }
         let region = self.check_blocks(x, y, size_x, size_y)?;
         let first = first_row(heights.len(), region[2], region[3], stride)?;
+        let _editor = self.lock_edits();
         self.read_heights(region, |x, y, height| heights[index(first, x, y, stride)] = height);
         Ok(())
     }
@@ -129,7 +132,7 @@ impl HeightFieldShape {
         if (0..size_y).any(|dy| (0..size_x).any(|dx| new_height(dx, dy).is_nan())) {
             return Err(error("HeightFieldShape: A height is NaN"));
         }
-        let _editor = self.edit.lock().unwrap_or_else(|e| e.into_inner());
+        let _editor = self.lock_edits();
 
         let (block, count) = (self.block_size as usize, self.sample_count as usize);
         // The blocks before the region change their range, the blocks after it are needed to calculate ranges
@@ -239,9 +242,8 @@ impl HeightFieldShape {
             }
 
             level -= 1;
-            let num_blocks = 1 << level;
             (start_x, start_y) = (start_x >> 1, start_y >> 1);
-            (blocks_x, blocks_y) = (blocks_x.div_ceil(2).min(num_blocks), blocks_y.div_ceil(2).min(num_blocks));
+            (blocks_x, blocks_y) = (blocks_x.div_ceil(2), blocks_y.div_ceil(2));
             (range_offset, range_stride) = (to_offset, to_stride);
         }
 

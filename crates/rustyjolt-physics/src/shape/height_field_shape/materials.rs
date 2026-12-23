@@ -22,6 +22,11 @@ pub(super) struct Materials {
     pub(super) bits: u32,
 }
 
+/// A mask of `bits` bits, up to 32.
+fn low_bits(bits: u32) -> u32 {
+    u32::MAX.checked_shr(32 - bits).unwrap_or(0)
+}
+
 /// The number of bits for an index in a list of `count` materials.
 fn bits_for(count: usize) -> u32 {
     usize::BITS - (count - 1).leading_zeros()
@@ -37,15 +42,16 @@ impl Materials {
     fn get(&self, square: usize, bits: u32) -> u16 {
         let bit = square * bits as usize;
         let bytes = self.indices.get(bit >> 3..(bit >> 3) + 2);
-        let value = bytes.map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
-        (value >> (bit & 7)) & ((1 << bits) - 1)
+        let value = bytes.map_or(0, |b| u32::from(u16::from_le_bytes([b[0], b[1]])));
+        ((value >> (bit & 7)) & low_bits(bits)) as u16
     }
 
     fn set(&mut self, square: usize, index: u16) {
         let bit = square * self.bits as usize;
         let bytes = &mut self.indices[bit >> 3..(bit >> 3) + 2];
         let mut value = u16::from_le_bytes([bytes[0], bytes[1]]);
-        value &= !(((1 << self.bits) - 1) << (bit & 7));
+        // An index has at most 8 bits that are not 0, so the 2 bytes have all of them for any number of bits
+        value &= !((low_bits(self.bits) << (bit & 7)) as u16);
         value |= index << (bit & 7);
         bytes.copy_from_slice(&value.to_le_bytes());
     }

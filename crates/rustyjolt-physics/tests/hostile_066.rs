@@ -119,7 +119,6 @@ fn bad_settings() {
     }));
     assert!(is_error(HeightFieldShapeSettings { height_samples: vec![0.0; 99], ..settings() }));
     assert!(is_error(HeightFieldShapeSettings { material_indices: vec![0; 80], ..settings() }));
-    assert!(is_error(HeightFieldShapeSettings { materials_capacity: 257, ..settings() }));
     let many: Vec<_> = (0..257).map(|_| material()).collect();
     assert!(is_error(HeightFieldShapeSettings { materials: many.clone(), ..settings() }));
     assert!(HeightFieldShape::from_settings(&settings()).unwrap().restore_material_state(&many).is_err());
@@ -255,4 +254,141 @@ fn read_during_edits() {
         }
         done.store(true, Relaxed);
     });
+}
+
+/// A file, a clone and the heights are from before or after an edit. Each edit changes the whole field, so that its
+/// result depends only on the new heights.
+#[test]
+fn copies_during_edits() {
+    let shape = HeightFieldShape::from_settings(&HeightFieldShapeSettings {
+        height_samples: vec![0.0; 64 * 64],
+        sample_count: 64,
+        min_height_value: 0.0,
+        max_height_value: 20.0,
+        ..Default::default()
+    })
+    .unwrap();
+    let states = [1, 2].map(|k| (0..64 * 64).map(|i| ((i * k) % 13) as f32).collect::<Vec<_>>());
+    let edit = |k: usize| shape.set_heights(0, 0, 64, 64, &states[k], 64, 0.9).unwrap();
+    let read = |shape: &HeightFieldShape| {
+        let mut heights = vec![0.0; 64 * 64];
+        shape.get_heights(0, 0, 64, 64, &mut heights, 64).unwrap();
+        heights
+    };
+    let results = [0, 1].map(|k| {
+        edit(k);
+        (saved(&shape), read(&shape))
+    });
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for i in 0..600 {
+                edit(i % 2);
+            }
+            done.store(true, Relaxed);
+        });
+        // Apart from the other copies, which wait for the edit and so would also make this one wait
+        scope.spawn(|| {
+            while !done.load(Relaxed) {
+                let heights = read(&shape);
+                assert!(results.iter().any(|(_, expected)| *expected == heights), "a mix of two edits");
+            }
+        });
+        while !done.load(Relaxed) {
+            for copy in [saved(&shape), saved(&shape.clone_shape())] {
+                assert!(results.iter().any(|(bytes, _)| *bytes == copy), "a mix of two edits");
+            }
+        }
+    });
+}
+
+#[test]
+fn large_materials_capacity() {
+    let materials = vec![material(), material()];
+    for capacity in [257, 1000, 1 << 20, u32::MAX] {
+        let shape = HeightFieldShape::from_settings(&HeightFieldShapeSettings {
+            materials: materials.clone(),
+            material_indices: vec![1; 81],
+            materials_capacity: capacity,
+            ..settings()
+        })
+        .unwrap();
+        assert_eq!(shape.set_materials(0, 0, 2, 2, &[0; 4], 2, None), Ok(true));
+        let mut restored = restore(&saved(&shape)).unwrap();
+        restored.restore_material_state(&materials).unwrap();
+        for shape in [&shape, restored.as_height_field().unwrap()] {
+            let mut indices = [7; 9];
+            shape.get_materials(0, 0, 3, 3, &mut indices, 3).unwrap();
+            assert_eq!(indices, [0, 0, 1, 0, 0, 1, 1, 1, 1], "{capacity}");
+        }
+    }
+}
+
+#[test]
+fn clone_keeps_the_user_data() {
+    let mut settings = settings();
+    settings.base.user_data = 0x1234_5678_9abc;
+    let shape = HeightFieldShape::from_settings(&settings).unwrap();
+    assert_eq!(saved(&shape.clone_shape()), saved(&shape));
+    assert_eq!(shape.clone_shape().base.get_user_data(), 0x1234_5678_9abc);
+}
+
+#[test]
+fn two_materials_that_are_not_set() {
+    let mut settings = settings();
+    settings.materials = vec![None, material()];
+    settings.material_indices = vec![0; 81];
+    let shape = HeightFieldShape::from_settings(&settings).unwrap();
+    assert_eq!(shape.set_materials(0, 0, 2, 2, &[0; 4], 2, Some(&[None])), Ok(true));
+    assert_eq!(shape.get_material_list().len(), 2);
+}
+
+#[test]
+fn border_and_sign_of_the_error() {
+    // As the step along x above, along y
+    let step = HeightFieldShapeSettings {
+        height_samples: (0..64).map(|i| if i / 8 < 4 { 0.0 } else { 100.0 }).collect(),
+        sample_count: 8,
+        ..settings()
+    };
+    assert_eq!(step.calculate_bits_per_sample_for_error(1.0), 6);
+    // The own samples of a block are at the top of its range, so that all of them are stored too low
+    let down = HeightFieldShapeSettings {
+        height_samples: (0..64).map(|i| if i % 8 < 4 { 100.0 } else { 0.0 }).collect(),
+        sample_count: 8,
+        ..settings()
+    };
+    assert_eq!(down.calculate_bits_per_sample_for_error(1.0), 6);
+    // The largest number of bits below the maximum that an error can need
+    assert_eq!(down.calculate_bits_per_sample_for_error(0.001), 15);
+    assert_eq!(down.calculate_bits_per_sample_for_error(-1.0), 16);
+}
+
+#[test]
+fn bad_values_in_a_file() {
+    let bytes = saved(&HeightFieldShape::from_settings(&settings()).unwrap());
+    // The type and the user data, then offset, scale, sample count, block size, bits and range, then the indices
+    let (offset, scale, indices) = (9, 21, 46);
+    assert_eq!(bytes[offset..offset + 4], 1.0_f32.to_le_bytes());
+    assert_eq!(bytes[scale + 8..scale + 12], 2.0_f32.to_le_bytes());
+    assert_eq!(bytes[indices..indices + 4], 32_u32.to_le_bytes());
+    for at in [offset, scale] {
+        let mut changed = bytes.clone();
+        changed[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(restore(&changed).is_err(), "{at}");
+    }
+    // The indices of 121 squares, with the length that the number of bits needs
+    let with_indices = |length: u32, bits: u32| {
+        let mut changed = bytes[..indices].to_vec();
+        changed.extend(length.to_le_bytes());
+        changed.resize(changed.len() + length as usize, 0);
+        changed.extend(bits.to_le_bytes());
+        changed.extend(&bytes[indices + 4 + 32 + 4..]);
+        restore(&changed)
+    };
+    assert!(with_indices(32, 2).is_ok());
+    assert!(with_indices(31, 2).is_err());
+    assert!(with_indices(33, 2).is_err());
+    assert!(with_indices(485, 32).is_ok());
+    assert!(with_indices(501, 33).is_err());
 }
