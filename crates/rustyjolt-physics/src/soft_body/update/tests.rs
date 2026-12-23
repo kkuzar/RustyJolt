@@ -6,8 +6,9 @@
 //! the parallel update is private.
 
 use super::*;
+use crate::soft_body::Face;
 use rustyjolt_math::{Float3, Mat44, RVec3};
-use rustyjolt_stream::StreamIn;
+use rustyjolt_stream::{BinaryState, StreamIn};
 use rustyjolt_testkit::{Golden, In, Out};
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -619,8 +620,7 @@ fn wrong_arguments_of_a_custom_update() {
     let system = new_system();
     let bi = system.get_body_interface();
     let shape = SphereShapeSettings::new(0.5, None).create().unwrap();
-    let sphere =
-        BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), EMotionType::Dynamic, LAYER);
+    let sphere = BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), EMotionType::Dynamic, LAYER);
     let rigid = bi.create_body(&sphere).unwrap();
     assert!(system.custom_update_soft_body(rigid, 0.02).is_err());
     assert!(system.custom_update_soft_body(BodyID::INVALID, 0.02).is_err());
