@@ -134,23 +134,4 @@ macro_rules! unported_shape {
     };
 }
 
-/// Defines a part of [`crate::GetTrianglesContext`] that cannot exist yet.
-macro_rules! unported_triangles {
-    ($name:ident) => {
-        pub(super) struct $name<'a>(std::convert::Infallible, std::marker::PhantomData<&'a ()>);
-
-        impl $name<'_> {
-            /// See [`GetTrianglesContext::get_triangles_next`].
-            pub(super) fn get_triangles_next(
-                &mut self,
-                _max_triangles: usize,
-                _vertices: &mut [rustyjolt_math::Float3],
-                _materials: Option<&mut [PhysicsMaterialRef]>,
-            ) -> usize {
-                match self.0 {}
-            }
-        }
-    };
-}
-
-pub(super) use {unported_shape, unported_triangles};
+pub(super) use unported_shape;
