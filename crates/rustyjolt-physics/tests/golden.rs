@@ -91,6 +91,21 @@ mod vehicle_tracked;
 #[path = "golden/vehicle_wheeled.rs"]
 mod vehicle_wheeled;
 
+#[path = "golden/hair_init.rs"]
+mod hair_init;
+#[path = "golden/hair_settings.rs"]
+mod hair_settings;
+#[path = "golden/hair_shaders_grid.rs"]
+mod hair_shaders_grid;
+#[path = "golden/hair_shaders_pose.rs"]
+mod hair_shaders_pose;
+#[path = "golden/hair_shaders_solver.rs"]
+mod hair_shaders_solver;
+#[path = "golden/hair_strands.rs"]
+mod hair_strands;
+#[path = "golden/hair_update.rs"]
+mod hair_update;
+
 use rustyjolt_core::Hash;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;

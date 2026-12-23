@@ -145,6 +145,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rustyjolt-compute"
+version = "0.0.0"
+dependencies = [
+ "rustyjolt-math",
+ "rustyjolt-testkit",
+]
+
+[[package]]
 name = "rustyjolt-core"
 version = "0.0.0"
 dependencies = [
@@ -188,6 +196,7 @@ name = "rustyjolt-physics"
 version = "0.0.0"
 dependencies = [
  "loom",
+ "rustyjolt-compute",
  "rustyjolt-core",
  "rustyjolt-geometry",
  "rustyjolt-math",

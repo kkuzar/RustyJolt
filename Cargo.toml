@@ -11,6 +11,7 @@ repository = "https://github.com/kkuzar/RustyJolt"
 publish = false
 
 [workspace.dependencies]
+rustyjolt-compute = { path = "crates/rustyjolt-compute" }
 rustyjolt-core = { path = "crates/rustyjolt-core" }
 rustyjolt-geometry = { path = "crates/rustyjolt-geometry" }
 rustyjolt-math = { path = "crates/rustyjolt-math" }
