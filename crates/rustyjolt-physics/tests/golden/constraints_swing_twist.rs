@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `Vec3` to `RVec3`
 
+use crate::constraints_basic::offset_shape;
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
@@ -79,7 +80,7 @@ fn limits(i: &mut In, swing: u32) -> SwingTwistConstraintPart {
 
 fn body_settings(i: &mut In, motion_type: EMotionType) -> BodyCreationSettings {
     let (half_extent, position, rotation) = (vec3(i), vec3(i), quat(i));
-    let shape = BoxShape::new(half_extent, 0.05, None).unwrap();
+    let shape = offset_shape(i.u32(), half_extent);
     let mut b = BodyCreationSettings::new(shape, position.into(), rotation, motion_type, ObjectLayer(0));
     i.i32();
     b.allowed_dofs = EAllowedDOFs(i.u32() as u8);
