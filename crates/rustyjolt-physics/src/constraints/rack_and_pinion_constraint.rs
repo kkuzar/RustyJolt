@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+#[cfg(feature = "debug-renderer")]
+#[path = "draw/rack_and_pinion.rs"]
+mod draw;
+
 use super::gear_constraint::axis_to_body;
 use super::two_body_constraint;
 use crate::*;
