@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::{Error, Sample, SampleContext, layers};
+use crate::{Error, Sample, SampleContext, format, layers};
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 
@@ -17,13 +17,6 @@ fn new_box(density: f32) -> Result<Shape, Error> {
     Ok(settings.create()?)
 }
 
-/// `%g` of C for a mass of a million or more.
-fn mass_label(shape: &Shape) -> String {
-    let text = format!("{:.5e}", shape.get_mass_properties().mass);
-    let (mantissa, exponent) = text.split_once('e').unwrap();
-    format!("Mass: {}e+{exponent:0>2}", mantissa.trim_end_matches('0').trim_end_matches('.'))
-}
-
 impl Sample for HeavyOnLightTest {
     fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
         // Floor
@@ -34,7 +27,7 @@ impl Sample for HeavyOnLightTest {
         for i in 1..=10 {
             for (shape, y) in [(light.clone(), 10.0), (new_box(5000.0 * i as f32)?, 30.0)] {
                 let position = RVec3::new(Real::from(-75.0 + i as f32 * 15.0), y, 0.0);
-                let label = mass_label(&shape);
+                let label = format!("Mass: {}", format::general(shape.get_mass_properties().mass.into()));
                 let (motion, layer) = (EMotionType::Dynamic, layers::MOVING);
                 let settings = BodyCreationSettings::new(shape, position, Quat::identity(), motion, layer);
                 let id = context.body_interface().create_and_add_body(&settings, EActivation::Activate)?;
