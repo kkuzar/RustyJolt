@@ -371,6 +371,9 @@ struct World
 		StateRecorderImpl recorder;
 		mManager.SaveState(recorder, nullptr);
 		std::string data = recorder.GetData();
+		// The sign of a NaN differs per CPU and compiler. The floats are not aligned
+		for (size_t at = 0; (at = data.find(std::string("\0\0\xc0\xff", 4), at)) != std::string::npos; at += 4)
+			data[at + 3] = 0x7f;
 		mLog(uint32(data.size()), HashBytes(data.data(), uint(data.size())));
 		Hash(o, mLog);
 
@@ -418,12 +421,6 @@ static void sSteps(In &i, Out &o)
 	}
 }
 
-/// Without the hash of the saved state: it has the bits of NaN, which differ per CPU
-static uint64 sHashWithoutState(const Out &inLog)
-{
-	return HashBytes(inLog.mWords.data(), uint((inLog.mWords.size() - 3) * sizeof(uint32)));
-}
-
 /// A world whose velocities grow to NaN in the third step, also with the sign bit. This is too rare for random worlds
 static void sNotANumber(In &i, Out &o)
 {
@@ -437,7 +434,7 @@ static void sNotANumber(In &i, Out &o)
 		world.mResetVelocities = n == 2;
 		world.Step(log);
 	}
-	o(sHashWithoutState(log));
+	o(HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
 }
 
 /// Impulses that become infinite
@@ -445,14 +442,22 @@ static void sOverflow(In &i, Out &o)
 {
 	uint32 seed = i.Bits();
 	float scale = i.Range(1.0e16f, 1.0e18f);
-	for (uint32 w = 0; w < 8; ++w)
-	{
-		World world(seed + w * 0x9e3779b9, scale);
+	auto run = [&o](uint32 inSeed, float inScale) {
+		World world(inSeed, inScale);
 		world.mResetVelocities = true;
 		Out log;
 		world.Step(log);
-		o(sHashWithoutState(log));
-	}
+		o(HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
+	};
+	for (uint32 w = 0; w < 8; ++w)
+		run(seed + w * 0x9e3779b9, scale);
+
+	// Friction with mass in one direction only: the impulse of the other direction is 0 * infinity. This is rare
+	uint32 rare_seed = 0xf9b66cfb;
+	float rare_scale = BitCast<float>(uint32(1561512153));
+	sPush(i.mWords, rare_seed);
+	sPush(i.mWords, rare_scale);
+	run(rare_seed, rare_scale);
 }
 
 static Register sContactSolver("physics.contact_solver", {
