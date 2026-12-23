@@ -1,0 +1,5 @@
+# The order of the sum in the impulse of the soft body contact changes the last bit
+steps 1
+time_step 0.0371329 4
+add dynamic capsule 0.378988 0.415325  4.27431 9.28798 0.400805 rotation 0.711180749 -0.118849213 0.691782913 0.0391562103 velocity -1.65535 -339.523 -12.4387 angular_velocity 15.0295 -9.72538 9.07003 linear_cast restitution 0.796356 friction 0.756565
+soft_body cloth 6 4 0.552441 first_row 5.94591 4.77223 0.950202 iterations 4 restitution 0.0268093 friction 0.0901818 keep_rotation fixed_position

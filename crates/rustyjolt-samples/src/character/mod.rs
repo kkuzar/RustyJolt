@@ -1,0 +1,41 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! The samples of the menu "Character".
+
+use crate::registry::{Entry, Port};
+
+pub(crate) const SAMPLES: &[Entry] = &[
+    Entry::new(
+        "CharacterTest",
+        "Character",
+        Port::Missing,
+        "Shows the Character class. Move around with the arrow keys, Shift for crouch and Ctrl for jump.\nNote that most games should use CharacterVirtual instead of the Character class.",
+    ),
+    Entry::new(
+        "CharacterVirtualTest",
+        "Character Virtual",
+        Port::Missing,
+        "Shows the CharacterVirtual class. Move around with the arrow keys, Shift for crouch and Ctrl for jump.",
+    ),
+    Entry::new(
+        "CharacterSpaceShipTest",
+        "Character Virtual vs Space Ship",
+        Port::Missing,
+        "Demonstrates how a character may walk around a fast moving/accelerating sci-fi space ship that is equipped with inertial dampeners.\nNote that this is 'game physics' and not real physics, inertial dampeners only exist in the movies.\nYou can walk off the ship and remain attached to the ship. A proper implementation would detect this and detach the character.",
+    ),
+    Entry::new(
+        "CharacterPlanetTest",
+        "Character Virtual vs Planet",
+        Port::Missing,
+        "Demonstrates how to do custom gravity to simulate a character walking on a planet.",
+    ),
+    Entry::new(
+        "CharacterGatheringTest",
+        "Character Gathering",
+        Port::Missing,
+        "Creates a lot of Characters that will start moving towards the origin as a stress test",
+    ),
+];
