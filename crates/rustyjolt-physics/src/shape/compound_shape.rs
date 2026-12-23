@@ -535,6 +535,43 @@ impl CompoundData {
     }
 }
 
+/// What a restore computes for a shape, from the children of one save. [`Totals`] can be older: a child can change later.
+#[derive(Clone, Copy)]
+pub(super) struct Restored {
+    depth: u32,
+    sub_shape_id_bits: u32,
+    num_leaves: u64,
+}
+
+impl Restored {
+    /// An error when a restore refuses the shape.
+    pub(super) fn new(shape: &Shape, children: &[Self]) -> std::result::Result<Self, ShapeError> {
+        let compound = shape.get_type() == EShapeType::Compound;
+        let mut restored = match shape {
+            Shape::Custom(_) => Self { depth: shape.get_depth(), sub_shape_id_bits: 0, num_leaves: 1 },
+            _ => Self { depth: 1, sub_shape_id_bits: 0, num_leaves: 0 },
+        };
+        for child in children {
+            restored.depth = restored.depth.max(child.depth + 1);
+            restored.sub_shape_id_bits = restored.sub_shape_id_bits.max(child.sub_shape_id_bits);
+            restored.num_leaves = restored.num_leaves.saturating_add(child.num_leaves);
+        }
+        restored.num_leaves = restored.num_leaves.max(1);
+        if compound {
+            restored.sub_shape_id_bits += get_sub_shape_id_bits(children.len());
+        } else if children.is_empty() {
+            restored.sub_shape_id_bits = shape.get_sub_shape_id_bits_recursive();
+        }
+        if restored.depth > StreamIn::MAX_DEPTH || compound && restored.num_leaves > Totals::MAX_LEAVES {
+            return Err(ShapeError(TOO_DEEP.into()));
+        }
+        if compound && restored.sub_shape_id_bits > SubShapeID::MAX_BITS {
+            return Err(ShapeError(TOO_MANY_BITS.into()));
+        }
+        Ok(restored)
+    }
+}
+
 const NOT_FINITE: &str = "The compound is not finite";
 
 /// The functions of [`CustomShape`] that are the same for all compound shapes. `self.data()` gives the [`CompoundData`].
