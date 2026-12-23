@@ -1,0 +1,6 @@
+# A hit slower than the minimum velocity for restitution does not bounce
+steps 3
+time_step 0.0122793 1
+soft_body cloth 6 5 0.463823 first_row 0.641046 8.63343 0.894376 iterations 6 restitution 0.11959 friction 0.984365 fixed_position no_sleep
+soft_body cloth 3 4 0.611891 first_row -0.461303 5.85139 -0.690002 iterations 4 restitution 0.461526 friction 0.471712 vertex_radius 0.196947 keep_rotation fixed_position no_sleep double_sided
+add dynamic box 0.614628 0.433749 0.676402 0.02  0.185637 11.9469 -0.730676 rotation -0.358375861 -0.106406017 0.778237246 0.504570402 velocity -16.8978 -267.724 -14.0373 angular_velocity -11.0069 -19.5161 -0.427598 linear_cast restitution 0.384627 friction 0.207359

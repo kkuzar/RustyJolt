@@ -1,0 +1,31 @@
+# Soft bodies and constraints that change each other: cubes fall on a bridge of points and on a hinge with a motor, a cloth
+# falls on a pair that sleeps, and a fast sphere on a distance constraint hits a cube
+steps 120
+hashes
+add static box 20 0.5 20 0.05  0 -0.5 0
+add static box 0.3 1 1 0.05  -4 1 0
+add dynamic box 0.4 0.1 0.8 0.05  -3.2 1.9 0
+add dynamic box 0.4 0.1 0.8 0.05  -2.3 1.9 0
+add dynamic box 0.4 0.1 0.8 0.05  -1.4 1.9 0
+add dynamic box 0.4 0.1 0.8 0.05  -0.5 1.9 0
+add static box 0.3 1 1 0.05  0.3 1 0
+add dynamic box 0.8 0.1 0.8 0.05  4 1.5 0
+add dynamic box 0.4 0.3 0.4 0.05  8 0.3 0  asleep
+add dynamic box 0.4 0.3 0.4 0.05  9 0.3 0  asleep
+add dynamic sphere 0.15  4 3 6  velocity -90 0 0 linear_cast
+chain Point 1 5
+constraint Hinge world 7 mPoint1 4 1.5 0 mPoint2 4 1.5 0 mHingeAxis1 0 0 1 mHingeAxis2 0 0 1 mNormalAxis1 1 0 0 mNormalAxis2 1 0 0
+constraint Distance 8 9 mPoint1 8.4 0.3 0 mPoint2 8.6 0.3 0 mMinDistance 0.1 mMaxDistance 0.3
+constraint Distance world 10 mPoint1 4 6 6 mPoint2 4 3 6 mMaxDistance 7
+motor 5 0 1 2 0
+soft_attributes 1e-5 1e-5 1e-3 none 1 distance
+soft_body cube 4 0.25  -1.8 2.8 0
+soft_body cube 4 0.25  4.4 2.4 0
+soft_body cloth 8 8 0.25 none 8.5 1.3 0  vertex_radius 0.02
+soft_body cube 4 0.25  1 3 6  gravity_factor 0
+step 40
+save
+step 70
+velocity 3 0 4 0
+step 90
+restore

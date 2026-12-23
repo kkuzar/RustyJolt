@@ -5,6 +5,13 @@
 
 //! The samples of the menu "Tools".
 
+mod load_snapshot;
+
 use crate::registry::{Entry, Port};
 
-pub(crate) const SAMPLES: &[Entry] = &[Entry::new("LoadSnapshotTest", "Load Snapshot", Port::Missing, "")];
+pub(crate) const SAMPLES: &[Entry] = &[Entry::new(
+    "LoadSnapshotTest",
+    "Load Snapshot",
+    Port::Equal(|| Box::<load_snapshot::LoadSnapshotTest>::default()),
+    "",
+)];

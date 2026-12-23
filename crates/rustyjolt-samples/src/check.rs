@@ -8,11 +8,11 @@
 //! The picture of the world is in the golden files too. It is not compared yet, because the bodies and constraints cannot
 //! draw themselves yet.
 
-use crate::{Create, Entry, KeyScript, Port, Runner};
+use crate::{Create, Entry, KeyScript, Port, Runner, find};
 use rustyjolt_core::{HASH_SEED, JobSystemThreadPool, hash_bytes};
 use rustyjolt_debug::{Command, DebugRenderer, DebugRendererRecorder};
 use rustyjolt_math::Vec3;
-use rustyjolt_physics::{EPhysicsUpdateError, StateRecorder};
+use rustyjolt_physics::{EPhysicsUpdateError, PhysicsScene, StateRecorder};
 use rustyjolt_stream::BinaryState;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -67,6 +67,23 @@ fn without_negative_zeros(mut drawing: &[u8]) -> std::io::Result<Vec<u8>> {
         command.write(&mut result);
     }
     Ok(result)
+}
+
+/// Writes `snapshot.bin` in the current folder for `LoadSnapshotTest`: the world of `SimpleTest` after all frames, as the
+/// program of C++ does.
+pub fn write_snapshot() -> Result<(), String> {
+    let create = find("SimpleTest").and_then(Entry::create).ok_or("SimpleTest is not ported")?;
+    let pool = JobSystemThreadPool::new(Some(0)).map_err(|e| e.to_string())?;
+    let renderer = Arc::new(DebugRendererRecorder::new());
+    let mut runner = Runner::new(create, pool.job_system(), renderer).map_err(|e| e.to_string())?;
+    for _ in 0..NUM_FRAMES {
+        runner.step(Default::default(), |_| ());
+    }
+    let mut scene = PhysicsScene::default();
+    scene.from_physics_system(&runner.context().system).map_err(|e| format!("{e:?}"))?;
+    let mut data = Vec::new();
+    scene.save_binary_state(&mut data, true, true).map_err(|e| e.to_string())?;
+    std::fs::write("snapshot.bin", data).map_err(|e| format!("snapshot.bin: {e}"))
 }
 
 /// The bytes of a step of `jolt-oracle trace` without callbacks, then what the sample saves.
