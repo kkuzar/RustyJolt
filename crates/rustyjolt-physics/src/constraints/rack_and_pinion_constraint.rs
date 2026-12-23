@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// a [`SliderConstraint`].
 ///
 /// [`Constraint::notify_shape_changed`] must also be called for this constraint, because it has a copy of the positions of the
-/// slider. In C++ it does nothing.
+/// slider. Do not call [`set_constraints`](Self::set_constraints) again for that. In C++ it does nothing.
 #[derive(Clone)]
 pub struct RackAndPinionConstraint {
     base: ConstraintBase,

@@ -7,6 +7,8 @@
 
 use crate::constraints_hinge::*;
 use crate::put;
+use crate::vec3;
+use rustyjolt_math::Vec3;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::{Golden, In, Out};
 
@@ -61,7 +63,32 @@ impl Case for SliderConstraint {
     }
 }
 
+/// A start at the maximum.
+fn at_maximum(i: &mut In, o: &mut Out) {
+    let settings = SliderConstraintSettings { limits_min: -1.0, limits_max: 0.0, ..Default::default() };
+    let body = plain_body(Vec3::zero(), Vec3::new(i.f32(), 0.0, 0.0), EAllowedDOFs::ALL);
+    with_constraint(&settings, [None, Some(body)], |c: &mut SliderConstraint, all, [world, body]| {
+        c.setup_velocity_constraint(all, 1.0 / 60.0);
+        o.bool(c.solve_velocity_constraint(all, 1.0 / 60.0));
+        put(o, body.get_linear_velocity());
+        c.result(*world, *body, o);
+    });
+}
+
+/// The detected point between two bodies that only rotate.
+fn no_mass(i: &mut In, o: &mut Out) {
+    let settings = SliderConstraintSettings { auto_detect_point: true, ..Default::default() };
+    let bodies = [(); 2].map(|()| Some(plain_body(vec3(i), Vec3::zero(), EAllowedDOFs(0b111000))));
+    with_constraint(&settings, bodies, |c: &mut SliderConstraint, _, _| {
+        put_mat44(o, c.get_constraint_to_body1_matrix());
+        put_mat44(o, c.get_constraint_to_body2_matrix());
+    });
+}
+
 #[test]
 fn constraints_slider() {
-    Golden::load("phys.constraints_slider").check("solve", cases::<SliderConstraint>);
+    let golden = Golden::load("phys.constraints_slider");
+    golden.check("solve", cases::<SliderConstraint>);
+    golden.check("at_maximum", at_maximum);
+    golden.check("no_mass", no_mass);
 }

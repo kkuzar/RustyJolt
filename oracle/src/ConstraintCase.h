@@ -162,6 +162,25 @@ void sCase(In &i, Out &o, Body &b1, Body &b2, float inOffset)
 	sHash(o, stream.str());
 }
 
+struct World
+{
+	Layers							mLayers;
+	ObjectVsBroadPhaseLayerFilter	mObjectVsBroadPhase;
+	ObjectLayerPairFilter			mObjectPairs;
+	PhysicsSystem					mSystem;
+
+					World()														{ mSystem.Init(2, 0, 1, 1, mLayers, mObjectVsBroadPhase, mObjectPairs); }
+
+	/// A dynamic body that is not rotated, for the cases that random numbers do not hit
+	Body &			Add(Vec3 inPosition, Vec3 inVelocity = Vec3::sZero(), EAllowedDOFs inDOFs = EAllowedDOFs::All)
+	{
+		BodyCreationSettings b(new BoxShape(Vec3::sOne()), RVec3(inPosition), Quat::sIdentity(), EMotionType::Dynamic, 0);
+		b.mLinearVelocity = inVelocity;
+		b.mAllowedDOFs = inDOFs;
+		return *mSystem.GetBodyInterface().CreateBody(b);
+	}
+};
+
 /// Each pair of motion types. The world is one too.
 template <class T>
 void sCases(In &i, Out &o)
@@ -169,12 +188,8 @@ void sCases(In &i, Out &o)
 	constexpr EMotionType S = EMotionType::Static, K = EMotionType::Kinematic, D = EMotionType::Dynamic;
 	static constexpr EMotionType cPairs[][2] = { { D, D }, { D, K }, { D, S }, { K, D }, { S, D }, { S, D }, { D, S } };
 
-	Layers layers;
-	ObjectVsBroadPhaseLayerFilter object_vs_broad_phase;
-	ObjectLayerPairFilter object_pairs;
-	PhysicsSystem system;
-	system.Init(2, 0, 1, 1, layers, object_vs_broad_phase, object_pairs);
-	BodyInterface &bodies = system.GetBodyInterface();
+	World world;
+	BodyInterface &bodies = world.mSystem.GetBodyInterface();
 	for (int n = 0; n < 7; ++n)
 	{
 		float offset = i.Int(0, 1) == 0? 0.0f : 1000.0f;
