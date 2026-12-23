@@ -7,10 +7,12 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `Vec3` to `RVec3`
 
+use crate::constraints_hinge::plain_body;
+use crate::{put, vec3};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
-use rustyjolt_testkit::{Golden, Random};
+use rustyjolt_testkit::{Golden, In, Out, Random};
 use std::sync::Arc;
 
 struct Layers;
@@ -362,9 +364,38 @@ fn case(r: &mut Source, o: &mut Log, mut combination: usize) {
     o.hash(&settings);
 }
 
+fn static_and_back(i: &mut In, o: &mut Out) {
+    let manager = BodyManager::new(2, 0, Arc::new(Layers));
+    let ids = [(); 2].map(|()| manager.add_body(plain_body(vec3(i), vec3(i), EAllowedDOFs::ALL)).ok().unwrap());
+    let mut lock = manager.lock_all_bodies();
+    let mut s = SixDOFConstraintSettings::default();
+    EAxis::ALL[..3].iter().for_each(|&axis| s.make_fixed_axis(axis));
+    s.limits_spring_settings[0].frequency = 2.0;
+    let [b1, b2] = ids.map(|id| *lock.bodies().get_or_fixed_to_world(id));
+    let mut c = SixDOFConstraint::new(b1, b2, &s);
+    c.set_motor_state(EAxis::TranslationX, EMotorState::Velocity);
+    c.set_target_velocity_cs(Vec3::new(1.0, 0.0, 0.0));
+    for step in 0..3 {
+        let motion_type = if step == 1 { EMotionType::Static } else { EMotionType::Dynamic };
+        lock.body_mut(ids[1]).unwrap().set_motion_type(motion_type);
+        if step == 2 {
+            c.set_limits_spring_settings(EAxis::TranslationX, SpringSettings::default());
+        }
+        c.setup_velocity_constraint(lock.bodies(), 1.0 / 60.0);
+        c.warm_start_velocity_constraint(lock.bodies(), 1.0);
+        (0..2).for_each(|_| _ = c.solve_velocity_constraint(lock.bodies(), 1.0 / 60.0));
+        for b in ids.map(|id| lock.bodies().get_or_fixed_to_world(id)) {
+            put(o, b.get_linear_velocity());
+            put(o, b.get_angular_velocity());
+        }
+    }
+}
+
 #[test]
 fn constraints_six_dof() {
-    Golden::load("phys.constraints_six_dof").check("solve", |i, o| {
+    let golden = Golden::load("phys.constraints_six_dof");
+    golden.check("static_and_back", static_and_back);
+    golden.check("solve", |i, o| {
         let mut r = Source(Random::new(i.u32()));
         let mut log = Log::default();
         for combination in 0..729 {

@@ -344,12 +344,12 @@ impl SixDOFConstraint {
         self.is_free(axis as usize)
     }
 
-    /// The spring of the limits of a translation axis.
+    /// The spring of the limits of a translation axis. Panics for a rotation axis.
     pub fn get_limits_spring_settings(&self, axis: EAxis) -> &SpringSettings {
         &self.limits_spring_settings[axis as usize]
     }
 
-    /// Sets the spring of the limits of a translation axis.
+    /// Sets the spring of the limits of a translation axis. Panics for a rotation axis.
     pub fn set_limits_spring_settings(&mut self, axis: EAxis, limits_spring_settings: SpringSettings) {
         self.limits_spring_settings[axis as usize] = limits_spring_settings;
         self.cache_has_spring_limits();

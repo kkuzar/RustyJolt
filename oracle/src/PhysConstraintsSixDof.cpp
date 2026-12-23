@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+#include "ConstraintCase.h"
 #include "Oracle.h"
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -339,6 +340,31 @@ Register sRegister("phys.constraints_six_dof", {
 				o(HashBytes(log.mWords.data(), uint(log.mWords.size() * sizeof(uint32))));
 				log.mWords.clear();
 			}
+		}
+	} },
+	// Body 2 becomes static and dynamic again while the motor of a fixed axis runs. In the last step the spring is off, so the
+	// motor has no new setup and uses the values from before body 2 was static.
+	{ "static_and_back", [](In &i, Out &o) {
+		ConstraintCase::World world;
+		Body &b1 = world.Add(i.V3(-1, 1), i.V3(-3, 3));
+		Body &b2 = world.Add(i.V3(-1, 1), i.V3(-3, 3));
+		Settings s;
+		for (int a = 0; a < 3; ++a)
+			s.MakeFixedAxis(EAxis(a));
+		s.mLimitsSpringSettings[0].mFrequency = 2.0f;
+		Ref<SixDOFConstraint> c = static_cast<SixDOFConstraint *>(s.Create(b1, b2));
+		c->SetMotorState(EAxis::TranslationX, EMotorState::Velocity);
+		c->SetTargetVelocityCS(Vec3(1, 0, 0));
+		for (int step = 0; step < 3; ++step)
+		{
+			b2.SetMotionType(step == 1? EMotionType::Static : EMotionType::Dynamic);
+			if (step == 2)
+				c->SetLimitsSpringSettings(EAxis::TranslationX, SpringSettings());
+			c->SetupVelocityConstraint(1.0f / 60.0f);
+			c->WarmStartVelocityConstraint(1.0f);
+			for (int k = 0; k < 2; ++k)
+				c->SolveVelocityConstraint(1.0f / 60.0f);
+			o(b1.GetLinearVelocity(), b1.GetAngularVelocity(), b2.GetLinearVelocity(), b2.GetAngularVelocity());
 		}
 	} },
 });
