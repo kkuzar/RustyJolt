@@ -211,6 +211,7 @@ pub(super) fn update_strands(s: &mut HairUpdateStrands, threads: Threads) {
 
 #[cfg(test)]
 mod tests {
+    use super::apply_lra;
     use crate::hair::shaders::{HAIR_SHADERS, HairIntegrate, HairUpdateStrands, hair_register_shaders};
     use crate::hair::structs::{HairMaterial, HairPosition, HairUpdateContext};
     use rustyjolt_compute::cpu::{ComputeSystemCPU, EBindingType, Slot, Slots, Threads};
