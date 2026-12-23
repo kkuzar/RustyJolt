@@ -178,6 +178,9 @@ pub struct BodyArrays {
     pose: Box<[Pose]>,
     bounds: Box<[Bounds]>,
     warm: Box<[Warm]>,
+    /// The renderer for the submerged volumes of the bodies of the system.
+    #[cfg(feature = "debug-renderer")]
+    submerged: rustyjolt_core::sync::RwLock<Option<std::sync::Arc<dyn rustyjolt_debug::DebugRenderer>>>,
 }
 
 macro_rules! values {
@@ -215,6 +218,8 @@ impl BodyArrays {
                 #[cfg(feature = "double-precision")]
                 sleep_offset: zeros(),
             }),
+            #[cfg(feature = "debug-renderer")]
+            submerged: Default::default(),
         };
         for index in 0..max_bodies {
             arrays.set_rotation(index, Quat::identity());
@@ -232,6 +237,20 @@ impl BodyArrays {
     /// If there is no place for a body.
     pub fn is_empty(&self) -> bool {
         self.warm.is_empty()
+    }
+
+    #[cfg(feature = "debug-renderer")]
+    pub(crate) fn set_submerged_renderer(&self, renderer: Option<std::sync::Arc<dyn rustyjolt_debug::DebugRenderer>>) {
+        let mut kept = self.submerged.write().unwrap_or_else(|e| e.into_inner());
+        let old = std::mem::replace(&mut *kept, renderer);
+        // The drop of a renderer is its code
+        drop(kept);
+        drop(old);
+    }
+
+    #[cfg(feature = "debug-renderer")]
+    pub(crate) fn submerged_renderer(&self) -> Option<std::sync::Arc<dyn rustyjolt_debug::DebugRenderer>> {
+        self.submerged.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Copies all data of a body.

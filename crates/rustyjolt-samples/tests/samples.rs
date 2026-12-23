@@ -124,7 +124,7 @@ fn main() -> ExitCode {
     failures.iter().for_each(|failure| println!("\n{failure}"));
     let word = if failures.is_empty() { "ok" } else { "FAILED" };
     println!(
-        "\ntest result: {word}. {passed} passed (world picture not compared); {} failed; {not_ported} not ported; {no_golden} not compared\n",
+        "\ntest result: {word}. {passed} passed; {} failed; {not_ported} not ported; {no_golden} not compared\n",
         failures.len()
     );
     if failures.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
