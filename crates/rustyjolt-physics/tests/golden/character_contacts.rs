@@ -460,6 +460,11 @@ impl World {
             let fractions = [0.0, 0.001, 0.5, 0.5, 1.0, 1.001];
             // Many similar contacts of one character, so that the order of the hit reduction shows
             let similar = s.u(2) == 0;
+            if similar {
+                // Low enough that the reduction runs, high enough that the bodies leave room
+                character.set_max_num_hits(3 + s.u(10));
+                character.set_hit_reduction_cos_max_angle(if s.u(2) == 0 { 0.5 } else { 0.999 });
+            }
             for _ in 0..1 + s.u(16) {
                 let target = s.u(3);
                 let target = if target < 2 { target } else { 2 + s.u(list.bodies.len() as u32) };
