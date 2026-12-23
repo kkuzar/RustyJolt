@@ -3,13 +3,14 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! `PhysicsScene` with constraints, and its errors. C++ has no tests of the class; see `golden/scene.rs`.
+//! `PhysicsScene` with constraints and soft bodies, and its errors. C++ has no tests of the class; see `golden/scene.rs`.
 
 #[path = "common/pin.rs"]
 mod pin;
 
 use pin::{PinSettings, factory, pin, restore, save, scene, system};
 use rustyjolt_math::{Quat, RVec3, Vec3};
+use rustyjolt_physics::soft_body::{SoftBodyCreationSettings, SoftBodySharedSettings};
 use rustyjolt_physics::*;
 use rustyjolt_stream::*;
 use std::io::ErrorKind;
@@ -191,13 +192,13 @@ fn invalid_scale_in_a_compound() {
     }
 }
 
+/// A soft body that the number of soft bodies announces and that is not there.
 #[test]
 fn binary_errors() {
     let mut data = save(&scene());
     let at = data.len() - 4;
     data[at] = 1;
-    let error = restore(&data).err().unwrap();
-    assert_eq!(error.to_string(), "SoftBodyCreationSettings is not ported yet");
+    assert_eq!(restore(&data).err().unwrap().kind(), ErrorKind::UnexpectedEof);
 }
 
 #[test]
@@ -223,32 +224,155 @@ fn object_stream() {
     }
 }
 
-#[derive(Default)]
-struct SoftBodyCreationSettings {
-    pressure: f32,
+/// The scene of `pin` with two soft bodies that share their settings.
+fn soft_scene() -> PhysicsScene {
+    let mut scene = scene();
+    let shared = Arc::new(SoftBodySharedSettings::create_cube(2, 0.5).unwrap());
+    for x in [4.0, 7.0] {
+        let position = RVec3::new(x, 0.0, 0.0);
+        let soft_body = SoftBodyCreationSettings::new(shared.clone(), position, Quat::identity(), ObjectLayer(1));
+        scene.add_soft_body(soft_body);
+    }
+    scene
 }
 
-rtti!(SoftBodyCreationSettings, "SoftBodyCreationSettings" { "mPressure": pressure });
-
-/// The scene of C++ with soft bodies.
-#[derive(Default)]
-struct SoftScene {
-    soft_bodies: Vec<SoftBodyCreationSettings>,
+fn shared(scene: &PhysicsScene, index: usize) -> &Arc<SoftBodySharedSettings> {
+    scene.soft_bodies[index].settings.as_ref().unwrap()
 }
 
-rtti!(SoftScene, "PhysicsScene" { "mSoftBodies": soft_bodies });
-
-/// An element of an array is an instance. A class that is only declared is not an error.
 #[test]
-fn soft_bodies() {
-    let read = |count| {
+fn soft_bodies_to_system_and_back() {
+    let data = save(&soft_scene());
+    let restored = restore(&data).unwrap();
+    assert_eq!(save(&restored), data);
+    assert!(Arc::ptr_eq(shared(&restored, 0), shared(&restored, 1)));
+
+    let system = system(8);
+    restored.create_bodies(&system).unwrap();
+    assert_eq!(system.get_num_active_bodies(EBodyType::RigidBody), 2);
+    assert_eq!(system.get_num_active_bodies(EBodyType::SoftBody), 2);
+    assert_eq!(constraints(&system), [[Some(0), Some(1)], [Some(1), None]]);
+
+    let mut copy = PhysicsScene::default();
+    copy.from_physics_system(&system).unwrap();
+    assert_eq!((copy.bodies.len(), copy.soft_bodies.len()), (3, 2));
+    assert_eq!(indices(&copy), [(0, 1, 1), (1, PhysicsScene::FIXED_TO_WORLD, 2)]);
+    assert!(Arc::ptr_eq(shared(&copy, 0), shared(&restored, 0)));
+    assert_eq!(copy.soft_bodies[1].position, RVec3::new(7.0, 0.0, 0.0));
+}
+
+#[test]
+fn soft_bodies_in_an_object_stream() {
+    for stream_type in [EStreamType::Binary, EStreamType::Text] {
         let mut file = Vec::new();
-        let scene = SoftScene { soft_bodies: (0..count).map(|_| Default::default()).collect() };
-        write_object(&scene, EStreamType::Binary, &mut file).unwrap();
-        read_object_complete::<PhysicsScene>(&file, &factory()).map(|scene| scene.bodies.len())
-    };
-    assert_eq!(read(0).unwrap(), 0);
-    assert_eq!(read(1).unwrap_err().to_string(), "Class SoftBodyCreationSettings is not ported yet");
+        write_object(&soft_scene(), stream_type, &mut file).unwrap();
+        let read: Arc<PhysicsScene> = read_object_complete(&file, &factory()).unwrap();
+        let mut again = Vec::new();
+        write_object(&*read, stream_type, &mut again).unwrap();
+        assert_eq!(again, file);
+
+        // As C++, the stream has no update groups: `optimize` makes them
+        let mut read = Arc::unwrap_or_clone(read);
+        for soft_body in &mut read.soft_bodies {
+            Arc::make_mut(soft_body.settings.as_mut().unwrap()).optimize().unwrap();
+        }
+        read.create_bodies(&system(8)).unwrap();
+    }
+}
+
+#[test]
+fn soft_body_errors() {
+    // The soft bodies are created also when a rigid body is not
+    let full = system(2);
+    assert_eq!(soft_scene().create_bodies(&full), Err(PhysicsSceneError::Body(CreateBodyError::Full)));
+    assert_eq!(full.get_num_bodies(), 2);
+    let mut wrong = soft_scene();
+    wrong.bodies[0].set_shape_settings(Arc::new(SphereShapeSettings::new(-1.0, None)));
+    let system_of_soft = system(8);
+    let error = wrong.create_bodies(&system_of_soft).unwrap_err();
+    assert!(matches!(error, PhysicsSceneError::Body(CreateBodyError::Shape(_))), "{error:?}");
+    assert_eq!(system_of_soft.get_num_bodies(), 2);
+
+    let mut wrong = soft_scene();
+    wrong.soft_bodies[0].settings = None;
+    let first = system(8);
+    let error = wrong.create_bodies(&first).unwrap_err();
+    assert!(matches!(error, PhysicsSceneError::Body(CreateBodyError::SoftBody(_))), "{error:?}");
+    assert_eq!(first.get_num_bodies(), 3);
+
+    // Index 3 is the first soft body
+    let mut wrong = soft_scene();
+    wrong.add_constraint(pin(3), 3, 0);
+    assert_eq!(wrong.create_bodies(&system(8)), Err(PhysicsSceneError::Constraint(2)));
+}
+
+/// All classes with settings. A constraint of a path has none when it is read back from a system.
+fn every_constraint() -> PhysicsScene {
+    let mut path = PathConstraintPathHermite::default();
+    path.add_point(Vec3::zero(), Vec3::axis_x(), Vec3::axis_y());
+    path.add_point(Vec3::axis_x(), Vec3::axis_x(), Vec3::axis_y());
+    let path_settings = PathConstraintSettings { path: Some(Arc::new(path)), ..Default::default() };
+    let all: [Arc<dyn TwoBodyConstraintSettings>; 12] = [
+        Arc::new(PointConstraintSettings::default()),
+        Arc::new(FixedConstraintSettings::default()),
+        Arc::new(DistanceConstraintSettings::default()),
+        Arc::new(HingeConstraintSettings::default()),
+        Arc::new(SliderConstraintSettings::default()),
+        Arc::new(ConeConstraintSettings::default()),
+        Arc::new(SwingTwistConstraintSettings::default()),
+        Arc::new(SixDOFConstraintSettings::default()),
+        Arc::new(PulleyConstraintSettings::default()),
+        Arc::new(GearConstraintSettings::default()),
+        Arc::new(RackAndPinionConstraintSettings::default()),
+        Arc::new(path_settings),
+    ];
+    let mut scene = scene();
+    scene.constraints.clear();
+    all.into_iter().for_each(|settings| scene.add_constraint(settings, 0, 1));
+    scene
+}
+
+fn classes(scene: &PhysicsScene) -> Vec<&'static str> {
+    scene.constraints.iter().map(|c| c.settings.as_ref().unwrap().get_rtti().name).collect()
+}
+
+#[test]
+fn every_class_of_constraint() {
+    let mut factory = factory();
+    for rtti in [
+        PointConstraintSettings::RTTI,
+        FixedConstraintSettings::RTTI,
+        DistanceConstraintSettings::RTTI,
+        HingeConstraintSettings::RTTI,
+        SliderConstraintSettings::RTTI,
+        ConeConstraintSettings::RTTI,
+        SwingTwistConstraintSettings::RTTI,
+        SixDOFConstraintSettings::RTTI,
+        PulleyConstraintSettings::RTTI,
+        GearConstraintSettings::RTTI,
+        RackAndPinionConstraintSettings::RTTI,
+        PathConstraintSettings::RTTI,
+        PathConstraintPathHermite::RTTI,
+    ] {
+        assert!(factory.register(rtti));
+    }
+    let scene = every_constraint();
+    let data = save(&scene);
+    let restored = PhysicsScene::restore_from_binary_state(&mut StreamIn::new(&mut &data[..], &factory)).unwrap();
+    assert_eq!(classes(&restored), classes(&scene));
+    assert_eq!(save(&restored), data);
+    for stream_type in [EStreamType::Binary, EStreamType::Text] {
+        let mut file = Vec::new();
+        write_object(&scene, stream_type, &mut file).unwrap();
+        let read: Arc<PhysicsScene> = read_object_complete(&file, &factory).unwrap();
+        assert_eq!(save(&read), data);
+    }
+
+    let system = system(8);
+    scene.create_bodies(&system).unwrap();
+    let mut copy = PhysicsScene::default();
+    assert_eq!(copy.from_physics_system(&system), Err(PhysicsSceneError::Constraint(11)));
+    assert_eq!(classes(&copy), classes(&scene)[..11]);
 }
 
 /// The names of C++ for the members of a connected constraint.
@@ -286,7 +410,7 @@ fn member_order() {
     write_object(&scene(), EStreamType::Text, &mut file).unwrap();
     let file = String::from_utf8(file).unwrap();
     let at = |name| file.find(name).unwrap_or_else(|| panic!("no {name}"));
-    assert!(at("mBodies") < at("mConstraints"));
+    assert!(at("mBodies") < at("mConstraints") && at("mConstraints") < at("mSoftBodies"));
     assert!(at("mSettings") < at("mBody1") && at("mBody1") < at("mBody2"));
 }
 
