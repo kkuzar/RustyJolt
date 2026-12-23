@@ -181,6 +181,26 @@ struct World
 	}
 };
 
+/// Body 1 becomes kinematic and dynamic again, then with another mass
+template <class T>
+void sChangedBody(In &i, Out &o)
+{
+	World world;
+	Body &b1 = world.Add(i.V3(-1, 1), i.V3(-3, 3));
+	Body &b2 = world.Add(i.V3(-1, 1), i.V3(-3, 3));
+	typename T::Settings settings;
+	Ref<typename T::Constraint> c = static_cast<typename T::Constraint *>(settings.Create(b1, b2));
+	for (int step = 0; step < 3; ++step)
+	{
+		b1.SetMotionType(step == 1? EMotionType::Kinematic : EMotionType::Dynamic);
+		if (step == 2)
+			b1.GetMotionProperties()->SetInverseMass(0.01f);
+		c->SetupVelocityConstraint(1.0f / 60.0f);
+		c->SolveVelocityConstraint(1.0f / 60.0f);
+		o(b1.GetLinearVelocity(), b1.GetAngularVelocity(), b2.GetLinearVelocity(), b2.GetAngularVelocity());
+	}
+}
+
 /// Each pair of motion types. The world is one too.
 template <class T>
 void sCases(In &i, Out &o)

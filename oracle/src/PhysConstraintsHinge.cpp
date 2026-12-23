@@ -71,6 +71,6 @@ void sOpposite(In &i, Out &o)
 	HingeCase::sResult(*c, o);
 }
 
-Register sRegister("phys.constraints_hinge", { { "solve", ConstraintCase::sCases<HingeCase> }, { "opposite", sOpposite } });
+Register sRegister("phys.constraints_hinge", { { "solve", ConstraintCase::sCases<HingeCase> }, { "opposite", sOpposite }, { "changed_body", ConstraintCase::sChangedBody<HingeCase> } });
 
 } // namespace
