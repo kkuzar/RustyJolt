@@ -4,11 +4,10 @@
 // SPDX-License-Identifier: MIT
 
 //! `Wheel.h`.
-#![expect(unused_variables, dead_code)] // J7 removes it with the last `todo!()`
 
 use crate::*;
 use rustyjolt_math::{RVec3, Real, Vec3};
-use rustyjolt_stream::{SerializableObject, StreamIn, rtti};
+use rustyjolt_stream::{BinaryState, SerializableObject, StreamIn, binary_state, rtti};
 use std::io::{Result, Write};
 use std::sync::Arc;
 
@@ -98,6 +97,22 @@ rtti!(WheelSettingsBase, "WheelSettings": dyn WheelSettings {
 });
 rtti!(dyn WheelSettings, "WheelSettings" { ..WheelSettingsBase });
 
+binary_state!(WheelSettingsBase {
+    suspension_force_point,
+    position,
+    suspension_direction,
+    steering_axis,
+    wheel_forward,
+    wheel_up,
+    suspension_min_length,
+    suspension_max_length,
+    suspension_preload_length,
+    suspension_spring,
+    radius,
+    width,
+    enable_suspension_force_point,
+});
+
 impl WheelSettings for WheelSettingsBase {
     fn base(&self) -> &WheelSettingsBase {
         self
@@ -108,11 +123,11 @@ impl WheelSettings for WheelSettingsBase {
     }
 
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
-        todo!("J7")
+        BinaryState::save_binary_state(self, stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        todo!("J7")
+        BinaryState::restore_binary_state(self, stream)
     }
 }
 
@@ -281,13 +296,27 @@ impl Wheel {
         self.lateral_part.get_total_lambda()
     }
 
-    /// For a controller: applies an impulse along the wheel. Only for a wheel with contact.
+    /// For a controller: applies an impulse along the wheel. Does nothing without contact.
     pub fn solve_longitudinal_constraint_part(&mut self, bodies: Bodies, min_impulse: f32, max_impulse: f32) -> bool {
-        todo!("J7")
+        if !self.is_contact_body_valid {
+            return false;
+        }
+        let velocities = &mut self.solver_bodies.load(bodies);
+        let axis = -self.contact_longitudinal;
+        let applied = self.longitudinal_part.solve_velocity_constraint(velocities, axis, min_impulse, max_impulse);
+        velocities.store_all(bodies);
+        applied
     }
 
-    /// For a controller: applies a sideways impulse. Only for a wheel with contact.
+    /// For a controller: applies a sideways impulse. Does nothing without contact.
     pub fn solve_lateral_constraint_part(&mut self, bodies: Bodies, min_impulse: f32, max_impulse: f32) -> bool {
-        todo!("J7")
+        if !self.is_contact_body_valid {
+            return false;
+        }
+        let velocities = &mut self.solver_bodies.load(bodies);
+        let axis = -self.contact_lateral;
+        let applied = self.lateral_part.solve_velocity_constraint(velocities, axis, min_impulse, max_impulse);
+        velocities.store_all(bodies);
+        applied
     }
 }
