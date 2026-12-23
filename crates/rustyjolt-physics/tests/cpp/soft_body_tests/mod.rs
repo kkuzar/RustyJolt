@@ -7,6 +7,8 @@
 
 #![allow(dead_code)] // Until the test cases are ported
 
+mod s7;
+
 use rustyjolt_math::{Float3, Mat44, RVec3};
 use rustyjolt_physics::BodyRef;
 use rustyjolt_physics::soft_body::{

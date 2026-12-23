@@ -5,7 +5,7 @@
 
 //! The data of a contact for the solver. See `ContactConstraint` in `ContactConstraintManager.h`.
 
-use crate::BodyID;
+use crate::{BodyID, Lanes};
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 
 /// Four numbers, aligned for SIMD.
@@ -13,6 +13,21 @@ use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 #[repr(C, align(16))]
 #[allow(missing_docs)]
 pub struct Quad(pub [f32; 4]);
+
+impl From<Quad> for Lanes {
+    #[inline(always)]
+    fn from(q: Quad) -> Self {
+        let [x, y, z, w] = q.0;
+        Self::new(x, y, z, w)
+    }
+}
+
+impl From<Lanes> for Quad {
+    #[inline(always)]
+    fn from(v: Lanes) -> Self {
+        Self(v.to_array())
+    }
+}
 
 /// One axis of a contact constraint. C++ calls it `ContactConstraintPart`.
 #[derive(Clone, Copy, Debug, Default)]
