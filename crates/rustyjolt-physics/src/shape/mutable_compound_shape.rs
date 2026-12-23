@@ -82,8 +82,8 @@ impl MutableData {
             let (mut min, mut max) = (first.min, first.max);
             for block in rest {
                 for axis in 0..3 {
-                    min[axis] = Vec4::min(min[axis], block.min[axis]);
-                    max[axis] = Vec4::max(max[axis], block.max[axis]);
+                    min[axis] = lanes::min(min[axis], block.min[axis]);
+                    max[axis] = lanes::max(max[axis], block.max[axis]);
                 }
             }
             let [x, y, z] = min.map(Vec4::reduce_min);
@@ -433,6 +433,14 @@ impl MutableCompoundShape {
 fn walk(data: &MutableData, visitor: &mut impl CompoundShapeVisitor) {
     for (block, (children, bounds)) in data.sub_shapes.chunks(4).zip(&data.bounds).enumerate() {
         let result = visitor.test_bounds(bounds);
+        // Most blocks have nothing to visit
+        let hits = match result {
+            BoundsTest::Hits(hits) => hits,
+            BoundsTest::Distances(distances, max) => lanes::greater(Vec4::replicate(max), distances),
+        };
+        if lanes::get_trues(hits) == 0 {
+            continue;
+        }
         for (column, sub_shape) in children.iter().enumerate() {
             // A distance is tested again, because there can be a closer hit now
             let visit = match result {

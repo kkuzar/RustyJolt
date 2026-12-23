@@ -189,6 +189,11 @@ impl Totals {
         let own_bits = get_sub_shape_id_bits(sub_shapes.len());
         let mut totals = Self { depth: 1, sub_shape_id_bits: own_bits, num_leaves: 0 };
         for shape in sub_shapes {
+            // Most children: no more calls
+            if shape.get_type() == EShapeType::Convex {
+                (totals.depth, totals.num_leaves) = (totals.depth.max(2), totals.num_leaves + 1);
+                continue;
+            }
             totals.depth = totals.depth.max(shape.get_depth() + 1);
             totals.sub_shape_id_bits = totals.sub_shape_id_bits.max(own_bits + shape.get_sub_shape_id_bits_recursive());
             totals.num_leaves += count(shape);
