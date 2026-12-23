@@ -7,7 +7,7 @@
 
 use super::{Options, SystemShared};
 use crate::*;
-use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard};
+use rustyjolt_core::sync::{AtomicU32, Mutex, Ordering::Relaxed, RwLock, RwLockReadGuard, lock};
 use rustyjolt_core::{JobHandle, JobScope};
 use rustyjolt_math::{RVec3, Vec3};
 use std::ops::Range;
@@ -94,11 +94,6 @@ impl Padded {
         let begin = self.0.fetch_add(batch_size, Relaxed);
         (begin < end).then(|| begin..end.min(begin.saturating_add(batch_size)))
     }
-}
-
-/// Locks, also after a panic in a job.
-pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The memory of a batch of a large island.

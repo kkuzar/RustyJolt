@@ -7,7 +7,7 @@ use crate::physics_lock::{EPhysicsLockTypes, LockScope, PhysicsLockContext};
 use crate::*;
 use rustyjolt_core::{
     quick_sort,
-    sync::{AtomicU32, AtomicU64, Mutex, MutexGuard, Ordering::Relaxed},
+    sync::{AtomicU32, AtomicU64, Mutex, MutexGuard, Ordering::Relaxed, lock},
 };
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::collections::BTreeMap;
@@ -90,7 +90,7 @@ impl ConstraintList {
 
     /// One constraint, for a job.
     pub fn lock(&self, index: u32) -> ConstraintGuard<'_> {
-        ConstraintGuard(self.constraints[index as usize].constraint.lock().unwrap_or_else(PoisonError::into_inner))
+        ConstraintGuard(lock(&self.constraints[index as usize].constraint))
     }
 
     /// For [`sort_constraints`](Self::sort_constraints). The caller has the lock of the constraint.
@@ -201,7 +201,7 @@ impl ConstraintManager {
     fn lock(&self, function: &str) -> (MutexGuard<'_, ConstraintList>, LockScope) {
         self.context.check(function);
         let scope = self.context.lock(EPhysicsLockTypes::ConstraintsList);
-        (self.list.lock().unwrap_or_else(PoisonError::into_inner), scope)
+        (lock(&self.list), scope)
     }
 
     /// Adds constraints at the end of the list. Panics when one has the same body twice.
