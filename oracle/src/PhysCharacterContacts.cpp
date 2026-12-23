@@ -17,6 +17,8 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/TriangleShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -72,6 +74,17 @@ static ShapeRefC sShape(Script &s, uint32 inKind)
 		ShapeRefC inner = sShape(s, 0);
 		return new OffsetCenterOfMassShape(inner, s.V(-0.2f, 0.2f));
 	}
+	case 7:
+	{
+		Vec3 v1 = s.V(-2, 2), v2 = s.V(-2, 2), v3 = s.V(-2, 2);
+		return new TriangleShape(v1, v2, v3);
+	}
+	case 8:
+	{
+		ShapeRefC inner = sShape(s, 1);
+		ShapeRefC rotated = new RotatedTranslatedShape(Vec3::sZero(), Quat::sRotation(Vec3::sAxisZ(), 0.5f * JPH_PI), inner);
+		return new ScaledShape(rotated, s.V(0.5f, 1.5f));
+	}
 	default:
 	{
 		Vec3 position = s.V(-0.3f, 0.3f);
@@ -109,8 +122,9 @@ public:
 		mLog.clear();
 	}
 
-private:
 	void		Log(uint32 inKind, uint32 inA, uint32 inB)										{ mLog.insert(mLog.end(), { inKind, inA, inB }); }
+
+private:
 	void		Log(uint32 inKind, const CharacterContact &inContact)							{ Log(inKind, inContact.mCharacterIDB.IsInvalid()? inContact.mBodyB.GetIndexAndSequenceNumber() : inContact.mCharacterIDB.GetValue(), inContact.mSubShapeIDB.GetValue()); }
 	void		Added(const CharacterContact &inContact, CharacterContactSettings &ioSettings)	{ ioSettings.mCanPushCharacter = (inContact.mUserData & 8) != 0; ioSettings.mCanReceiveImpulses = (inContact.mUserData & 16) != 0; }
 	void		Persisted(const CharacterContact &inContact, CharacterContactSettings &ioSettings) { ioSettings.mCanPushCharacter = (inContact.mUserData & 8) == 0; }
@@ -129,6 +143,89 @@ public:
 	Words		mHits;
 };
 
+/// A hit that no shape gives, so that all rules of the collectors are reached
+struct Hit
+{
+	uint32		mTarget;		///< A dummy character (0, 1) or a body (2 + index)
+	Vec3		mPoint;
+	Vec3		mAxis;
+	float		mDepth;
+	float		mFraction;
+	uint32		mSubShape;
+};
+
+/// The list of C++, then the made up hits
+class Collision : public CharacterVsCharacterCollision
+{
+public:
+	void		CollideCharacter(const CharacterVirtual *inCharacter, RMat44Arg inTransform, const CollideShapeSettings &inSettings, RVec3Arg inBaseOffset, CollideShapeCollector &ioCollector) const override
+	{
+		mList.CollideCharacter(inCharacter, inTransform, inSettings, inBaseOffset, ioCollector);
+		for (const Hit &h : mHits)
+		{
+			if (ioCollector.ShouldEarlyOut())
+				break;
+			CollideShapeResult result;
+			result.mContactPointOn2 = h.mPoint;
+			result.mPenetrationAxis = h.mAxis;
+			result.mPenetrationDepth = h.mDepth;
+			Target(h, ioCollector, result);
+			ioCollector.AddHit(result);
+		}
+		ioCollector.SetUserData(0);
+		ioCollector.SetContext(nullptr);
+	}
+
+	void		CastCharacter(const CharacterVirtual *inCharacter, RMat44Arg inTransform, Vec3Arg inDirection, const ShapeCastSettings &inSettings, RVec3Arg inBaseOffset, CastShapeCollector &ioCollector) const override
+	{
+		mListener->Log(10, BitCast<uint32>(ioCollector.GetEarlyOutFraction()), 0);
+		mList.CastCharacter(inCharacter, inTransform, inDirection, inSettings, inBaseOffset, ioCollector);
+		for (const Hit &h : mHits)
+		{
+			if (ioCollector.ShouldEarlyOut())
+				break;
+			ShapeCastResult result;
+			result.mContactPointOn2 = h.mPoint;
+			result.mPenetrationAxis = h.mAxis;
+			result.mPenetrationDepth = h.mDepth;
+			result.mFraction = h.mFraction;
+			Target(h, ioCollector, result);
+			ioCollector.AddHit(result);
+			mListener->Log(11, BitCast<uint32>(ioCollector.GetEarlyOutFraction()), 0);
+		}
+		ioCollector.SetUserData(0);
+		ioCollector.SetContext(nullptr);
+	}
+
+	template <class Collector>
+	void		Target(const Hit &inHit, Collector &ioCollector, CollideShapeResult &ioResult) const
+	{
+		ioResult.mSubShapeID2 = SubShapeID();
+		ioCollector.SetContext(nullptr);
+		if (inHit.mTarget < 2)
+		{
+			ioResult.mSubShapeID2.SetValue(inHit.mSubShape);
+			ioCollector.SetUserData(reinterpret_cast<uint64>(mDummies[inHit.mTarget].GetPtr()));
+		}
+		else
+		{
+			BodyID id = (*mBodies)[inHit.mTarget - 2];
+			mShape = mSystem->GetBodyInterface().GetTransformedShape(id);
+			ioResult.mBodyID2 = id;
+			ioCollector.SetUserData(0);
+			ioCollector.SetContext(&mShape);
+		}
+	}
+
+	CharacterVsCharacterCollisionSimple mList;
+	Array<Hit>	mHits;
+	Ref<CharacterVirtual> mDummies[2];
+	const Array<BodyID> *mBodies;
+	PhysicsSystem *mSystem;
+	Listener *	mListener;
+	mutable TransformedShape mShape;
+};
+
 /// A world with a character, others and filters
 struct World
 {
@@ -145,11 +242,13 @@ struct World
 		uint32 num_bodies = 3 + s(8);
 		for (uint32 i = 0; i < num_bodies; ++i)
 		{
-			uint32 kind = s(7);
+			uint32 kind = s(8);
 			ShapeRefC shape = sShape(s, kind);
 			RVec3 position = mOrigin + s.V(-2, 2);
 			Quat rotation = s.Rot();
 			EMotionType motion_type = EMotionType(s(3));
+			if (kind == 7)
+				motion_type = EMotionType::Static;
 			BodyCreationSettings settings(shape, position, rotation, motion_type, 0);
 			settings.mIsSensor = s(6) == 0;
 			settings.mUserData = s(1000);
@@ -159,8 +258,8 @@ struct World
 		}
 
 		CharacterVirtualSettings settings;
-		uint32 kind = s(7);
-		settings.mShape = sShape(s, kind);
+		uint32 kind = s(8);
+		settings.mShape = sShape(s, kind == 7? 8 : kind);
 		RVec3 position = mOrigin + s.V(-1, 1);
 		Quat rotation = s(2) == 0? Quat::sIdentity() : s.Rot();
 		settings.mUp = s(3) == 0? s.V(-1, 1).NormalizedOr(Vec3::sAxisY()) : Vec3::sAxisY();
@@ -194,10 +293,47 @@ struct World
 			uint64 user_data = s(1000);
 			mOthers.push_back(new CharacterVirtual(&other, other_position, other_rotation, user_data, &mSystem));
 			mOthers.back()->SetLinearVelocity(s.V(-2, 2));
-			mList.Add(mOthers.back());
+			mCollision.mList.Add(mOthers.back());
 		}
-		if (num_others > 0)
-			mCharacter->SetCharacterVsCharacterCollision(&mList);
+		bool synthetic = s(2) == 0;
+		if (synthetic)
+		{
+			for (uint32 i = 0; i < 2; ++i)
+			{
+				CharacterVirtualSettings dummy;
+				dummy.mShape = new SphereShape(0.5f);
+				RVec3 dummy_position = mOrigin + s.V(-2, 2);
+				dummy.mCharacterPadding = s.F(0, 0.1f);
+				dummy.mID = CharacterID(300 + i);
+				uint64 user_data = s(1000);
+				mCollision.mDummies[i] = new CharacterVirtual(&dummy, dummy_position, Quat::sIdentity(), user_data, &mSystem);
+				mCollision.mDummies[i]->SetLinearVelocity(s.V(-2, 2));
+			}
+			float p = settings.mCharacterPadding;
+			const Vec3 axes[] = { Vec3(1, 0, 0), Vec3(-1, 0, 0), Vec3(0, 1, 0), Vec3(0, -1, 0) };
+			const float depths[] = { -0.01f, 0.0f, 0.1f * p, 0.25f * p, 0.3f * p, 0.1f, 0.1f, 0.5f };
+			const float fractions[] = { 0.0f, 0.001f, 0.5f, 0.5f, 1.0f, 1.001f };
+			for (uint32 n = 1 + s(16); n > 0; --n)
+			{
+				Hit hit;
+				uint32 target = s(3);
+				hit.mTarget = target < 2? target : 2 + s(min(num_bodies, 2U));
+				hit.mPoint = s.V(-1, 1);
+				uint32 axis = s(6);
+				hit.mAxis = axis < 4? axes[axis] : s.V(-1, 1);
+				uint32 depth = s(9);
+				hit.mDepth = depth < 8? depths[depth] : s.F(-0.1f, 0.2f);
+				uint32 fraction = s(7);
+				hit.mFraction = fraction < 6? fractions[fraction] : s.F(0, 1.2f);
+				hit.mSubShape = s(3);
+				mCollision.mHits.push_back(hit);
+			}
+		}
+		mCollision.mBodies = &mBodies;
+		mCollision.mSystem = &mSystem;
+		mCollision.mListener = &mListener;
+		if (num_others > 0 || synthetic)
+			mCharacter->SetCharacterVsCharacterCollision(&mCollision);
 
 		uint32 ignored = s(num_bodies + 3);
 		mIgnored = ignored < num_bodies? mBodies[ignored] : BodyID();
@@ -213,7 +349,7 @@ struct World
 	Array<BodyID> mBodies;
 	Ref<CharacterVirtual> mCharacter;
 	Array<Ref<CharacterVirtual>> mOthers;
-	CharacterVsCharacterCollisionSimple mList;
+	Collision	mCollision;
 	BodyID		mIgnored;
 };
 

@@ -154,6 +154,7 @@ mod tests {
         // A contact with a collision stays, one that is gone or had none is removed, at the outer end
         c.active_contacts = vec![contact(1, true), contact(2, true), contact(3, false)];
         c.start_tracking_contact_changes();
+        c.active_contacts.push(contact(4, true)); // A nested start takes nothing
         c.start_tracking_contact_changes();
         for body in 1..=3 {
             c.contact_added(&contact(body, true), &mut CharacterContactSettings::default());
