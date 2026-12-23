@@ -1,0 +1,8 @@
+# A sphere falls on a cloth that touches two static sensors
+steps 110
+soft_body cloth 7 7 0.75 corners 0 10 0
+add static box 30 1 30 0.05  0 -1 0
+add static tapered_cylinder 4 1 2 0.05  0 6 0 rotation 0.70710677 0 0 0.70710677 sensor
+add static sphere 4  4 5 0 sensor
+add dynamic sphere 1  0.2 12 0.1 velocity 0 -2 0
+soft_listener 0 1 0

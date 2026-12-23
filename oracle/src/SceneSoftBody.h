@@ -11,6 +11,7 @@
 #include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
 #include <Jolt/Physics/SoftBody/SoftBodySharedSettings.h>
 #include <PerformanceTest/Layers.h>
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -249,6 +250,13 @@ private:
 				settings->mInvBindMatrices.push_back(Settings::InvBind(0, Mat44::sIdentity()));
 				settings->CalculateSkinnedConstraintNormals();
 				optimize = true;
+			}
+			else if (word == "skin_free")
+			{
+				uint k = Get<uint>(ioLine);
+				auto &skinned = settings->mSkinnedConstraints;
+				skinned.erase(std::remove_if(skinned.begin(), skinned.end(), [k](const Settings::Skinned &s) { return s.mVertex % k == 0; }), skinned.end());
+				settings->CalculateSkinnedConstraintNormals();
 			}
 			else if (word == "volume_compliance")
 			{

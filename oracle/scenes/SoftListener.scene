@@ -1,0 +1,35 @@
+# Spheres on cloths, one pair for each answer of SoftBodyContactListenerTest
+steps 38
+soft_body cloth 3 3 1 corners 0 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add dynamic sphere 0.6  0.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 0 1 0
+soft_body cloth 3 3 1 corners 5 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add dynamic sphere 0.6  5.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 2 3 1
+soft_body cloth 3 3 1 corners 10 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add dynamic sphere 0.6  10.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 4 5 2
+soft_body cloth 3 3 1 corners 15 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add dynamic sphere 0.6  15.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 6 7 3
+soft_body cloth 3 3 1 corners 20 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add dynamic sphere 0.6  20.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 8 9 4
+soft_body cloth 3 3 1 corners 25 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add dynamic sphere 0.6  25.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 10 11 5
+soft_body cloth 3 3 1 corners 30 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add dynamic sphere 0.6  30.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 12 13 6
+soft_body cloth 3 3 1 corners 35 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add kinematic sphere 0.6  35.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 14 15 7
+soft_body cloth 3 3 1 corners 40 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add kinematic sphere 0.6  40.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 16 17 8
+soft_body cloth 3 3 1 corners 45 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add kinematic sphere 0.6  45.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 18 19 9
+soft_body cloth 3 3 1 corners 50 5 0 rotation 0 0.38268343 0 0.92387953 keep_rotation fixed_position
+add kinematic sphere 0.6  50.1 5.75 0.05 velocity 0 -2.5 0
+soft_listener 20 21 10
