@@ -106,7 +106,7 @@ pub(super) struct CharacterBaseTest {
 
     // Settings
     scene: Scene,
-    shape_type: usize,
+    pub(super) shape_type: usize,
     pub control_movement_during_jump: ControlDuringJump,
     pub character_speed: Speed,
     pub jump_speed: JumpSpeed,
