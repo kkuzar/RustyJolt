@@ -67,18 +67,11 @@ impl PhysicsScene {
 
     /// Creates, adds and activates all bodies, then the constraints. When a body cannot be created, the bodies before it
     /// are added and there are no constraints. After a wrong constraint the ones before it stay.
-    ///
-    /// A shape with an invalid scale in its hierarchy is an error, see [`fix_invalid_scales`](Self::fix_invalid_scales).
-    /// C++ only asserts it.
     pub fn create_bodies(&self, system: &PhysicsSystem) -> std::result::Result<(), PhysicsSceneError> {
         let out_of_nodes = |_| PhysicsSceneError::Body(CreateBodyError::OutOfNodes);
         let body_interface = system.get_body_interface();
         let mut ids = Vec::with_capacity(self.bodies.len());
         let created = self.bodies.iter().try_for_each(|body| {
-            if body.get_shape().is_ok_and(|shape| !shape.is_valid_scale(Vec3::one())) {
-                let error = ShapeError("Invalid scale in the shape".into());
-                return Err(PhysicsSceneError::Body(CreateBodyError::Shape(error)));
-            }
             ids.push(body_interface.create_body(body).map_err(PhysicsSceneError::Body)?);
             Ok(())
         });
@@ -184,6 +177,8 @@ impl PhysicsScene {
         let locks = system.get_body_lock_interface();
         for id in system.get_bodies() {
             if let Some(lock) = locks.read(id) {
+                // Soft bodies: when they exist, C++ adds those to `mSoftBodies` here. The settings below are only for a
+                // rigid body, and `create_bodies`, the binary state and the attributes need them too
                 index.insert(id, self.bodies.len() as u32);
                 self.add_body(lock.body().get_body_creation_settings());
             }

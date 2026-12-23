@@ -18,14 +18,12 @@ use std::sync::Arc;
 fn use_scene(mut scene: PhysicsScene) {
     let _ = scene.save_binary_state(&mut Vec::new(), true, true);
     scene.fix_invalid_scales();
-    // As for every body: the body interface asserts that dampings are not negative and velocities not above their maximum,
-    // and the broad phase that bounds are not huge
+    // As for every body: the body interface asserts that dampings and maximum velocities are not negative, and the broad phase that bounds are
+    // not huge
     let is_small = |v: f32| v.abs() < 1.0e6;
     scene.bodies.retain(|body| {
-        if [body.linear_damping, body.angular_damping].iter().any(|&d| d < 0.0)
-            || body.linear_velocity.length() > body.max_linear_velocity
-            || body.angular_velocity.length() > body.max_angular_velocity
-        {
+        let numbers = [body.linear_damping, body.angular_damping, body.max_linear_velocity, body.max_angular_velocity];
+        if numbers.iter().any(|&d| d < 0.0) {
             return false;
         }
         let Ok(shape) = body.get_shape() else { return true };

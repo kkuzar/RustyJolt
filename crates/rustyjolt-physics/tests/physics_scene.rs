@@ -9,7 +9,7 @@
 mod pin;
 
 use pin::{PinSettings, factory, pin, restore, save, scene, system};
-use rustyjolt_math::Vec3;
+use rustyjolt_math::{Quat, RVec3, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::*;
 use std::io::ErrorKind;
@@ -84,7 +84,9 @@ fn create_errors() {
     assert!(full.get_bodies().iter().all(|&id| full.get_body_interface().is_added(id)));
     assert!(full.get_constraints().is_empty());
 
-    for (body1, body2) in [(3, 0), (0, 3), (1, 1), (PhysicsScene::FIXED_TO_WORLD, PhysicsScene::FIXED_TO_WORLD)] {
+    for (body1, body2) in
+        [(3, 0), (0, 3), (4, 0), (0, 4), (1, 1), (PhysicsScene::FIXED_TO_WORLD, PhysicsScene::FIXED_TO_WORLD)]
+    {
         let mut wrong = scene();
         wrong.add_constraint(pin(3), body1, body2);
         wrong.add_constraint(pin(4), 0, 1);
@@ -109,16 +111,6 @@ fn invalid_shape() {
     assert!(matches!(error, PhysicsSceneError::Body(CreateBodyError::Shape(_))), "{error:?}");
     assert_eq!(system.get_num_bodies(), 1);
 
-    wrong = scene();
-    let sphere = SphereShape::new(1.0, None).unwrap();
-    wrong.bodies[1].set_shape(ScaledShape::new(sphere.into(), Vec3::new(1.0, 2.0, 3.0)).unwrap());
-    let other = pin::system(8);
-    let error = wrong.create_bodies(&other).unwrap_err();
-    assert!(matches!(error, PhysicsSceneError::Body(CreateBodyError::Shape(_))), "{error:?}");
-    assert_eq!(other.get_num_bodies(), 1);
-    assert!(wrong.fix_invalid_scales());
-    wrong.create_bodies(&pin::system(8)).unwrap();
-
     // The bodies after the wrong one are fixed too
     wrong.bodies[1].set_shape_settings(Arc::new(SphereShapeSettings::new(-1.0, None)));
     let sphere = SphereShape::new(1.0, None).unwrap();
@@ -131,6 +123,72 @@ fn invalid_shape() {
     assert!(wrong.save_binary_state(&mut Vec::new(), true, true).is_err());
     // Without the shapes they are not needed
     wrong.save_binary_state(&mut Vec::new(), false, true).unwrap();
+}
+
+/// A clamped velocity can be above its maximum by one bit, and C++ takes any velocity.
+#[test]
+fn velocity_above_maximum() {
+    let mut fast = scene();
+    fast.bodies[0].linear_velocity = Vec3::new(3.0, 0.0, 0.0);
+    fast.bodies[0].angular_velocity = Vec3::new(0.0, 3.0, 0.0);
+    (fast.bodies[0].max_linear_velocity, fast.bodies[0].max_angular_velocity) = (1.0, 2.0);
+    let first = system(8);
+    fast.create_bodies(&first).unwrap();
+    let mut copy = PhysicsScene::default();
+    copy.from_physics_system(&first).unwrap();
+    assert_eq!(copy.bodies[0].linear_velocity, fast.bodies[0].linear_velocity);
+    assert_eq!(copy.bodies[0].angular_velocity, fast.bodies[0].angular_velocity);
+    copy.create_bodies(&system(8)).unwrap();
+}
+
+/// A compound with a child that has an invalid scale: it is created, so that the scale can be fixed. C++ creates the
+/// body also without the fix.
+#[test]
+fn invalid_scale_in_a_compound() {
+    let (material, scale) = (None, Vec3::new(1.0, 2.0, 1.5));
+    let sphere: Arc<dyn ShapeSettings> = Arc::new(SphereShapeSettings::new(1.0, material.clone()));
+    let capsule: Arc<dyn ShapeSettings> = Arc::new(CapsuleShapeSettings::new(1.0, 0.5, material.clone()));
+    let cylinder: Arc<dyn ShapeSettings> = Arc::new(CylinderShapeSettings::new(1.0, 0.5, 0.05, material.clone()));
+    let tapered_capsule: Arc<dyn ShapeSettings> =
+        Arc::new(TaperedCapsuleShapeSettings::new(1.0, 0.5, 0.3, material.clone()));
+    let tapered_cylinder: Arc<dyn ShapeSettings> =
+        Arc::new(TaperedCylinderShapeSettings::new(1.0, 0.5, 0.3, 0.05, material.clone()));
+    let triangle: Arc<dyn ShapeSettings> =
+        Arc::new(TriangleShapeSettings::new(Vec3::axis_x(), Vec3::axis_y(), Vec3::axis_z(), 0.05, material));
+    for child in [sphere, capsule, cylinder, tapered_capsule, tapered_cylinder, triangle] {
+        let name = child.get_rtti().name;
+        let scaled: Arc<dyn ShapeSettings> = Arc::new(ScaledShapeSettings::new(child, scale));
+        let mut alone = PhysicsScene::default();
+        alone.add_body(BodyCreationSettings::with_shape_settings(
+            scaled.clone(),
+            RVec3::zero(),
+            Quat::identity(),
+            // A triangle has no mass
+            if name == "TriangleShapeSettings" { EMotionType::Static } else { EMotionType::Dynamic },
+            ObjectLayer(1),
+        ));
+        alone.create_bodies(&system(1)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let mut inner = StaticCompoundShapeSettings::default();
+        inner.base.add_shape(Vec3::zero(), Quat::identity(), scaled, 0);
+        inner.base.add_shape(
+            Vec3::axis_x(),
+            Quat::identity(),
+            Arc::new(SphereShapeSettings::new(1.0, None)) as Arc<dyn ShapeSettings>,
+            0,
+        );
+        let mut scene = PhysicsScene::default();
+        scene.add_body(BodyCreationSettings::with_shape_settings(
+            Arc::new(inner),
+            RVec3::zero(),
+            Quat::identity(),
+            EMotionType::Dynamic,
+            ObjectLayer(1),
+        ));
+        scene.create_bodies(&system(1)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(scene.fix_invalid_scales(), "{name}");
+        assert!(scene.bodies[0].get_shape().unwrap().is_valid_scale(Vec3::one()), "{name}");
+        scene.create_bodies(&system(1)).unwrap();
+    }
 }
 
 #[test]
@@ -198,10 +256,11 @@ fn soft_bodies() {
 fn attribute_names() {
     #[derive(Default)]
     struct Connected {
+        settings: Option<Arc<dyn TwoBodyConstraintSettings>>,
         body1: u32,
         body2: u32,
     }
-    rtti!(Connected, "PhysicsScene::ConnectedConstraint" { "mBody1": body1, "mBody2": body2 });
+    rtti!(Connected, "PhysicsScene::ConnectedConstraint" { "mSettings": settings, "mBody1": body1, "mBody2": body2 });
     #[derive(Default)]
     struct Scene {
         constraints: Vec<Connected>,
@@ -209,9 +268,26 @@ fn attribute_names() {
     rtti!(Scene, "PhysicsScene" { "mConstraints": constraints });
 
     let mut file = Vec::new();
-    write_object(&Scene { constraints: vec![Connected { body1: 1, body2: 2 }] }, EStreamType::Text, &mut file).unwrap();
-    let scene: Arc<PhysicsScene> = read_object_complete(&file, &factory()).unwrap();
-    assert_eq!((scene.constraints[0].body1, scene.constraints[0].body2), (1, 2));
+    let constraints = vec![Connected { settings: Some(pin(7)), body1: 1, body2: 2 }];
+    write_object(&Scene { constraints }, EStreamType::Text, &mut file).unwrap();
+    let read: Arc<PhysicsScene> = read_object_complete(&file, &factory()).unwrap();
+    assert_eq!(indices(&read), [(1, 2, 7)]);
+}
+
+/// The order of the members in both streams is that of C++.
+#[test]
+fn member_order() {
+    let data = save(&scene());
+    // The last constraint and the number of soft bodies
+    let words = [1, PhysicsScene::FIXED_TO_WORLD, 0].map(u32::to_le_bytes).concat();
+    assert!(data.ends_with(&words));
+
+    let mut file = Vec::new();
+    write_object(&scene(), EStreamType::Text, &mut file).unwrap();
+    let file = String::from_utf8(file).unwrap();
+    let at = |name| file.find(name).unwrap_or_else(|| panic!("no {name}"));
+    assert!(at("mBodies") < at("mConstraints"));
+    assert!(at("mSettings") < at("mBody1") && at("mBody1") < at("mBody2"));
 }
 
 /// It loads, but its height field is not ported yet, so its bodies cannot be created. The golden file of `golden/scene.rs`
