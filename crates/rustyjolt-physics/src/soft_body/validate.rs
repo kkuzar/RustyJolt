@@ -5,78 +5,88 @@
 
 use crate::soft_body::shared_settings::UpdateGroup;
 use crate::soft_body::{Skinned, SoftBodyError, SoftBodySharedSettings};
-use rustyjolt_math::LARGE_FLOAT;
 
 /// The most vertices of a group that runs in parallel. C++: `SoftBodyUpdateContext::cVertexConstraintBatch`.
 const MAX_GROUP_VERTICES: usize = 256;
 
+/// A soft body has a chunk of memory for each parallel group. C++ has no limit.
+const MAX_SMALL_GROUPS: usize = 1024;
+
 impl SoftBodySharedSettings {
     /// Checks that a soft body can use the settings: the indices, the groups of `optimize` and the numbers. C++ does not
-    /// check this.
+    /// check this. What C++ calculates with a defined result is accepted, also when it has no physical meaning.
     pub fn validate(&self) -> Result<(), SoftBodyError> {
-        self.validate_values()?;
-        self.validate_groups()
-    }
-
-    /// Each index is in range, and no number can give a value that is not finite without a cause in the simulation.
-    fn validate_values(&self) -> Result<(), SoftBodyError> {
-        let vertex = |v: &u32| (*v as usize) < self.vertices.len();
-        let rod = |r: &u32| (*r as usize) < self.rod_stretch_shear_constraints.len();
         if self.vertices.is_empty() {
             return Err(SoftBodyError("No vertices".into()));
         }
-        each(&self.vertices, "Vertex", |v| {
-            let (p, u, w) = (v.position, v.velocity, v.inv_mass);
-            // The broad phase has no place for a larger position, and a larger velocity makes one
-            [p.x, p.y, p.z].iter().all(|x| x.abs() <= LARGE_FLOAT)
-                && [u.x, u.y, u.z].iter().all(|x| x.abs() <= LARGE_FLOAT)
-                // The mass of a dynamic vertex must be finite
-                && (w == 0.0 || w > 0.0 && w.is_finite() && w.recip().is_finite())
-        })?;
+        self.validate_indices()?;
+        self.validate_numbers()?;
+        self.validate_groups()
+    }
+
+    /// Each index is in range, which is what makes restored settings safe to hold.
+    pub(super) fn validate_indices(&self) -> Result<(), SoftBodyError> {
+        let vertex = |v: &u32| (*v as usize) < self.vertices.len();
+        let rod = |r: &u32| (*r as usize) < self.rod_stretch_shear_constraints.len();
         each(&self.faces, "Face", |f| {
             f.vertex.iter().all(vertex) && (f.material_index as usize) < self.materials.len()
         })?;
-        each(&self.edge_constraints, "Edge", |e| {
-            e.vertex.iter().all(vertex) && e.rest_length.is_finite() && e.compliance >= 0.0
+        each(&self.edge_constraints, "Edge", |e| e.vertex.iter().all(vertex))?;
+        each(&self.dihedral_bend_constraints, "Dihedral bend constraint", |b| b.vertex.iter().all(vertex))?;
+        each(&self.volume_constraints, "Volume constraint", |v| v.vertex.iter().all(vertex))?;
+        each(&self.skinned_constraints, "Skinned constraint", |s| self.has_valid_indices(s))?;
+        each(&self.skinned_constraint_normals, "Skinned constraint normal", |&f| (f as usize) < self.faces.len())?;
+        each(&self.lra_constraints, "LRA constraint", |l| l.vertex.iter().all(vertex))?;
+        each(&self.rod_stretch_shear_constraints, "Rod stretch shear constraint", |r| r.vertex.iter().all(vertex))?;
+        each(&self.rod_bend_twist_constraints, "Rod bend twist constraint", |r| r.rod.iter().all(rod))
+    }
+
+    /// No number is one that gives a value that is not a number at the start of the simulation.
+    fn validate_numbers(&self) -> Result<(), SoftBodyError> {
+        each(&self.vertices, "Vertex", |v| {
+            let (p, u, w) = (v.position, v.velocity, v.inv_mass);
+            [p.x, p.y, p.z, u.x, u.y, u.z, w].iter().all(|x| x.is_finite())
+                // The mass of a dynamic vertex must be finite
+                && (w <= 0.0 || w.recip().is_finite())
         })?;
+        // An infinite compliance on an edge without a length gives a value that is not a number, as in C++
+        each(&self.edge_constraints, "Edge", |e| e.rest_length.is_finite() && !e.compliance.is_nan())?;
         each(&self.dihedral_bend_constraints, "Dihedral bend constraint", |b| {
-            b.vertex.iter().all(vertex) && b.initial_angle.is_finite() && b.compliance >= 0.0
+            b.initial_angle.is_finite() && !b.compliance.is_nan()
         })?;
         each(&self.volume_constraints, "Volume constraint", |v| {
-            v.vertex.iter().all(vertex) && v.six_rest_volume.is_finite() && v.compliance >= 0.0
+            v.six_rest_volume.is_finite() && !v.compliance.is_nan()
         })?;
-        each(&self.skinned_constraints, "Skinned constraint", |s| self.is_valid_skinned(s))?;
-        each(&self.skinned_constraint_normals, "Skinned constraint normal", |&f| (f as usize) < self.faces.len())?;
+        each(&self.skinned_constraints, "Skinned constraint", |s| {
+            s.weights.iter().take_while(|w| w.weight != 0.0).all(|w| w.weight.is_finite())
+                && !s.max_distance.is_nan()
+                && s.back_stop_distance > f32::NEG_INFINITY
+                && s.back_stop_radius.is_finite()
+        })?;
         each(&self.inv_bind_matrices, "Inverse bind matrix", |b| {
             (0..4).all(|r| (0..4).all(|c| b.inv_bind[(r, c)].is_finite()))
         })?;
-        each(&self.lra_constraints, "LRA constraint", |l| l.vertex.iter().all(vertex) && !l.max_distance.is_nan())?;
+        each(&self.lra_constraints, "LRA constraint", |l| !l.max_distance.is_nan())?;
         each(&self.rod_stretch_shear_constraints, "Rod stretch shear constraint", |r| {
-            r.vertex.iter().all(vertex)
-                && r.length.is_finite()
-                && r.inv_mass >= 0.0
+            r.length.is_finite()
                 && r.inv_mass.is_finite()
-                && r.compliance >= 0.0
-                // Zero until `calculate_rod_properties`, and not a number for a rod without a length
-                && r.bishop.is_normalized(1.0e-5)
+                && !r.compliance.is_nan()
+                // C++ normalizes the rotation of the rod, which fails for the zero of a new rod
+                && r.bishop.length_sq().is_normal()
         })?;
         each(&self.rod_bend_twist_constraints, "Rod bend twist constraint", |r| {
             let q = r.omega0.get_xyzw();
-            // Zero or a unit quaternion in C++. A large value overflows.
-            r.rod.iter().all(rod) && r.compliance >= 0.0 && (0..4).all(|i| q[i].abs() <= 1.00001)
+            !r.compliance.is_nan() && (0..4).all(|i| q[i].is_finite())
         })
     }
 
-    fn is_valid_skinned(&self, s: &Skinned) -> bool {
+    fn has_valid_indices(&self, s: &Skinned) -> bool {
         // The first weight of 0 ends the list, so the indices after it are not used
         let mut weights = s.weights.iter().take_while(|w| w.weight != 0.0);
         let (start, num) = ((s.normal_info & 0xff_ffff) as usize, (s.normal_info >> 24) as usize);
         (s.vertex as usize) < self.vertices.len()
-            && weights.all(|w| (w.inv_bind_index as usize) < self.inv_bind_matrices.len() && w.weight.is_finite())
+            && weights.all(|w| (w.inv_bind_index as usize) < self.inv_bind_matrices.len())
             && start + num <= self.skinned_constraint_normals.len()
-            && !s.max_distance.is_nan()
-            && s.back_stop_distance > f32::NEG_INFINITY
-            && s.back_stop_radius.is_finite()
     }
 
     /// The groups that run in parallel share no vertex and no rod. All indices must be in range.
@@ -85,8 +95,10 @@ impl SoftBodySharedSettings {
         let Some((_, parallel)) = self.update_groups.split_last() else {
             return error("`optimize` has not run");
         };
-        // `optimize` gives each of these groups more than half of the maximum. This limits the memory of a soft body.
-        if parallel.len() > self.vertices.len() / (MAX_GROUP_VERTICES / 2 + 1) {
+        // `optimize` gives each of these groups more than half of the maximum. Other groups can be smaller, but a group
+        // that does something has a vertex of its own.
+        let vertices = self.vertices.len();
+        if parallel.len() > vertices.min(MAX_SMALL_GROUPS).max(vertices / (MAX_GROUP_VERTICES / 2 + 1)) {
             return error("Too many groups");
         }
         let ends = |g: &UpdateGroup| {

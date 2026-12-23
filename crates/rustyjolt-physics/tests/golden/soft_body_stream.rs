@@ -7,8 +7,8 @@
 
 use rustyjolt_math::*;
 use rustyjolt_physics::soft_body::{
-    DihedralBend, Edge, Face, InvBind, LRA, RodBendTwist, RodStretchShear, SkinWeight, Skinned,
-    SoftBodyCreationSettings, SoftBodySharedSettings, SoftBodySharedSettingsVertex, Volume,
+    DihedralBend, EBendType, ELRAType, Edge, Face, InvBind, LRA, RodBendTwist, RodStretchShear, SkinWeight, Skinned,
+    SoftBodyCreationSettings, SoftBodySharedSettings, SoftBodySharedSettingsVertex, VertexAttributes, Volume,
 };
 use rustyjolt_physics::*;
 use rustyjolt_stream::*;
@@ -283,4 +283,87 @@ fn soft_body_stream() {
         o.u32(materials.len() as u32);
     });
     golden.check("creation", creation);
+}
+
+/// The length and the FNV-1a hash of bytes.
+fn hash(o: &mut Out, bytes: &[u8]) {
+    o.u32(bytes.len() as u32);
+    o.u32(bytes.iter().fold(0x811c_9dc5, |hash, &b| (hash ^ u32::from(b)).wrapping_mul(0x0100_0193)));
+}
+
+/// `unusual` of the oracle.
+fn unusual(i: &mut In, o: &mut Out) {
+    let mut s = SoftBodySharedSettings::default();
+    let [nx, nz] = i.u32s();
+    let large = i.u32() == 0;
+    let spacing = i.f32() * if large { 3.0e15 } else { 1.0 };
+    for z in 0..nz {
+        for x in 0..nx {
+            let inv_mass = if i.u32() == 0 { 0.0 } else { i.f32() };
+            let position = Float3::new(x as f32 * spacing, 0.0, z as f32 * spacing);
+            s.vertices.push(SoftBodySharedSettingsVertex::new(position, Float3::default(), inv_mass));
+        }
+    }
+    for z in 0..nz - 1 {
+        for x in 0..nx - 1 {
+            let v = x + z * nx;
+            s.add_face(Face::new(v, v + nx, v + nx + 1, 0));
+            s.add_face(Face::new(v, v + nx + 1, v + 1, 0));
+        }
+    }
+    let [compliance, shear, bend] = i.f32s();
+    let lra = [ELRAType::None, ELRAType::EuclideanDistance, ELRAType::GeodesicDistance][i.u32() as usize];
+    let a = VertexAttributes::new(compliance, shear, bend, lra, i.f32());
+    let bend = [EBendType::None, EBendType::Distance, EBendType::Dihedral][i.u32() as usize];
+    s.create_constraints(&[a], bend, 0.1).unwrap();
+    for r in 0..nx - 1 {
+        s.rod_stretch_shear_constraints.push(RodStretchShear::new(r, r + 1, i.f32()));
+    }
+    for r in 0..nx - 2 {
+        s.rod_bend_twist_constraints.push(RodBendTwist::new(r, r + 1, i.f32()));
+    }
+    s.calculate_rod_properties().unwrap();
+    for rod in &mut s.rod_stretch_shear_constraints {
+        let [x, y, z, w] = i.f32s();
+        rod.bishop = Quat::new(x, y, z, w);
+    }
+    if i.u32() == 0 {
+        let position = Float3::new(-1.0, 0.0, 0.0);
+        s.vertices.push(SoftBodySharedSettingsVertex::new(position, Float3::default(), 1.0));
+    }
+    s.optimize().unwrap();
+    assert_eq!(s.validate(), Ok(()));
+    hash(o, &save(&s));
+}
+
+#[test]
+fn soft_body_accepted() {
+    let golden = Golden::load("phys.soft_body_accepted");
+    golden.check("unoptimized", |i, o| {
+        i.u32(); // The seed of the oracle
+        let bytes = read_bytes(i);
+        let factory = factory();
+        let mut reader = bytes.as_slice();
+        let mut stream = StreamIn::new(&mut reader, &factory);
+        let (mut shared, mut materials) = Default::default();
+        let restored = SoftBodySharedSettings::restore_with_materials(&mut stream, &mut shared, &mut materials);
+        let mut settings = restored.unwrap().unwrap();
+        assert!(reader.is_empty());
+        Arc::make_mut(&mut settings).optimize().unwrap();
+        assert_eq!(settings.validate(), Ok(()));
+        hash(o, &save(&*settings));
+    });
+    golden.check("unusual", unusual);
+    golden.check("normals", |i, o| {
+        let mut s = SoftBodySharedSettings::default();
+        for v in 0..3 {
+            let position = Float3::new(v as f32, (v * v) as f32, 0.0);
+            s.vertices.push(SoftBodySharedSettingsVertex::new(position, Float3::default(), 1.0));
+            s.skinned_constraints.push(Skinned::new(v, 1.0, 1.0, 1.0));
+        }
+        s.faces = vec![Face::new(0, 1, 2, 0); i.u32() as usize];
+        s.calculate_skinned_constraint_normals().unwrap();
+        s.skinned_constraints.iter().for_each(|k| o.u32(k.normal_info));
+        hash(o, &save(&s));
+    });
 }

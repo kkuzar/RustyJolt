@@ -142,7 +142,7 @@ Ref<Settings> sLists(In &i)
 }
 
 /// Settings that C++ itself makes, with all kinds of constraints. inLarge allows enough vertices for several groups.
-Ref<Settings> sMade(In &i, bool inLarge)
+Ref<Settings> sMade(In &i, bool inLarge, bool inOptimize = true)
 {
 	if (i.Int(0, 15) == 0)
 	{
@@ -232,8 +232,11 @@ Ref<Settings> sMade(In &i, bool inLarge)
 		s->CalculateSkinnedConstraintNormals();
 	}
 
-	Settings::OptimizationResults results;
-	s->Optimize(results);
+	if (inOptimize)
+	{
+		Settings::OptimizationResults results;
+		s->Optimize(results);
+	}
 	return s;
 }
 
@@ -243,6 +246,97 @@ std::string sSave(const Settings &inSettings)
 }
 
 } // namespace
+
+/// The length and the FNV-1a hash of bytes
+void sHash(Out &o, const std::string &inBytes)
+{
+	uint32 hash = 0x811c9dc5;
+	for (char c : inBytes)
+		hash = (hash ^ uint8(c)) * 0x01000193;
+	o(uint32(inBytes.size()), hash);
+}
+
+/// What C++ calculates with a defined result, although it has no physical meaning
+static Register sSoftBodyAccepted("phys.soft_body_accepted", {
+	{ "unoptimized", [](In &i, Out &o) {
+		In seed(i.Bits());
+		Ref<Settings> s = sMade(seed, false, false);
+		Settings::SharedSettingsToIDMap settings;
+		Settings::MaterialToIDMap materials;
+		std::string saved = sBinary([&](StreamOut &out) { s->SaveWithMaterials(out, settings, materials); });
+		sBytes(i.mWords, saved);
+		std::istringstream stream(saved);
+		StreamInWrapper wrapper(stream);
+		Settings::IDToSharedSettingsMap restored_settings;
+		Settings::IDToMaterialMap restored_materials;
+		Ref<Settings> restored = Settings::sRestoreWithMaterials(wrapper, restored_settings, restored_materials).Get();
+		Settings::OptimizationResults results;
+		restored->Optimize(results);
+		sHash(o, sSave(*restored)); } },
+	{ "unusual", [](In &i, Out &o) {
+		Ref<Settings> s = new Settings;
+		int nx = i.Int(2, 4), nz = i.Int(2, 4);
+		bool large = i.Int(0, 2) == 0;
+		float spacing = i.Range(0.5f, 1) * (large? 3.0e15f : 1.0f);
+		for (int z = 0; z < nz; ++z)
+			for (int x = 0; x < nx; ++x)
+			{
+				int kind = i.Int(0, 3);
+				float inv_mass = kind == 0? 0.0f : (kind == 1? i.Range(-2, -0.1f) : i.Range(0.1f, 2));
+				s->mVertices.push_back(Settings::Vertex(Float3(x * spacing, 0, z * spacing), Float3(0, 0, 0), inv_mass));
+			}
+		for (int z = 0; z < nz - 1; ++z)
+			for (int x = 0; x < nx - 1; ++x)
+			{
+				uint32 v = uint32(x + z * nx);
+				s->AddFace(Settings::Face(v, v + nx, v + nx + 1));
+				s->AddFace(Settings::Face(v, v + nx + 1, v + 1));
+			}
+		Settings::VertexAttributes a;
+		a.mCompliance = i.Range(-0.01f, 0.01f);
+		a.mShearCompliance = i.Range(-0.01f, 0.01f);
+		a.mBendCompliance = i.Range(-0.01f, 0.01f);
+		a.mLRAType = Settings::ELRAType(i.Int(0, 2));
+		a.mLRAMaxDistanceMultiplier = i.Range(0.5f, 2);
+		// The angle of a dihedral bend constraint overflows for large triangles
+		Settings::EBendType bend = Settings::EBendType(i.Int(0, large? 1 : 2));
+		s->CreateConstraints(&a, 1, bend, 0.1f);
+
+		for (int r = 0; r < nx - 1; ++r)
+		{
+			Settings::RodStretchShear rod(uint32(r), uint32(r + 1), i.Range(-0.01f, 0.01f));
+			s->mRodStretchShearConstraints.push_back(rod);
+		}
+		for (int r = 0; r < nx - 2; ++r)
+			s->mRodBendTwistConstraints.push_back({ uint32(r), uint32(r + 1), i.Range(-0.01f, 0.01f) });
+		s->CalculateRodProperties();
+		// Rotations that are set by hand, which do not have a length of 1
+		for (Settings::RodStretchShear &rod : s->mRodStretchShearConstraints)
+		{
+			float x = i.Range(-2, 2), y = i.Range(-2, 2), z = i.Range(-2, 2), w = i.Range(-2, 2);
+			rod.mBishop = Quat(x, y, z, w);
+		}
+
+		// A free vertex that the closest kinematic vertices of LRA constraints do not have
+		if (i.Int(0, 1) == 0)
+			s->mVertices.push_back(Settings::Vertex(Float3(-1, 0, 0), Float3(0, 0, 0), 1));
+		Settings::OptimizationResults results;
+		s->Optimize(results);
+		sHash(o, sSave(*s)); } },
+	{ "normals", [](In &i, Out &o) {
+		Ref<Settings> s = new Settings;
+		for (int v = 0; v < 3; ++v)
+		{
+			s->mVertices.push_back(Settings::Vertex(Float3(float(v), float(v * v), 0)));
+			s->mSkinnedConstraints.push_back(Settings::Skinned(uint32(v), 1, 1, 1));
+		}
+		for (int n = i.Int(254, 600); n > 0; --n)
+			s->AddFace(Settings::Face(0, 1, 2));
+		s->CalculateSkinnedConstraintNormals();
+		for (const Settings::Skinned &k : s->mSkinnedConstraints)
+			o(k.mNormalInfo);
+		sHash(o, sSave(*s)); } },
+});
 
 static Register sSoftBodyStream("phys.soft_body_stream", {
 	{ "lists", [](In &i, Out &o) {

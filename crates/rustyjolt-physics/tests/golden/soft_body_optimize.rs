@@ -3,4 +3,4 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Compares with C++. See `oracle/src/PhysSoftBodyOptimize.cpp`.
+//! The golden test of `optimize` is in `src/soft_body/optimize_tests.rs`, because the update groups are private.
