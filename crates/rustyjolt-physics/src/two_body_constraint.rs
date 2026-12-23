@@ -40,12 +40,18 @@ pub trait TwoBodyConstraint: Constraint {
     fn get_constraint_to_body2_matrix(&self) -> Mat44;
 }
 
+/// The two bodies of a constraint.
+#[inline(always)]
+pub(crate) fn two_bodies(ids: [BodyID; 2], bodies: Bodies<'_>) -> [BodyStep<'_>; 2] {
+    [bodies.get_or_fixed_to_world(ids[0]), bodies.get_or_fixed_to_world(ids[1])]
+}
+
 /// The functions of [`Constraint`] that are the same for all constraints between two bodies. In C++ these are the
 /// functions of the class `TwoBodyConstraint`.
 impl dyn TwoBodyConstraint {
     /// The two bodies. The functions of a constraint call it once.
     pub(crate) fn bodies<'a>(&self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
-        [self.get_body1(), self.get_body2()].map(|id| bodies.get_or_fixed_to_world(id))
+        two_bodies([self.get_body1(), self.get_body2()], bodies)
     }
 
     /// The places in the list of active bodies.

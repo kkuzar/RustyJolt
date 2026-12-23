@@ -17,6 +17,7 @@ rustyjolt-math = { path = "crates/rustyjolt-math" }
 rustyjolt-physics = { path = "crates/rustyjolt-physics" }
 rustyjolt-stream = { path = "crates/rustyjolt-stream" }
 rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
+wide = "1.8"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
