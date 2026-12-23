@@ -18,6 +18,8 @@ Little endian: `JSH1`, then `u32` numbers, the lower halves of `HashBytes`:
 | 600 | what the sample itself draws in each frame, as bytes of `DebugRendererRecorder`. Frame 0 has all from the start of the program |
 | 60 | the picture: `HashBytes` over the 8 byte hashes of 10 frames each, from a second run that also draws bodies, constraints and limits |
 
+The bounds of a drawn mesh have no -0 (`-0.0 + 0.0` is 0): for -0 and 0, `Vec3::sMin` and `sMax` give another zero on arm64 than on x86. `check.rs` of rustyjolt-samples does the same.
+
 The state has the bytes of a step of `jolt-oracle trace` with 0 callbacks and the empty hash of the scene, then `SaveInputState` and `SaveState` of the sample.
 
 Before it writes a file, the program runs the sample five times and stops when one of these is wrong:
