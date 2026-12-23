@@ -8,7 +8,7 @@
 use crate::*;
 use rustyjolt_math::{JPH_PI, Vec3};
 use rustyjolt_stream::{BinaryState, SerializableObject, StreamIn, dynamic_cast, rtti};
-use std::io::{Error, ErrorKind, Result, Write};
+use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::sync::Arc;
 
 /// Settings of a [`VehicleConstraint`].
@@ -77,7 +77,9 @@ impl ConstraintSettings for VehicleConstraintSettings {
         self.controller.as_ref().ok_or_else(|| invalid("The controller is missing"))?.save_binary_state(stream)
     }
 
-    /// `Err` when there are wheels: C++ saves them without their class and crashes when it restores them.
+    /// C++ saves the wheels without their class (and crashes when it restores them). The class is the one of Jolt with
+    /// which all wheels can be read and the hash of a registered controller follows. Wheel classes of the application
+    /// cannot be restored.
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.base.restore_binary_state(stream)?;
         self.up.restore_binary_state(stream)?;
@@ -86,21 +88,70 @@ impl ConstraintSettings for VehicleConstraintSettings {
         self.anti_roll_bars.restore_binary_state(stream)?;
         let mut num_wheels = 0_u32;
         num_wheels.restore_binary_state(stream)?;
-        if num_wheels != 0 {
-            return Err(invalid("The classes of the wheels are not saved"));
-        }
-        self.wheels.clear();
-        let mut hash = 0_u32;
-        hash.restore_binary_state(stream)?;
-        let create = stream.factory().find_hash(hash).and_then(|rtti| rtti.create);
-        let mut controller = create
-            .and_then(|create| dynamic_cast::<dyn VehicleControllerSettings>(create()))
-            .ok_or_else(|| invalid("Not a class of controller settings"))?;
+
+        // The smallest class first: a wrong one then does not read more than the right one
+        let factory = stream.factory();
+        let mut replay = Replay { stream, bytes: Vec::new(), at: 0 };
+        let found = ["WheelSettings", "WheelSettingsTV", "WheelSettingsWV"].iter().find_map(|class| {
+            replay.at = 0;
+            wheels_and_controller_class(&mut StreamIn::new(&mut replay, factory), class, num_wheels).ok()
+        });
+        let (wheels, mut controller) = found.ok_or_else(|| invalid("Not wheels and a class of controller settings"))?;
+        let stream = replay.stream;
         let new = Arc::get_mut(&mut controller).expect("a new object is not shared");
         stream.nested(|stream| new.restore_binary_state(stream))?;
+        self.wheels = wheels;
         self.controller = Some(controller);
         Ok(())
     }
+}
+
+/// Keeps what it reads, so that the next class of wheel can be tried on the same bytes.
+struct Replay<'s, 'a> {
+    stream: &'s mut StreamIn<'a>,
+    bytes: Vec<u8>,
+    at: usize,
+}
+
+impl Read for Replay<'_, '_> {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize> {
+        if self.at == self.bytes.len() {
+            let mut new = vec![0; out.len()];
+            self.stream.read_bytes(&mut new)?;
+            self.bytes.extend(new);
+        }
+        let length = out.len().min(self.bytes.len() - self.at);
+        out[..length].copy_from_slice(&self.bytes[self.at..self.at + length]);
+        self.at += length;
+        Ok(length)
+    }
+}
+
+type WheelsAndController = (Vec<Option<Arc<dyn WheelSettings>>>, Arc<dyn VehicleControllerSettings>);
+
+/// `num_wheels` wheels of `class` and a new controller of the class whose hash follows. The memory grows with what
+/// was read, so that a wrong number costs nothing.
+fn wheels_and_controller_class(stream: &mut StreamIn, class: &str, num_wheels: u32) -> Result<WheelsAndController> {
+    let mut wheels = Vec::new();
+    for _ in 0..num_wheels {
+        let mut wheel = stream
+            .factory()
+            .find(class)
+            .and_then(|rtti| rtti.create)
+            .and_then(|create| dynamic_cast::<dyn WheelSettings>(create()))
+            .ok_or_else(|| invalid("Not a registered class of wheel settings"))?;
+        Arc::get_mut(&mut wheel).expect("a new object is not shared").restore_binary_state(stream)?;
+        wheels.push(Some(wheel));
+    }
+    let mut hash = 0_u32;
+    hash.restore_binary_state(stream)?;
+    let controller = stream
+        .factory()
+        .find_hash(hash)
+        .and_then(|rtti| rtti.create)
+        .and_then(|create| dynamic_cast::<dyn VehicleControllerSettings>(create()))
+        .ok_or_else(|| invalid("Not a class of controller settings"))?;
+    Ok((wheels, controller))
 }
 
 fn invalid(message: &'static str) -> Error {

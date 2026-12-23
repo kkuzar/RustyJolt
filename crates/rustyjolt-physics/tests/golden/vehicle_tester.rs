@@ -416,7 +416,8 @@ fn run(seed: u32, kind: u32) -> Out {
             Arc::new(tester)
         }
         1 => {
-            let radius = if r.is_multiple_of(4) { 1.0e-3 } else { random_radius };
+            let small = if r.is_multiple_of(8) { 0.0 } else { 1.0e-3 };
+            let radius = if r.is_multiple_of(4) { small } else { random_radius };
             let mut tester = VehicleCollisionTesterCastSphere::new(layer, radius, up, max_angle).unwrap();
             filters(&mut tester.filters);
             Arc::new(tester)
@@ -440,7 +441,7 @@ fn run(seed: u32, kind: u32) -> Out {
 #[test]
 fn invalid_settings_are_errors() {
     let layer = ObjectLayer(0);
-    for radius in [0.0, -1.0, f32::NAN] {
+    for radius in [-0.0, -1.0, f32::NAN] {
         assert!(VehicleCollisionTesterCastSphere::new(layer, radius, Vec3::axis_y(), 1.0).is_err());
     }
     for fraction in [-0.1, 1.5, f32::NAN] {
@@ -456,4 +457,9 @@ fn testers() {
             *o = run(i.u32(), kind as u32);
         });
     }
+    // Two equal hits
+    golden.check("equal", |i, o| {
+        let cylinder = i.i32() as u32;
+        *o = run([36_940_067, 4_149_203_141][cylinder as usize], 1 + cylinder);
+    });
 }

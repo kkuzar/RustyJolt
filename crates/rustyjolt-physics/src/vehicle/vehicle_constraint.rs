@@ -65,7 +65,8 @@ pub struct Vehicle {
     pub(crate) anti_roll_bars: VehicleAntiRollBars,
     pub(crate) tester: Option<Arc<dyn VehicleCollisionTester>>,
     pub(crate) combine_friction: Option<Box<VehicleCombineFriction>>,
-    pub(crate) gravity_override: Option<Vec3>,
+    pub(crate) gravity_override: Vec3,
+    pub(crate) is_gravity_overridden: bool,
     pub(crate) is_active: bool,
     pub(crate) num_steps_between_collision_test_active: u32,
     pub(crate) num_steps_between_collision_test_inactive: u32,
@@ -118,7 +119,8 @@ impl VehicleConstraint {
             anti_roll_bars: settings.anti_roll_bars.clone(),
             tester: None,
             combine_friction: None,
-            gravity_override: None,
+            gravity_override: Vec3::zero(),
+            is_gravity_overridden: false,
             is_active: false,
             num_steps_between_collision_test_active: 1,
             num_steps_between_collision_test_inactive: 1,
@@ -161,7 +163,7 @@ impl VehicleConstraint {
         (&mut *self.controller as &mut dyn Any).downcast_mut()
     }
 
-    /// Called first in the step, before the controller. The last moment to move the vehicle.
+    /// Called first in the step, before the controller and the collision tests of the wheels.
     pub fn set_pre_step_callback(&mut self, callback: Option<Box<VehicleStepCallback>>) {
         self.pre_step_callback = Some(callback);
     }
@@ -192,7 +194,8 @@ impl VehicleConstraint {
 
         let delta_time = context.delta_time;
         let vehicle = &mut self.vehicle;
-        if let Some(gravity) = vehicle.gravity_override {
+        if vehicle.is_gravity_overridden {
+            let gravity = vehicle.gravity_override;
             // The gravity of the system is replaced
             if body.is_active() {
                 body.set_gravity_factor(0.0);
@@ -339,22 +342,23 @@ impl Vehicle {
 
     /// Replaces the gravity of the system for this vehicle. The step then sets the gravity factor of the body to 0.
     pub fn override_gravity(&mut self, gravity: Vec3) {
-        self.gravity_override = Some(gravity);
+        self.gravity_override = gravity;
+        self.is_gravity_overridden = true;
     }
 
     /// If [`override_gravity`](Self::override_gravity) is in effect.
     pub fn is_gravity_overridden(&self) -> bool {
-        self.gravity_override.is_some()
+        self.is_gravity_overridden
     }
 
-    /// The gravity of [`override_gravity`](Self::override_gravity), or zero.
+    /// The gravity of the last [`override_gravity`](Self::override_gravity), also after a reset; zero before the first.
     pub fn get_gravity_override(&self) -> Vec3 {
-        self.gravity_override.unwrap_or(Vec3::zero())
+        self.gravity_override
     }
 
     /// Ends the override and sets the gravity factor of `body`, the vehicle body, to 1.
     pub fn reset_gravity_override(&mut self, body: BodyStep) {
-        self.gravity_override = None;
+        self.is_gravity_overridden = false;
         body.set_gravity_factor(1.0);
     }
 
@@ -434,9 +438,8 @@ impl Vehicle {
         let body_transform = body.get_world_transform();
         // C++ crashes without a tester
         let tester = self.tester.clone();
-        // A wheel cannot stand on its own vehicle
-        let own_body = self.body;
-        let ground = |id: BodyID| contact_body(context.step.body(id)).filter(|_| id != own_body);
+        // With a body filter of the user this can be the vehicle body itself, as in C++
+        let ground = |id: BodyID| contact_body(context.step.body(id));
 
         for i in 0..self.wheels.len() as u32 {
             let wheel = &self.wheels[i as usize];
@@ -590,7 +593,7 @@ impl Constraint for VehicleConstraint {
                 continue;
             };
             let pair = [body, two_bodies([wheel.contact_body, BodyID::INVALID], bodies)[0]];
-            wheel.solver_bodies = SolverBodies::new(&pair);
+            wheel.solver_bodies = SolverBodies::of_wheel(&pair);
 
             let neg_contact_normal = -wheel.contact_normal;
             let [r1_plus_u, r2] = Self::suspension_force_point(wheel, *body, contact);

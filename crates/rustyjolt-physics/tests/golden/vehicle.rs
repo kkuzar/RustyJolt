@@ -152,16 +152,11 @@ fn settings(i: &mut In, o: &mut Out) {
     let saved = binary(&s);
     bytes(o, saved.clone());
 
-    // C++ cannot restore wheels
+    // C++ cannot restore wheels, we can
     let mut stream = &saved[..];
-    let restored = restore_constraint_settings(&mut StreamIn::new(&mut stream, &factory));
-    if s.wheels.is_empty() {
-        let restored = restored.unwrap();
-        // The binary state has no user data, as in C++
-        assert_eq!(binary(&*restored), saved);
-    } else {
-        assert!(restored.is_err());
-    }
+    let restored = restore_constraint_settings(&mut StreamIn::new(&mut stream, &factory)).unwrap();
+    // The binary state has no user data, as in C++
+    assert_eq!(binary(&*restored), saved);
 }
 
 fn matrix(o: &mut Out, m: rustyjolt_math::Mat44) {
@@ -239,6 +234,12 @@ fn wheel_basis(i: &mut In, o: &mut Out) {
     vehicle.save_state(&mut state).unwrap();
     bytes(o, state.get_data().to_vec());
     bytes(o, binary(&*vehicle.get_constraint_settings().unwrap()));
+    drop(lock);
+    system.get_body_interface().set_friction(id, i.f32());
+    let [mut longitudinal, mut lateral] = i.f32s();
+    let lock = system.get_body_lock_interface().read(id).unwrap();
+    vehicle.combine_friction(0, &mut longitudinal, &mut lateral, lock.body(), SubShapeID::default());
+    o.f32s(&[longitudinal, lateral]);
 }
 
 #[test]

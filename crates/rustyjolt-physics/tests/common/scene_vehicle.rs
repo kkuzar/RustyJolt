@@ -11,7 +11,7 @@
 //! - `anti_roll left right stiffness`: a bar of the next vehicle.
 //! - `controller words...`: a line for the controller of the next vehicle.
 //! - `vehicle body kind [options]`: makes a vehicle of the wheels, bars and lines above. `kind`: `free`, `wheeled`,
-//!   `motorcycle` or `tracked`. Options: `ray layer`, `sphere layer radius`, `cylinder layer fraction` (the collision
+//!   `motorcycle` or `tracked`. Options: `ray layer`, `own_ray layer` (which also sees the own body), `sphere layer radius`, `cylinder layer fraction` (the collision
 //!   tester), `vehicle_up x y z`, `vehicle_forward x y z`, `max_pitch_roll angle`, `every active inactive`.
 //! - `vehicle_input v words...`: the input of the controller of vehicle `v`, numbers from 0 in order of `vehicle`.
 //! - `vehicle_gravity v x y z`, `vehicle_gravity v reset`.
@@ -153,7 +153,7 @@ impl Group {
         let mut every = [1, 1];
         while let Some(word) = line.0.next() {
             match word.as_str() {
-                "ray" | "sphere" | "cylinder" => tester = Some(collision_tester(word, line)),
+                "ray" | "own_ray" | "sphere" | "cylinder" => tester = Some(collision_tester(word, line)),
                 "vehicle_up" => settings.up = line.vec3(),
                 "vehicle_forward" => settings.forward = line.vec3(),
                 "max_pitch_roll" => settings.max_pitch_roll_angle = line.get(),
@@ -180,6 +180,11 @@ fn collision_tester(kind: &str, line: &mut Line) -> Arc<dyn VehicleCollisionTest
     let layer = ObjectLayer(line.get());
     match kind {
         "ray" => Arc::new(VehicleCollisionTesterRay::new(layer, Vec3::axis_y(), degrees_to_radians(80.0))),
+        "own_ray" => {
+            let mut tester = VehicleCollisionTesterRay::new(layer, Vec3::axis_y(), degrees_to_radians(80.0));
+            tester.filters.body = Some(Arc::new(()));
+            Arc::new(tester)
+        }
         "sphere" => Arc::new(
             VehicleCollisionTesterCastSphere::new(layer, line.get(), Vec3::axis_y(), degrees_to_radians(80.0)).unwrap(),
         ),

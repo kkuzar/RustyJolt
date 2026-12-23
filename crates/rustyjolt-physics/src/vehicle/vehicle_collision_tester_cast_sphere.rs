@@ -23,11 +23,12 @@ pub struct VehicleCollisionTesterCastSphere {
 }
 
 impl VehicleCollisionTesterCastSphere {
-    /// A sphere of `radius`, which must be more than 0. For `up` and `max_slope_angle` see
+    /// A sphere of `radius`, which can be 0, as in C++, and must not be negative or NaN. For `up` and `max_slope_angle` see
     /// [`VehicleCollisionTesterRay::new`].
     pub fn new(object_layer: ObjectLayer, radius: f32, up: Vec3, max_slope_angle: f32) -> Result<Self, ShapeError> {
         let filters = VehicleCollisionTesterFilters::new(object_layer);
-        let sphere = SphereShape::new(radius, None)?.into();
+        // C++ only asserts that the radius is more than 0, and a cast of a point is defined
+        let sphere = if radius.to_bits() == 0 { SphereShape::empty() } else { SphereShape::new(radius, None)? }.into();
         Ok(Self { filters, sphere, radius, up, cos_max_slope_angle: cos(max_slope_angle) })
     }
 }

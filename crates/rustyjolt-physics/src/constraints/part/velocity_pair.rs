@@ -14,12 +14,15 @@ pub struct SolverBodies {
     allowed_dofs: [u8; 2],
     /// The inverse masses. That of a kinematic body is not 0, that of a static body is.
     pub inverse_mass: [f32; 2],
+    /// A wheel of a vehicle can stand on its own body. C++ then changes one body twice, so both copies change.
+    one_body: bool,
 }
 
 impl Default for SolverBodies {
     /// Two static bodies.
     fn default() -> Self {
-        Self { index: [0; 2], motion_type: [EMotionType::Static; 2], allowed_dofs: [0; 2], inverse_mass: [0.0; 2] }
+        let (motion_type, one_body) = ([EMotionType::Static; 2], false);
+        Self { index: [0; 2], motion_type, allowed_dofs: [0; 2], inverse_mass: [0.0; 2], one_body }
     }
 }
 
@@ -28,12 +31,20 @@ impl SolverBodies {
     #[inline(always)]
     pub fn new(bodies: &[BodyStep; 2]) -> Self {
         debug_assert!(bodies[0].get_id().is_invalid() || bodies[0].get_id() != bodies[1].get_id());
+        Self::of_wheel(bodies)
+    }
+
+    /// As [`new`](Self::new), for a wheel of a vehicle, which can stand on its own body.
+    #[inline(always)]
+    pub(crate) fn of_wheel(bodies: &[BodyStep; 2]) -> Self {
         let inverse_mass = |i: usize| if bodies[i].is_static() { 0.0 } else { bodies[i].get_inverse_mass_unchecked() };
         Self {
             index: [bodies[0].get_index(), bodies[1].get_index()],
             motion_type: [bodies[0].get_motion_type(), bodies[1].get_motion_type()],
             allowed_dofs: [bodies[0].get_allowed_dofs_unchecked().0, bodies[1].get_allowed_dofs_unchecked().0],
             inverse_mass: [inverse_mass(0), inverse_mass(1)],
+            // A world body and a body outside of a system have no ID
+            one_body: !bodies[0].get_id().is_invalid() && bodies[0].get_id() == bodies[1].get_id(),
         }
     }
 
@@ -111,6 +122,9 @@ impl VelocityPair {
         if self.bodies.motion_type[body] == EMotionType::Dynamic {
             let dofs = self.bodies.allowed_dofs[body];
             self.linear[body] = if dofs & 7 == 7 { velocity } else { lock_translation(velocity, dofs) };
+            if self.bodies.one_body {
+                self.linear[1 - body] = self.linear[body];
+            }
         }
     }
 
@@ -118,6 +132,9 @@ impl VelocityPair {
     fn apply_angular(&mut self, body: usize, velocity: Lanes) {
         if self.bodies.motion_type[body] == EMotionType::Dynamic {
             self.angular[body] = velocity;
+            if self.bodies.one_body {
+                self.angular[1 - body] = velocity;
+            }
         }
     }
 

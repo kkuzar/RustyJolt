@@ -245,6 +245,12 @@ private:
 		for (std::string word; ioLine >> word;)
 			if (word == "ray")
 				tester = new VehicleCollisionTesterRay(ObjectLayer(SceneFile::Get<uint>(ioLine)));
+			else if (word == "own_ray")
+			{
+				static const BodyFilter all;
+				tester = new VehicleCollisionTesterRay(ObjectLayer(SceneFile::Get<uint>(ioLine)));
+				tester->SetBodyFilter(&all);
+			}
 			else if (word == "sphere" || word == "cylinder")
 			{
 				ObjectLayer layer = ObjectLayer(SceneFile::Get<uint>(ioLine));
