@@ -76,9 +76,15 @@ fn sample_skips_what_it_cannot_set() {
 
     pose.set_skeleton(Arc::new(skeleton(&[-1, 0])));
     let before = pose.joints[0].translation;
-    animation("unknown", keys).sample(0.0, &mut pose);
+    animation("unknown", keys.clone()).sample(0.0, &mut pose);
     animation("0", Vec::new()).sample(0.0, &mut pose);
     assert!(pose.joints.iter().all(|joint| joint.translation == before));
+    // The joints after a skipped one are set
+    let mut mixed = animation("unknown", keys.clone());
+    mixed.animated_joints.extend(animation("0", Vec::new()).animated_joints);
+    mixed.animated_joints.extend(animation("1", keys).animated_joints);
+    mixed.sample(0.0, &mut pose);
+    assert_eq!(pose.joints[1].translation, Vec3::new(2.0, 0.0, 0.0));
     assert_eq!(animation("0", Vec::new()).get_duration(), 0.0);
     assert_eq!(SkeletalAnimation::default().get_duration(), 0.0);
 }
@@ -108,6 +114,7 @@ fn locked_root_and_no_mappings() {
     mapper.initialize(&low, &neutral, &high, &neutral, &mut SkeletonMapper::default_can_map_joint);
     mapper.lock_translations(&high, &[true, true], &neutral);
     assert!(mapper.is_joint_translation_locked(0));
+    assert_eq!(mapper.locked_translations[0].translation, Vec3::new(1.0, 0.0, 0.0));
     let mut out = [Mat44::identity(); 2];
     mapper.map(&neutral[..1], &[Mat44::identity(); 2], &mut out);
     // The root stays where its mapping puts it, and the child keeps the distance of the neutral pose
@@ -116,9 +123,19 @@ fn locked_root_and_no_mappings() {
 }
 
 #[test]
+fn the_first_match_wins() {
+    let (low, high) = (skeleton(&[-1]), skeleton(&[-1, 0]));
+    let identity = [Mat44::identity(); 2];
+    let mut mapper = SkeletonMapper::default();
+    mapper.initialize(&low, &identity, &high, &identity, &mut |_, _, _, _| true);
+    assert_eq!(mapper.get_mapped_joint_idx(0), Some(0));
+}
+
+#[test]
 fn parent_indices_after_loading() {
     let mut written = Skeleton::default();
     written.add_joint("root", "");
+    assert_eq!(written.joints[0].parent_joint_index, -1);
     written.add_joint_with_parent("child", 0);
     let mut bytes = Vec::new();
     write_object(&written, EStreamType::Binary, &mut bytes).unwrap();
