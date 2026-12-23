@@ -1,0 +1,7 @@
+# Rotated cubes with and without update of the position and identity rotation
+steps 75
+add static box 30 1 30 0.05  0 -1 0
+soft_body cube 3 0.5 -4.5 2.0 0 rotation 0.22094238 0.22094238 0.22094238 0.92387953 fixed_position keep_rotation
+soft_body cube 3 0.5 -1.5 2.1 0 rotation 0.22094238 0.22094238 0.22094238 0.92387953 fixed_position
+soft_body cube 3 0.5 1.5 2.2 0 rotation 0.22094238 0.22094238 0.22094238 0.92387953 keep_rotation
+soft_body cube 3 0.5 4.5 2.3 0 rotation 0.22094238 0.22094238 0.22094238 0.92387953

@@ -1,0 +1,206 @@
+# A force that changes is added to a cloth that hangs from two corners
+steps 100
+soft_body cloth 6 6 0.5 none 0 4 0 rotation 0.70710677 0 0 0.70710677
+vertex_inv_mass 0 0 0
+vertex_inv_mass 0 5 0
+add static box 30 1 30 0.05  0 -1 0
+step 0
+force 0 0.0000 0 200.0000
+step 1
+force 0 14.4749 0 221.7045
+step 2
+force 0 31.7065 0 242.0114
+step 3
+force 0 51.4587 0 260.4032
+step 4
+force 0 73.4002 0 276.4117
+step 5
+force 0 97.1162 0 289.6349
+step 6
+force 0 122.1228 0 299.7513
+step 7
+force 0 147.8847 0 306.5308
+step 8
+force 0 173.8343 0 309.8411
+step 9
+force 0 199.3915 0 309.6508
+step 10
+force 0 223.9836 0 306.0280
+step 11
+force 0 247.0645 0 299.1346
+step 12
+force 0 268.1316 0 289.2179
+step 13
+force 0 286.7406 0 276.5988
+step 14
+force 0 302.5176 0 261.6573
+step 15
+force 0 315.1678 0 244.8170
+step 16
+force 0 324.4810 0 226.5286
+step 17
+force 0 330.3333 0 207.2533
+step 18
+force 0 332.6865 0 187.4470
+step 19
+force 0 331.5838 0 167.5453
+step 20
+force 0 327.1439 0 147.9509
+step 21
+force 0 319.5529 0 129.0230
+step 22
+force 0 309.0546 0 111.0688
+step 23
+force 0 295.9403 0 94.3379
+step 24
+force 0 280.5382 0 79.0192
+step 25
+force 0 263.2033 0 65.2404
+step 26
+force 0 244.3071 0 53.0691
+step 27
+force 0 224.2286 0 42.5173
+step 28
+force 0 203.3469 0 33.5460
+step 29
+force 0 182.0338 0 26.0727
+step 30
+force 0 160.6489 0 19.9788
+step 31
+force 0 139.5347 0 15.1186
+step 32
+force 0 119.0140 0 11.3278
+step 33
+force 0 99.3874 0 8.4333
+step 34
+force 0 80.9319 0 6.2615
+step 35
+force 0 63.8996 0 4.6473
+step 36
+force 0 48.5176 0 3.4418
+step 37
+force 0 34.9868 0 2.5190
+step 38
+force 0 23.4816 0 1.7824
+step 39
+force 0 14.1488 0 1.1695
+step 40
+force 0 7.1064 0 0.6556
+step 41
+force 0 2.4413 0 0.2556
+step 42
+force 0 0.2075 0 0.0249
+step 43
+force 0 0.4234 0 0.0585
+step 44
+force 0 3.0685 0 0.4883
+step 45
+force 0 8.0809 0 1.4789
+step 46
+force 0 15.3540 0 3.2221
+step 47
+force 0 24.7341 0 5.9290
+step 48
+force 0 36.0190 0 9.8219
+step 49
+force 0 48.9567 0 15.1240
+step 50
+force 0 63.2467 0 22.0486
+step 51
+force 0 78.5415 0 30.7879
+step 52
+force 0 94.4516 0 41.5013
+step 53
+force 0 110.5508 0 54.3041
+step 54
+force 0 126.3847 0 69.2573
+step 55
+force 0 141.4811 0 86.3582
+step 56
+force 0 155.3616 0 105.5330
+step 57
+force 0 167.5558 0 126.6322
+step 58
+force 0 177.6156 0 149.4282
+step 59
+force 0 185.1305 0 173.6164
+step 60
+force 0 189.7437 0 198.8190
+step 61
+force 0 191.1657 0 224.5932
+step 62
+force 0 189.1882 0 250.4416
+step 63
+force 0 183.6951 0 275.8265
+step 64
+force 0 174.6704 0 300.1861
+step 65
+force 0 162.2031 0 322.9530
+step 66
+force 0 146.4883 0 343.5738
+step 67
+force 0 127.8240 0 361.5292
+step 68
+force 0 106.6039 0 376.3533
+step 69
+force 0 83.3061 0 387.6514
+step 70
+force 0 58.4780 0 395.1156
+step 71
+force 0 32.7188 0 398.5374
+step 72
+force 0 6.6587 0 397.8159
+step 73
+force 0 -19.0627 0 392.9627
+step 74
+force 0 -43.8183 0 384.1011
+step 75
+force 0 -67.0160 0 371.4620
+step 76
+force 0 -88.1182 0 355.3747
+step 77
+force 0 -106.6603 0 336.2545
+step 78
+force 0 -122.2650 0 314.5861
+step 79
+force 0 -134.6540 0 290.9062
+step 80
+force 0 -143.6543 0 265.7830
+step 81
+force 0 -149.2015 0 239.7959
+step 82
+force 0 -151.3377 0 213.5155
+step 83
+force 0 -150.2068 0 187.4850
+step 84
+force 0 -146.0449 0 162.2030
+step 85
+force 0 -139.1685 0 138.1100
+step 86
+force 0 -129.9608 0 115.5768
+step 87
+force 0 -118.8555 0 94.8975
+step 88
+force 0 -106.3210 0 76.2853
+step 89
+force 0 -92.8436 0 59.8720
+step 90
+force 0 -78.9124 0 45.7111
+step 91
+force 0 -65.0047 0 33.7828
+step 92
+force 0 -51.5734 0 24.0027
+step 93
+force 0 -39.0367 0 16.2314
+step 94
+force 0 -27.7696 0 10.2858
+step 95
+force 0 -18.0978 0 5.9515
+step 96
+force 0 -10.2942 0 2.9943
+step 97
+force 0 -4.5769 0 1.1728
+step 98
+force 0 -1.1094 0 0.2494
+step 99
+force 0 -0.0019 0 0.0004
