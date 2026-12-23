@@ -33,7 +33,7 @@ struct Random
 		Put(uint32(inPositions.size()));
 		for (Vec3 p : inPositions)
 		{
-			float inv_mass = Int(1, 100) <= kinematic? (OneIn(8)? -0.0f : 0.0f) : (OneIn(3)? Range(0.01f, 5.0f) : 1.0f);
+			float inv_mass = Int(1, 100) <= kinematic? (OneIn(2)? -0.0f : 0.0f) : (OneIn(3)? Range(0.01f, 5.0f) : 1.0f);
 			Float3 f;
 			Put(p).StoreFloat3(&f);
 			ioSettings.mVertices.push_back(Settings::Vertex(f, Float3(0, 0, 0), Put(inv_mass)));
@@ -163,6 +163,31 @@ void sPutConstraints(Out &o, const Settings &inSettings)
 		o(l.mVertex[0], l.mVertex[1], l.mMaxDistance);
 }
 
+/// Records the attributes and runs CreateConstraints. A second call keeps the bend and LRA constraints and the closest
+/// kinematic vertices, also when the positions change.
+void sRun(Random &r, Out &o, Settings &ioSettings, const std::vector<Settings::VertexAttributes> &inAttributes, float inTolerance, int inCalls, float inScale)
+{
+	r.Put(uint32(inAttributes.size()));
+	for (const Settings::VertexAttributes &a : inAttributes)
+	{
+		r.Put(a.mCompliance);
+		r.Put(a.mShearCompliance);
+		r.Put(a.mBendCompliance);
+		r.Put(int(a.mLRAType));
+		r.Put(a.mLRAMaxDistanceMultiplier);
+	}
+	Settings::EBendType bend_type = Settings::EBendType(r.Put(r.Int(0, 2)));
+	r.Put(inCalls);
+	r.Put(inScale);
+	for (int call = 0; call < inCalls; ++call)
+	{
+		ioSettings.CreateConstraints(inAttributes.data(), uint(inAttributes.size()), bend_type, inTolerance);
+		sPutConstraints(o, ioSettings);
+		for (Settings::Vertex &v : ioSettings.mVertices)
+			(inScale * Vec3(v.mPosition)).StoreFloat3(&v.mPosition);
+	}
+}
+
 void sCreate(In &i, Out &o)
 {
 	Random r(i);
@@ -184,28 +209,102 @@ void sCreate(In &i, Out &o)
 	std::vector<Settings::VertexAttributes> attributes(r.OneIn(2)? r.Int(1, 3) : r.Int(1, num_vertices + 2));
 	bool one_lra = r.OneIn(2);
 	int lra = r.Int(0, 2);
-	auto compliance = [&r]() { return r.Put(r.OneIn(8)? FLT_MAX : r.OneIn(2)? 0.0f : r.Range(0.0f, 1.0f)); };
-	r.Put(uint32(attributes.size()));
+	auto compliance = [&r]() { return r.OneIn(8)? FLT_MAX : r.OneIn(2)? 0.0f : r.Range(0.0f, 1.0f); };
 	for (Settings::VertexAttributes &a : attributes)
 	{
 		a.mCompliance = compliance();
 		a.mShearCompliance = compliance();
 		a.mBendCompliance = compliance();
-		a.mLRAType = Settings::ELRAType(r.Put(one_lra? lra : r.Int(0, 2)));
-		a.mLRAMaxDistanceMultiplier = r.Put(r.OneIn(2)? 1.0f : r.Range(0.0f, 2.0f));
+		a.mLRAType = Settings::ELRAType(one_lra? lra : r.Int(0, 2));
+		a.mLRAMaxDistanceMultiplier = r.OneIn(2)? 1.0f : r.Range(0.0f, 2.0f);
 	}
-	Settings::EBendType bend_type = Settings::EBendType(r.Put(r.Int(0, 2)));
+	int calls = r.OneIn(2)? 2 : 1;
+	float scale = r.OneIn(2)? 1.0f : r.Range(0.5f, 2.0f);
+	sRun(r, o, settings, attributes, tolerance, calls, scale);
+}
 
-	// A second call keeps the bend and LRA constraints and the closest kinematic vertices, also when the positions change
-	int calls = r.Put(r.OneIn(2)? 2 : 1);
-	float scale = r.Put(r.OneIn(2)? 1.0f : r.Range(0.5f, 2.0f));
-	for (int call = 0; call < calls; ++call)
+/// A regular grid of rods with several kinematic vertices, so that many of them are equally close
+void sTies(In &i, Out &o)
+{
+	Random r(i);
+	Settings settings;
+	float tolerance = r.Put(0.0f);
+	int nx = r.Int(3, 7), nz = r.Int(1, 5);
+	std::vector<std::array<uint32, 2>> rods;
+	for (int z = 0; z < nz; ++z)
+		for (int x = 0; x < nx; ++x)
+		{
+			uint32 v = x + z * nx;
+			if (x + 1 < nx)
+				rods.push_back({ v, v + 1 });
+			if (z + 1 < nz)
+				rods.push_back({ v, v + nx });
+		}
+	std::shuffle(rods.begin(), rods.end(), r.mRandom);
+	r.Put(uint32(nx * nz));
+	for (int v = 0; v < nx * nz; ++v)
 	{
-		settings.CreateConstraints(attributes.data(), uint(attributes.size()), bend_type, tolerance);
-		sPutConstraints(o, settings);
-		for (Settings::Vertex &v : settings.mVertices)
-			(scale * Vec3(v.mPosition)).StoreFloat3(&v.mPosition);
+		Float3 p(0.25f * (v % nx), 0, 0.25f * (v / nx));
+		float inv_mass = r.OneIn(4)? 0.0f : 1.0f;
+		r.Put(Vec3(p));
+		settings.mVertices.push_back(Settings::Vertex(p, Float3(0, 0, 0), r.Put(inv_mass)));
 	}
+	r.Put(0); // No faces
+	r.Put(uint32(rods.size()));
+	for (const std::array<uint32, 2> &rod : rods)
+	{
+		r.Put(rod[0]);
+		r.Put(rod[1]);
+		settings.mRodStretchShearConstraints.push_back(Settings::RodStretchShear(rod[0], rod[1]));
+	}
+	Settings::VertexAttributes attributes;
+	attributes.mLRAType = Settings::ELRAType(r.Int(1, 2));
+	sRun(r, o, settings, { attributes }, tolerance, 1, 1.0f);
+}
+
+/// Two triangles of which the fold, or the angle of the quad, is the angle tolerance up to a few bits
+void sBoundary(In &i, Out &o)
+{
+	Random r(i);
+	Settings settings;
+	bool fold = r.OneIn(2);
+	float angle = r.Range(0.05f, 0.7f);
+	Quat rotation = r.Rotation();
+	float a = r.Range(0.5f, 2.0f), b = r.Range(0.5f, 2.0f);
+	// The shared edge is 0 - 1, from the corner 0 the sides of the quad go to 2 and 3
+	Vec3 p[4] = { Vec3::sZero(), Vec3::sZero(), Vec3(a, 0, 0), Vec3(0, 0, b) };
+	if (fold)
+		p[3] = Vec3(0, b * Sin(angle), b * Cos(angle));
+	else
+		p[3] = Vec3(b * Sin(angle), 0, b * Cos(angle));
+	p[1] = p[2] + p[3];
+	for (Vec3 &v : p)
+		v = rotation * v;
+
+	Vec3 n0 = (p[2] - p[0]).Cross(p[1] - p[0]), n1 = (p[1] - p[0]).Cross(p[3] - p[0]);
+	Vec3 e0 = p[2] - p[0], e1 = p[3] - p[0];
+	float tolerance = fold? ACos(n0.Dot(n1) / sqrt(n0.LengthSq() * n1.LengthSq()))
+		: ASin(abs(e0.Dot(e1)) / sqrt(e0.LengthSq() * e1.LengthSq()));
+	for (int ulps = r.Int(-4, 4); ulps != 0; ulps += ulps < 0? 1 : -1)
+		tolerance = nextafter(tolerance, ulps < 0? 0.0f : 2.0f);
+	r.Put(tolerance);
+
+	r.Put(4);
+	for (Vec3 v : p)
+	{
+		Float3 f;
+		r.Put(v).StoreFloat3(&f);
+		settings.mVertices.push_back(Settings::Vertex(f, Float3(0, 0, 0), r.Put(1.0f)));
+	}
+	r.Put(2);
+	for (std::array<uint32, 3> f : { std::array<uint32, 3> { 0, 2, 1 }, std::array<uint32, 3> { 0, 1, 3 } })
+	{
+		for (uint32 v : f)
+			r.Put(v);
+		settings.mFaces.push_back(Settings::Face(f[0], f[1], f[2]));
+	}
+	r.Put(0); // No rods
+	sRun(r, o, settings, { Settings::VertexAttributes() }, tolerance, 1, 1.0f);
 }
 
 /// The functions that only set values of given constraints
@@ -328,8 +427,13 @@ void sNormals(In &i, Out &o)
 	int num = r.Int(3, 10);
 	for (int f = r.Put(r.Int(0, 20)); f > 0; --f)
 	{
+		// A face can have a vertex twice
 		uint32 v[3];
-		r.Distinct(v, 3, num);
+		if (r.OneIn(4))
+			for (uint32 &corner : v)
+				corner = r.Put(uint32(r.Int(0, 2)));
+		else
+			r.Distinct(v, 3, num);
 		settings.mFaces.push_back(Settings::Face(v[0], v[1], v[2]));
 	}
 	// A vertex can be skinned twice, or not at all
@@ -350,7 +454,7 @@ void sNormals(In &i, Out &o)
 	}
 }
 
-Register sConstraints("phys.soft_body_constraints", { { "create", sCreate }, { "lengths", sLengths }, { "rods", sRods } });
+Register sConstraints("phys.soft_body_constraints", { { "create", sCreate }, { "ties", sTies }, { "boundary", sBoundary }, { "lengths", sLengths }, { "rods", sRods } });
 Register sSkinnedNormals("phys.soft_body_skinned_normals", { { "normals", sNormals } });
 
 }
