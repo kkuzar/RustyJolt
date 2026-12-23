@@ -289,8 +289,7 @@ impl VehicleController for MotorcycleController {
         // https://en.wikipedia.org/wiki/Bicycle_and_motorcycle_dynamics#Leaning and #Turning:
         // LeanAngle = Atan(Velocity^2 / (Gravity * TurnRadius)), TurnRadius = WheelBase / (Sin(Steer) * Cos(Caster)).
         // The caster angle differs per wheel, so this is only a part.
-        let gravity =
-            if vehicle.is_gravity_overridden() { vehicle.get_gravity_override() } else { context.gravity };
+        let gravity = if vehicle.is_gravity_overridden() { vehicle.get_gravity_override() } else { context.gravity };
         let max_steer_angle_factor = wheel_base * tan(self.max_lean_angle) * gravity.length();
 
         let velocity = body.get_linear_velocity().dot(forward);
@@ -372,6 +371,7 @@ impl VehicleController for MotorcycleController {
         for wheel in vehicle.get_wheels() {
             let lambda = wheel.get_suspension_lambda();
             total_lambda += lambda;
+            #[cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
             let r = Vec3::from(wheel.get_contact_position() - body.get_center_of_mass_position());
             linear_acceleration += lambda * dw.cross(r);
         }
