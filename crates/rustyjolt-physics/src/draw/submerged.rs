@@ -27,7 +27,8 @@ impl Drop for Restore {
 
 /// While `f` runs, the volume calculations and the buoyancy impulses **of this thread** draw what is under the water: the
 /// cut through each shape, the centers of buoyancy and the volumes. `base_offset` is added to the points of a direct call
-/// to [`Shape::get_submerged_volume`](crate::Shape::get_submerged_volume); a body uses its center of mass.
+/// to [`Shape::get_submerged_volume`](crate::Shape::get_submerged_volume); a body uses its center of mass. For the
+/// bodies of a system on all threads see [`set_debug_renderer`](crate::PhysicsSystem::set_debug_renderer).
 ///
 /// C++: `Shape::sDrawSubmergedVolumes`, which is a switch for the whole program.
 pub fn draw_submerged_volumes<R>(renderer: Arc<dyn DebugRenderer>, base_offset: RVec3, f: impl FnOnce() -> R) -> R {
@@ -43,13 +44,18 @@ pub(crate) fn submerged(draw: impl FnOnce(&(dyn DebugRenderer + 'static), RVec3)
     }
 }
 
-/// A body gives its center of mass as the base offset.
-pub(crate) fn set_base_offset(base_offset: RVec3) {
-    TARGET.with_borrow_mut(|target| {
-        if let Some(target) = target {
-            target.1 = base_offset;
-        }
-    });
+/// Runs `f` of a body: the renderer of its system, else the one of this thread, draws at its center of mass. As C++,
+/// which gives the center of mass to `GetSubmergedVolume` as the base offset.
+pub(crate) fn submerged_of_body<R>(
+    system: Option<Arc<dyn DebugRenderer>>,
+    center_of_mass: RVec3,
+    f: impl FnOnce() -> R,
+) -> R {
+    let renderer = system.or_else(|| TARGET.with_borrow(|target| target.as_ref().map(|t| t.0.clone())));
+    match renderer {
+        Some(renderer) => draw_submerged_volumes(renderer, center_of_mass, f),
+        None => f(),
+    }
 }
 
 /// The cut of the surface through a tetrahedron, as one or two triangles.

@@ -8,7 +8,8 @@
 use super::draw_logger::{DrawLogger, quat};
 use super::vec3;
 use rustyjolt_core::JobSystemSingleThreaded;
-use rustyjolt_debug::DrawSwitches;
+use rustyjolt_debug::{Command, DebugRendererRecorder, DrawSwitches};
+use rustyjolt_geometry::Plane;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::{Golden, In, Out};
@@ -71,6 +72,28 @@ fn system(max_bodies: u32) -> PhysicsSystem {
         object_layer_pair_filter: Arc::new(()),
     })
     .unwrap()
+}
+
+/// Does not draw one body.
+struct Skip(u32);
+
+impl BodyDrawFilter for Skip {
+    fn should_draw(&self, body: BodyRef) -> bool {
+        body.get_id().get_index() != self.0
+    }
+}
+
+/// Boxes in a grid, so that on the floor one manifold gets more than 32 points.
+fn plate() -> Shape {
+    let mut compound = CompoundShapeSettings::default();
+    for x in 0..4 {
+        for z in 0..3 {
+            let position = Vec3::new(0.3 * x as f32 - 0.45, 0.0, 0.3 * z as f32 - 0.3);
+            let shape = Shape::from(BoxShape::new(Vec3::replicate(0.1), 0.02, None).unwrap());
+            compound.add_shape(position, Quat::identity(), shape, 0);
+        }
+    }
+    StaticCompoundShapeSettings { base: compound }.create().unwrap()
 }
 
 fn step(i: &mut In, o: &mut Out) {
@@ -149,12 +172,22 @@ fn step(i: &mut In, o: &mut Out) {
         }
         bodies.create_and_add_body(&body, EActivation::Activate).unwrap();
     }
+    // A body that is not in the broad phase is not drawn
+    let sphere = Shape::from(SphereShape::new(0.5, None).unwrap());
+    let (motion, layer) = (EMotionType::Dynamic, ObjectLayer(1));
+    let outside = BodyCreationSettings::new(sphere, position(3.0, 3.0, 3.0), Quat::identity(), motion, layer);
+    bodies.create_body(&outside).unwrap();
+    if i.i32() == 0 {
+        let body = BodyCreationSettings::new(plate(), position(4.0, 0.1, 4.0), Quat::identity(), motion, layer);
+        bodies.create_and_add_body(&body, EActivation::Activate).unwrap();
+    }
+    let skip = Skip(i.i32() as u32);
     system.optimize_broad_phase().unwrap();
 
     let jobs: Arc<dyn rustyjolt_core::JobSystem> = Arc::new(JobSystemSingleThreaded);
     for _ in 0..16 {
         assert_eq!(system.update(1.0 / 60.0, 1, &jobs).0, 0);
-        system.draw_bodies(&settings, &*renderer, None);
+        system.draw_bodies(&settings, &*renderer, Some(&skip));
         renderer.result(o);
     }
 }
@@ -187,4 +220,53 @@ fn draw_step() {
     let golden = Golden::load("phys.draw_step");
     golden.check("step", step);
     golden.check("submerged", submerged);
+}
+
+/// The lines of the frame: how many start near the origin, and how many near `far`.
+fn lines_near(recorder: &DebugRendererRecorder, far: RVec3) -> [usize; 2] {
+    recorder.end_frame();
+    let bytes = recorder.take_bytes();
+    let mut rest = bytes.as_slice();
+    let commands: Vec<Command> = std::iter::from_fn(|| Command::read(&mut rest).unwrap()).collect();
+    let Some(Command::EndFrame(frame)) = commands.last() else { panic!("one frame") };
+    [RVec3::zero(), far].map(|center| frame.lines.iter().filter(|line| (line.from - center).length() < 5.0).count())
+}
+
+/// The base offset of a body does not stay for a later call, and a body of a system draws on every thread.
+#[test]
+fn the_buoyancy_of_a_body_draws_at_its_place() {
+    let system = system(8);
+    let far = position(100.0, 0.0, 0.0);
+    let shape = Shape::from(SphereShape::new(1.0, None).unwrap());
+    let body = BodyCreationSettings::new(shape.clone(), far, Quat::identity(), EMotionType::Dynamic, ObjectLayer(1));
+    let bodies = system.get_body_interface();
+    let id = bodies.create_body(&body).unwrap();
+    let buoyancy = || {
+        let gravity = Vec3::new(0.0, -9.81, 0.0);
+        bodies.apply_buoyancy_impulse(id, far, Vec3::axis_y(), 1.1, 0.3, 0.05, Vec3::zero(), gravity, 1.0 / 60.0);
+    };
+    let surface = Plane::new(Vec3::axis_y(), 0.0);
+    let direct = || shape.get_submerged_volume(Mat44::identity(), Vec3::one(), &surface);
+    let recorder = Arc::new(DebugRendererRecorder::new());
+    recorder.take_bytes();
+
+    draw_submerged_volumes(recorder.clone(), RVec3::zero(), || {
+        buoyancy();
+        let [near_origin, near_body] = lines_near(&recorder, far);
+        assert!(near_origin == 0 && near_body > 0);
+        direct();
+        let [near_origin, near_body] = lines_near(&recorder, far);
+        assert!(near_origin > 0 && near_body == 0);
+    });
+
+    // Without the switch nothing is drawn, with it also on other threads
+    let switches = DrawSwitches { submerged_volumes: true, ..DrawSwitches::default() };
+    for switches in [DrawSwitches::default(), switches] {
+        system.set_debug_renderer(Some(recorder.clone()), switches);
+        std::thread::scope(|scope| {
+            scope.spawn(buoyancy);
+        });
+        let [_, near_body] = lines_near(&recorder, far);
+        assert_eq!(near_body > 0, switches.submerged_volumes);
+    }
 }

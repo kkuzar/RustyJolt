@@ -7,6 +7,7 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
@@ -51,6 +52,25 @@ Ref<Shape> sBodyShape(In &i)
 			return compound.Create().Get();
 		}
 	}
+}
+
+/// Does not draw one body
+class Skip : public BodyDrawFilter
+{
+public:
+	bool		ShouldDraw(const Body &inBody) const override		{ return inBody.GetID().GetIndex() != mIndex; }
+
+	uint32		mIndex;
+};
+
+/// Boxes in a grid, so that on the floor one manifold gets more than 32 points
+Ref<Shape> sPlate()
+{
+	StaticCompoundShapeSettings plate;
+	for (int x = 0; x < 4; ++x)
+		for (int z = 0; z < 3; ++z)
+			plate.AddShape(Vec3(0.3f * x - 0.45f, 0, 0.3f * z - 0.3f), Quat::sIdentity(), new BoxShape(Vec3::sReplicate(0.1f), 0.02f));
+	return plate.Create().Get();
 }
 
 void sStep(In &i, Out &o)
@@ -114,6 +134,12 @@ void sStep(In &i, Out &o)
 		}
 		bodies.CreateAndAddBody(body, EActivation::Activate);
 	}
+	// A body that is not in the broad phase is not drawn
+	bodies.CreateBody(BodyCreationSettings(new SphereShape(0.5f), RVec3(3, 3, 3), Quat::sIdentity(), EMotionType::Dynamic, 1));
+	if (i.Int(0, 1) == 0)
+		bodies.CreateAndAddBody(BodyCreationSettings(sPlate(), RVec3(4, Real(0.1f), 4), Quat::sIdentity(), EMotionType::Dynamic, 1), EActivation::Activate);
+	Skip skip;
+	skip.mIndex = uint32(i.Int(0, 7));
 	system.OptimizeBroadPhase();
 
 	TempAllocatorImpl temp(1024 * 1024);
@@ -121,7 +147,7 @@ void sStep(In &i, Out &o)
 	for (int step = 0; step < 16; ++step)
 	{
 		system.Update(1.0f / 60.0f, 1, &temp, &jobs);
-		system.DrawBodies(settings, &renderer);
+		system.DrawBodies(settings, &renderer, &skip);
 		renderer.Result(o);
 	}
 
