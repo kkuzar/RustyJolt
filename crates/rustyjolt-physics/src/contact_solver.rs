@@ -33,13 +33,13 @@ fn quad(v: Vec4) -> Quad {
     Quad([v.get_x(), v.get_y(), v.get_z(), v.get_w()])
 }
 
-/// `Vec3::reduce_sum`, for a vector whose W is +0 (not -0, or the result could be -0).
+/// `Vec3::reduce_sum`. It does not read W, which is NaN after an infinite impulse.
 #[inline(always)]
 fn sum(v: Vec4) -> f32 {
-    v.reduce_sum()
+    (v.get_x() + v.get_y()) + (v.get_z() + 0.0)
 }
 
-/// The velocities of both bodies. W is +0.
+/// The velocities of both bodies. W has no meaning.
 pub(crate) struct Velocities {
     pub linear1: Vec4,
     pub angular1: Vec4,
