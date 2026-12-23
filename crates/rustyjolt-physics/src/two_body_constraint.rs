@@ -7,12 +7,16 @@ use crate::*;
 use rustyjolt_core::StaticArray;
 use rustyjolt_math::Mat44;
 use rustyjolt_stream::rtti;
+use std::sync::Arc;
 
 /// The settings of a constraint between two bodies.
 pub trait TwoBodyConstraintSettings: ConstraintSettings {
     /// Creates the constraint. Use [`Body::fixed_to_world`] for the world, and [`BodyInterface::create_constraint`] for
     /// IDs.
     fn create(&self, body1: BodyRef, body2: BodyRef) -> Box<dyn TwoBodyConstraint>;
+
+    /// A copy of these settings, to change settings that are shared.
+    fn clone_settings(&self) -> Arc<dyn TwoBodyConstraintSettings>;
 }
 
 /// The attributes of [`TwoBodyConstraintSettings`]: only those of the base class. C++ has it as abstract class.

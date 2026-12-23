@@ -27,7 +27,11 @@ pub struct StepListenerContext<'a> {
     pub gravity: Vec3,
     active_bodies: &'a ActiveBodies,
     constraints: &'a ConstraintList,
+    layer_filters: LayerFilters<'a>,
 }
+
+/// What [`PhysicsSystem`] has for its default filters.
+pub(crate) type LayerFilters<'a> = (&'a dyn ObjectVsBroadPhaseLayerFilter, &'a dyn ObjectLayerPairFilter);
 
 impl<'a> StepListenerContext<'a> {
     /// The step makes it.
@@ -37,8 +41,19 @@ impl<'a> StepListenerContext<'a> {
         (is_first_step, is_last_step): (bool, bool),
         active_bodies: &'a ActiveBodies,
         constraints: &'a ConstraintList,
+        layer_filters: LayerFilters<'a>,
     ) -> Self {
-        Self { step, delta_time, is_first_step, is_last_step, gravity, active_bodies, constraints }
+        Self { step, delta_time, is_first_step, is_last_step, gravity, active_bodies, constraints, layer_filters }
+    }
+
+    /// See [`PhysicsSystem::get_default_broad_phase_layer_filter`].
+    pub fn get_default_broad_phase_layer_filter(&self, layer: ObjectLayer) -> DefaultBroadPhaseLayerFilter<'a> {
+        DefaultBroadPhaseLayerFilter { object_vs_broad_phase_layer_filter: self.layer_filters.0, layer }
+    }
+
+    /// See [`PhysicsSystem::get_default_layer_filter`].
+    pub fn get_default_layer_filter(&self, layer: ObjectLayer) -> DefaultObjectLayerFilter<'a> {
+        DefaultObjectLayerFilter { object_layer_pair_filter: self.layer_filters.1, layer }
     }
 
     /// As in [`BodyInterface`]: `f` changes a body that is not static, and returns the velocities that can activate it.

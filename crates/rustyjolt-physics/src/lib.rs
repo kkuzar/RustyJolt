@@ -58,6 +58,7 @@ mod physics_settings;
 mod physics_step_listener;
 mod physics_system;
 mod physics_update_error;
+mod ragdoll;
 mod ray_cast;
 mod shape;
 mod shape_cast;
@@ -124,7 +125,7 @@ pub use two_body_constraint::*;
 
 // Empty until their packages are merged. Remove the attribute after stage 6
 #[allow(unused_imports)]
-pub use {skeleton::*, vehicle::*};
+pub use {ragdoll::*, skeleton::*, vehicle::*};
 
 // Empty until their packages are merged. Remove the attribute after stage 4
 #[allow(unused_imports)]

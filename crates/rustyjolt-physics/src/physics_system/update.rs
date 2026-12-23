@@ -474,6 +474,7 @@ fn step_listeners(world: &StepWorld, step: &Step) {
         (step.is_first, step.is_last),
         world.active_bodies(),
         &world.constraints,
+        (&*world.shared.object_vs_broad_phase_layer_filter, &*world.shared.object_layer_pair_filter),
     );
     let (batch_size, end) = (step_listeners_batch_size(&world.options.settings), world.step_listeners.len() as u32);
     while let Some(batch) = step.step_listener_read.take(batch_size, end) {
