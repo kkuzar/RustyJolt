@@ -739,3 +739,42 @@ fn the_sleep_timer_starts_again() {
     });
     assert_eq!(sleep, [ECanSleep::CanSleep, ECanSleep::CannotSleep, ECanSleep::CannotSleep]);
 }
+
+/// Without friction, a velocity along the normal has no tangential part to divide by, and two bodies without an inverse
+/// mass have no response.
+#[test]
+fn collisions_that_would_divide_zero_by_zero() {
+    let down = Vec3::new(0.0, -1.0, 0.0);
+    for (motion_type, scale, expected) in [
+        (EMotionType::Static, 1.0, Vec3::zero()),
+        (EMotionType::Dynamic, 1.0, Vec3::zero()),
+        (EMotionType::Dynamic, 0.0, down),
+    ] {
+        let mut v = SoftBodyVertex::new(down, Vec3::zero(), 1.0);
+        v.collision_plane = Plane::new(-down, 0.0);
+        v.colliding_shape_index = 0;
+        let mut serial = Serial { vertices: vec![v], previous_positions: vec![Vec3::zero()], ..Default::default() };
+        serial.bodies.shapes.push(CollidingShape {
+            center_of_mass_transform: Mat44::identity(),
+            shapes: Vec::new(),
+            body_id: BodyID::INVALID,
+            motion_type,
+            inv_mass: 0.0,
+            friction: 0.0,
+            restitution: 0.0,
+            soft_body_inv_mass_scale: scale,
+            update_velocities: false,
+            inv_inertia: Mat44::zero(),
+            linear_velocity: Vec3::zero(),
+            angular_velocity: Vec3::zero(),
+            original_linear_velocity: Vec3::zero(),
+            original_angular_velocity: Vec3::zero(),
+        });
+        let mut motion = SoftBodyMotionProperties::default();
+        motion.vertices = serial.vertices.clone();
+        let context = ConstraintContext { motion: &motion, sub_step_delta_time: 1.0, next_iteration: 1 };
+        let flat = &mut Flat { positions: &mut [Vec4::from_vec3(down, 1.0)], rods: &mut [] };
+        apply_collision_constraints_and_update_velocities(&context, Vec3::zero(), flat, &mut serial);
+        assert_eq!(serial.vertices[0].velocity, expected, "{motion_type:?} {scale}");
+    }
+}
