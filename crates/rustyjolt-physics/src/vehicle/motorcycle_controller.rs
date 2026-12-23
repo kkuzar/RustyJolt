@@ -361,7 +361,7 @@ impl VehicleController for MotorcycleController {
             inertia.get_inverse_diagonal()
                 * rotation.multiply_3x3_transposed(body.lock_angular(delta_impulse * forward)),
         );
-        body.set_angular_velocity_clamped(old_w + body.lock_angular(change));
+        body.set_angular_velocity_clamped(old_w + change);
         self.applied_impulse = total_impulse;
 
         // Cancel the average velocity change that this gives the wheels, weighted with their contact forces
