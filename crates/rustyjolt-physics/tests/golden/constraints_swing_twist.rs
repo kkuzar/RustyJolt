@@ -12,7 +12,7 @@ use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
-use rustyjolt_testkit::{Golden, In, Out};
+use rustyjolt_testkit::{Canonical, Golden, In, Out};
 use std::io::Write;
 use std::sync::Arc;
 
@@ -113,7 +113,7 @@ fn part_case(i: &mut In, o: &mut Out, swing: u32) {
     let rotation = || body1_to_world().conjugated() * (b[1].get_rotation() * constraint_to_body2);
     let velocities = |log: &mut Vec<u8>| {
         for v in b.iter().flat_map(|b| [b.get_linear_velocity(), b.get_angular_velocity()]) {
-            log.extend((0..3).flat_map(|i| v[i].to_le_bytes()));
+            log.extend((0..3).flat_map(|i| v[i].canonical().to_le_bytes()));
         }
     };
     let lambdas = |part: &SwingTwistConstraintPart, o: &mut Out| {
@@ -136,7 +136,7 @@ fn part_case(i: &mut In, o: &mut Out, swing: u32) {
         lambdas(&part, o);
         for _ in 0..2 {
             o.bool(part.solve_position_constraint(b, rotation(), constraint_to_body1, constraint_to_body2, 0.2));
-            log.extend(b.iter().flat_map(|b| quat_words(b.get_rotation())).flat_map(f32::to_le_bytes));
+            log.extend(b.iter().flat_map(|b| quat_words(b.get_rotation())).flat_map(|v| v.canonical().to_le_bytes()));
         }
     }
     part.deactivate();

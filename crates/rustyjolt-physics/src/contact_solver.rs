@@ -579,10 +579,12 @@ fn correct_position<const A: u8, const B: u8>(
         let lambda = -effective_masses[i] * baumgarte * separations[i];
         if A == DYNAMIC {
             position1 -= Vec3::from(lock_translation((lambda * c.inv_mass1) * normal, c.dofs1));
+            debug_assert!(!position1.is_nan());
             rotation1 = rotation_step(rotation1, lambda * i1[i], -1.0);
         }
         if B == DYNAMIC {
             position2 += Vec3::from(lock_translation((lambda * c.inv_mass2) * normal, c.dofs2));
+            debug_assert!(!position2.is_nan());
             rotation2 = rotation_step(rotation2, lambda * i2[i], 1.0);
         }
     }
@@ -624,7 +626,10 @@ pub(crate) fn rotation_step(rotation: Lanes, step: Lanes, sign: f32) -> Lanes {
         // `Quat::rotation(step / len, sign * len)`
         let (s, c) = sin_cos(0.5 * (sign * len));
         let [x, y, z, _] = (step / Lanes::splat(len) * s).to_array();
-        Lanes::new(x, y, z, c).multiply_quat(rotation).normalized_quat()
+        let rotation = Lanes::new(x, y, z, c).multiply_quat(rotation).normalized_quat();
+        // Before the body has it: the cleanup after the panic calculates the bounding box
+        debug_assert!(!rotation.is_nan());
+        rotation
     } else {
         rotation
     }
@@ -732,6 +737,34 @@ mod tests {
             let settings = PhysicsSettings { penetration_slop: separation, ..PhysicsSettings::default() };
             let result = solve_position::<STATIC, DYNAMIC>(&c, lock.bodies(), &settings);
             assert_eq!(result, is_corrected, "{separation}");
+        }
+    }
+
+    /// With a lever that is almost 0, the angle is too large for `sin_cos`.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_pose_that_is_nan_does_not_reach_the_body() {
+        let manager = BodyManager::new(2, 0, std::sync::Arc::new(Layers));
+        let [body1, body2] = [EMotionType::Static, EMotionType::Dynamic].map(|motion_type| {
+            let shape = SphereShape::new(1.0, None).unwrap();
+            let (position, rotation) = (rustyjolt_math::RVec3::zero(), Quat::identity());
+            let settings = BodyCreationSettings::new(shape, position, rotation, motion_type, ObjectLayer(0));
+            manager.add_body(Body::new(&settings, &Layers).unwrap()).ok().unwrap()
+        });
+        let lock = manager.lock_all_bodies();
+        let mut c =
+            Contact { body1, body2, kind: 2, num_points: 1, dofs2: 63, inv_inertia_scale2: 1.0, ..Contact::default() };
+        c.normal = Quad([0.0, 1.0, 0.0, 0.0]);
+        c.local_points[1][0] = Quad([1.0e-15, 0.0, 0.0, 0.0]);
+        let settings = PhysicsSettings { penetration_slop: -0.1, ..PhysicsSettings::default() };
+        // The second makes only the position NaN
+        for inv_mass2 in [0.0, f32::INFINITY] {
+            c.inv_mass2 = inv_mass2;
+            let solve = || solve_position::<STATIC, DYNAMIC>(&c, lock.bodies(), &settings);
+            assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(solve)).is_err(), "{inv_mass2}");
+            let body = lock.bodies().get(body2.get_index());
+            assert_eq!(body.get_rotation(), Quat::identity());
+            assert_eq!(body.get_center_of_mass_position(), rustyjolt_math::RVec3::zero());
         }
     }
 

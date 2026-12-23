@@ -14,6 +14,7 @@ set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
 foreach(OPTION INTERPROCEDURAL_OPTIMIZATION GENERATE_DEBUG_SYMBOLS ENABLE_INSTALL JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL JPH_USE_WGPU TARGET_UNIT_TESTS TARGET_HELLO_WORLD TARGET_PERFORMANCE_TEST TARGET_SAMPLES TARGET_VIEWER)
 	set(${OPTION} OFF CACHE BOOL "" FORCE)
 endforeach()
+add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/src/ToInt.h)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../legacy/Build jolt)
 
 file(GLOB ORACLE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
@@ -23,3 +24,5 @@ target_link_libraries(jolt-oracle PRIVATE Jolt)
 # Without RTTI as Jolt, so that a class here can derive from any class of Jolt.
 target_compile_options(jolt-oracle PRIVATE -ffp-contract=off -fno-rtti)
 target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
+# Only for Samples.cpp
+set_source_files_properties(src/Samples.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/samples/include;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/Samples;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/TestFramework")

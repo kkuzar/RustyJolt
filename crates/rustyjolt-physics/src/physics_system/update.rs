@@ -6,7 +6,9 @@
 //! `PhysicsSystem::update`: the locks, the graph of the jobs, and what happens after a panic.
 
 use super::step_world::{MAX_CONCURRENCY, Step, StepJobs, StepWorld};
-use super::{SystemShared, body_pair_queue::BodyPairQueues, ccd, find_collisions, gravity, integrate, solve};
+use super::{
+    SystemShared, body_pair_queue::BodyPairQueues, ccd, find_collisions, gravity, integrate, soft_body, solve,
+};
 use crate::*;
 use rustyjolt_core::sync::{AtomicU32, MutexGuard, Ordering::Relaxed, lock};
 use rustyjolt_core::{Barrier, JobHandle, JobScope, JobSystem};
@@ -424,12 +426,7 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
         jobs.body_set_island_index.remove_dependency();
 
         // Waits for: solve position constraints
-        jobs.soft_body_prepare.set(create.jobs("SoftBodyPrepare", 1, max_concurrency, |_, step, _| {
-            // There are no soft bodies yet
-            if !step.is_last {
-                step.jobs.start_next_step.remove_dependency();
-            }
-        }));
+        jobs.soft_body_prepare.set(create.jobs("SoftBodyPrepare", 1, max_concurrency, soft_body::prepare));
 
         jobs.solve_position_constraints.remove_dependency();
     }
@@ -468,14 +465,7 @@ fn step_listeners_batch_size(settings: &PhysicsSettings) -> u32 {
 
 /// The job that calls the step listeners.
 fn step_listeners(world: &StepWorld, step: &Step) {
-    let context = StepListenerContext::new(
-        world.context(),
-        (world.step_delta_time, world.options.gravity),
-        (step.is_first, step.is_last),
-        world.active_bodies(),
-        &world.constraints,
-        (&*world.shared.object_vs_broad_phase_layer_filter, &*world.shared.object_layer_pair_filter),
-    );
+    let context = world.step_listener_context(step);
     let (batch_size, end) = (step_listeners_batch_size(&world.options.settings), world.step_listeners.len() as u32);
     while let Some(batch) = step.step_listener_read.take(batch_size, end) {
         batch.for_each(|i| world.step_listeners[i as usize].on_step(&context));
@@ -553,13 +543,14 @@ fn start_next_step(world: &StepWorld, step: &Step) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::soft_body::{SoftBodyCreationSettings, SoftBodySharedSettings};
     use rustyjolt_core::sync::Mutex;
     use rustyjolt_core::{JobSystemSingleThreaded, JobSystemThreadPool};
     use rustyjolt_math::{Quat, RVec3, Real, Vec3};
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
-    const JOBS: [&str; 20] = [
+    const JOBS: [&str; 23] = [
         "StepListeners",
         "UpdateBroadPhasePrepare",
         "UpdateBroadPhaseFinalize",
@@ -580,6 +571,9 @@ mod tests {
         "ResolveCCDContacts",
         "SolvePositionConstraints",
         "SoftBodyPrepare",
+        "SoftBodyCollide",
+        "SoftBodySimulate",
+        "SoftBodyFinalize",
     ];
 
     struct NoListener;
@@ -592,10 +586,11 @@ mod tests {
         RVec3::new(4.0 * i as Real, 0.0, 0.0)
     }
 
-    /// 200 bodies that fall fast enough for a cast. None touches another.
+    /// 200 bodies that fall fast enough for a cast, and 3 soft bodies, which the result does not have. None touches
+    /// another.
     fn falling_bodies() -> (PhysicsSystem, Vec<BodyID>) {
         let system = PhysicsSystem::new(PhysicsSystemSettings {
-            max_bodies: 200,
+            max_bodies: 203,
             num_body_mutexes: 0,
             max_body_pairs: 100,
             max_contact_constraints: 100,
@@ -615,6 +610,13 @@ mod tests {
             system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap();
         }
         let bodies = system.get_bodies();
+        let cube = Arc::new(SoftBodySharedSettings::create_cube(3, 0.5).unwrap());
+        for i in 0..3 {
+            let position = position(i) + Vec3::new(0.0, 0.0, 100.0);
+            let mut body = SoftBodyCreationSettings::new(cube.clone(), position, Quat::identity(), ObjectLayer(0));
+            body.allow_sleeping = false;
+            system.get_body_interface().create_and_add_soft_body(&body, EActivation::Activate).unwrap();
+        }
         (system, bodies)
     }
 
@@ -672,7 +674,7 @@ mod tests {
     /// Delays one job after the other. No job that needs it may start before it.
     #[test]
     fn jobs_wait_for_what_they_need() {
-        const NEEDS: [(&str, &[&str]); 18] = [
+        const NEEDS: [(&str, &[&str]); 21] = [
             ("ApplyGravity", &["StepListeners"]),
             ("DetermineActiveConstraints", &["StepListeners"]),
             ("FindCollisions", &["ApplyGravity", "DetermineActiveConstraints"]),
@@ -690,7 +692,10 @@ mod tests {
             ("ContactRemovedCallbacks", &["FindCCDContacts"]),
             ("SolvePositionConstraints", &["ResolveCCDContacts", "BodySetIslandIndex"]),
             ("SoftBodyPrepare", &["SolvePositionConstraints"]),
-            ("StartNextStep", &["SoftBodyPrepare", "ContactRemovedCallbacks"]),
+            ("SoftBodyCollide", &["SoftBodyPrepare"]),
+            ("SoftBodySimulate", &["SoftBodyCollide"]),
+            ("SoftBodyFinalize", &["SoftBodySimulate"]),
+            ("StartNextStep", &["SoftBodyFinalize", "ContactRemovedCallbacks"]),
         ];
         let (system, _) = falling_bodies();
         let pool = JobSystemThreadPool::new(Some(7)).unwrap();

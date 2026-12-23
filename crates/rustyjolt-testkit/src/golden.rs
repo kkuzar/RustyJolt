@@ -99,6 +99,37 @@ impl Drop for Golden {
     }
 }
 
+/// The one NaN that the oracle writes for each NaN. The sign of a new NaN is not the same on x86 and arm64.
+pub trait Canonical {
+    /// `self`, or that NaN.
+    #[must_use]
+    fn canonical(self) -> Self;
+}
+
+impl Canonical for f32 {
+    fn canonical(self) -> Self {
+        if self.is_nan() { Self::from_bits(0x7fc0_0000) } else { self }
+    }
+}
+
+impl Canonical for f64 {
+    fn canonical(self) -> Self {
+        if self.is_nan() { Self::from_bits(0x7ff8_0000_0000_0000) } else { self }
+    }
+}
+
+/// The saved state of a constraint, a bool and then words, with that NaN for each NaN.
+#[must_use]
+pub fn canonical_state(state: &[u8]) -> Vec<u8> {
+    let mut state = state.to_vec();
+    if let Some((_, words)) = state.split_first_mut() {
+        for word in words.as_chunks_mut().0 {
+            *word = f32::from_le_bytes(*word).canonical().to_le_bytes();
+        }
+    }
+    state
+}
+
 fn show(words: &[u32]) -> String {
     words.iter().map(|&w| format!("{w:08x}({:?}) ", f32::from_bits(w))).collect()
 }
@@ -161,12 +192,12 @@ impl Out {
 
     /// Adds a float; every NaN counts as the same value.
     pub fn f32(&mut self, v: f32) {
-        self.0.push(if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() });
+        self.0.push(v.canonical().to_bits());
     }
 
     /// Adds a double; every NaN counts as the same value.
     pub fn f64(&mut self, v: f64) {
-        self.u64(if v.is_nan() { 0x7ff8_0000_0000_0000 } else { v.to_bits() });
+        self.u64(v.canonical().to_bits());
     }
 
     /// Adds floats.

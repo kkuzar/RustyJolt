@@ -675,14 +675,19 @@ impl ContactWriter<'_> {
     }
 
     /// For a contact of continuous collision detection: puts it in the cache, and calls the listener.
+    ///
+    /// Sets the friction, restitution and sensor flag of `settings`. As in C++ the other values stay: the scales of the
+    /// mass and inertia of a soft body that was hit before, which the listener then sees for this contact.
     pub fn on_ccd_contact_added(
         &mut self,
         body1: BodyRef,
         body2: BodyRef,
         manifold: &ContactManifold,
-    ) -> ContactSettings {
+        settings: &mut ContactSettings,
+    ) {
         debug_assert!(manifold.world_space_normal.is_normalized(1.0e-6));
-        let mut settings = self.default_settings(body1, manifold.sub_shape_id1, body2, manifold.sub_shape_id2);
+        let new = self.default_settings(body1, manifold.sub_shape_id1, body2, manifold.sub_shape_id2);
+        (settings.combined_friction, settings.combined_restitution) = (new.combined_friction, new.combined_restitution);
         settings.is_sensor = false; // CCD has no sensors
         if self.context.callbacks.listener.is_some() {
             let is_swapped = body2.get_id() < body1.get_id();
@@ -694,13 +699,13 @@ impl ContactWriter<'_> {
             let is_new = self.allocator.find_or_create_manifold(&key, key_hash, &ccd_contact).1;
             let old = if is_new { self.read_cache.find_manifold(&key, key_hash) } else { None };
             // A contact can be persisted several times in a step, because only the listener gives the settings
-            self.call_listener(!is_new || old.is_some(), body1, body2, manifold, is_swapped, &mut settings);
+            self.call_listener(!is_new || old.is_some(), body1, body2, manifold, is_swapped, settings);
             if let Some(old) = old {
                 old.add_flags(CachedManifold::CONTACT_PERSISTED);
             }
             if is_swapped {
                 // CCD does not use the surface velocity
-                let s = &mut settings;
+                let s = &mut *settings;
                 std::mem::swap(&mut s.inv_mass_scale1, &mut s.inv_mass_scale2);
                 std::mem::swap(&mut s.inv_inertia_scale1, &mut s.inv_inertia_scale2);
             }
@@ -709,7 +714,6 @@ impl ContactWriter<'_> {
             settings.is_sensor || !(body1.is_sensor() || body2.is_sensor()),
             "Sensors cannot be converted into regular bodies by a contact callback!"
         );
-        settings
     }
 
     /// The result of the job.
