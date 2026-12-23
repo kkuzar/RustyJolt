@@ -73,8 +73,9 @@ impl BodyList {
 fn restore_body(body: &mut BodyMut, stream: &mut StateRecorder) -> Result<bool> {
     let mut is_active = body.as_ref().is_active();
     is_active.restore_binary_state(&mut StreamIn::without_factory(stream))?;
-    if is_active && body.as_ref().is_static() {
-        return Err(invalid("A static body cannot be active"));
+    // A body that can move can be static at this moment. Then it is static and active until its motion type changes
+    if is_active && !body.as_ref().can_be_kinematic_or_dynamic() {
+        return Err(invalid("A body that is always static cannot be active"));
     }
     body.restore_state(stream)?;
     Ok(is_active)
