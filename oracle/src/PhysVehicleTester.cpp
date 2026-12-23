@@ -153,14 +153,16 @@ public:
 		BodyInterface &bodies = mSystem.GetBodyInterface();
 		if (mRandom(4) == 0)
 			mBase = RVec3(1000, 0, -1000);
-		static constexpr float cMaxAngles[] = { 1.3962634f, 0.7853982f, 1.2f };
-		float max_angle = cMaxAngles[mRandom(3)];
+		static constexpr float cMaxAngles[] = { 1.3962634f, 0.7853982f, 1.2f, 0.0f };
+		float max_angle = cMaxAngles[mRandom(4)];
 		mUp = mRandom(4) == 0? Vec3(0.1f, 1.0f, -0.05f).Normalized() : Vec3::sAxisY();
 
 		// The vehicle body
 		float height = mRandom.Range(0.3f, 2.0f);
 		Vec3 tilt = mRandom.Range3(-0.2f, 0.2f);
 		Quat vehicle_rotation = Quat(tilt.GetX(), tilt.GetY(), tilt.GetZ(), 1.0f).Normalized();
+		if (mRandom(4) == 0)
+			vehicle_rotation = Quat::sIdentity();
 		Body *vehicle = bodies.CreateBody(BodyCreationSettings(new BoxShape(Vec3(0.6f, 0.25f, 1.2f)), mBase + Vec3(0, height, 0), vehicle_rotation, EMotionType::Dynamic, ObjectLayer(mRandom(5))));
 		bodies.AddBody(vehicle->GetID(), EActivation::Activate);
 
@@ -220,8 +222,9 @@ public:
 		for (int w = 0; w < cNumWheels; ++w)
 		{
 			float steer = mRandom.Range(-4, 4), angle = mRandom.Range(0, 6);
-			mVehicle->GetWheel(w)->SetSteerAngle(steer);
-			mVehicle->GetWheel(w)->SetRotationAngle(angle);
+			bool straight = mRandom(4) == 0;
+			mVehicle->GetWheel(w)->SetSteerAngle(straight? 0.0f : steer);
+			mVehicle->GetWheel(w)->SetRotationAngle(straight? 0.0f : angle);
 		}
 
 		// The tester
@@ -272,6 +275,11 @@ public:
 			if (hit)
 				mOut(body->GetID().GetIndex(), sub_shape.GetValue(), position, normal, length);
 
+			Vec3 shift = mRandom.Range3(-0.1f, 0.1f);
+			Vec3 turn = mRandom.Range3(-0.1f, 0.1f);
+			RVec3 new_origin = origin + shift;
+			Vec3 new_direction = (direction + turn).Normalized();
+
 			// Predict from this hit, or from a contact that was made up
 			if (!hit || (r >> 5) % 4 == 0)
 			{
@@ -279,12 +287,13 @@ public:
 				sub_shape = SubShapeID();
 				position = origin + mRandom.Range3(-1, 1);
 				normal = mRandom.Rotation() * Vec3::sAxisY();
+				uint32 kind = mRandom(4);
+				if (kind == 0) // Almost along the suspension
+					normal = new_direction.GetNormalizedPerpendicular() - 5.0e-7f * new_direction;
+				else if (kind == 1) // Along the axle of a straight wheel
+					normal = new_direction.GetX() > 0.0f? -Vec3::sAxisX() : Vec3::sAxisX();
 				length = 0.0f;
 			}
-			Vec3 shift = mRandom.Range3(-0.1f, 0.1f);
-			Vec3 turn = mRandom.Range3(-0.1f, 0.1f);
-			RVec3 new_origin = origin + shift;
-			Vec3 new_direction = (direction + turn).Normalized();
 			mTester->PredictContactProperties(system, *mVehicle, wheel, new_origin, new_direction, vehicle_id, body, sub_shape, position, normal, length);
 			mOut(position, length);
 		}
