@@ -5,17 +5,61 @@
 
 //! The samples of the menu "Constraints".
 
+mod cone_constraint_test;
+mod distance_constraint_test;
+mod hinge_constraint_test;
+mod point_constraint_test;
+mod powered_hinge_constraint_test;
+mod powered_slider_constraint_test;
+mod slider_constraint_test;
+mod spring_test;
+
 use crate::registry::{Entry, Port};
 
 pub(crate) const SAMPLES: &[Entry] = &[
-    Entry::new("PointConstraintTest", "Point Constraint", Port::Missing, ""),
-    Entry::new("DistanceConstraintTest", "Distance Constraint", Port::Missing, ""),
-    Entry::new("HingeConstraintTest", "Hinge Constraint", Port::Missing, ""),
-    Entry::new("PoweredHingeConstraintTest", "Powered Hinge Constraint", Port::Missing, ""),
-    Entry::new("SliderConstraintTest", "Slider Constraint", Port::Missing, ""),
-    Entry::new("PoweredSliderConstraintTest", "Powered Slider Constraint", Port::Missing, ""),
+    Entry::new(
+        "PointConstraintTest",
+        "Point Constraint",
+        Port::Equal(|| Box::<point_constraint_test::PointConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "DistanceConstraintTest",
+        "Distance Constraint",
+        Port::Equal(|| Box::<distance_constraint_test::DistanceConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "HingeConstraintTest",
+        "Hinge Constraint",
+        Port::Equal(|| Box::<hinge_constraint_test::HingeConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "PoweredHingeConstraintTest",
+        "Powered Hinge Constraint",
+        Port::Equal(|| Box::<powered_hinge_constraint_test::PoweredHingeConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "SliderConstraintTest",
+        "Slider Constraint",
+        Port::Equal(|| Box::<slider_constraint_test::SliderConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "PoweredSliderConstraintTest",
+        "Powered Slider Constraint",
+        Port::Equal(|| Box::<powered_slider_constraint_test::PoweredSliderConstraintTest>::default()),
+        "",
+    ),
     Entry::new("FixedConstraintTest", "Fixed Constraint", Port::Missing, ""),
-    Entry::new("ConeConstraintTest", "Cone Constraint", Port::Missing, ""),
+    Entry::new(
+        "ConeConstraintTest",
+        "Cone Constraint",
+        Port::Equal(|| Box::<cone_constraint_test::ConeConstraintTest>::default()),
+        "",
+    ),
     Entry::new("SwingTwistConstraintTest", "Swing Twist Constraint", Port::Missing, ""),
     Entry::new("PoweredSwingTwistConstraintTest", "Powered Swing Twist Constraint", Port::Missing, ""),
     Entry::new("SwingTwistConstraintFrictionTest", "Swing Twist Constraint Friction", Port::Missing, ""),
@@ -24,7 +68,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new("RackAndPinionConstraintTest", "Rack And Pinion Constraint", Port::Missing, ""),
     Entry::new("GearConstraintTest", "Gear Constraint", Port::Missing, ""),
     Entry::new("PulleyConstraintTest", "Pulley Constraint", Port::Missing, ""),
-    Entry::new("SpringTest", "Spring", Port::Missing, ""),
+    Entry::new("SpringTest", "Spring", Port::Equal(|| Box::<spring_test::SpringTest>::default()), ""),
     Entry::new(
         "ConstraintSingularityTest",
         "Constraint Singularity",
