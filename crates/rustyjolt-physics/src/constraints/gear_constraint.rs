@@ -11,6 +11,8 @@ use std::io::Result;
 use std::sync::Arc;
 
 /// Links the rotations of two bodies as two gears. Each body also needs a [`HingeConstraint`].
+///
+/// Both bodies must be dynamic: debug builds assert it, and release builds do not change a body that is not dynamic.
 #[derive(Clone)]
 pub struct GearConstraint {
     base: ConstraintBase,
@@ -62,6 +64,10 @@ impl GearConstraint {
     /// removes them.
     ///
     /// The constraint keeps a copy, so a hinge can be removed. Its bodies must exist as long as this constraint is active.
+    ///
+    /// In a large island, the bodies of the hinges other than body 1 and 2 of this constraint should not be dynamic. Another
+    /// thread can move them in the same step, and the result can then change with the number of threads and between runs, as
+    /// in C++.
     pub fn set_constraints(
         &mut self,
         gear1: impl Into<Option<HingeReference>>,
