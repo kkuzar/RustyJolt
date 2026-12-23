@@ -392,8 +392,10 @@ impl PhysicsSystem {
     /// a query of the narrow phase, panics in it. C++ allows such queries. Instead, let the listener keep the IDs and the
     /// points of the contacts, and do the queries after this function returns.
     ///
-    /// Other threads can use the body at the same time, but their changes of its vertices are lost. An error is returned
-    /// when it is not a soft body or when `delta_time` is not positive. C++: `SoftBodyMotionProperties::CustomUpdate`.
+    /// Other threads can use the body at the same time, but this function replaces the state of the soft body at its end.
+    /// Then all changes since the start are lost: of the vertices, of settings as the pressure, and by `restore_state`.
+    /// An error is returned when it is not a soft body or when `delta_time` is not positive.
+    /// C++: `SoftBodyMotionProperties::CustomUpdate`.
     pub fn custom_update_soft_body(&self, id: BodyID, delta_time: f32) -> Result<(), SoftBodyError> {
         const NAME: &str = "PhysicsSystem::custom_update_soft_body";
         let error = |text: &'static str| SoftBodyError(text.into());

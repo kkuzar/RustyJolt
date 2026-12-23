@@ -5,9 +5,8 @@
 
 //! The helpers of `Physics/SoftBodyTests.cpp`.
 
-#![allow(dead_code)] // Until the test cases are ported
-
 mod s7;
+mod s9;
 
 use rustyjolt_math::{Float3, Mat44, RVec3};
 use rustyjolt_physics::BodyRef;

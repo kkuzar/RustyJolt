@@ -60,8 +60,14 @@ impl SoftScene {
                         let joint = Mat44::rotation_translation(line.quat(), translation);
                         motion.skin_vertices(transform, &[joint], line.get::<u8>() != 0).unwrap();
                     }
-                    "vertex_velocity" => motion.get_vertex_mut(line.get()).velocity = line.vec3(),
-                    "vertex_inv_mass" => motion.get_vertex_mut(line.get()).inv_mass = line.get(),
+                    "vertex_velocity" => {
+                        let vertex = motion.get_vertex_mut(line.get());
+                        vertex.velocity = line.vec3();
+                    }
+                    "vertex_inv_mass" => {
+                        let vertex = motion.get_vertex_mut(line.get());
+                        vertex.inv_mass = line.get();
+                    }
                     _ => panic!("unknown command {command}"),
                 }
             }

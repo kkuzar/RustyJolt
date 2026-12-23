@@ -312,6 +312,7 @@ pub struct SceneFile {
     commands: Vec<(Option<usize>, Vec<String>)>,
     bodies: Vec<BodyID>,
     soft: scene_soft_body::SoftScene,
+    saved: StateRecorder,
     groups: Vec<Box<dyn SceneGroup>>,
 }
 
@@ -346,6 +347,7 @@ impl SceneFile {
             commands,
             bodies: Vec::new(),
             soft: Default::default(),
+            saved: StateRecorder::default(),
             groups: vec![
                 Box::<scene_character::Group>::default(),
                 Box::<scene_character_virtual::Group>::default(),
@@ -363,6 +365,16 @@ impl SceneFile {
                 "time_step" => {
                     line.word();
                     (self.delta_time, self.collision_steps) = (line.get(), line.get());
+                }
+                "save_state" => {
+                    line.word();
+                    self.saved = StateRecorder::default();
+                    self.system.save_state(&mut self.saved, EStateRecorderState::ALL, None).unwrap();
+                }
+                "restore_state" => {
+                    line.word();
+                    self.saved.rewind();
+                    self.system.restore_state(&mut self.saved, None).unwrap();
                 }
                 "listener" => {
                     line.word();
