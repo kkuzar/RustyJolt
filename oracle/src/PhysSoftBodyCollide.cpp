@@ -126,7 +126,7 @@ RefConst<Shape> sShape(In &i, bool &outStaticOnly)
 {
 	outStaticOnly = false;
 	Ref<Shape> shape;
-	int kind = i.Int(0, 14);
+	int kind = i.Int(0, 13);
 	switch (kind)
 	{
 	case 0:		shape = new SphereShape(i.Range(0.2f, 2.0f)); break;
@@ -165,20 +165,23 @@ RefConst<Shape> sShape(In &i, bool &outStaticOnly)
 	case 10:	{ Vec3 h = i.V3(0.3f, 1.5f), s = i.V3(0.5f, 1.5f); shape = new ScaledShape(new BoxShape(h, 0.05f), s); break; }
 	case 11:	{ Vec3 p = i.V3(-1, 1); Quat q = i.Rot(); shape = new RotatedTranslatedShape(p, q, new CapsuleShape(0.5f, 0.4f)); break; }
 	case 12:	{ Vec3 offset = i.V3(-1, 1); shape = new OffsetCenterOfMassShape(new SphereShape(i.Range(0.3f, 1.5f)), offset); break; }
-	case 13:
-		{
-			// The bounds of the soft body, with the vertex radius, decide which children are found
-			StaticCompoundShapeSettings compound;
-			for (int c = i.Int(2, 4); c > 0; --c)
-			{
-				Vec3 p = i.V3(-3, 3);
-				compound.AddShape(p, Quat::sIdentity(), new SphereShape(i.Range(0.1f, 0.5f)));
-			}
-			shape = compound.Create().Get();
-			break;
-		}
 	default:	shape = new EmptyShape; outStaticOnly = true; break;
 	}
+	shape->SetUserData(uint64(i.Int(0, 7)));
+	return shape;
+}
+
+/// Small spheres far apart: the bounds of the soft body, with the vertex radius, decide which of them are found
+RefConst<Shape> sCompound(In &i, bool &outStaticOnly)
+{
+	outStaticOnly = false;
+	StaticCompoundShapeSettings compound;
+	for (int c = i.Int(2, 6); c > 0; --c)
+	{
+		Vec3 p = i.V3(-4, 4);
+		compound.AddShape(p, Quat::sIdentity(), new SphereShape(i.Range(0.1f, 0.5f)));
+	}
+	Ref<Shape> shape = compound.Create().Get();
 	shape->SetUserData(uint64(i.Int(0, 7)));
 	return shape;
 }
@@ -191,7 +194,7 @@ void sLeaves(Out &o, const Array<SoftBodyMotionProperties::LeafShape> &inShapes)
 }
 
 /// Bodies around one soft body: the found shapes and sensors, the calls, the planes of the vertices and the sensors
-void sCollide(In &i, Out &o, bool inDense)
+void sCollide(In &i, Out &o, bool inDense, bool inCompounds = false)
 {
 	Layers layers;
 	layers.mLayerVsBroadPhase = i.Int(0, 3) == 0? i.Int(0, 63) : 63;
@@ -245,7 +248,7 @@ void sCollide(In &i, Out &o, bool inDense)
 	Quat rotation = i.Rot();
 	SoftBodyCreationSettings soft_settings(shared, base + position, rotation, ObjectLayer(i.Int(0, 2)));
 	soft_settings.mMakeRotationIdentity = i.Int(0, 1) != 0;
-	soft_settings.mVertexRadius = i.Int(0, 1) != 0? i.Range(0.0f, 0.5f) : 0.0f;
+	soft_settings.mVertexRadius = inCompounds? i.Range(0.5f, 1.5f) : i.Int(0, 1) != 0? i.Range(0.0f, 0.5f) : 0.0f;
 	soft_settings.mFriction = i.Range(0, 1);
 	soft_settings.mRestitution = i.Range(0, 1);
 	group(soft_settings.mCollisionGroup);
@@ -266,7 +269,7 @@ void sCollide(In &i, Out &o, bool inDense)
 	for (int b = 0; b < num_bodies; ++b)
 	{
 		bool static_only;
-		RefConst<Shape> shape = sShape(i, static_only);
+		RefConst<Shape> shape = inCompounds? sCompound(i, static_only) : sShape(i, static_only);
 		Vec3 p = inDense? i.V3(-2, 2) : i.V3(-4, 4);
 		Quat q = i.Rot();
 		EMotionType motion = EMotionType(i.Int(0, 2));
@@ -373,6 +376,7 @@ void sCollide(In &i, Out &o, bool inDense)
 Register sSoftBodyCollide("phys.soft_body_collide", {
 	{ "collide", [](In &i, Out &o) { sCollide(i, o, false); } },
 	// Many bodies close to a soft body with few vertices, or with contacts only after the first batch
-	{ "dense", [](In &i, Out &o) { sCollide(i, o, true); } } });
+	{ "dense", [](In &i, Out &o) { sCollide(i, o, true); } },
+	{ "compounds", [](In &i, Out &o) { sCollide(i, o, false, true); } } });
 
 } // namespace

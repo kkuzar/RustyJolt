@@ -30,10 +30,11 @@ struct Draw
 	bool		OneIn(int inN)							{ return Int(1, inN) == 1; }
 
 	/// The settings also accept negative values, so a few of them are
+	bool		Negative()								{ return !mBounded && OneIn(24); }
 	float		InvMass()
 	{
 		float v = mAllFixed || OneIn(4)? 0.0f : OneIn(3)? 1.0f : Range(0.01f, 10.0f);
-		return F(OneIn(24)? -v : v);
+		return F(Negative()? -v : v);
 	}
 	float		Compliance()
 	{
@@ -43,7 +44,7 @@ struct Draw
 			v = k < 4? Range(1.0e-4f, 0.01f) : k == 4? FLT_MAX : Range(0.01f, 1.0f);
 		else
 			v = k < 3? 0.0f : k == 3? 1.0e-7f : k == 4? FLT_MAX : Range(0.0f, 0.01f);
-		return F(OneIn(24)? -v : v);
+		return F(Negative()? -v : v);
 	}
 	Vec3		Small(float inRange)					{ float x = Range(-inRange, inRange), y = Range(-inRange, inRange), z = Range(-inRange, inRange); return Vec3(x, y, z); }
 	Quat		Rotation()								{ return Q(mRandom.Rot()); }
@@ -173,7 +174,7 @@ void sRun(uint32 inParts, In &i, Out &o, const std::function<void(SoftBodyMotion
 			{
 				uint32 v = vertex();
 				int k = d.Int(0, 7);
-				float max_distance = d.F(k == 0? 0.0f : k == 1? FLT_MAX : d.mScale * d.Range(0.0f, 2.0f));
+				float max_distance = d.F(k == 0? 0.0f : k == 1? FLT_MAX : (k == 2 && !d.mBounded? -1.0f : 1.0f) * d.mScale * d.Range(0.0f, 2.0f));
 				float back_stop_distance = d.F(d.OneIn(3)? FLT_MAX : d.mScale * d.Range(0.0f, 1.0f));
 				float radius = d.F(d.OneIn(8)? 0.0f : d.mScale * d.Range(0.0f, 2.0f));
 				s->mSkinnedConstraints.push_back(Settings::Skinned(v, max_distance, back_stop_distance, radius));
