@@ -163,6 +163,8 @@ impl Sample for TankTest {
         let tester = Arc::new(VehicleCollisionTesterRay::new(layers::MOVING, up, max_slope_angle));
         self.vehicle = Some(add_vehicle(context, self.tank_body, &vehicle, |vehicle| {
             vehicle.set_vehicle_collision_tester(tester);
+            let controller = vehicle.get_controller_as_mut::<TrackedVehicleController>();
+            controller.expect("it was made from its settings").set_rpm_meter(Vec3::new(0.0, 2.0, 0.0), 0.5);
         })?);
 
         // Create turret

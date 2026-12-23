@@ -848,6 +848,13 @@ impl Constraint for VehicleConstraint {
             controller: Some(self.controller.get_settings(vehicle)),
         }))
     }
+
+    #[cfg(feature = "debug-renderer")]
+    fn draw_constraint(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, bodies: Bodies) {
+        if let Some(body) = bodies.try_get(self.vehicle.body) {
+            self.draw(renderer, body);
+        }
+    }
 }
 
 /// The body of a wheel contact. C++ keeps using a dynamic body that was removed, which it cannot.
