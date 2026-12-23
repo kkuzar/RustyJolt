@@ -20,7 +20,6 @@ use rustyjolt_core::{
 };
 use rustyjolt_math::{Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square};
 use std::hint::black_box;
-use wide::f32x4;
 
 /// The velocities of both bodies. W has no meaning.
 pub(crate) struct Velocities {
@@ -318,6 +317,11 @@ impl ContactSolver {
         self.places.clear();
         self.bodies.clear();
         self.lambdas.clear();
+        let max_bodies = bodies.arrays().len() as usize;
+        if self.table.len() < max_bodies {
+            // Not with `resize`: this gets zeroed memory of the system, and pages that nobody reads cost nothing
+            self.table = vec![0; max_bodies];
+        }
         for handle in handles {
             let handle = handle.load(Relaxed);
             let c = contacts.get(handle);
@@ -336,9 +340,6 @@ impl ContactSolver {
         }
         let index = body.get_index() as usize;
         let body = body.get_index() | if motion_type == KINEMATIC { KINEMATIC_BODY } else { 0 };
-        if index >= self.table.len() {
-            self.table.resize((index + 1).next_power_of_two(), 0);
-        }
         let place = self.table[index];
         if self.bodies.get(place as usize) == Some(&body) {
             return place;
@@ -457,36 +458,6 @@ pub(crate) fn normals(v: Vec3) -> Points {
     [Lanes::splat(v.get_x()), Lanes::splat(v.get_y()), Lanes::splat(v.get_z())]
 }
 
-#[inline(always)]
-pub(crate) fn wide(v: Lanes) -> f32x4 {
-    f32x4::from_array(v.to_array())
-}
-
-#[inline(always)]
-fn from_wide(v: f32x4) -> Lanes {
-    let [x, y, z, w] = v.to_array();
-    Lanes::new(x, y, z, w)
-}
-
-/// `if a < b { x } else { y }` for each lane.
-#[inline(always)]
-pub(crate) fn select_less(a: Lanes, b: Lanes, x: Lanes, y: Lanes) -> Lanes {
-    from_wide(wide(a).simd_lt(wide(b)).bitselect(wide(x), wide(y)))
-}
-
-/// The square root of each lane.
-#[inline(always)]
-pub(crate) fn sqrt(v: Lanes) -> Lanes {
-    from_wide(wide(v).sqrt())
-}
-
-/// Rows from columns and columns from rows.
-#[inline(always)]
-pub(crate) fn transpose([a, b, c, d]: [Lanes; 4]) -> [Lanes; 4] {
-    let [a, b, c, d] = f32x4::transpose([wide(a), wide(b), wide(c), wide(d)]);
-    [from_wide(a), from_wide(b), from_wide(c), from_wide(d)]
-}
-
 /// `Mat44::multiply_3x3` with each point.
 #[inline(always)]
 pub(crate) fn multiply(m: &Columns, p: &Points) -> Points {
@@ -511,7 +482,7 @@ pub(crate) fn dot(a: &Points, b: &Points) -> Lanes {
 /// `effective_mass` for each lane.
 #[inline(always)]
 pub(crate) fn effective_masses(inverse: Lanes) -> Lanes {
-    select_less(inverse, Lanes::splat(f32::MIN_POSITIVE), Lanes::zero(), Lanes::splat(1.0) / inverse)
+    Lanes::select_less(inverse, Lanes::splat(f32::MIN_POSITIVE), Lanes::zero(), Lanes::splat(1.0) / inverse)
 }
 
 /// [`BodyRef::get_inverse_inertia_for_rotation`] times `scale`, faster when no axis is locked.
@@ -554,8 +525,8 @@ fn solve_position<const A: u8, const B: u8>(c: &Contact, bodies: Bodies, setting
     // maximum prevents a large impulse.
     let separations = (axis(0) + axis(1)) + (axis(2) + Lanes::zero()) + Lanes::splat(settings.penetration_slop);
     let min = Lanes::splat(-settings.max_penetration_distance);
-    let separations = select_less(separations, min, min, separations);
-    let hits = wide(separations).simd_lt(wide(Lanes::zero())).to_bitmask() & ((1 << c.num_points) - 1);
+    let separations = Lanes::select_less(separations, min, min, separations);
+    let hits = separations.less(Lanes::zero()) & ((1 << c.num_points) - 1);
     if hits != 0 {
         correct_position::<A, B>(c, bodies, settings.baumgarte, &r, &separations, hits, &rotations);
     }
@@ -588,14 +559,14 @@ fn correct_position<const A: u8, const B: u8>(
         let inertia = inverse_inertia(bodies.get(index1), &rotations[0], c.inv_inertia_scale1, c.dofs1);
         let [x, y, z] = multiply(&inertia, &r1_axis);
         inverse = Lanes::splat(c.inv_mass1) + dot(&[x, y, z], &r1_axis);
-        i1 = transpose([x, y, z, Lanes::zero()]);
+        i1 = Lanes::transpose([x, y, z, Lanes::zero()]);
     }
     if B == DYNAMIC {
         let r2_axis = cross(r2, &axis);
         let inertia = inverse_inertia(bodies.get(index2), &rotations[1], c.inv_inertia_scale2, c.dofs2);
         let [x, y, z] = multiply(&inertia, &r2_axis);
         inverse += Lanes::splat(c.inv_mass2) + dot(&[x, y, z], &r2_axis);
-        i2 = transpose([x, y, z, Lanes::zero()]);
+        i2 = Lanes::transpose([x, y, z, Lanes::zero()]);
     }
     let (effective_masses, separations) = (effective_masses(inverse).to_array(), separations.to_array());
 
@@ -698,6 +669,38 @@ mod tests {
         }
     }
 
+    struct Layers;
+
+    impl BroadPhaseLayerInterface for Layers {
+        fn get_num_broad_phase_layers(&self) -> u32 {
+            1
+        }
+
+        fn get_broad_phase_layer(&self, _: ObjectLayer) -> BroadPhaseLayer {
+            BroadPhaseLayer(0)
+        }
+    }
+
+    /// C++ corrects only a separation below 0.
+    #[test]
+    fn bodies_that_touch_need_no_correction() {
+        let manager = BodyManager::new(2, 0, std::sync::Arc::new(Layers));
+        let [body1, body2] = [EMotionType::Static, EMotionType::Dynamic].map(|motion_type| {
+            let shape = SphereShape::new(1.0, None).unwrap();
+            let (position, rotation) = (rustyjolt_math::RVec3::zero(), Quat::identity());
+            let settings = BodyCreationSettings::new(shape, position, rotation, motion_type, ObjectLayer(0));
+            manager.add_body(Body::new(&settings, &Layers).unwrap()).ok().unwrap()
+        });
+        let lock = manager.lock_all_bodies();
+        let normal = Quad([0.0, 1.0, 0.0, 0.0]);
+        let c = Contact { body1, body2, kind: 2, num_points: 1, normal, ..Contact::default() };
+        for (separation, is_corrected) in [(0.0, false), (-0.0, false), (0.1, false), (-0.1, true)] {
+            let settings = PhysicsSettings { penetration_slop: separation, ..PhysicsSettings::default() };
+            let result = solve_position::<STATIC, DYNAMIC>(&c, lock.bodies(), &settings);
+            assert_eq!(result, is_corrected, "{separation}");
+        }
+    }
+
     /// The functions for four points give the bits of the math library, also the sign of 0.
     #[test]
     fn points_have_the_bits_of_the_math_library() {
@@ -706,7 +709,7 @@ mod tests {
             (0..128).map(|i| Vec3::new(VALUES[i % 5], VALUES[i / 5 % 5], VALUES[i / 25 % 5])).collect();
         let bits = |v: Vec3| [0, 1, 2].map(|k| v[k].to_bits());
         for (n, p) in vectors.chunks_exact(4).enumerate() {
-            let [x, y, z, _] = transpose([p[0].into(), p[1].into(), p[2].into(), p[3].into()]);
+            let [x, y, z, _] = Lanes::transpose([p[0].into(), p[1].into(), p[2].into(), p[3].into()]);
             let points = [x, y, z];
             for &v in &vectors {
                 let q = Quat::new(v[0], v[1], v[2], VALUES[n % 4] + 0.1).normalized();

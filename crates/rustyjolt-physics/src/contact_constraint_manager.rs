@@ -8,7 +8,7 @@
 use crate::*;
 use contact_constraint::*;
 use contact_setup::ContactSetupPoints;
-use contact_solver::{Points, dot, multiply, normals, point, transpose, wide};
+use contact_solver::{Points, dot, multiply, normals, point};
 use rustyjolt_core::{
     Hash, StaticArray,
     sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard},
@@ -595,15 +595,15 @@ impl ContactWriter<'_> {
             // Take the impulse of a close point
             let max_dist_sq = Lanes::splat(self.context.settings.contact_point_preserve_lambda_max_dist_sq);
             let (old_local, old_lambdas) = old.points_in_lanes();
-            let old_points = (1 << old.num_points()) - 1;
             for (i, lambda) in lambdas.iter_mut().enumerate().take(m.on1.len()) {
                 // A bit for each old point that is close, as `Vec3::is_close`
                 let close = |k: usize| {
                     let (old, new) = (&old_local[k], normals(point(&local[k], i)));
                     let delta = [new[0] - old[0], new[1] - old[1], new[2] - old[2]];
-                    wide(dot(&delta, &delta)).simd_le(wide(max_dist_sq)).to_bitmask()
+                    dot(&delta, &delta).less_or_equal(max_dist_sq)
                 };
-                let close = close(0) & close(1) & old_points;
+                // Behind the last old point the impulse is 0, as without a close point
+                let close = close(0) & close(1);
                 if close != 0 {
                     *lambda = old_lambdas.to_array()[close.trailing_zeros() as usize & 3];
                 }
@@ -631,7 +631,7 @@ impl ContactWriter<'_> {
                 lambdas: Quad(lambdas).into(),
             };
             let transposed = |m: &Columns| {
-                let [x, y, z, _] = transpose([m.0[0], m.0[1], m.0[2], Lanes::zero()]);
+                let [x, y, z, _] = Lanes::transpose([m.0[0], m.0[1], m.0[2], Lanes::zero()]);
                 Columns([x, y, z])
             };
             let rotations = [transposed(&inverse1), transposed(&inverse2)];
@@ -723,7 +723,7 @@ impl ContactWriter<'_> {
 #[inline(always)]
 fn points_in_lanes(points: &[Vec3]) -> Points {
     let row = |i: usize| points.get(i).map_or(Lanes::zero(), |&p| p.into());
-    let [x, y, z, _] = transpose([row(0), row(1), row(2), row(3)]);
+    let [x, y, z, _] = Lanes::transpose([row(0), row(1), row(2), row(3)]);
     [x, y, z]
 }
 
