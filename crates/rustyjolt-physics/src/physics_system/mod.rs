@@ -13,10 +13,12 @@ mod integrate;
 mod process_body_pair;
 mod save_state;
 mod sleep;
+mod soft_body;
 mod solve;
 mod step_world;
 mod update;
 
+use crate::soft_body::SoftBodyContactListener;
 use crate::*;
 use physics_lock::EPhysicsLockTypes;
 use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
@@ -97,6 +99,7 @@ pub(crate) struct Options {
     pub previous_step_delta_time: f32,
     pub sim_shape_filter: Option<Arc<dyn SimShapeFilter>>,
     pub sim_collide_body_vs_body: SimCollideBodyVsBody,
+    pub soft_body_contact_listener: Option<Arc<dyn SoftBodyContactListener>>,
     #[cfg(test)]
     pub before_job: Option<Arc<dyn Fn(u32, &'static str) + Send + Sync>>,
 }
@@ -133,6 +136,7 @@ impl PhysicsSystem {
                     previous_step_delta_time: 0.0,
                     sim_shape_filter: None,
                     sim_collide_body_vs_body: Arc::new(Self::default_sim_collide_body_vs_body),
+                    soft_body_contact_listener: None,
                     #[cfg(test)]
                     before_job: None,
                 }),
@@ -186,6 +190,16 @@ impl PhysicsSystem {
     /// The listener.
     pub fn get_contact_listener(&self) -> Option<Arc<dyn ContactListener>> {
         self.shared.contacts.get_callbacks().listener
+    }
+
+    /// Sets the listener for the contacts of soft bodies.
+    pub fn set_soft_body_contact_listener(&self, listener: Option<Arc<dyn SoftBodyContactListener>>) {
+        let _old = self.change_options(|options| std::mem::replace(&mut options.soft_body_contact_listener, listener));
+    }
+
+    /// The listener.
+    pub fn get_soft_body_contact_listener(&self) -> Option<Arc<dyn SoftBodyContactListener>> {
+        self.options().soft_body_contact_listener.clone()
     }
 
     /// Sets how the friction of a contact is calculated. The default is `sqrt(f1 * f2)`.

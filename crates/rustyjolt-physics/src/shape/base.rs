@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::shape::scale_helpers::{is_zero_scale, make_non_zero_scale};
+use crate::soft_body::SoftBodyShape;
 use crate::*;
 use rustyjolt_core::sync::{AtomicU64, Ordering};
 use rustyjolt_geometry::{AABox, Plane};
@@ -541,6 +542,7 @@ shapes! { $
     OffsetCenterOfMass(OffsetCenterOfMassShape) as_offset_center_of_mass
     Mesh(MeshShape) as_mesh
     HeightField(HeightFieldShape) as_height_field
+    SoftBody(SoftBodyShape) as_soft_body
     Plane(PlaneShape) as_plane
     Empty(EmptyShape) as_empty
 }

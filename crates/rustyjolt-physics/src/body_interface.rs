@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::soft_body::SoftBodyCreationSettings;
 use crate::*;
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Mat44, Quat, RMat44, RVec3, Real, Vec3};
@@ -120,6 +121,28 @@ impl<'a> BodyInterface<'a> {
         Body::new(settings, &**self.bodies.get_broad_phase_layer_interface())
     }
 
+    /// Creates a soft body, which is not in the world before [`add_body`](Self::add_body).
+    pub fn create_soft_body(&self, settings: &SoftBodyCreationSettings) -> Result<BodyID, CreateBodyError> {
+        self.bodies.lock_context().check("BodyInterface::create_soft_body");
+        self.bodies.add_body(self.create_soft_body_without_id(settings)?).map_err(|_| CreateBodyError::Full)
+    }
+
+    /// As [`create_soft_body`](Self::create_soft_body) with an ID of the caller.
+    pub fn create_soft_body_with_id(
+        &self,
+        id: BodyID,
+        settings: &SoftBodyCreationSettings,
+    ) -> Result<(), CreateBodyError> {
+        self.bodies.lock_context().check("BodyInterface::create_soft_body_with_id");
+        let body = self.create_soft_body_without_id(settings)?;
+        self.bodies.add_body_with_custom_id(body, id).map_err(|_| CreateBodyError::InvalidID)
+    }
+
+    /// Creates a soft body without a lock. Drop it to destroy it.
+    pub fn create_soft_body_without_id(&self, settings: &SoftBodyCreationSettings) -> Result<Body, CreateBodyError> {
+        Body::new_soft(settings, &**self.bodies.get_broad_phase_layer_interface())
+    }
+
     /// Gives a body an ID. `Err` returns the body when the maximum is reached.
     pub fn assign_body_id(&self, body: Body) -> Result<BodyID, Body> {
         self.bodies.lock_context().check("BodyInterface::assign_body_id");
@@ -191,6 +214,21 @@ impl<'a> BodyInterface<'a> {
     /// If a body is in the world.
     pub fn is_added(&self, id: BodyID) -> bool {
         self.read("BodyInterface::is_added", id, false, |body| body.is_in_broad_phase())
+    }
+
+    /// [`create_soft_body`](Self::create_soft_body) and [`add_body`](Self::add_body).
+    pub fn create_and_add_soft_body(
+        &self,
+        settings: &SoftBodyCreationSettings,
+        activation: EActivation,
+    ) -> Result<BodyID, CreateBodyError> {
+        self.bodies.lock_context().check("BodyInterface::create_and_add_soft_body");
+        let id = self.create_soft_body(settings)?;
+        if self.add_body(id, activation).is_err() {
+            self.destroy_body(id);
+            return Err(CreateBodyError::OutOfNodes);
+        }
+        Ok(id)
     }
 
     /// [`create_body`](Self::create_body) and [`add_body`](Self::add_body).

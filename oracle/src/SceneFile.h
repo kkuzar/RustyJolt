@@ -23,6 +23,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <PerformanceTest/Layers.h>
 #include <PerformanceTest/PerformanceTestScene.h>
+#include "SceneSoftBody.h"
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -100,6 +101,7 @@ public:
 		Execute(inSystem, mStep++);
 	}
 
+	SoftScene			mSoft;														///< The soft body lines
 	int					mSteps = 0;
 	int					mMaxThreads = INT_MAX;
 	bool				mChangeContacts = false;									///< If the listener changes the settings of contacts
@@ -166,6 +168,8 @@ private:
 				Execute(inSystem, line);
 				End(line);
 			}
+		if (inStep >= 0)
+			mSoft.Update(inSystem, mDeltaTime);
 	}
 
 	void				Execute(PhysicsSystem &ioSystem, Line &ioLine)
@@ -180,6 +184,8 @@ private:
 			mCollisionSteps = Get<int>(ioLine);
 			return;
 		}
+		if (mSoft.Execute(ioSystem, mBodies, command, ioLine))
+			return;
 		size_t index = Get<size_t>(ioLine);
 		if (index >= mBodies.size())
 			Fail(ioLine);
