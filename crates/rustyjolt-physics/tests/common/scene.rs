@@ -18,6 +18,11 @@ use std::sync::{Arc, Mutex};
 const NON_MOVING: ObjectLayer = ObjectLayer(0);
 const MOVING: ObjectLayer = ObjectLayer(1);
 
+#[path = "logging_soft_body_contact_listener.rs"]
+mod logging_soft_body_contact_listener;
+#[path = "scene_soft_body.rs"]
+mod scene_soft_body;
+
 /// `PerformanceTest/Layers.h`: layer 0 does not move and collides only with layer 1. The broad phase layers are the
 /// same.
 pub struct Layers;
@@ -275,6 +280,7 @@ pub struct SceneFile {
     collision_steps: u32,
     commands: Vec<(Option<usize>, Vec<String>)>,
     bodies: Vec<BodyID>,
+    soft: scene_soft_body::SoftScene,
 }
 
 impl SceneFile {
@@ -307,6 +313,7 @@ impl SceneFile {
             collision_steps: 1,
             commands,
             bodies: Vec::new(),
+            soft: Default::default(),
         }
     }
 
@@ -324,9 +331,14 @@ impl SceneFile {
                     let body = self.bodies[line.get::<usize>()];
                     self.system.add_step_listener(Arc::new(Listener(body, AtomicU32::new(0))));
                 }
+                "soft_attributes" | "soft_body" | "soft_listener" | "custom_update" | "skin" | "vertex_velocity"
+                | "vertex_inv_mass" => self.soft.execute(&self.system, &mut self.bodies, &mut line),
                 _ => execute(self.system.get_body_interface(), &mut self.bodies, &mut line),
             }
             assert_eq!(line.0.len(), 0, "{words:?} is too long");
+        }
+        if step.is_some() {
+            self.soft.update(&self.system, self.delta_time);
         }
     }
 }
@@ -338,6 +350,14 @@ pub fn trace(name: &str, num_threads: usize, golden: &Trace) -> Trace {
     scene.system.set_contact_listener(Some(log.clone()));
     scene.system.set_body_activation_listener(Some(log.clone()));
     scene.execute(None);
+    // Only for these scenes: with a listener, sensors are handled differently
+    if !scene.soft.listener.is_empty() {
+        let listener = logging_soft_body_contact_listener::LoggingSoftBodyContactListener {
+            log: log.clone(),
+            modes: scene.soft.listener.clone(),
+        };
+        scene.system.set_soft_body_contact_listener(Some(Arc::new(listener)));
+    }
     scene.system.optimize_broad_phase().unwrap();
 
     let jobs = jobs(num_threads.min(scene.max_threads));

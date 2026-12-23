@@ -6,6 +6,7 @@
 //! What the jobs of an update share. C++ calls it `PhysicsUpdateContext`.
 
 use super::{Options, SystemShared};
+use crate::soft_body::SoftBodyUpdate;
 use crate::*;
 use rustyjolt_core::sync::{AtomicU32, Mutex, MutexGuard, Ordering::Relaxed, RwLock, RwLockReadGuard};
 use rustyjolt_core::{JobHandle, JobScope};
@@ -149,6 +150,10 @@ pub struct Step {
     /// By place in the list of active bodies: the place in [`Self::ccd_bodies`], or [`Self::NO_CCD_BODY`]. Not set when no
     /// active body has [`EMotionQuality::LinearCast`].
     pub active_body_to_ccd_body: OnceLock<Box<[AtomicU32]>>,
+
+    /// The soft bodies, in the order of their IDs. The job that prepares them sets it.
+    #[allow(dead_code)] // S9 uses it
+    pub soft_bodies: OnceLock<Vec<SoftBodyUpdate>>,
 
     pub jobs: StepJobs,
 }

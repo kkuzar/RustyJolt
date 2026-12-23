@@ -6,7 +6,9 @@
 //! `PhysicsSystem::update`: the locks, the graph of the jobs, and what happens after a panic.
 
 use super::step_world::{MAX_CONCURRENCY, Step, StepJobs, StepWorld, lock};
-use super::{SystemShared, body_pair_queue::BodyPairQueues, ccd, find_collisions, gravity, integrate, solve};
+use super::{
+    SystemShared, body_pair_queue::BodyPairQueues, ccd, find_collisions, gravity, integrate, soft_body, solve,
+};
 use crate::*;
 use rustyjolt_core::sync::{AtomicU32, MutexGuard, Ordering::Relaxed};
 use rustyjolt_core::{Barrier, JobHandle, JobScope, JobSystem};
@@ -423,12 +425,7 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
         jobs.body_set_island_index.remove_dependency();
 
         // Waits for: solve position constraints
-        jobs.soft_body_prepare.set(create.jobs("SoftBodyPrepare", 1, max_concurrency, |_, step, _| {
-            // There are no soft bodies yet
-            if !step.is_last {
-                step.jobs.start_next_step.remove_dependency();
-            }
-        }));
+        jobs.soft_body_prepare.set(create.jobs("SoftBodyPrepare", 1, max_concurrency, soft_body::prepare));
 
         jobs.solve_position_constraints.remove_dependency();
     }

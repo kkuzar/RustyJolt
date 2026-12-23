@@ -31,6 +31,7 @@ mod ray_shape_tests;
 mod sensor_tests;
 mod shape_filter_tests;
 mod shape_tests;
+mod soft_body_tests;
 mod sub_shape_id_test;
 mod tapered_capsule_shape_tests;
 mod tapered_cylinder_shape_tests;
