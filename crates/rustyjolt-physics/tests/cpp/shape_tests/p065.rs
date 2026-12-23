@@ -53,7 +53,7 @@ fn save_mesh_shape() {
 // CPP: ShapeTests::TestMeshShapePerTriangleUserData
 #[test]
 fn mesh_shape_per_triangle_user_data() {
-    let mut random = Random::new(1);
+    let mut random = Random::default();
 
     // A regular grid of triangles, in 2 lists
     let mut triangles = [Vec::new(), Vec::new()];
@@ -71,6 +71,7 @@ fn mesh_shape_per_triangle_user_data() {
     // A compound with 2 meshes, each with its triangles in a random order
     let mut compound_settings = StaticCompoundShapeSettings::default();
     for t in &mut triangles {
+        // C++ uses `std::shuffle`, whose order differs between standard libraries. The checks do not depend on it.
         for i in (1..t.len()).rev() {
             t.swap(i, random.bits() as usize % (i + 1));
         }

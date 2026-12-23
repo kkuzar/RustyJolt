@@ -36,6 +36,12 @@ impl Draw {
         if self.one_in(8) {
             return Quat::identity();
         }
+        if self.one_in(4) {
+            let axis = self.int(3);
+            let v = if self.one_in(2) { -std::f32::consts::FRAC_1_SQRT_2 } else { std::f32::consts::FRAC_1_SQRT_2 };
+            let [x, y, z] = std::array::from_fn(|i| if i as u32 == axis { v } else { 0.0 });
+            return Quat::new(x, y, z, std::f32::consts::FRAC_1_SQRT_2);
+        }
         loop {
             let [x, y, z, w] = std::array::from_fn(|_| self.f(-1.0, 1.0));
             let q = Quat::new(x, y, z, w);
@@ -205,21 +211,53 @@ impl Words {
     }
 }
 
-/// Runs a query with a collector of all hits or of the closest hit and writes the hits.
+/// Rejects about 1 in 8 of the shapes and pairs, by their types, paths and a salt; without a salt none.
+struct Filter(u32);
+
+impl Filter {
+    fn accept(&self, value: u32) -> bool {
+        self.0 == 0 || (self.0 ^ value).wrapping_mul(0x9e37_79b1) >> 29 != 0
+    }
+}
+
+/// The type and the path of a shape as one number.
+fn key(shape: &Shape, id: SubShapeID) -> u32 {
+    id.get_value().wrapping_add(shape.get_sub_type() as u32)
+}
+
+impl ShapeFilter for Filter {
+    fn should_collide(&self, shape2: &Shape, id2: SubShapeID, _: BodyID) -> bool {
+        self.accept(key(shape2, id2))
+    }
+
+    fn should_collide_pair(&self, s1: &Shape, id1: SubShapeID, s2: &Shape, id2: SubShapeID, _: BodyID) -> bool {
+        self.accept(key(s1, id1).wrapping_add(key(s2, id2).wrapping_mul(3)))
+    }
+}
+
+/// Runs a query with a collector of all hits, of the closest or of any hit, and writes the hits.
 fn query<R: CollisionResult + Clone, T: CollisionCollectorTraits>(
     r: &mut Draw,
     words: &mut Words,
     run: impl FnOnce(&mut dyn CollisionCollector<R, T>),
     write: fn(&mut Words, &R),
 ) {
-    let hits = if r.one_in(3) {
-        let mut closest = ClosestHitCollisionCollector::<R, T>::default();
-        run(&mut closest);
-        closest.hit.into_iter().collect()
-    } else {
-        let mut all = AllHitCollisionCollector::<R, T>::default();
-        run(&mut all);
-        all.hits
+    let hits = match r.int(4) {
+        0 => {
+            let mut closest = ClosestHitCollisionCollector::<R, T>::default();
+            run(&mut closest);
+            closest.hit.into_iter().collect()
+        }
+        1 => {
+            let mut any = AnyHitCollisionCollector::<R, T>::default();
+            run(&mut any);
+            any.hit.into_iter().collect()
+        }
+        _ => {
+            let mut all = AllHitCollisionCollector::<R, T>::default();
+            run(&mut all);
+            all.hits
+        }
     };
     words.u32(hits.len() as u32);
     hits.iter().for_each(|hit| write(words, hit));
@@ -232,6 +270,10 @@ fn settings(r: &mut Draw, settings: &mut CollideSettingsBase) {
         if r.one_in(2) { ECollectFacesMode::CollectFaces } else { ECollectFacesMode::NoFaces };
     if r.one_in(2) {
         settings.active_edge_movement_direction = r.v(-1.0, 1.0);
+    }
+    if r.one_in(4) {
+        settings.collision_tolerance = 1.0e-3;
+        settings.penetration_tolerance = 1.0e-2;
     }
 }
 
@@ -253,6 +295,8 @@ fn pair(kind1: &Kind, kind2: &Kind, seed: u32) -> [u64; 3] {
     let transform1 = r.transform(1.0);
     let transform2 = r.transform(1.0);
     let supported = !kind1.is_static || !kind2.is_static;
+    let filter = Filter(if r.one_in(3) { r.0.bits() | 1 } else { 0 });
+    let filter = ShapeFilterArg::new(&filter);
 
     let mut collide = Words::default();
     {
@@ -278,7 +322,7 @@ fn pair(kind1: &Kind, kind2: &Kind, seed: u32) -> [u64; 3] {
                         id2,
                         &s,
                         collector,
-                        ShapeFilterArg::default(),
+                        filter,
                     );
                 },
                 Words::collide_hit,
@@ -312,7 +356,7 @@ fn pair(kind1: &Kind, kind2: &Kind, seed: u32) -> [u64; 3] {
                         &s,
                         &shape2,
                         scale2,
-                        ShapeFilterArg::default(),
+                        filter,
                         &transform2,
                         id1,
                         id2,
@@ -345,7 +389,7 @@ fn pair(kind1: &Kind, kind2: &Kind, seed: u32) -> [u64; 3] {
             treat_convex_as_solid: r.one_in(2),
         };
         let mut all = AllHitCollisionCollector::default();
-        shape2.cast_ray_all(&ray, &s, id, &mut all, ShapeFilterArg::default());
+        shape2.cast_ray_all(&ray, &s, id, &mut all, filter);
         rays.u32(all.hits.len() as u32);
         for h in &all.hits {
             rays.f32(h.fraction);
@@ -354,7 +398,7 @@ fn pair(kind1: &Kind, kind2: &Kind, seed: u32) -> [u64; 3] {
 
         let mut points = AllHitCollisionCollector::default();
         let point = r.v(-1.5, 1.5);
-        shape2.collide_point(point, id, &mut points, ShapeFilterArg::default());
+        shape2.collide_point(point, id, &mut points, filter);
         rays.u32(points.hits.len() as u32);
         points.hits.iter().for_each(|h| rays.u32(h.sub_shape_id2.get_value()));
     }

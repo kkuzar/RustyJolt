@@ -28,6 +28,7 @@
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/TriangleShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/ShapeFilter.h>
 
 namespace { // Other files have types and functions with these names
 
@@ -41,6 +42,12 @@ struct Draw
 	{
 		if (Int(8) == 0)
 			return Quat::sIdentity();
+		if (Int(4) == 0)
+		{
+			uint32 axis = Int(3);
+			float v = Int(2) == 0? -0.70710677f : 0.70710677f;
+			return Quat(axis == 0? v : 0.0f, axis == 1? v : 0.0f, axis == 2? v : 0.0f, 0.70710677f);
+		}
 		for (;;)
 		{
 			float x = F(-1, 1), y = F(-1, 1), z = F(-1, 1), w = F(-1, 1);
@@ -181,19 +188,46 @@ void sWrite(Out &o, const ShapeCastResult &h)
 	o(h.mFraction, h.mIsBackFaceHit);
 }
 
-/// Runs a query with a collector of all hits or of the closest hit and writes the hits
+/// Rejects about 1 in 8 of the shapes and pairs, by their types, paths and a salt; without a salt none
+struct Filter final : public ShapeFilter
+{
+	static bool sAccept(uint32 inSalt, uint32 inValue) { return inSalt == 0 || (((inSalt ^ inValue) * 0x9e3779b1U) >> 29) != 0; }
+
+	bool ShouldCollide(const Shape *inShape2, const SubShapeID &inID2) const override
+	{
+		return sAccept(mSalt, inID2.GetValue() + uint32(inShape2->GetSubType()));
+	}
+
+	bool ShouldCollide(const Shape *inShape1, const SubShapeID &inID1, const Shape *inShape2, const SubShapeID &inID2) const override
+	{
+		return sAccept(mSalt, inID1.GetValue() + uint32(inShape1->GetSubType()) + 3 * (inID2.GetValue() + uint32(inShape2->GetSubType())));
+	}
+
+	uint32 mSalt;
+};
+
+/// Runs a query with a collector of all hits, of the closest or of any hit, and writes the hits
 template <class C, class F> void sQuery(Draw &r, Out &o, const F &inQuery)
 {
 	AllHitCollisionCollector<C> all;
 	ClosestHitCollisionCollector<C> closest;
-	if (r.Int(3) == 0)
+	AnyHitCollisionCollector<C> any;
+	switch (r.Int(4))
 	{
+	case 0:
 		inQuery(static_cast<C &>(closest));
 		if (closest.HadHit())
 			all.mHits.push_back(closest.mHit);
-	}
-	else
+		break;
+	case 1:
+		inQuery(static_cast<C &>(any));
+		if (any.HadHit())
+			all.mHits.push_back(any.mHit);
+		break;
+	default:
 		inQuery(static_cast<C &>(all));
+		break;
+	}
 	o(uint32(all.mHits.size()));
 	for (const auto &h : all.mHits)
 		sWrite(o, h);
@@ -205,6 +239,11 @@ void sSettings(Draw &r, CollideSettingsBase &ioSettings)
 	ioSettings.mCollectFacesMode = r.Int(2) == 0? ECollectFacesMode::CollectFaces : ECollectFacesMode::NoFaces;
 	if (r.Int(2) == 0)
 		ioSettings.mActiveEdgeMovementDirection = r.V(-1, 1);
+	if (r.Int(4) == 0)
+	{
+		ioSettings.mCollisionTolerance = 1.0e-3f;
+		ioSettings.mPenetrationTolerance = 1.0e-2f;
+	}
 }
 
 EBackFaceMode sBackFaces(Draw &r) { return r.Int(2) == 0? EBackFaceMode::IgnoreBackFaces : EBackFaceMode::CollideWithBackFaces; }
@@ -227,6 +266,8 @@ void sPair(const Kind &inKind1, const Kind &inKind2, In &i, Out &o)
 	Mat44 transform1 = r.Transform(1);
 	Mat44 transform2 = r.Transform(1);
 	bool supported = !inKind1.mStatic || !inKind2.mStatic;
+	Filter filter;
+	filter.mSalt = r.Int(3) == 0? r.mRandom() | 1 : 0;
 
 	Out collide;
 	{
@@ -238,7 +279,7 @@ void sPair(const Kind &inKind1, const Kind &inKind2, In &i, Out &o)
 		SubShapeIDCreator id2 = sID(r);
 		if (supported)
 			sQuery<CollideShapeCollector>(r, collide, [&](CollideShapeCollector &ioCollector) {
-				CollisionDispatch::sCollideShapeVsShape(shape1, shape2, scale1, scale2, transform1, transform2, id1, id2, settings, ioCollector); });
+				CollisionDispatch::sCollideShapeVsShape(shape1, shape2, scale1, scale2, transform1, transform2, id1, id2, settings, ioCollector, filter); });
 	}
 	sHash(o, collide);
 
@@ -260,7 +301,7 @@ void sPair(const Kind &inKind1, const Kind &inKind2, In &i, Out &o)
 		{
 			ShapeCast shape_cast(shape1, scale1, Mat44::sRotationTranslation(rotation, start), direction);
 			sQuery<CastShapeCollector>(r, cast, [&](CastShapeCollector &ioCollector) {
-				CollisionDispatch::sCastShapeVsShapeLocalSpace(shape_cast, settings, shape2, scale2, { }, transform2, id1, id2, ioCollector); });
+				CollisionDispatch::sCastShapeVsShapeLocalSpace(shape_cast, settings, shape2, scale2, filter, transform2, id1, id2, ioCollector); });
 		}
 	}
 	sHash(o, cast);
@@ -281,14 +322,14 @@ void sPair(const Kind &inKind1, const Kind &inKind2, In &i, Out &o)
 		settings.mBackFaceModeConvex = sBackFaces(r);
 		settings.mTreatConvexAsSolid = r.Int(2) == 0;
 		AllHitCollisionCollector<CastRayCollector> all;
-		shape2->CastRay(ray, settings, id, all);
+		shape2->CastRay(ray, settings, id, all, filter);
 		rays(uint32(all.mHits.size()));
 		for (const RayCastResult &h : all.mHits)
 			rays(h.mFraction, h.mSubShapeID2.GetValue());
 
 		AllHitCollisionCollector<CollidePointCollector> points;
 		Vec3 point = r.V(-1.5f, 1.5f);
-		shape2->CollidePoint(point, id, points);
+		shape2->CollidePoint(point, id, points, filter);
 		rays(uint32(points.mHits.size()));
 		for (const CollidePointResult &h : points.mHits)
 			rays(h.mSubShapeID2.GetValue());
