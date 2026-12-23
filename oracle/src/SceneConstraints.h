@@ -150,6 +150,7 @@ private:
 	void				Add(PhysicsSystem &ioSystem, const BodyID &inID1, const BodyID &inID2, const TwoBodyConstraintSettings &inSettings)
 	{
 		mConstraints.push_back(ioSystem.GetBodyInterface().CreateConstraint(&inSettings, inID1, inID2));
+		sClearPathPadding(*mConstraints.back());
 		ioSystem.AddConstraint(mConstraints.back());
 	}
 

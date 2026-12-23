@@ -23,7 +23,8 @@ pub struct PathPoint {
 /// sharp corners.
 ///
 /// `rustyjolt_stream::save_object` and `restore_object::<dyn PathConstraintPath>` are `SaveBinaryState` and
-/// `sRestoreFromBinaryState` of C++.
+/// `sRestoreFromBinaryState` of C++. To match the streams of C++, the [`BinaryState`] of a path of the user must save
+/// [`is_looping`](Self::is_looping) first.
 pub trait PathConstraintPath: SerializableObject + BinaryState {
     /// The fraction at the end of the path.
     fn get_path_max_fraction(&self) -> f32;

@@ -5,19 +5,11 @@
 
 //! Gear, rack and pinion, and pulley constraints with results that are known without C++, which has no test for them.
 
-#[path = "common/logging_contact_listener.rs"]
-#[allow(dead_code)]
-mod logging_contact_listener;
 #[path = "common/physics_test_context.rs"]
 mod physics_test_context;
 #[path = "cpp/test_layers.rs"]
 #[allow(dead_code)]
 mod test_layers;
-
-/// Where `physics_test_context.rs` finds the listener in the tests of C++.
-mod contact_listener_tests {
-    pub(crate) use crate::logging_contact_listener;
-}
 
 use physics_test_context::PhysicsTestContext;
 use rustyjolt_math::{Quat, RVec3, Real, Vec3, center_angle_around_zero};
