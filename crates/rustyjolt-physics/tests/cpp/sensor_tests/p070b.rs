@@ -15,27 +15,8 @@ use std::sync::Arc;
 
 const DISCRETE: EMotionQuality = EMotionQuality::Discrete;
 
-fn context() -> PhysicsTestContext {
-    PhysicsTestContext::new(1.0 / 60.0, 1)
-}
-
-fn listen(c: &PhysicsTestContext) -> Arc<LoggingContactListener> {
-    let listener = Arc::new(LoggingContactListener::default());
-    c.system.set_contact_listener(Some(listener.clone()));
-    listener
-}
-
-fn read<R>(c: &PhysicsTestContext, id: BodyID, f: impl FnOnce(BodyRef) -> R) -> R {
-    f(c.system.get_body_lock_interface().read(id).unwrap().body())
-}
-
-/// For the calls on a body that the body interface does with other effects.
-fn step(c: &PhysicsTestContext, id: BodyID, f: impl FnOnce(BodyStep)) {
-    f(c.system.get_body_lock_interface().write(id).unwrap().body().as_step());
-}
-
 fn island(c: &PhysicsTestContext, id: BodyID) -> u32 {
-    read(c, id, |b| b.get_island_index_internal())
+    c.read(id, |b| b.get_island_index_internal())
 }
 
 fn sensor_settings(motion: EMotionType, layer: ObjectLayer) -> BodyCreationSettings {
@@ -53,18 +34,18 @@ fn add_box(c: &PhysicsTestContext, position: RVec3, motion: EMotionType, activat
 
 /// A box that moves down through a sensor. With `sensor_first` false the sensor is created after the box.
 fn body_vs_sensor(motion: EMotionType, sensor_motion: EMotionType, sensor_first: bool) {
-    let c = context();
+    let c = PhysicsTestContext::default();
     if motion == Dynamic {
         c.zero_gravity();
     }
-    let listener = listen(&c);
+    let listener = c.listen();
     let add_sensor = || {
         let activation = if sensor_motion == Static { DontActivate } else { Activate };
         c.create_body(&sensor_settings(sensor_motion, layers::SENSOR), activation)
     };
     let add_body = || {
         let id = add_box(&c, RVec3::new(0.0, 2.0, 0.0), motion, Activate);
-        step(&c, id, |b| b.set_linear_velocity(Vec3::new(0.0, -1.0, 0.0)));
+        c.step(id, |b| b.set_linear_velocity(Vec3::new(0.0, -1.0, 0.0)));
         id
     };
     let (sensor, body) = if sensor_first {
@@ -131,8 +112,8 @@ fn sleeping_vs_sensor(c: &PhysicsTestContext, motion: EMotionType) -> [BodyID; 3
 // CPP: SensorTests::TestDynamicSleepingVsStaticSensor
 #[test]
 fn test_dynamic_sleeping_vs_static_sensor() {
-    let c = context();
-    let listener = listen(&c);
+    let c = PhysicsTestContext::default();
+    let listener = c.listen();
     let [sensor, floor, body] = sleeping_vs_sensor(&c, Static);
     let bi = c.system.get_body_interface();
 
@@ -166,8 +147,8 @@ fn test_dynamic_sleeping_vs_static_sensor() {
 // CPP: SensorTests::TestDynamicSleepingVsKinematicSensor
 #[test]
 fn test_dynamic_sleeping_vs_kinematic_sensor() {
-    let c = context();
-    let listener = listen(&c);
+    let c = PhysicsTestContext::default();
+    let listener = c.listen();
     // The sensor is active, so it keeps finding contacts with sleeping bodies
     let [sensor, floor, body] = sleeping_vs_sensor(&c, Kinematic);
     let bi = c.system.get_body_interface();
@@ -224,8 +205,8 @@ fn test_dynamic_sleeping_vs_kinematic_sensor() {
 #[test]
 fn test_sensor_vs_sensor() {
     for sensor_detects_sensor in [false, true] {
-        let c = context();
-        let listener = listen(&c);
+        let c = PhysicsTestContext::default();
+        let listener = c.listen();
 
         // Sensors collide in the moving layer, not in the sensor layer
         let layer = if sensor_detects_sensor { layers::MOVING } else { layers::SENSOR };
@@ -339,8 +320,8 @@ fn overriding(
     let bodies = positions.map(|position| {
         let (rotation, half_extent) = (Quat::identity(), Vec3::replicate(half_extent));
         let id = c.create_box(position, rotation, Dynamic, quality, layers::MOVING, half_extent, Activate);
-        step(c, id, |b| b.set_allow_sleeping(false));
-        step(c, id, |b| b.set_linear_velocity(velocity));
+        c.step(id, |b| b.set_allow_sleeping(false));
+        c.step(id, |b| b.set_linear_velocity(velocity));
         if let Some(restitution) = restitution {
             c.system.get_body_interface().set_restitution(id, restitution);
         }
@@ -354,7 +335,7 @@ fn overriding(
 // CPP: SensorTests::TestContactListenerMakesSensor
 #[test]
 fn test_contact_listener_makes_sensor() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     c.zero_gravity();
     let positions = [RVec3::new(-2.0, 2.0, 0.0), RVec3::new(2.0, 2.0, 0.0)];
     let velocity = Vec3::new(0.0, -1.0, 0.0);
@@ -391,7 +372,7 @@ fn test_contact_listener_makes_sensor() {
 // CPP: SensorTests::TestContactListenerMakesSensorCCD
 #[test]
 fn test_contact_listener_makes_sensor_ccd() {
-    let c = context();
+    let c = PhysicsTestContext::default();
     c.zero_gravity();
     let slop = c.system.get_physics_settings().penetration_slop;
     let positions = [RVec3::new(-0.5, 2.0, 0.0), RVec3::new(-0.5, -2.0, 0.0)];
@@ -423,8 +404,8 @@ fn test_contact_listener_makes_sensor_ccd() {
 // CPP: SensorTests::TestSensorVsStatic
 #[test]
 fn test_sensor_vs_static() {
-    let c = context();
-    let listener = listen(&c);
+    let c = PhysicsTestContext::default();
+    let listener = c.listen();
     let add_static = || {
         let (position, layer) = (RVec3::zero(), layers::NON_MOVING);
         c.create_sphere(position, 1.0, Static, DISCRETE, layer, DontActivate)
@@ -437,14 +418,14 @@ fn test_sensor_vs_static() {
     c.simulate_single_step();
     assert_eq!(listener.take().len(), 0);
 
-    step(&c, sensor, |b| b.set_collide_kinematic_vs_non_dynamic(true));
+    c.step(sensor, |b| b.set_collide_kinematic_vs_non_dynamic(true));
     c.simulate_single_step();
     let log = listener.take();
     assert_eq!(log.len(), 4); // With the validates
     assert!(contains(&log, EType::Add, static1, sensor));
     assert!(contains(&log, EType::Add, static2, sensor));
 
-    step(&c, sensor, |b| b.set_collide_kinematic_vs_non_dynamic(false));
+    c.step(sensor, |b| b.set_collide_kinematic_vs_non_dynamic(false));
     c.simulate_single_step();
     let log = listener.take();
     assert_eq!(log.len(), 2);

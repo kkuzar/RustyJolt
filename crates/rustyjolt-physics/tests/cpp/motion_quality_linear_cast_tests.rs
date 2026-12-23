@@ -5,13 +5,13 @@
 
 use crate::common::{Approx, assert_approx};
 use crate::contact_listener_tests::logging_contact_listener::{EType, LoggingContactListener, contains};
-use crate::physics_step_listener_tests::physics_test_context::PhysicsTestContext;
+use crate::physics_step_listener_tests::physics_test_context::{ActivationLog, PhysicsTestContext};
 use crate::test_layers::layers;
 use EActivation::{Activate, DontActivate};
 use EMotionType::{Dynamic, Static};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const BOX_EXTENT: f32 = 0.5;
 const FREQUENCY: f32 = 60.0;
@@ -22,31 +22,13 @@ const POS2: RVec3 = RVec3::new(1.0, 0.0, 0.0);
 const DISCRETE: EMotionQuality = EMotionQuality::Discrete;
 const LINEAR_CAST: EMotionQuality = EMotionQuality::LinearCast;
 
-/// The activated bodies: the part of `LoggingBodyActivationListener.h` that these tests use.
-#[derive(Default)]
-struct Activations(Mutex<Vec<BodyID>>);
-
-impl BodyActivationListener for Activations {
-    fn on_body_activated(&self, id: BodyID, _: u64) {
-        self.0.lock().unwrap().push(id);
-    }
-
-    fn on_body_deactivated(&self, _: BodyID, _: u64) {}
-}
-
 /// No gravity, a step of 1 / `FREQUENCY` and a contact listener.
 fn context() -> (PhysicsTestContext, Arc<LoggingContactListener>, f32) {
     let c = PhysicsTestContext::new(1.0 / FREQUENCY, 1);
     c.zero_gravity();
-    let listener = Arc::new(LoggingContactListener::default());
-    c.system.set_contact_listener(Some(listener.clone()));
+    let listener = c.listen();
     let slop = c.system.get_physics_settings().penetration_slop;
     (c, listener, slop)
-}
-
-/// For the calls on a body that the body interface does with other effects.
-fn step(c: &PhysicsTestContext, id: BodyID, f: impl FnOnce(BodyStep)) {
-    f(c.system.get_body_lock_interface().write(id).unwrap().body().as_step());
 }
 
 fn add_box(c: &PhysicsTestContext, position: RVec3, quality: EMotionQuality, activation: EActivation) -> BodyID {
@@ -56,7 +38,7 @@ fn add_box(c: &PhysicsTestContext, position: RVec3, quality: EMotionQuality, act
 
 fn add_moving_box(c: &PhysicsTestContext, position: RVec3, quality: EMotionQuality, velocity: Vec3) -> BodyID {
     let id = add_box(c, position, quality, Activate);
-    step(c, id, |b| b.set_linear_velocity(velocity));
+    c.step(id, |b| b.set_linear_velocity(velocity));
     id
 }
 
@@ -167,7 +149,7 @@ fn test_linear_cast_box_vs_linear_cast_box_inelastic() {
 /// A linear cast box hits a sleeping box, which wakes up and moves from the next step.
 fn vs_inactive(quality2: EMotionQuality) {
     let (c, listener, slop) = context();
-    let activations = Arc::new(Activations::default());
+    let activations = Arc::new(ActivationLog::default());
     c.system.set_body_activation_listener(Some(activations.clone()));
     let bi = c.system.get_body_interface();
     let box1 = add_moving_box(&c, POS1, LINEAR_CAST, VELOCITY);
@@ -185,7 +167,7 @@ fn vs_inactive(quality2: EMotionQuality) {
     check(&c, box1, touching, slop, new_velocity);
     check(&c, box2, POS2, 1.0e-6, new_velocity);
     assert!(bi.is_active(box2));
-    assert!(activations.0.lock().unwrap().contains(&box2));
+    assert!(activations.take().contains(&(true, box2)));
 
     c.simulate_single_step();
 
@@ -217,7 +199,7 @@ fn test_linear_cast_box_vs_inactive_discrete_box_angled() {
     let velocity = offset * (-FREQUENCY * 2.0);
 
     let (c, listener, slop) = context();
-    let activations = Arc::new(Activations::default());
+    let activations = Arc::new(ActivationLog::default());
     c.system.set_body_activation_listener(Some(activations.clone()));
     let bi = c.system.get_body_interface();
 
@@ -248,7 +230,7 @@ fn test_linear_cast_box_vs_inactive_discrete_box_angled() {
     assert_approx!(bi.get_linear_velocity(box2), new_velocity2, 1.0e-4);
     assert_approx!(bi.get_angular_velocity(box2), Vec3::zero(), 2.0e-4);
     assert!(bi.is_active(box2));
-    assert!(activations.0.lock().unwrap().contains(&box2));
+    assert!(activations.take().contains(&(true, box2)));
 }
 
 // CPP: MotionQualityLinearCastTests::TestLinearCastBoxVsFastDiscreteBox
