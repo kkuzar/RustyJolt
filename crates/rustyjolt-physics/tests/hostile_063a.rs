@@ -129,6 +129,17 @@ fn a_file_that_ends_too_early_is_an_error() {
     }
 }
 
+/// As in C++, a debug build asserts when a query uses a rotation that is not normalized. A release build must not panic.
+fn asserts(shape: &Shape) -> bool {
+    let is_inexact = |rotation: Quat| !rotation.is_normalized(1.0e-5);
+    cfg!(debug_assertions)
+        && (match shape {
+            Shape::RotatedTranslated(shape) => is_inexact(shape.get_rotation()),
+            Shape::StaticCompound(shape) => shape.get_sub_shapes().iter().any(|s| is_inexact(s.get_rotation())),
+            _ => false,
+        } || shape.save_sub_shape_state().iter().flatten().any(asserts))
+}
+
 /// Wrong bytes give an error or another shape that works.
 #[test]
 fn wrong_bytes_do_not_panic() {
@@ -139,7 +150,9 @@ fn wrong_bytes_do_not_panic() {
         change(&mut data);
         if let Ok(Some(shape)) = restore(&data) {
             assert_eq!(save(&restore(&save(&shape)).unwrap().unwrap()), save(&shape));
-            query(&shape);
+            if !asserts(&shape) {
+                query(&shape);
+            }
             num_shapes += 1;
         }
     };
@@ -470,6 +483,9 @@ fn scale_shape_allows_inexact_rotations() {
     for (shape, hash) in [(one, 0xcba9_77f0_3a08_b204), (settings.create().unwrap(), 0x40dc_8eb2_336c_8eab)] {
         let data = save(&shape.scale_shape(Vec3::new(1.0, 0.002, 1.0)).unwrap());
         assert_eq!(hash_bytes(&data, HASH_SEED), hash);
+        let restored = restore(&data).unwrap().unwrap();
+        assert_eq!(save(&restored), data);
+        query(&restored);
     }
 }
 
@@ -508,12 +524,23 @@ fn rotations_have_tolerances() {
         assert_eq!(save(&create(Quat::new(0.9e-6, 0.0, 0.0, w)).unwrap()), exact);
         assert_ne!(save(&create(Quat::new(1.1e-6, 0.0, 0.0, w)).unwrap()), exact);
     }
-    // In a file the length can only be above 1
-    let mut data = Vec::new();
-    create(Quat::identity()).unwrap().save_binary_state(&mut data).unwrap();
-    for (x, is_valid) in [(1.000_002_f32, true), (1.000_02, false)] {
-        data[49 + 4 + 16..][..4].copy_from_slice(&x.to_le_bytes());
-        assert_eq!(Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..])).is_ok(), is_valid);
+}
+
+/// `scale_shape` makes shapes with an inexact rotation, so a file can have each finite one.
+#[test]
+fn a_file_can_have_an_inexact_rotation() {
+    let compound = row([cube(), cube()]).create().unwrap();
+    let rotated = RotatedTranslatedShape::new(Vec3::one(), Quat::identity(), cube()).unwrap().into();
+    for (shape, rotation) in [(compound, 4 + 49 + 4 + 16), (rotated, 4 + 9 + 12)] {
+        for (x, is_valid) in [(1.000_02_f32, true), (3.0, true), (1.0e30, false), (f32::NAN, false)] {
+            let mut data = save(&shape);
+            data[rotation..][..4].copy_from_slice(&x.to_le_bytes());
+            let restored = restore(&data);
+            assert_eq!(restored.is_ok(), is_valid, "{x}");
+            if let Ok(Some(restored)) = restored {
+                assert_eq!(save(&restored), data);
+            }
+        }
     }
 }
 

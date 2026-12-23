@@ -97,8 +97,9 @@ impl RotatedTranslatedShape {
         Ok(shape)
     }
 
+    /// For a file. As in C++, the rotation can be inexact, because [`Shape::scale_shape`] makes such shapes.
     fn validate(&mut self) -> std::result::Result<(), ShapeError> {
-        self.validate_with(ROTATION_TOLERANCE)
+        self.validate_with(f32::MAX)
     }
 
     /// Tests the values and compares the rotation with the identity.
