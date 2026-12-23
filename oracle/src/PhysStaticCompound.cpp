@@ -16,8 +16,10 @@
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -72,14 +74,31 @@ Vec3 sPosition(In &i)
 	return position;
 }
 
-RefConst<Shape> sCompound(In &i, bool inPlane, int inDepth);
+/// Which static shapes to make. They do not collide with each other, and a path in a mesh needs a triangle.
+enum class EStatic { None, Plane, Any };
+
+RefConst<Shape> sCompound(In &i, EStatic inStatic, int inDepth);
 
 /// A shape without children, or a compound when inDepth > 0. One in two is in a decorator.
-RefConst<Shape> sShape(In &i, bool inPlane, int inDepth)
+RefConst<Shape> sShape(In &i, EStatic inStatic, int inDepth)
 {
 	RefConst<Shape> shape;
-	switch (i.Int(inPlane? 0 : 1, inDepth > 0? 9 : 7))
+	switch (i.Int(inStatic == EStatic::Any? -1 : inStatic == EStatic::Plane? 0 : 1, inDepth > 0? 10 : 8))
 	{
+	case -1: // 8 triangles
+		{
+			VertexList vertices;
+			IndexedTriangleList triangles;
+			for (int v = 0; v < 9; ++v)
+				vertices.push_back(Float3(1.5f * float(v % 3 - 1), i.Range(-0.5f, 0.5f), 1.5f * float(v / 3 - 1)));
+			for (uint32 v : { 0, 1, 3, 4 })
+			{
+				triangles.push_back(IndexedTriangle(v, v + 3, v + 4, 0));
+				triangles.push_back(IndexedTriangle(v, v + 4, v + 1, 0));
+			}
+			shape = MeshShapeSettings(vertices, triangles).Create().Get();
+		}
+		break;
 	case 0:
 		{
 			Vec3 normal = i.Dir();
@@ -113,8 +132,14 @@ RefConst<Shape> sShape(In &i, bool inPlane, int inDepth)
 	case 7:
 		shape = new EmptyShape(i.V3(-2, 2));
 		break;
+	case 8:
+		{
+			float half_height = i.Range(0.2f, 1.5f);
+			shape = new CapsuleShape(half_height, i.Range(0.2f, 1));
+		}
+		break;
 	default:
-		shape = sCompound(i, inPlane, inDepth - 1);
+		shape = sCompound(i, inStatic, inDepth - 1);
 		break;
 	}
 	switch (i.Int(0, 5))
@@ -138,7 +163,7 @@ RefConst<Shape> sShape(In &i, bool inPlane, int inDepth)
 	return shape;
 }
 
-RefConst<Shape> sCompound(In &i, bool inPlane, int inDepth)
+RefConst<Shape> sCompound(In &i, EStatic inStatic, int inDepth)
 {
 	int count = i.Int(2, inDepth > 0? 5 : 3);
 	if (inDepth > 0 && i.Int(0, 7) == 0)
@@ -149,7 +174,7 @@ RefConst<Shape> sCompound(In &i, bool inPlane, int inDepth)
 	{
 		Vec3 position = sPosition(i);
 		Quat rotation = sRotation(i);
-		RefConst<Shape> shape = sShape(i, inPlane, inDepth);
+		RefConst<Shape> shape = sShape(i, inStatic, inDepth);
 		settings.AddShape(position, rotation, shape, i.Bits());
 	}
 	settings.mUserData = i.Bits();
@@ -211,7 +236,7 @@ SubShapeID sLeaf(In &i, const Shape &inShape)
 
 void sQueries(In &i, Out &o)
 {
-	RefConst<Shape> shape = sCompound(i, true, 1);
+	RefConst<Shape> shape = sCompound(i, EStatic::Plane, 1);
 	const StaticCompoundShape *compound = static_cast<const StaticCompoundShape *>(shape.GetPtr());
 	AABox local = shape->GetLocalBounds();
 	o(shape->GetCenterOfMass(), local.mMin, local.mMax, shape->GetSubShapeIDBitsRecursive(), shape->GetInnerRadius(), shape->GetVolume(), shape->MustBeStatic());
@@ -274,7 +299,7 @@ template <class C> C &sCollector(In &i, AllHitCollisionCollector<C> &inAll, Clos
 
 void sRays(In &i, Out &o)
 {
-	RefConst<Shape> shape = sCompound(i, true, 1);
+	RefConst<Shape> shape = sCompound(i, EStatic::Any, 1);
 	TransformedShape context;
 	context.mBodyID = BodyID(7);
 	for (int n = 0; n < 4; ++n)
@@ -314,7 +339,7 @@ void sRays(In &i, Out &o)
 
 void sVolumes(In &i, Out &o)
 {
-	RefConst<Shape> shape = sCompound(i, true, 1);
+	RefConst<Shape> shape = sCompound(i, EStatic::Any, 1);
 	Vec3 scale = sScale(i, *shape);
 	Mat44 transform = i.Transform(2);
 	Vec3 position[8];
@@ -345,8 +370,8 @@ void sVolumes(In &i, Out &o)
 	}
 }
 
-/// The error or the bytes of the shape with its children, or only their hash
-void sWrite(Out &o, const Shape::ShapeResult &inResult, bool inHash = false)
+/// The hash of the error or of the bytes of the shape with its children
+void sWrite(Out &o, const Shape::ShapeResult &inResult)
 {
 	auto save = [](const Shape *inShape) {
 		std::ostringstream stream;
@@ -368,19 +393,7 @@ void sWrite(Out &o, const Shape::ShapeResult &inResult, bool inHash = false)
 	}
 	else
 		text = inResult.GetError().c_str();
-	o(inResult.IsValid(), uint32(text.size()));
-	if (inHash)
-		o(HashBytes(text.data(), uint(text.size())));
-	else
-	{
-		text.resize(AlignUp(text.size(), 4));
-		for (size_t n = 0; n < text.size(); n += 4)
-		{
-			uint32 word;
-			memcpy(&word, text.data() + n, 4);
-			o(word);
-		}
-	}
+	o(inResult.IsValid(), uint32(text.size()), HashBytes(text.data(), uint(text.size())));
 }
 
 /// Settings with 0 to 6 children, each a wrong or correct shape. Without a shape C++ crashes when there are more.
@@ -428,7 +441,7 @@ void sTree(In &i, Out &o)
 		settings.AddShape(position, Quat::sIdentity(), sphere);
 	}
 	Shape::ShapeResult result = settings.Create();
-	sWrite(o, result, true);
+	sWrite(o, result);
 	uint indices[40];
 	int found = static_cast<const StaticCompoundShape *>(result.Get().GetPtr())->GetIntersectingSubShapes(AABox(Vec3::sReplicate(-2), Vec3::sReplicate(3)), indices, 40);
 	o(found);
@@ -438,7 +451,7 @@ void sTree(In &i, Out &o)
 
 void sScaleShape(In &i, Out &o)
 {
-	RefConst<Shape> shape = i.Int(0, 2) == 0? sShape(i, false, 1) : sCompound(i, false, 1);
+	RefConst<Shape> shape = i.Int(0, 2) == 0? sShape(i, EStatic::None, 1) : sCompound(i, EStatic::None, 1);
 	for (int n = 0; n < 3; ++n)
 	{
 		Vec3 scale = i.V3(-2, 2);
@@ -450,17 +463,19 @@ void sScaleShape(In &i, Out &o)
 		case 2:		scale = Vec3::sReplicate(1.0f);		break;
 		default:	break;
 		}
-		sWrite(o, shape->ScaleShape(scale), true);
+		sWrite(o, shape->ScaleShape(scale));
 	}
 }
 
-/// Two shapes of which at least one is a compound, and at most one has a plane
+/// Two shapes of which at least one is a compound, and at most one has static shapes
 void sPair(In &i, RefConst<Shape> &outShape1, RefConst<Shape> &outShape2)
 {
-	bool plane1 = i.Int(0, 2) == 0;
+	EStatic static1 = EStatic::None, static2 = EStatic::Any;
+	if (i.Int(0, 2) == 0)
+		std::swap(static1, static2);
 	int compounds = i.Int(0, 2);
-	outShape1 = compounds == 0? sShape(i, plane1, 0) : sCompound(i, plane1, compounds == 1? 1 : 0);
-	outShape2 = compounds == 1? sShape(i, !plane1, 0) : sCompound(i, !plane1, compounds == 0? 1 : 0);
+	outShape1 = compounds == 0? sShape(i, static1, 0) : sCompound(i, static1, compounds == 1? 1 : 0);
+	outShape2 = compounds == 1? sShape(i, static2, 0) : sCompound(i, static2, compounds == 0? 1 : 0);
 }
 
 void sCollide(In &i, Out &o)

@@ -5,6 +5,7 @@
 
 use super::base::{TOO_DEEP, invalid};
 use super::decorated_shape::is_finite;
+use super::rotated_translated_shape::ROTATION_TOLERANCE;
 use crate::shape::scale_helpers::*;
 use crate::*;
 use rustyjolt_geometry::{AABox, Plane};
@@ -65,10 +66,10 @@ pub struct SubShape {
 }
 
 impl SubShape {
-    fn from_settings(settings: &SubShapeSettings) -> std::result::Result<Self, ShapeError> {
+    fn from_settings(settings: &SubShapeSettings, tolerance: f32) -> std::result::Result<Self, ShapeError> {
         let shape = settings.shape.get().ok_or(ShapeError("Sub shape is null!".into()))??;
         // C++ only asserts
-        if !settings.rotation.is_normalized(1.0e-5) {
+        if !settings.rotation.is_normalized(tolerance) {
             return Err(ShapeError("Rotation needs to be normalized!".into()));
         }
         let mut sub_shape = Self {
@@ -209,9 +210,13 @@ impl CompoundData {
     }
 
     /// The children, moved so that the center of mass is the origin. The bounds are still those of [`Self::empty`].
-    pub(super) fn from_settings(settings: &CompoundShapeSettings) -> std::result::Result<Self, ShapeError> {
-        let sub_shapes: Vec<_> =
-            settings.sub_shapes.iter().map(SubShape::from_settings).collect::<std::result::Result<_, _>>()?;
+    /// `tolerance` is that of the rotations.
+    pub(super) fn from_settings(
+        settings: &CompoundShapeSettings,
+        tolerance: f32,
+    ) -> std::result::Result<Self, ShapeError> {
+        let sub_shapes = settings.sub_shapes.iter().map(|s| SubShape::from_settings(s, tolerance));
+        let sub_shapes: Vec<_> = sub_shapes.collect::<std::result::Result<_, _>>()?;
         let mut data = Self { totals: Totals::new(sub_shapes.iter().map(|s| &s.shape))?, sub_shapes, ..Self::empty() };
 
         let mut mass = 0.0;
@@ -449,7 +454,7 @@ impl CompoundData {
             user_data.restore_binary_state(stream)?;
             transform.restore_binary_state(stream)?;
             let [position_com, rotation] = transform;
-            if !Quat::load_float3(rotation).is_normalized(1.0e-5) {
+            if !Quat::load_float3(rotation).is_normalized(ROTATION_TOLERANCE) {
                 return Err(invalid("Rotation needs to be normalized!"));
             }
             let is_rotation_identity = rotation == Float3::default();
