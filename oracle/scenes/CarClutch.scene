@@ -1,0 +1,60 @@
+# Clutches so strong that the speeds of engine and wheels cannot be solved, where the engine then runs free, and last
+# an engine whose inertia has no exact inverse
+steps 120
+hashes
+add static box 300 1 300 0.05  0 -1 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  0 1 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  8 1 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  16 1 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  24 1 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  32 1 0
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller transmission auto 0.5 0.3 0.5 4000 2000 1e+07
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+vehicle 1 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller transmission auto 0.5 0.3 0.5 4000 2000 1e+08
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+vehicle 2 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller transmission auto 0.5 0.3 0.5 4000 2000 1e+10
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+vehicle 3 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller transmission auto 0.5 0.3 0.5 4000 2000 1e+20
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+vehicle 4 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller engine 500 1000 6000 0.31 0.2
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+vehicle 5 wheeled ray 1
+vehicle_input 0 1 0 0 0
+vehicle_input 1 1 0 0 0
+vehicle_input 2 1 0 0 0
+vehicle_input 3 1 0 0 0
+vehicle_input 4 1 0 0 0
+activate 1
+activate 2
+activate 3
+activate 4
+activate 5
