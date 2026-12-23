@@ -182,18 +182,19 @@ fn edit(i: &mut In, o: &mut Out) {
     let block = shape.get_block_size();
     for _ in 0..6 {
         let kind = i.u32();
-        let flat = (shape.get_max_height_value() - shape.get_min_height_value()).abs() <= 0.1;
-        if kind < 2 && shape.get_stats().num_triangles > 0 && !flat {
+        let (low, high) = (shape.get_min_height_value(), shape.get_max_height_value());
+        if kind < 2 && shape.get_stats().num_triangles > 0 && (high - low).abs() > 0.1 {
             let [bx, by, blocks_x, blocks_y] = from_fn(|_| i.u32());
             let (sx, sy) = (block * blocks_x, block * blocks_y);
             let stride = sx + i.u32();
             let flip = i.u32() == 0;
             let mut heights = vec![0.0; (stride * sy + 1) as usize];
-            i.u32(); // The range
             let all_holes = i.u32() == 0;
             for y in 0..sy {
                 for x in 0..sx {
-                    heights[(y * stride + x) as usize] = if all_holes { NO_COLLISION } else { height(i) };
+                    let part = if all_holes { NO_COLLISION } else { height(i) };
+                    heights[(y * stride + x) as usize] =
+                        if part == NO_COLLISION { part } else { low + (0.5 + part) * (high - low) };
                 }
             }
             let threshold = if i.u32() == 0 { i.f32() } else { 0.996195 };

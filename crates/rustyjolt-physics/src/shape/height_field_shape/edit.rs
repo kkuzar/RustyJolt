@@ -104,6 +104,9 @@ impl HeightFieldShape {
     ///
     /// The blocks before the region are quantized again, so they lose some precision. Other threads can read the shape at
     /// the same time, see [`HeightFieldShape`].
+    ///
+    /// A height outside of the range of the shape is clamped to it. C++ does that with an `int` that can overflow above
+    /// the range, and then gives the bottom on x86 and the top on arm64; here it is always the top.
     pub fn set_heights(
         &self,
         x: u32,
