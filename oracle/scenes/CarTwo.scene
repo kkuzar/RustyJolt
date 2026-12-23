@@ -1,0 +1,99 @@
+# Cars that meet: head on, one drives onto a light box, a kinematic and a dynamic platform that is removed. Collision tests
+# in only some steps, with save and restore between them, gravity of a vehicle and several collision steps
+steps 480
+hashes
+add static box 300 1 300 0.05  0 -1 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  0 1.2 -8
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  0.4 1.2 8  rotation 0 1 0 0
+add dynamic box 1.5 0.1 1.5 0.05  10 0.1 6
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  10 1.2 0
+add kinematic box 2 0.1 3 0.05  20 0.1 0  velocity 0 0 1
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  20 1.4 0
+add dynamic box 2 0.2 3 0.05  30 0.2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  30 1.6 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  10 2.6 0.3
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 1
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 1 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 1
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 2 wheeled sphere 1 0.05
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 4 wheeled ray 1 every 3 3
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 1
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 6 wheeled cylinder 1 0.1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 8 wheeled ray 1 every 4 0
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+vehicle 9 wheeled ray 1
+vehicle_input 0 1 0 0 0
+vehicle_input 1 1 0 0 0
+vehicle_input 2 1 0 0 0
+vehicle_input 3 0.3 0.2 0 0
+vehicle_input 4 0.5 -0.3 0 0
+vehicle_input 5 -0.6 0 0 0
+step 91
+save
+step 140
+restore
+step 180
+remove 7
+destroy 7
+vehicle_input 4 1 0 0 0
+activate 8
+step 200
+vehicle_gravity 2 0 -20 2
+vehicle_input 3 -1 1 0 0
+step 250
+time_step 0.0333333333 2
+step 280
+time_step 0.0083333333 1
+vehicle_gravity 2 reset
+step 330
+time_step 0.0166666667 1
+remove 3
+destroy 3
+vehicle_input 0 -1 0.5 0 0
+vehicle_input 1 0 0 1 1
+step 420
+vehicle_input 0 0 0 1 0
+vehicle_input 1 0 0 1 0
+vehicle_input 2 0 0 1 0
+vehicle_input 3 0 0 1 0
+vehicle_input 4 0 0 1 0
+vehicle_input 5 0 0 1 0

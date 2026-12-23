@@ -44,7 +44,23 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `enable c 0/1`, `remove_constraint c` | `SetEnabled`, `RemoveConstraint` |
 | `save`, `restore` | keeps the state of the system in memory and goes back to it. The step listeners do not go back |
 
-`i` is the number of the body in the order of `add`, from 0. It is also the user data. A body that did not fit has a number too.
+Soft bodies (`oracle/src/SceneSoftBody.h`):
+
+| Line | Meaning |
+|---|---|
+| `soft_attributes compliance shear bend lra multiplier bend_type` | `VertexAttributes` and `EBendType` for the `soft_body` lines below. `lra`: `none`, `euclidean`, `geodesic`; `bend_type`: `none`, `distance`, `dihedral` |
+| `soft_body cloth nx nz spacing fixed x y z options` | cloth in the XZ plane, centered. `fixed` (kinematic vertices): `none`, `corners`, `first_row`, `ends` (first and last row) |
+| `soft_body cube n spacing x y z options` | `sCreateCube` |
+| `soft_body sphere radius theta phi x y z options` | as `SoftBodyCreator::CreateSphere` |
+| `soft_body rods n length x y z options` | chain of n vertices that goes down, then to +X, first vertex fixed, last rod reversed. `compliance` is for stretch and shear, `bend` for bend and twist (the largest float is 0) |
+| `skin i x y z qx qy qz qw hard` | `SkinVertices` with one joint; `hard`: 0 or 1 |
+| `vertex_velocity i v x y z`, `vertex_inv_mass i v m` | changes vertex v; the mass of the body stays |
+| `soft_listener i j mode` | only at the start. What `validate` answers for soft body i and body j: 0 and 7 accept, 1 scale of mass and inertia 2 is 0.1, 2 mass scale 1 is 0.1, 3 scales 2 are 0, 4 and 8 mass scale 1 is 0, 5 and 9 sensor, else reject. Other pairs: accept |
+| `custom_update i` | from now on `CustomUpdate` of body i before each step. For a body that is removed |
+
+A soft body is added active, in layer 1. Options of `soft_body`; the rest has the defaults of `SoftBodyCreationSettings`: `rotation x y z w`, `keep_rotation` (`mMakeRotationIdentity` false), `iterations n`, `pressure p`, `friction f`, `restitution f`, `damping f`, `gravity_factor f`, `vertex_radius r`, `fixed_position` (`mUpdatePosition` false), `no_sleep`, `double_sided`, `skinned max back_distance back_radius` (all vertices on one joint), `skin_free k` (after `skinned`: the vertices with index % k = 0 get no skin constraint), `volume_compliance c`.
+
+`i` is the number of the body in the order of `add` and `soft_body`, from 0. It is also the user data. A body that did not fit has a number too.
 
 | Shape | Meaning |
 |---|---|

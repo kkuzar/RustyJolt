@@ -365,7 +365,8 @@ impl World {
                 continue;
             }
             let m = self.s.next(4);
-            let s = writer.on_ccd_contact_added(body1, body2, &self.manifold(bodies, a.min(b), a.max(b), m, b < a));
+            let mut s = ContactSettings::default();
+            writer.on_ccd_contact_added(body1, body2, &self.manifold(bodies, a.min(b), a.max(b), m, b < a), &mut s);
             self.log.f(s.combined_friction);
             self.log.f(s.combined_restitution);
             self.log.u(s.is_sensor.into());
