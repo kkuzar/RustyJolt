@@ -205,8 +205,9 @@ impl PathConstraint {
     /// The distance along the path from the target to the present place. In a loop, the shorter way.
     fn calculate_constraint_value(&self, path: &dyn PathConstraintPath) -> f32 {
         let mut c = self.path_fraction - self.target_path_fraction;
-        if path.is_looping() {
-            let max_fraction = path.get_path_max_fraction();
+        let max_fraction = path.get_path_max_fraction();
+        // An empty loop has no length, C++ gives NaN
+        if path.is_looping() && max_fraction > 0.0 {
             c %= max_fraction;
             let half_max_fraction = 0.5 * max_fraction;
             if c > half_max_fraction {
