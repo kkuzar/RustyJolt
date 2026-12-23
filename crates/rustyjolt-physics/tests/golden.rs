@@ -56,6 +56,9 @@ mod collision_response;
 #[path = "golden/decorators.rs"]
 mod decorators;
 #[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_character.rs"]
+mod draw_character;
+#[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_constraints.rs"]
 mod draw_constraints;
 #[cfg(feature = "debug-renderer")]
