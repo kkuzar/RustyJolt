@@ -123,7 +123,7 @@ impl Sample for PoweredRigTest {
         rig.pose.joints[0] = root;
         rig.pose.root_offset = root_offset;
         rig.pose.calculate_joint_matrices();
-        // C++ draws the pose here
+        rig.pose.draw(&params.pose_draw_settings, &*context.renderer, RMat44::identity());
 
         // Sample previous pose (you can also store this, but since we can scrub back in time we need to resample)
         rig.animation.sample(previous_time, &mut rig.previous_pose);

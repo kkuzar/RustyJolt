@@ -5,7 +5,7 @@
 
 use crate::{CameraState, Error, Keyboard, SampleContext, Setting};
 use rustyjolt_math::{RMat44, RVec3};
-use rustyjolt_physics::{ContactListener, StateRecorder};
+use rustyjolt_physics::{ContactListener, SkeletonPoseDrawSettings, StateRecorder};
 use std::io::Result;
 use std::sync::Arc;
 
@@ -21,8 +21,7 @@ pub struct InputParams {
     pub camera: CameraState,
 }
 
-/// What [`Sample::pre_physics_update`] gets. The settings for the drawing of a pose (`mPoseDrawSettings` of C++) become a
-/// field when a pose can draw itself.
+/// What [`Sample::pre_physics_update`] gets.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct PreUpdateParams {
@@ -30,6 +29,8 @@ pub struct PreUpdateParams {
     pub delta_time: f32,
     /// The camera in the world.
     pub camera: CameraState,
+    /// The settings to draw a pose.
+    pub pose_draw_settings: SkeletonPoseDrawSettings,
 }
 
 /// A scene with its own behaviour. C++: `Test`.
