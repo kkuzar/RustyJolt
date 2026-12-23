@@ -74,7 +74,7 @@ impl CharacterVirtual {
             result
         }));
         result.unwrap_or_else(|panic| {
-            self.tracking_contact_changes = 0;
+            std::mem::take(&mut self.tracking_contact_changes); // Not `= 0`: rustc 1.93 warns about it
             self.listener_contacts.clear_and_keep_memory();
             resume_unwind(panic)
         })
