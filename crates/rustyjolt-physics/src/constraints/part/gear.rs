@@ -51,8 +51,7 @@ impl GearConstraintPart {
         self.inv_i1_a = inv_i_axis(bodies[0], hinge_axis1);
         self.ratio_inv_i2_b = ratio * inv_i_axis(bodies[1], hinge_axis2);
         // K = J M^-1 J^T
-        let inv_effective_mass =
-            Lanes::from(hinge_axis1).dot(self.inv_i1_a) + Lanes::from(hinge_axis2).dot(self.ratio_inv_i2_b) * ratio;
+        let inv_effective_mass = hinge_axis1.dot(self.inv_i1_a) + hinge_axis2.dot(self.ratio_inv_i2_b) * ratio;
         if inv_effective_mass < f32::MIN_POSITIVE {
             self.deactivate();
         } else {

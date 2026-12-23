@@ -435,7 +435,7 @@ float sPulley(Case &c, EMotionType inType1, EMotionType inType2, bool inWorld1, 
 	settings.mMaxLength = length % 2 == 0? -1.0f : max(a, b);
 
 	auto create = [&] {
-		void *block = PulleyConstraint::operator new(sizeof(PulleyConstraint));
+		void *block = PulleyConstraint::operator new(sizeof(PulleyConstraint), std::align_val_t(alignof(PulleyConstraint)));
 		memset(block, 0, sizeof(PulleyConstraint));
 		return Ref<PulleyConstraint>(new (block) PulleyConstraint(*bodies[0], *bodies[1], settings));
 	};
