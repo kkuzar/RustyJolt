@@ -5,6 +5,8 @@
 
 //! See `oracle/src/PhysCharacter.cpp`.
 
+#![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
+
 use super::{put, vec3};
 use rustyjolt_geometry::{IndexedTriangle, Plane};
 use rustyjolt_math::*;
@@ -12,7 +14,8 @@ use rustyjolt_physics::*;
 use rustyjolt_testkit::{Golden, In, Out};
 use std::sync::Arc;
 
-/// Object layer 0 is for what does not move, 1 for what moves, 2 collides with nothing.
+/// Object layer 0 is for what does not move and 1 for what moves. The broad phase filter of layer 2 allows less than
+/// its pair filter, so that the two can be told apart.
 struct Layers;
 
 impl BroadPhaseLayerInterface for Layers {
@@ -27,13 +30,13 @@ impl BroadPhaseLayerInterface for Layers {
 
 impl ObjectVsBroadPhaseLayerFilter for Layers {
     fn should_collide(&self, layer1: ObjectLayer, layer2: BroadPhaseLayer) -> bool {
-        layer1.0 == 1 || layer2.0 == 1
+        layer1.0 == 1 || layer2.0 == u8::from(layer1.0 == 0)
     }
 }
 
 impl ObjectLayerPairFilter for Layers {
     fn should_collide(&self, layer1: ObjectLayer, layer2: ObjectLayer) -> bool {
-        layer1.0 != 2 && layer2.0 != 2 && (layer1.0 == 1 || layer2.0 == 1)
+        layer1.0 != 0 || layer2.0 != 0
     }
 }
 
@@ -314,6 +317,17 @@ fn character() {
         character.post_simulation(&system, max_separation);
         put_ground(o, &character);
 
+        // A supporting volume with the ground point exactly on its plane
+        if i.u32() == 0 {
+            let normal = vec3(i);
+            let (position, rotation) = character.get_position_and_rotation(&system);
+            let inverse = RMat44::inverse_rotation_translation(rotation, position);
+            let local = Vec3::from(inverse * character.get_ground_position());
+            character.set_supporting_volume(Plane::new(normal, -local.dot(normal)));
+            character.post_simulation(&system, max_separation);
+            put_ground(o, &character);
+        }
+
         let s = character.get_character_settings(&system).unwrap();
         put(o, s.base.up);
         put(o, s.base.supporting_volume.get_normal());
@@ -340,6 +354,24 @@ fn character() {
         o.u32(character.get_shape().get_sub_type() as u32);
         character.post_simulation(&system, max_separation);
         put_ground(o, &character);
+
+        // The smallest limit that `set_shape` accepts is the depth of the deepest hit, or close to -1 without one
+        let other = character_shape(i);
+        let current = character.get_shape().clone();
+        let (mut refused, mut accepted) = (-1.0_f32, 10.0_f32);
+        for _ in 0..60 {
+            let limit = 0.5 * (refused + accepted);
+            if limit == refused || limit == accepted {
+                break;
+            }
+            if character.set_shape(&system, other.clone(), limit) {
+                accepted = limit;
+                character.set_shape(&system, current.clone(), f32::MAX);
+            } else {
+                refused = limit;
+            }
+        }
+        o.f32(accepted);
         character.destroy(&system);
         assert_eq!(system.get_num_bodies() as usize, system.get_bodies().len());
     });

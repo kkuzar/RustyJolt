@@ -20,7 +20,8 @@
 
 namespace { // Other files have types and functions with these names
 
-/// Object layer 0 is for what does not move, 1 for what moves, 2 collides with nothing
+/// Object layer 0 is for what does not move and 1 for what moves. The broad phase filter of layer 2 allows less than its
+/// pair filter, so that the two can be told apart
 class Layers : public BroadPhaseLayerInterface, public ObjectVsBroadPhaseLayerFilter, public ObjectLayerPairFilter
 {
 public:
@@ -29,8 +30,8 @@ public:
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
 	const char * GetBroadPhaseLayerName(BroadPhaseLayer) const override			{ return ""; }
 #endif
-	bool		ShouldCollide(ObjectLayer inLayer1, BroadPhaseLayer inLayer2) const override { return inLayer1 == 1 || inLayer2 == BroadPhaseLayer(1); }
-	bool		ShouldCollide(ObjectLayer inLayer1, ObjectLayer inLayer2) const override { return inLayer1 != 2 && inLayer2 != 2 && (inLayer1 == 1 || inLayer2 == 1); }
+	bool		ShouldCollide(ObjectLayer inLayer1, BroadPhaseLayer inLayer2) const override { return inLayer1 == 1 || inLayer2 == BroadPhaseLayer(inLayer1 == 0? 1 : 0); }
+	bool		ShouldCollide(ObjectLayer inLayer1, ObjectLayer inLayer2) const override { return inLayer1 != 0 || inLayer2 != 0; }
 };
 
 Quat sAround(In &i, Vec3Arg inAxis, float inAngle)
@@ -201,6 +202,16 @@ void sGround(In &i, Out &o)
 	character.PostSimulation(max_separation);
 	sGroundState(o, character);
 
+	// A supporting volume with the ground point exactly on its plane
+	if (i.Int(0, 1) == 0)
+	{
+		Vec3 normal = i.Dir();
+		Vec3 local = Vec3(RMat44::sInverseRotationTranslation(character.GetRotation(), character.GetPosition()) * character.GetGroundPosition());
+		character.SetSupportingVolume(Plane(normal, -local.Dot(normal)));
+		character.PostSimulation(max_separation);
+		sGroundState(o, character);
+	}
+
 	CharacterSettings s = character.GetCharacterSettings();
 	o(s.mUp, s.mSupportingVolume.GetNormal(), s.mSupportingVolume.GetConstant(), s.mMaxSlopeAngle, s.mEnhancedInternalEdgeRemoval);
 	o(uint32(s.mLayer), s.mMass, s.mFriction, s.mGravityFactor, uint32(s.mAllowedDOFs), uint32(s.mShape->GetSubType()));
@@ -211,11 +222,30 @@ void sGround(In &i, Out &o)
 
 	Ref<Shape> shape = sCharacterShape(i);
 	int limit = i.Int(0, 3);
-	float max_penetration = limit == 0? FLT_MAX : limit == 1? 0.0f : i.Range(0, 0.4f);
+	float max_penetration = limit == 0? FLT_MAX : limit == 1? 0.0f : i.Range(-0.05f, 0.4f);
 	o(character.SetShape(shape, max_penetration));
 	o(character.GetPosition(), character.GetCenterOfMassPosition(), uint32(character.GetShape()->GetSubType()));
 	character.PostSimulation(max_separation);
 	sGroundState(o, character);
+
+	// The smallest limit that SetShape accepts is the depth of the deepest hit, or close to -1 without one
+	Ref<Shape> other = sCharacterShape(i);
+	RefConst<Shape> current = character.GetShape();
+	float refused = -1.0f, accepted = 10.0f;
+	for (int n = 0; n < 60; ++n)
+	{
+		float limit_to_try = 0.5f * (refused + accepted);
+		if (limit_to_try == refused || limit_to_try == accepted)
+			break;
+		if (character.SetShape(other, limit_to_try))
+		{
+			accepted = limit_to_try;
+			character.SetShape(current, FLT_MAX);
+		}
+		else
+			refused = limit_to_try;
+	}
+	o(accepted);
 }
 
 void sCollision(In &i, Out &o)
