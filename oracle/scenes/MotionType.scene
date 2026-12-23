@@ -1,0 +1,42 @@
+# Bodies are active in the saved state and static when it comes back. At 40 they become dynamic at once, as in the sample
+# ChangeMotionType; from 70 and from 150 they stay static and active, until they sleep or become dynamic
+steps 200
+add static box 20 0.5 20 0.05  0 -0.5 0
+add dynamic box 0.5 0.5 0.5 0.05  0 0.8 0  velocity 1 0 0  angular_velocity 0 2 0
+add dynamic sphere 0.4  0.2 1.9 0
+add dynamic box 0.2 0.2 0.2 0.05  4 3 0  velocity 40 -30 0  linear_cast
+add kinematic box 1 0.25 1 0.05  -5 1 0  velocity 0.5 0 0
+add dynamic box 0.3 0.3 0.3 0.05  -5 1.6 0
+add dynamic box 0.5 0.5 0.5 0.05  8 0.49 8
+add dynamic sphere 0.3  8 2 8.5
+constraint Distance 1 2 mPoint1 0 1 0 mPoint2 0.2 1.9 0
+constraint Hinge 6 7 mPoint1 8 1.2 8 mPoint2 8 1.2 8 mHingeAxis1 1 0 0 mHingeAxis2 1 0 0 mNormalAxis1 0 1 0 mNormalAxis2 0 1 0
+step 3
+save
+step 30
+motion 1 static
+motion 3 static
+step 40
+restore
+motion 1 dynamic
+motion 3 dynamic
+step 60
+motion 1 static
+motion 3 static
+motion 4 static
+motion 6 static
+step 70
+restore
+step 140
+motion 1 dynamic
+step 145
+motion 1 static
+motion 2 static
+motion 4 static
+step 150
+restore
+step 160
+motion 1 kinematic
+motion 2 dynamic
+step 170
+velocity 1 0 1 0
