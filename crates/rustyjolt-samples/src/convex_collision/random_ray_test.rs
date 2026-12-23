@@ -24,6 +24,7 @@ fn test_ray(
     let mut random = Random::new(12345);
     let mut gjk = GJKClosestPoint::default();
 
+    // C++ casts 1000 rays in a debug build
     for _ in 0..10000 {
         let mut point = || Vec3::new(random.range(-2.0, 2.0), random.range(-2.0, 2.0), random.range(-2.0, 2.0));
         let (from, to) = (point(), point());

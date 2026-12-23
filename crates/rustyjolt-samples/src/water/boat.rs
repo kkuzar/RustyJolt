@@ -212,7 +212,6 @@ impl Sample for BoatTest {
                 // Crude way of approximating the surface normal
                 let p2 = self.water_surface_position(center + Vec3::new(0.0, 0.0, 1.0));
                 let p3 = self.water_surface_position(center + Vec3::new(1.0, 0.0, 0.0));
-                #[allow(clippy::useless_conversion)]
                 let surface_normal =
                     Vec3::from(p2 - surface_position).cross(Vec3::from(p3 - surface_position)).normalized();
 

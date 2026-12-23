@@ -73,6 +73,17 @@ fn without_negative_zeros(mut drawing: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(result)
 }
 
+/// What a frame draws, without the meshes that are new in it.
+fn last_frame(mut drawing: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut result = Vec::new();
+    while let Some(command) = Command::read(&mut drawing)? {
+        if matches!(command, Command::EndFrame(_)) {
+            command.write(&mut result);
+        }
+    }
+    Ok(result)
+}
+
 /// Writes `snapshot.bin` in the current folder for `LoadSnapshotTest`: the world of `SimpleTest` after all frames, as the
 /// program of C++ does.
 pub fn write_snapshot() -> Result<(), String> {
@@ -139,7 +150,10 @@ pub fn check(entry: &Entry) -> Result<(), String> {
         if with_drawing { compare("drawing", index, NUM_FRAMES + index, drawing) } else { Ok(()) }
     })?;
     run(create, NUM_FRAMES_THREADS, 4, |index, state, _| compare("state with 4 threads", index, index, state))?;
-    if NOT_REPEATABLE.contains(&entry.class) { Ok(()) } else { check_restore(create) }
+    if NOT_REPEATABLE.contains(&entry.class) || !create().is_deterministic() {
+        return Ok(());
+    }
+    check_restore(create, !DRAWING_NOT_REPEATABLE.contains(&entry.class))
 }
 
 /// Samples that C++ calls deterministic, but whose run after a restore differs from the run before it in C++ too. The
@@ -152,9 +166,36 @@ const NOT_REPEATABLE: [&str; 5] = [
     "TankTest",
 ];
 
-/// Saves the state, runs on, restores it and runs the same frames again, which must give the same states. No golden file
-/// sees `restore_state` of a sample. C++ has this as "Check Determinism", and skips the same samples.
-fn check_restore(create: Create) -> Result<(), String> {
+/// Samples whose states repeat after a restore, but whose drawing does not, in C++ too: they draw what they do not save.
+const DRAWING_NOT_REPEATABLE: [&str; 11] = [
+    "BroadPhaseInsertionTest",
+    "ConvexHullShrinkTest",
+    "ConvexHullTest",
+    "InteractivePairsTest",
+    "ModifyMassTest",
+    "MotorcycleTest",
+    "ShapeFilterTest",
+    "SimCollideBodyVsBodyTest",
+    "SoftBodyCustomUpdateTest",
+    "VehicleConstraintTest",
+    "VehicleStressTest",
+];
+
+/// Why [`check`] does not compare a restore of this sample, if it does not.
+pub fn restore_note(entry: &Entry) -> Option<&'static str> {
+    let create = entry.create()?;
+    if NOT_REPEATABLE.contains(&entry.class) {
+        Some("restore not compared: C++ differs too")
+    } else {
+        let drawing = DRAWING_NOT_REPEATABLE.contains(&entry.class);
+        let drawing = drawing.then_some("drawing after a restore not compared: C++ differs too");
+        if create().is_deterministic() { drawing } else { Some("restore not compared: not deterministic") }
+    }
+}
+
+/// Saves the state, runs on, restores it and runs the same frames again, which must give the same states and draw the same.
+/// No golden file sees `restore_state` of a sample. C++ has "Check Determinism" for the states, and skips the same samples.
+fn check_restore(create: Create, with_drawing: bool) -> Result<(), String> {
     /// The frames at which the state is saved, and how many run before it is restored.
     const SAVES: [u32; 3] = [100, 250, 400];
     const FRAMES: u32 = 70;
@@ -163,17 +204,14 @@ fn check_restore(create: Create) -> Result<(), String> {
     let pool = JobSystemThreadPool::new(Some(0)).map_err(|e| e.to_string())?;
     let renderer = Arc::new(DebugRendererRecorder::new());
     let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string())?;
-    if !runner.sample().is_deterministic() {
-        return Ok(());
-    }
     let step = |runner: &mut Runner, index| {
         runner.step(keys.at(index), |_| ());
         renderer.end_frame();
         (&*renderer as &dyn DebugRenderer).next_frame();
-        renderer.take_bytes();
+        let drawing = last_frame(&renderer.take_bytes()).map_err(|e| format!("Cannot read the drawing: {e}"))?;
         let mut state = StateRecorder::default();
         runner.save_state(&mut state).map_err(|e| format!("Cannot save the state: {e}"))?;
-        Ok::<_, String>(state)
+        Ok::<_, String>((state, drawing))
     };
     let mut index = 0;
     for save in SAVES {
@@ -187,9 +225,15 @@ fn check_restore(create: Create) -> Result<(), String> {
         let first = frames.clone().map(|i| step(&mut runner, i)).collect::<Result<Vec<_>, _>>()?;
         runner.restore_state(&mut saved).map_err(|e| format!("Cannot restore the state of frame {save}: {e}"))?;
         for (i, first) in frames.zip(first) {
-            if !step(&mut runner, i)?.is_equal(&first) {
-                return Err(format!("frame {i} differs after the state of frame {save} is restored"));
-            }
+            let (state, drawing) = step(&mut runner, i)?;
+            let what = if !state.is_equal(&first.0) {
+                "state"
+            } else if with_drawing && drawing != first.1 {
+                "drawing"
+            } else {
+                continue;
+            };
+            return Err(format!("the {what} of frame {i} differs after the state of frame {save} is restored"));
         }
         index = save + FRAMES;
     }

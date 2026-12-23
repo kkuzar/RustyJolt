@@ -107,13 +107,23 @@ impl Sample for BigWorldTest {
             if !self.draw_pile[i - 1] {
                 continue;
             }
-            // Draw distance label for the first body
-            let mut ids = ragdolls.iter().flat_map(|ragdoll| ragdoll.get_body_ids());
-            let position = ids.find_map(|&id| locks.read(id).map(|lock| lock.body().get_center_of_mass_position()));
-            if let Some(position) = position {
-                // Shift the position back to the origin
-                let color = Color::get_distinct_color(i - 1);
-                context.renderer.draw_text_3d(position - origin(i), LABELS[i], color, 0.2);
+            let color = Color::get_distinct_color(i - 1);
+            let mut first = true;
+            for &id in ragdolls.iter().flat_map(|ragdoll| ragdoll.get_body_ids()) {
+                let Some(lock) = locks.read(id) else { continue };
+                let body = lock.body();
+                // Shift the transform back to the origin
+                let mut transform = body.get_center_of_mass_transform();
+                transform.set_translation(transform.get_translation() - origin(i));
+                // Draw distance label for the first body
+                if first {
+                    context.renderer.draw_text_3d(transform.get_translation(), LABELS[i], color, 0.2);
+                    first = false;
+                }
+                let wireframe = self.draw_wireframe;
+                let switches = Default::default();
+                let settings = ShapeDrawSettings { color, use_material_colors: false, wireframe, switches };
+                body.get_shape().draw(&*context.renderer, transform, Vec3::one(), &settings);
             }
         }
     }
@@ -136,8 +146,7 @@ impl Sample for BigWorldTest {
 
     fn settings(&mut self) -> Vec<Setting<'_>> {
         let setting = |name: String, value, restart| Setting { name, value, restart };
-        // Draw in wireframe? C++ draws the shapes of the distant piles with this, which the engine cannot do, so it has
-        // no effect here
+        // Draw in wireframe?
         let wireframe = Value::Bool(&mut self.draw_wireframe);
         let mut settings = vec![setting("Draw distant scenes in wireframe".into(), wireframe, false)];
 

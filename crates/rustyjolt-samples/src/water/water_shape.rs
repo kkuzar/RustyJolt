@@ -97,7 +97,6 @@ impl Sample for WaterShapeTest {
 
         // Apply buoyancy to all bodies that intersect with the water
         let mut water_box = AABox::new(-Vec3::new(100.0, 100.0, 100.0), Vec3::new(100.0, 0.0, 100.0));
-        #[allow(clippy::useless_conversion)]
         water_box.translate(Vec3::from(surface_point));
         // Broadphase results, will apply buoyancy to any body that intersects with the water volume
         let mut collector = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
