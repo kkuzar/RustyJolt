@@ -134,6 +134,33 @@ fn sanitize_does_not_hide_a_wrong_index() {
     assert!(settings.create().unwrap_err().to_string().starts_with("Vertex index 24 is beyond"));
 }
 
+/// The triangle is large enough, but two of its vertices are equal in the quantized space.
+#[test]
+fn sanitize_removes_a_triangle_that_the_compression_makes_degenerate() {
+    let mut settings = settings();
+    settings
+        .triangle_vertices
+        .extend([(4000.0, 4000.0), (0.0, 0.0), (0.0, 0.0005)].map(|(x, z)| Float3::new(x, 0.0, z)));
+    settings.indexed_triangles.push(IndexedTriangle::new(25, 26, 27, 0, 0));
+    assert_eq!(settings.create().unwrap_err().to_string(), "Triangle 32 is degenerate!");
+    settings.sanitize();
+    assert_eq!(settings.indexed_triangles.len(), 32);
+}
+
+/// The bounds of the nodes have no size on one axis.
+#[test]
+fn the_triangles_of_a_flat_mesh_are_counted() {
+    for flat in 0..3 {
+        let mut settings = settings();
+        for v in &mut settings.triangle_vertices {
+            let mut a = [0.0; 3];
+            (a[(flat + 1) % 3], a[(flat + 2) % 3]) = (v.x, v.z);
+            *v = Float3::new(a[0], a[1], a[2]);
+        }
+        assert_eq!(settings.create().unwrap().get_stats().num_triangles, 32);
+    }
+}
+
 #[test]
 fn a_file_that_ends_too_early_is_an_error() {
     let data = save(&settings());
