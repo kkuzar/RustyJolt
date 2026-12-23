@@ -12,10 +12,12 @@
 #[allow(dead_code)] // Only the world
 mod scene;
 
+use rustyjolt_geometry::IndexedTriangle;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::*;
 use std::io::{ErrorKind, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 /// Settings of a constraint that is not between two bodies.
@@ -323,7 +325,12 @@ fn activation_and_motors() {
     let system = scene::system([16, 16, 16]);
     let activations = Arc::new(Activations::default());
     system.set_body_activation_listener(Some(activations.clone()));
-    let settings = Arc::new(ragdoll_settings(&[-1, 0, 1]));
+    // C++ drives with the table from body to constraint only
+    let full = ragdoll_settings(&[-1, 0, 1]);
+    let mut settings = RagdollSettings::default();
+    (settings.skeleton, settings.parts) = (full.skeleton, full.parts);
+    settings.calculate_body_index_to_constraint_index();
+    let settings = Arc::new(settings);
     let mut ragdoll = settings.create_ragdoll(0, 0, &system).unwrap();
     ragdoll.add_to_physics_system(&system, EActivation::Activate).unwrap();
     // The add shuffles the ids, which keeps the order of these three bodies
@@ -344,4 +351,64 @@ fn activation_and_motors() {
     assert!(!ragdoll.is_active(&system));
     ragdoll.remove_from_physics_system(&system);
     ragdoll.destroy(&system);
+}
+
+#[test]
+fn an_add_in_a_callback_changes_nothing() {
+    let system = scene::system([16, 16, 16]);
+    let settings = Arc::new(ragdoll_settings(&[-1, 0]));
+    let mut first = settings.create_ragdoll(0, 0, &system).unwrap();
+    first.add_to_physics_system(&system, EActivation::Activate).unwrap();
+    let mut second = settings.create_ragdoll(1, 0, &system).unwrap();
+    let add = AssertUnwindSafe(|| {
+        first.with_constraint(&system, 0, |_| second.add_to_physics_system(&system, EActivation::Activate))
+    });
+    assert!(catch_unwind(add).is_err());
+    second.add_to_physics_system(&system, EActivation::Activate).unwrap();
+    assert!(second.is_active(&system));
+}
+
+#[test]
+fn a_part_cannot_be_its_own_parent() {
+    let system = scene::system([16, 16, 16]);
+    let result = create(ragdoll_settings(&[-1, 1]), &system);
+    assert!(matches!(result, Err(CreateRagdollError::Hierarchy)));
+}
+
+#[test]
+fn stabilize_leaves_a_part_without_a_chain() {
+    let mut settings = ragdoll_settings(&[-1]);
+    let body = &mut settings.parts[0].body;
+    body.override_mass_properties = EOverrideMassProperties::MassAndInertiaProvided;
+    body.mass_properties_override = MassProperties { mass: 1.0, inertia: Mat44::zero() };
+    assert!(settings.stabilize());
+    assert_eq!(settings.parts[0].body.mass_properties_override.inertia, Mat44::zero());
+}
+
+#[test]
+fn collisions_with_the_back_of_a_mesh() {
+    // The triangle looks up and the sphere is below it
+    let vertices = [[-1.0, 0.0, -1.0], [-1.0, 0.0, 1.0], [1.0, 0.0, 0.0]].map(|[x, y, z]| Float3::new(x, y, z));
+    let triangles = vec![IndexedTriangle::new(0, 1, 2, 0, 0)];
+    let mesh = MeshShapeSettings::from_indexed(vertices.to_vec(), triangles, Vec::new()).create().unwrap();
+    let mut settings = ragdoll_settings(&[-1, -1]);
+    settings.parts[0].body.set_shape(mesh);
+    settings.parts[0].body.motion_type = EMotionType::Static;
+    let matrices = [Mat44::identity(), Mat44::translation(Vec3::new(0.0, -0.2, 0.0))];
+    settings.disable_parent_child_collisions(Some(&matrices), 0.0);
+    assert!(!collide(&settings));
+}
+
+#[test]
+fn the_shape_that_can_move_collides_first() {
+    // With a negative separation the result depends on the order of the shapes
+    let mut settings = ragdoll_settings(&[-1, -1]);
+    settings.parts[0].body.set_shape(BoxShape::new(Vec3::new(0.5, 0.4, 0.3), 0.05, None).unwrap());
+    settings.parts[0].body.motion_type = EMotionType::Static;
+    settings.parts[1].body.set_shape(SphereShape::new(0.5, None).unwrap());
+    let rotation = Mat44::rotation(Quat::rotation(Vec3::new(1.0, 2.0, 3.0).normalized(), 2.4));
+    let position = Vec3::new(1.0, 0.5, 0.25).normalized() * 0.76;
+    let matrices = [Mat44::identity(), Mat44::translation(position) * rotation];
+    settings.disable_parent_child_collisions(Some(&matrices), -0.3);
+    assert!(!collide(&settings));
 }
