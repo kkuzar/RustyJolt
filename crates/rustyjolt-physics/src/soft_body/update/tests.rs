@@ -88,7 +88,8 @@ fn golden() {
 
 /// The collision step alone, with given planes.
 fn collision(i: &mut In, o: &mut Out) {
-    let mut motion = SoftBodyMotionProperties { vertex_radius: number(i, |n| n != 0, 0.0), ..Default::default() };
+    let mut motion = SoftBodyMotionProperties::default();
+    motion.vertex_radius = number(i, |n| n != 0, 0.0);
     let mut serial = Serial::default();
     for _ in 0..i.u32() {
         let center_of_mass_transform = transform(i);
