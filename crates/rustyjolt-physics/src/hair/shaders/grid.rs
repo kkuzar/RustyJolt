@@ -102,6 +102,42 @@ mod tests {
         words
     }
 
+    /// Each weight is `(x * y) * z`, as C++ writes it. Here every other order gives other bits, and the velocity makes
+    /// them visible in the fixed point.
+    #[test]
+    fn order_of_the_weights() {
+        let ma = [15_513_868_u32, 11_809_558, 14_038_446].map(|bits| bits as f32 / (1 << 24) as f32);
+        let context = words(HairUpdateContext {
+            num_vertices: 1,
+            grid_stride: UInt3::new(1, 2, 4),
+            grid_size_min1: Float3::new(1.0, 1.0, 1.0),
+            grid_scale: Float3::new(1.0, 1.0, 1.0),
+            ..Default::default()
+        });
+        let position = HairPosition { position: Float3::new(ma[0], ma[1], ma[2]), ..Default::default() };
+        let positions = words(position);
+        const SPEED: f32 = (1 << 20) as f32;
+        let velocity = HairVelocity { velocity: Float3::new(SPEED, SPEED, SPEED), ..Default::default() };
+        let velocities = words(velocity);
+        let mut grid = [0; 32];
+        let slots = vec![
+            Slot::Read(&context),
+            Slot::Read(&[0]),
+            Slot::Read(&positions),
+            Slot::Read(&velocities),
+            Slot::Write(&mut grid),
+        ];
+        (HairGridAccumulate::SHADER.dispatch)(Slots::new(slots), Threads([1, 1, 1]));
+        for (cell, words) in grid.chunks_exact(4).enumerate() {
+            let [x, y, z] = [0, 1, 2].map(|i| if cell & (1 << i) != 0 { ma[i] } else { 1.0 - ma[i] });
+            let weight = (x * y) * z;
+            assert!(weight != x * (y * z) && weight != (x * z) * y, "cell {cell} does not show the order");
+            let momentum = (weight * SPEED * FLOAT_TO_FIXED as f32).round() as i32 as u32;
+            let density = (weight * FLOAT_TO_FIXED as f32).round() as u32;
+            assert_eq!(words, [momentum, momentum, momentum, density], "cell {cell}");
+        }
+    }
+
     /// C++ reads and writes other memory here.
     #[test]
     fn cells_and_vertices_outside_of_the_buffers() {

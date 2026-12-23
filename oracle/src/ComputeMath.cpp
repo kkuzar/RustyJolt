@@ -6,6 +6,7 @@
 // input has to be left out, also not on NEON.
 
 #include "Oracle.h"
+#include <atomic> // HLSLToCPP.h does not include it
 #include <Jolt/Compute/CPU/HLSLToCPP.h> // Last: it defines macros like xyz
 
 namespace ComputeMathOracle {
