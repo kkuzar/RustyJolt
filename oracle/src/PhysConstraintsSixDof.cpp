@@ -113,6 +113,19 @@ Body *sBody(In &r, BodyInterface &inInterface, bool inExact, EMotionType inType)
 	return inInterface.CreateBody(b);
 }
 
+/// The memory of the constraint is 0, as in Rust, because C++ can read a member that it did not write: a motor of a
+/// translation axis gets its setup while body 1 is kinematic (AxisConstraintPart does not write mInvI1_R1PlusUxAxis then),
+/// body 1 becomes dynamic and all translation axes become fixed. The motor has no new setup, but the warm start uses it.
+Ref<SixDOFConstraint> sCreate(const Settings &inSettings, Body &inBody1, Body &inBody2)
+{
+	static AllocateFunction allocate;
+	allocate = Allocate;
+	Allocate = [](size_t inSize) { return memset(allocate(inSize), 0, inSize); };
+	Ref<SixDOFConstraint> c = static_cast<SixDOFConstraint *>(inSettings.Create(inBody1, inBody2));
+	Allocate = allocate;
+	return c;
+}
+
 uint64 sHash(const std::string &inBytes)										{ return HashBytes(inBytes.data(), uint(inBytes.size())); }
 
 void sResult(const SixDOFConstraint &c, Out &o)
@@ -124,7 +137,7 @@ void sResult(const SixDOFConstraint &c, Out &o)
 	o(c.GetTotalLambdaPosition(), c.GetTotalLambdaRotation(), c.GetTotalLambdaMotorTranslation(), c.GetTotalLambdaMotorRotation());
 	StateRecorderImpl state;
 	c.SaveState(state);
-	o(sHash(state.GetData()));
+	o(sHash(sCanonicalState(state.GetData())));
 }
 
 /// One of the setters
@@ -233,7 +246,7 @@ void sCase(In &r, Out &o, BodyInterface &inInterface, int inCombination)
 		for (SpringSettings &spring : s.mLimitsSpringSettings)
 			spring = sSpring(r);
 
-	auto create = [&] { return Ref<SixDOFConstraint>(static_cast<SixDOFConstraint *>(s.Create(b1, b2))); };
+	auto create = [&] { return sCreate(s, b1, b2); };
 	Ref<SixDOFConstraint> c = create();
 	o(c->GetConstraintToBody1Matrix(), c->GetConstraintToBody2Matrix());
 	sResult(*c, o);
