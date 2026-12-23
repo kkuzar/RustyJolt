@@ -66,6 +66,21 @@ impl dyn TwoBodyConstraint {
         [index(a), index(b)]
     }
 
+    /// For [`Constraint::draw_constraint_reference_frame`].
+    #[cfg(feature = "debug-renderer")]
+    pub(crate) fn draw_reference_frame_two_bodies(
+        &self,
+        renderer: &dyn rustyjolt_debug::DebugRenderer,
+        bodies: Bodies,
+    ) {
+        let [body1, body2] = self.bodies(bodies);
+        let transform1 = body1.get_center_of_mass_transform() * self.get_constraint_to_body1_matrix();
+        let transform2 = body2.get_center_of_mass_transform() * self.get_constraint_to_body2_matrix();
+        let size = self.base().draw_constraint_size;
+        renderer.draw_coordinate_system(transform1, 1.1 * size);
+        renderer.draw_coordinate_system(transform2, size);
+    }
+
     /// For [`Constraint::is_active`].
     pub fn two_bodies_active(&self, bodies: Bodies) -> bool {
         // The bodies of a disabled constraint can be destroyed
