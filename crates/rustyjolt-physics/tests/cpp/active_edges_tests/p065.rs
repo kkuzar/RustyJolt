@@ -117,6 +117,143 @@ pub(super) fn test_linear_cast_cube_slide(shape: Shape) {
     }
 }
 
+/// A capsule that is long enough to always give a horizontal penetration axis with active edges.
+fn create_probe_capsule() -> Shape {
+    CapsuleShape::new(1.0, CAPSULE_RADIUS, None).unwrap().into()
+}
+
+const CAPSULE_RADIUS: f32 = 0.1;
+
+/// Keeps the probe above y = 0, so that it does not hit a back face.
+const PROBE_OFFSET: f32 = 0.1;
+
+/// `expected`: the contact on 2 and the penetration axis of each hit. `hits` has the same for what was found.
+fn check_match(hits: &[(Vec3, Vec3)], expected: &[[Vec3; 2]], accuracy_sq: f32) {
+    assert_eq!(hits.len(), expected.len(), "{hits:?}");
+    for [position, axis] in expected {
+        let found = |(point, normal): &(Vec3, Vec3)| {
+            point.is_close(*position, accuracy_sq) && normal.normalized().is_close(*axis, accuracy_sq)
+        };
+        assert!(hits.iter().any(found), "no hit at {position:?} with axis {axis:?}: {hits:?}");
+    }
+}
+
+/// The places on the edges of the flat shape that a probe touches, and the axes. Internal edges give 2 hits.
+fn edge_cases(active_edges_only: bool) -> [(Vec3, Vec<[Vec3; 2]>); 6] {
+    let v = Vec3::new;
+    let up = v(0.0, -1.0, 0.0);
+    let internal = |position: Vec3, a: Vec3, b: Vec3| {
+        let [a, b] = if active_edges_only { [up, up] } else { [a, b] };
+        (position, vec![[position, a], [position, b]])
+    };
+    let active = |position: Vec3, axis: Vec3| (position, vec![[position, axis]]);
+    [
+        active(v(-3.5, 0.0, 0.0), v(1.0, 0.0, 0.0)),
+        active(v(3.5, 0.0, 0.0), v(-1.0, 0.0, 0.0)),
+        active(v(0.0, 0.0, -3.5), v(0.0, 0.0, 1.0)),
+        active(v(0.0, 0.0, 3.5), v(0.0, 0.0, -1.0)),
+        internal(v(-2.5, 0.0, 0.0), v(-1.0, 0.0, 0.0), v(1.0, 0.0, 0.0)),
+        internal(v(0.0, 0.0, -2.5), v(0.0, 0.0, -1.0), v(0.0, 0.0, -1.0)),
+    ]
+}
+
+fn test_collide_shape(shape: &Shape, scale: Vec3, active_edges_only: bool) {
+    let mut settings = CollideShapeSettings::default();
+    settings.base.active_edge_mode =
+        if active_edges_only { EActiveEdgeMode::CollideOnlyWithActive } else { EActiveEdgeMode::CollideWithAll };
+    let capsule = create_probe_capsule();
+
+    let test = |probe: Vec3, expected: &[[Vec3; 2]]| {
+        let mut collector = AllHitCollisionCollector::<CollideShapeResult, _>::default();
+        CollisionDispatch::collide_shape_vs_shape(
+            &capsule,
+            shape,
+            Vec3::one(),
+            scale,
+            &Mat44::translation(probe + Vec3::new(0.0, PROBE_OFFSET, 0.0)),
+            &Mat44::identity(),
+            SubShapeIDCreator::default(),
+            SubShapeIDCreator::default(),
+            &settings,
+            &mut collector,
+            ShapeFilterArg::default(),
+        );
+        let hits: Vec<_> = collector.hits.iter().map(|h| (h.contact_point_on2, h.penetration_axis)).collect();
+        check_match(&hits, expected, 1.0e-8);
+    };
+    for (position, expected) in edge_cases(active_edges_only) {
+        test(position, &expected);
+    }
+
+    // An interior diagonal
+    let position = Vec3::new(-3.0, 0.0, 0.0);
+    let axes = if active_edges_only {
+        [Vec3::new(0.0, -1.0, 0.0); 2]
+    } else {
+        [Vec3::new(1.0, 0.0, -1.0), Vec3::new(-1.0, 0.0, 1.0)].map(|a| (scale * a).normalized())
+    };
+    test(position, &axes.map(|axis| [position, axis]));
+}
+
+// CPP: ActiveEdgesTests::CollideShapeMesh
+#[test]
+fn collide_shape_mesh() {
+    let shape = create_mesh_shape();
+    for scale in [Vec3::one(), Vec3::new(-1.0, 1.0, 1.0)] {
+        for active_edges_only in [false, true] {
+            test_collide_shape(&shape, scale, active_edges_only);
+        }
+    }
+}
+
+fn test_cast_shape(shape: &Shape, scale: Vec3, active_edges_only: bool) {
+    let mut settings = ShapeCastSettings::default();
+    settings.base.active_edge_mode =
+        if active_edges_only { EActiveEdgeMode::CollideOnlyWithActive } else { EActiveEdgeMode::CollideWithAll };
+    settings.return_deepest_point = true;
+    let capsule = create_probe_capsule();
+
+    let v = Vec3::new;
+    let gap = 1.1 * CAPSULE_RADIUS;
+    let length = 0.2 * CAPSULE_RADIUS;
+    let casts = [
+        (v(-4.0, 0.0, 0.0), v(0.5, 0.0, 0.0)),
+        (v(4.0, 0.0, 0.0), v(-0.5, 0.0, 0.0)),
+        (v(0.0, 0.0, -4.0), v(0.0, 0.0, 0.5)),
+        (v(0.0, 0.0, 4.0), v(0.0, 0.0, -0.5)),
+        (v(-2.5 - gap, 0.0, 0.0), v(length, 0.0, 0.0)),
+        (v(0.0, 0.0, -2.5 - gap), v(0.0, 0.0, length)),
+    ];
+    for ((start, direction), (_, expected)) in casts.into_iter().zip(edge_cases(active_edges_only)) {
+        let mut collector = AllHitCollisionCollector::<ShapeCastResult, _>::default();
+        let start = Mat44::translation(start + v(0.0, PROBE_OFFSET, 0.0));
+        CollisionDispatch::cast_shape_vs_shape_local_space(
+            &ShapeCast::new(&capsule, Vec3::one(), start, direction),
+            &settings,
+            shape,
+            scale,
+            ShapeFilterArg::default(),
+            &Mat44::identity(),
+            SubShapeIDCreator::default(),
+            SubShapeIDCreator::default(),
+            &mut collector,
+        );
+        let hits: Vec<_> = collector.hits.iter().map(|h| (h.base.contact_point_on2, h.base.penetration_axis)).collect();
+        check_match(&hits, &expected, 1.0e-6);
+    }
+}
+
+// CPP: ActiveEdgesTests::CastShapeMesh
+#[test]
+fn cast_shape_mesh() {
+    let shape = create_mesh_shape();
+    for scale in [Vec3::one(), Vec3::new(-1.0, 1.0, 1.0)] {
+        for active_edges_only in [false, true] {
+            test_cast_shape(&shape, scale, active_edges_only);
+        }
+    }
+}
+
 // CPP: ActiveEdgesTests::DiscreteCubeSlideMesh
 #[test]
 fn discrete_cube_slide_mesh() {
