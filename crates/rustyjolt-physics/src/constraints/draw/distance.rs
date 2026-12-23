@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
+#![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // Without double precision `RVec3` is `Vec3`
 
 use super::DistanceConstraint;
 use crate::constraints::DrawTwoBody;
