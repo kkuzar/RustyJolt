@@ -317,19 +317,27 @@ fn constraints_hinge() {
     golden.check("opposite", opposite);
 }
 
-/// C++ never returns: 2π is too small to change such an angle.
+/// Below 2^27 the result is that of the loop of C++. From there C++ never returns: 2π is too small to change the angle.
 #[test]
 fn huge_target_angle() {
-    let body = plain_body(Vec3::zero(), Vec3::zero(), EAllowedDOFs::ALL);
-    with_constraint(
-        &HingeConstraintSettings::default(),
-        [None, Some(body)],
-        |c: &mut HingeConstraint, all, [_, body]| {
+    let solve = |target_angle| {
+        let body = plain_body(Vec3::zero(), Vec3::zero(), EAllowedDOFs::ALL);
+        let mut velocity = Vec3::zero();
+        let settings = HingeConstraintSettings::default();
+        with_constraint(&settings, [None, Some(body)], |c: &mut HingeConstraint, all, [_, body]| {
             c.set_motor_state(EMotorState::Position);
-            c.set_target_angle(1.0e9);
+            c.set_target_angle(target_angle);
             c.setup_velocity_constraint(all, 1.0 / 60.0);
             c.solve_velocity_constraint(all, 1.0 / 60.0);
-            assert!(body.get_angular_velocity().length() > 0.0);
-        },
-    );
+            velocity = body.get_angular_velocity();
+        });
+        assert!(velocity.length() > 0.0);
+        velocity.get_y().to_bits()
+    };
+    for angle in [1.0e6, 134217728.0_f32.next_down()] {
+        for angle in [angle, -angle] {
+            assert_eq!(solve(angle), solve(center_angle_around_zero(angle)), "{angle}");
+        }
+    }
+    solve(1.0e9);
 }

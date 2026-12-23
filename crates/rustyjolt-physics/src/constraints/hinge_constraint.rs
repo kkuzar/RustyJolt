@@ -221,8 +221,9 @@ impl HingeConstraint {
         self.target_angular_velocity
     }
 
-    /// Sets the target of the motor (unit: rad), clamped to the limits.
+    /// Sets the target of the motor (unit: rad), clamped to the limits. It must be finite.
     pub fn set_target_angle(&mut self, angle: f32) {
+        debug_assert!(angle.is_finite());
         self.target_angle = if self.has_limits { clamp(angle, self.limits_min, self.limits_max) } else { angle };
     }
 
@@ -358,8 +359,8 @@ impl HingeConstraint {
         if !is_active {
             part.deactivate();
         } else if self.motor_state.is_position_motor() {
-            // The remainder changes only angles above 65536 turns. In C++ the loop does not end for a huge angle.
-            let c = center_angle_around_zero((self.theta - self.target_angle) % (65536.0 * 2.0 * JPH_PI));
+            // From 2^27, 2π is too small to change the angle and the loop of C++ does not end. Below it the bits are equal.
+            let c = center_angle_around_zero((self.theta - self.target_angle) % 134217728.0);
             part.calculate_constraint_properties_with_settings_for_motor(
                 delta_time,
                 bodies,
