@@ -298,6 +298,8 @@ impl Shape {
                 s.get_inner_shape().draw(renderer, com, scale, settings);
             }
             Self::Custom(s) => s.draw(renderer, com, scale, settings),
+            // C++ uses neither the scale nor the switches
+            Self::SoftBody(s) => s.draw(renderer, com, settings.color),
         }
     }
 
