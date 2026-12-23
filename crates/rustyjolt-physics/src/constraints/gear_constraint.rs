@@ -83,8 +83,10 @@ impl GearConstraint {
 
     #[inline]
     fn calculate_properties(&mut self, bodies: &[BodyStep; 2]) {
-        self.world_space_hinge_axis1 = Mat44::rotation(bodies[0].get_rotation()) * self.local_space_hinge_axis1;
-        self.world_space_hinge_axis2 = Mat44::rotation(bodies[1].get_rotation()) * self.local_space_hinge_axis2;
+        self.world_space_hinge_axis1 =
+            Columns::rotation(bodies[0].get_rotation_lanes()).transform(self.local_space_hinge_axis1.into()).into();
+        self.world_space_hinge_axis2 =
+            Columns::rotation(bodies[1].get_rotation_lanes()).transform(self.local_space_hinge_axis2.into()).into();
         self.part.calculate_constraint_properties(
             bodies,
             self.world_space_hinge_axis1,

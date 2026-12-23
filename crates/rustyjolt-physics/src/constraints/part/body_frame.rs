@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::*;
-use rustyjolt_math::Mat44;
+use rustyjolt_math::{Mat44, Vec3};
 
 /// A body during the calculation of the properties.
 #[derive(Clone, Copy)]
@@ -18,10 +18,11 @@ pub(crate) struct BodyFrame {
 }
 
 impl BodyFrame {
-    /// The present rotation of a body.
+    /// Two bodies with their present rotations.
     #[inline(always)]
-    pub(crate) fn new(body: BodyStep) -> Self {
-        Self::with_rotation(body, Columns::rotation(body.get_rotation()))
+    pub(crate) fn present([body1, body2]: &[BodyStep; 2]) -> [Self; 2] {
+        let frame = |body: BodyStep| Self::with_rotation(body, Columns::rotation(body.get_rotation_lanes()));
+        [frame(*body1), frame(*body2)]
     }
 
     #[inline(always)]
@@ -34,6 +35,12 @@ impl BodyFrame {
             inverse_mass = body.get_inverse_mass_unchecked();
         }
         Self { is_dynamic, rotation, inverse_inertia, inverse_mass }
+    }
+
+    /// A vector from the space of the body to world space.
+    #[inline(always)]
+    pub(crate) fn rotate(&self, v: Vec3) -> Vec3 {
+        self.rotation.transform(v.into()).into()
     }
 
     /// Two bodies with the rotations of the caller.

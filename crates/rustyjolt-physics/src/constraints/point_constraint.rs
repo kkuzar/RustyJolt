@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
-use super::anchors::{Anchors, local_point, rotations};
+use super::anchors::{Anchors, local_point};
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{Mat44, RVec3, Vec3};
@@ -62,9 +62,8 @@ impl PointConstraint {
 
     #[inline]
     fn calculate_constraint_properties(&mut self, bodies: &[BodyStep; 2]) {
-        let [rotation1, rotation2] = rotations(bodies);
-        let Anchors { point1, point2, .. } = self.anchors;
-        self.point_constraint_part.calculate_constraint_properties(bodies, rotation1, point1, rotation2, point2);
+        let points = [self.anchors.point1, self.anchors.point2];
+        self.point_constraint_part.calculate(&BodyFrame::present(bodies), points);
     }
 }
 
