@@ -134,26 +134,6 @@ macro_rules! unported_shape {
     };
 }
 
-/// Defines parts of [`crate::ConvexSupport`] that cannot exist yet.
-macro_rules! unported_support {
-    ($($name:ident $(<$a:lifetime>)?),+) => {$(
-        /// Not ported yet: there is no value of this type.
-        #[derive(Clone, Copy)]
-        pub struct $name $(<$a>)? (std::convert::Infallible $(, std::marker::PhantomData<&$a ()>)?);
-
-        impl $(<$a>)? $name $(<$a>)? {
-            pub(super) fn get_convex_radius(&self) -> f32 {
-                match self.0 {}
-            }
-
-            #[inline(always)]
-            pub(super) fn get_support(&self, _direction: rustyjolt_math::Vec3) -> rustyjolt_math::Vec3 {
-                match self.0 {}
-            }
-        }
-    )+};
-}
-
 /// Defines a part of [`crate::GetTrianglesContext`] that cannot exist yet.
 macro_rules! unported_triangles {
     ($name:ident) => {
@@ -173,4 +153,4 @@ macro_rules! unported_triangles {
     };
 }
 
-pub(super) use {unported_shape, unported_support, unported_triangles};
+pub(super) use {unported_shape, unported_triangles};
