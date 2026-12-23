@@ -4,17 +4,33 @@
 // SPDX-License-Identifier: MIT
 
 use crate::*;
-use rustyjolt_math::{Vec3, clamp, square};
+use rustyjolt_math::{Quat, Vec3, clamp, square};
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::{Result, Write};
+
+/// [`BodyRef::multiply_world_space_inverse_inertia_by_vector`] with the present rotation
+#[inline(always)]
+pub(super) fn multiply_inverse_inertia(body: BodyStep, v: Lanes) -> Lanes {
+    debug_assert!(body.is_dynamic());
+    if body.get_allowed_dofs_unchecked().0 & 56 != 56 {
+        return body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), v.into()).into();
+    }
+    let inertia = body.get_inertia();
+    let rotation = Lanes::from(body.get_rotation().get_xyzw()).multiply_quat(inertia.get_rotation().get_xyzw().into());
+    let [x, y, z, w] = rotation.to_array();
+    let rotation = Columns::rotation(Quat::new(x, y, z, w));
+    let [x, y, z] = rotation.0.map(Lanes::to_array);
+    let transposed = Columns([0, 1, 2].map(|i| Lanes::new(x[i], y[i], z[i], 0.0)));
+    rotation.multiply_3x3(Lanes::from(inertia.get_inverse_diagonal()) * transposed.multiply_3x3(v))
+}
 
 /// Links the movement of body 1 along `n1` to that of body 2 along `n2`. As in C++, a kinematic body counts with its mass.
 #[derive(Clone, Debug, Default)]
 pub struct IndependentAxisConstraintPart {
     /// `r1 x n1` and `ratio * r2 x n2`, 0 for a static body.
-    r_x_n: [Vec3; 2],
+    r_x_n: [Lanes; 2],
     /// The same multiplied with the inverse inertia, 0 for a static body.
-    inv_i_r_x_n: [Vec3; 2],
+    inv_i_r_x_n: [Lanes; 2],
     effective_mass: f32,
     total_lambda: f32,
 }
@@ -25,9 +41,9 @@ impl IndependentAxisConstraintPart {
         if lambda == 0.0 {
             return false;
         }
-        velocities.add_linear(0, (velocities.inverse_mass[0] * lambda) * n1);
+        velocities.add_linear(0, (velocities.bodies.inverse_mass[0] * lambda) * Lanes::from(n1));
         velocities.add_angular(0, self.inv_i_r_x_n[0] * lambda);
-        velocities.add_linear(1, (ratio * velocities.inverse_mass[1] * lambda) * n2);
+        velocities.add_linear(1, (ratio * velocities.bodies.inverse_mass[1] * lambda) * Lanes::from(n2));
         velocities.add_angular(1, self.inv_i_r_x_n[1] * lambda);
         true
     }
@@ -45,16 +61,16 @@ impl IndependentAxisConstraintPart {
         ratio: f32,
     ) {
         debug_assert!(n1.is_normalized(1.0e-4) && n2.is_normalized(1.0e-4));
-        self.r_x_n = [r1.cross(n1), ratio * r2.cross(n2)];
+        self.r_x_n = [r1.cross(n1).into(), (ratio * r2.cross(n2)).into()];
         // K = J M^-1 J^T
         let mut inv_effective_mass = 0.0;
         for (i, body) in bodies.iter().enumerate() {
             if body.is_static() {
-                (self.r_x_n[i], self.inv_i_r_x_n[i]) = (Vec3::zero(), Vec3::zero());
+                (self.r_x_n[i], self.inv_i_r_x_n[i]) = (Lanes::zero(), Lanes::zero());
                 continue;
             }
             let r_x_n = self.r_x_n[i];
-            self.inv_i_r_x_n[i] = body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), r_x_n);
+            self.inv_i_r_x_n[i] = multiply_inverse_inertia(*body, r_x_n);
             let inv_mass = body.get_inverse_mass_unchecked();
             let inv_mass = if i == 0 { inv_mass } else { square(ratio) * inv_mass };
             inv_effective_mass += inv_mass + self.inv_i_r_x_n[i].dot(r_x_n);
@@ -106,7 +122,8 @@ impl IndependentAxisConstraintPart {
     ) -> bool {
         // The velocity of a static body is 0
         let ([v1, v2], [w1, w2]) = (velocities.linear, velocities.angular);
-        let jv = n1.dot(v1) + self.r_x_n[0].dot(w1) + ratio * n2.dot(v2) + self.r_x_n[1].dot(w2);
+        let jv =
+            Lanes::from(n1).dot(v1) + self.r_x_n[0].dot(w1) + ratio * Lanes::from(n2).dot(v2) + self.r_x_n[1].dot(w2);
         let new_lambda = clamp(self.total_lambda + -self.effective_mass * jv, min_lambda, max_lambda);
         let lambda = new_lambda - self.total_lambda;
         self.total_lambda = new_lambda;
@@ -131,7 +148,7 @@ impl IndependentAxisConstraintPart {
         for (i, (body, scaled_n)) in bodies.iter().zip([(lambda, n1), (lambda * ratio, n2)]).enumerate() {
             if body.is_dynamic() {
                 body.add_position_step((scaled_n.0 * body.get_inverse_mass()) * scaled_n.1);
-                body.add_rotation_step(lambda * self.inv_i_r_x_n[i]);
+                body.add_rotation_step((lambda * self.inv_i_r_x_n[i]).into());
             }
         }
         true

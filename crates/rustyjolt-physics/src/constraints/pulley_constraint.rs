@@ -33,6 +33,8 @@ pub struct PulleyConstraint {
     min_lambda: f32,
     max_lambda: f32,
     part: IndependentAxisConstraintPart,
+    /// Set at the start of each step.
+    bodies: SolverBodies,
 }
 
 impl PulleyConstraint {
@@ -65,6 +67,7 @@ impl PulleyConstraint {
             min_lambda: 0.0,
             max_lambda: 0.0,
             part: IndependentAxisConstraintPart::default(),
+            bodies: SolverBodies::default(),
         };
         let current_length = constraint.get_current_length();
         for length in [&mut constraint.min_length, &mut constraint.max_length] {
@@ -149,7 +152,8 @@ impl Constraint for PulleyConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, _: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &two_bodies([self.body1, self.body2], bodies);
+        self.bodies = SolverBodies::new(bodies);
         let current_length = self.calculate_positions_normals_and_length(bodies);
         let (too_short, too_long) = (current_length <= self.min_length, current_length >= self.max_length);
         if too_short || too_long {
@@ -162,28 +166,26 @@ impl Constraint for PulleyConstraint {
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         let (n1, n2) = (self.world_space_normal1, self.world_space_normal2);
         self.part.warm_start(velocities, n1, n2, self.ratio, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, _: f32) -> bool {
         if !self.part.is_active() {
             return false;
         }
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         let (n1, n2) = (self.world_space_normal1, self.world_space_normal2);
         let (min_lambda, max_lambda) = (self.min_lambda, self.max_lambda);
         let applied = self.part.solve_velocity_constraint(velocities, n1, n2, self.ratio, min_lambda, max_lambda);
-        velocities.store(bodies);
+        velocities.store_all(bodies);
         applied
     }
 
     fn solve_position_constraint(&mut self, bodies: Bodies, _: f32, baumgarte: f32) -> bool {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &two_bodies([self.body1, self.body2], bodies);
         let current_length = self.calculate_positions_normals_and_length(bodies);
         let error = if current_length < self.min_length {
             current_length - self.min_length

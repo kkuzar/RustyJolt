@@ -29,6 +29,8 @@ pub struct RackAndPinionConstraint {
     world_space_hinge_axis: Vec3,
     world_space_slider_axis: Vec3,
     part: RackAndPinionConstraintPart,
+    /// Set at the start of each step.
+    bodies: SolverBodies,
 }
 
 impl RackAndPinionConstraint {
@@ -50,6 +52,7 @@ impl RackAndPinionConstraint {
             world_space_hinge_axis: Vec3::zero(),
             world_space_slider_axis: Vec3::zero(),
             part: RackAndPinionConstraintPart::default(),
+            bodies: SolverBodies::default(),
         }
     }
 
@@ -93,7 +96,9 @@ impl Constraint for RackAndPinionConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, _: f32) {
-        self.calculate_properties(&(self as &dyn TwoBodyConstraint).bodies(bodies));
+        let bodies = &two_bodies([self.body1, self.body2], bodies);
+        self.bodies = SolverBodies::new(bodies);
+        self.calculate_properties(bodies);
     }
 
     fn reset_warm_start(&mut self) {
@@ -101,22 +106,20 @@ impl Constraint for RackAndPinionConstraint {
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         self.part.warm_start(velocities, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, _: f32) -> bool {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let velocities = &mut VelocityPair::load(bodies);
+        let velocities = &mut self.bodies.load(bodies);
         let applied = self.part.solve_velocity_constraint(
             velocities,
             self.world_space_hinge_axis,
             self.world_space_slider_axis,
             self.ratio,
         );
-        velocities.store(bodies);
+        velocities.store_all(bodies);
         applied
     }
 
@@ -129,7 +132,7 @@ impl Constraint for RackAndPinionConstraint {
         if error == 0.0 {
             return false;
         }
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &two_bodies([self.body1, self.body2], bodies);
         self.calculate_properties(bodies);
         self.part.solve_position_constraint(bodies, error, baumgarte)
     }

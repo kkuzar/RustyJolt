@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use super::independent_axis::multiply_inverse_inertia;
 use crate::*;
 use rustyjolt_math::Vec3;
 use rustyjolt_stream::{BinaryState, StreamIn};
@@ -14,9 +15,9 @@ use std::io::{Result, Write};
 #[derive(Clone, Debug, Default)]
 pub struct GearConstraintPart {
     /// The inverse inertia of body 1 multiplied with its axis.
-    inv_i1_a: Vec3,
+    inv_i1_a: Lanes,
     /// The same for body 2, multiplied with the ratio.
-    ratio_inv_i2_b: Vec3,
+    ratio_inv_i2_b: Lanes,
     effective_mass: f32,
     total_lambda: f32,
 }
@@ -43,17 +44,15 @@ impl GearConstraintPart {
     ) {
         debug_assert!(hinge_axis1.is_normalized(1.0e-4) && hinge_axis2.is_normalized(1.0e-4));
         debug_assert!(bodies.iter().all(|body| body.is_dynamic()));
+        let (hinge_axis1, hinge_axis2) = (Lanes::from(hinge_axis1), Lanes::from(hinge_axis2));
         let inv_i_axis = |body: BodyStep, axis| {
-            if body.is_dynamic() {
-                body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), axis)
-            } else {
-                Vec3::zero()
-            }
+            if body.is_dynamic() { multiply_inverse_inertia(body, axis) } else { Lanes::zero() }
         };
         self.inv_i1_a = inv_i_axis(bodies[0], hinge_axis1);
         self.ratio_inv_i2_b = ratio * inv_i_axis(bodies[1], hinge_axis2);
         // K = J M^-1 J^T
-        let inv_effective_mass = hinge_axis1.dot(self.inv_i1_a) + hinge_axis2.dot(self.ratio_inv_i2_b) * ratio;
+        let inv_effective_mass =
+            Lanes::from(hinge_axis1).dot(self.inv_i1_a) + Lanes::from(hinge_axis2).dot(self.ratio_inv_i2_b) * ratio;
         if inv_effective_mass < f32::MIN_POSITIVE {
             self.deactivate();
         } else {
@@ -91,7 +90,8 @@ impl GearConstraintPart {
         ratio: f32,
     ) -> bool {
         let [w1, w2] = velocities.angular;
-        let lambda = -self.effective_mass * (hinge_axis1.dot(w1) + ratio * hinge_axis2.dot(w2));
+        let jv = Lanes::from(hinge_axis1).dot(w1) + ratio * Lanes::from(hinge_axis2).dot(w2);
+        let lambda = -self.effective_mass * jv;
         self.total_lambda += lambda;
         self.apply_velocity_step(velocities, lambda)
     }
@@ -104,10 +104,10 @@ impl GearConstraintPart {
         }
         let lambda = -self.effective_mass * baumgarte * c;
         if bodies[0].is_dynamic() {
-            bodies[0].add_rotation_step(lambda * self.inv_i1_a);
+            bodies[0].add_rotation_step((lambda * self.inv_i1_a).into());
         }
         if bodies[1].is_dynamic() {
-            bodies[1].add_rotation_step(lambda * self.ratio_inv_i2_b);
+            bodies[1].add_rotation_step((lambda * self.ratio_inv_i2_b).into());
         }
         true
     }
