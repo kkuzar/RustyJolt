@@ -7,9 +7,17 @@
 
 mod conveyor_belt;
 mod dynamic_mesh;
+mod friction;
+mod friction_per_triangle;
+mod funnel;
+mod island;
 mod modify_mass;
+mod pyramid;
 mod restitution;
 mod simple;
+mod stack;
+mod two_d_funnel;
+mod wall;
 
 use crate::registry::{Entry, Port};
 
@@ -20,37 +28,52 @@ pub(crate) const SAMPLES: &[Entry] = &[
         Port::Equal(|| Box::<simple::SimpleTest>::default()),
         "Very basic test that just drops a few objects on the floor.",
     ),
-    Entry::new("StackTest", "Stack", Port::Missing, "Stacks a number of boxes to see if the simulation is stable."),
+    Entry::new(
+        "StackTest",
+        "Stack",
+        Port::Equal(|| Box::<stack::StackTest>::default()),
+        "Stacks a number of boxes to see if the simulation is stable.",
+    ),
     Entry::new(
         "WallTest",
         "Wall",
-        Port::Missing,
+        Port::Equal(|| Box::<wall::WallTest>::default()),
         "Tests a large pile of boxes to check stacking and performance behavior.",
     ),
     Entry::new(
         "PyramidTest",
         "Pyramid",
-        Port::Missing,
+        Port::Equal(|| Box::<pyramid::PyramidTest>::default()),
         "Tests a large pyramid of boxes to check stacking and performance behavior.\nThe large island splitter should ensure that contacts are solved on multiple CPUs in parallel.",
     ),
     Entry::new(
         "IslandTest",
         "Island",
-        Port::Missing,
+        Port::Equal(|| Box::<island::IslandTest>::default()),
         "Creates a number of disjoint piles of blocks to see if the islands are properly determined and that the simulation spreads them out over multiple CPUs.",
     ),
     Entry::new(
         "FunnelTest",
         "Funnel",
-        Port::Missing,
+        Port::Equal(|| Box::<funnel::FunnelTest>::default()),
         "Spawns a lot of objects and drops them into a funnel to check for performance / stability issues.",
     ),
-    Entry::new("TwoDFunnelTest", "2D Funnel", Port::Missing, "Shows how to create a 2D simulation."),
-    Entry::new("FrictionTest", "Friction", Port::Missing, "Bodies with varying friction."),
+    Entry::new(
+        "TwoDFunnelTest",
+        "2D Funnel",
+        Port::Equal(|| Box::<two_d_funnel::TwoDFunnelTest>::default()),
+        "Shows how to create a 2D simulation.",
+    ),
+    Entry::new(
+        "FrictionTest",
+        "Friction",
+        Port::Equal(|| Box::<friction::FrictionTest>::default()),
+        "Bodies with varying friction.",
+    ),
     Entry::new(
         "FrictionPerTriangleTest",
         "Friction (Per Triangle)",
-        Port::Missing,
+        Port::Equal(|| Box::<friction_per_triangle::FrictionPerTriangleTest>::default()),
         "Demonstrates how you can use a contact listener and your own material definition to get friction and restitution per triangle or per sub shape of a compound shape.\nFriction increases while going down the slope. Box should eventually stop.",
     ),
     Entry::new(
