@@ -63,6 +63,7 @@ impl Sample for MutableCompoundShapeTest {
         let Some(sub_compound) = &self.sub_compound else { return };
         let bodies = context.body_interface();
 
+        // C++ locks each body while it changes its shape. Here the shape protects itself, and no other thread runs now.
         for &id in &self.body_ids {
             // Get the shape
             let Some(Shape::MutableCompound(shape)) = bodies.get_shape(id) else { continue };
