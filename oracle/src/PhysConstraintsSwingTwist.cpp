@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#include "Oracle.h"
+#include "OffsetShape.h"
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
@@ -71,7 +70,7 @@ struct System
 	{
 		Vec3 half_extent = i.V3(0.5f, 1.5f), position = i.V3(-2, 2);
 		Quat rotation = i.Rot();
-		BodyCreationSettings b(new BoxShape(half_extent), RVec3(position), rotation, inType, 0);
+		BodyCreationSettings b(sOffsetShape(i.Int(0, 2), half_extent), RVec3(position), rotation, inType, 0);
 		b.mAllowedDOFs = EAllowedDOFs(i.Int(0, 2) == 0? i.Int(1, 63) : i.Int(63, 63));
 		b.mLinearVelocity = i.V3(-3, 3);
 		b.mAngularVelocity = i.V3(-3, 3);
