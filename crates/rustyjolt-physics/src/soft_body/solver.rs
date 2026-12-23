@@ -6,8 +6,6 @@
 //! The solver: pressure, integration and the constraints. C++: the `Apply*` functions, `IntegratePositions` and
 //! `ProcessGroup`.
 
-#![allow(dead_code)] // S7 calls it
-
 use crate::soft_body::positions::Positions;
 use crate::soft_body::shared_settings::UpdateGroup;
 use crate::soft_body::{DihedralBend, Edge, LRA, RodBendTwist, SoftBodyMotionProperties, SoftBodyVertex, Volume};

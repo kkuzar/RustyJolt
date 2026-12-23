@@ -6,8 +6,6 @@
 //! Where a vertex is during an update: each group of `optimize` that runs in parallel has a chunk of its own, so that
 //! one lock is enough. C++ does not need it.
 
-#![allow(dead_code)] // S4 uses it
-
 use crate::soft_body::SoftBodySharedSettings;
 use std::ops::Range;
 

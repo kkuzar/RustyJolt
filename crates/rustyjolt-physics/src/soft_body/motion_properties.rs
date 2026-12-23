@@ -58,7 +58,6 @@ pub struct SoftBodyMotionProperties {
     pub(crate) update_position: bool,
     pub(crate) faces_double_sided: bool,
     pub(crate) enable_skin_constraints: bool,
-    #[allow(dead_code)] // S4 uses it
     pub(crate) skin_state_previous_position_valid: bool,
     pub(crate) need_contact_callback: bool,
 }
