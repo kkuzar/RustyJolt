@@ -105,7 +105,7 @@ static Points sPoints(In &i, int inKind)
 	sPush(i.mWords, uint32(points.size()));
 	for (Vec3 &p : points)
 	{
-		p = Vec3(p.GetX(), p.GetY(), p.GetZ()); // The shape saves the hidden fourth float, in Rust it is always Z
+		p = Vec3(p.GetX(), p.GetY(), p.GetZ()); // The shape saves the hidden fourth float, which new hulls in Rust have as Z. See sRestore.
 		sPush(i.mWords, p);
 	}
 	return points;
@@ -222,6 +222,127 @@ static void sCreate(In &i, Out &o)
 	for (int p = 0; p < count; ++p)
 		points.push_back(error == 2? Vec3(float(p), 0, 0) : i.Dir());
 	sWrite(o, ConvexHullShapeSettings(points, error == 0? -0.1f : 0.1f));
+}
+
+/// Support points without the convex radius, which use the faces for shrinking
+static void sShrunk(In &i, Out &o, const ConvexShape &inShape, Vec3 inScale)
+{
+	ConvexShape::SupportBuffer buffer;
+	const ConvexShape::Support *support = inShape.GetSupportFunction(ConvexShape::ESupportMode::ExcludeConvexRadius, buffer, inScale);
+	o(support->GetConvexRadius());
+	for (int n = 0; n < 4; ++n)
+		o(support->GetSupport(i.Dir()));
+}
+
+/// The error of the builder with a tolerance of 0.001 is 3.94 and 4.005 times the tolerance. With the tolerance 0 it is 2.3
+/// times the coplanar distance.
+static const std::vector<std::array<uint32, 3>> cErrorHulls[] = {
+	{
+		{ 0x3e22bec4, 0xbf06d716, 0x3f1b59d3 },
+		{ 0xbe3387f0, 0x3f14bd5e, 0xbf2b5d78 },
+		{ 0x3cfeb100, 0xbdd2f773, 0x3df3157f },
+		{ 0x3e24f9ec, 0xbf08b005, 0x3f1d7a8c },
+		{ 0x3dfa2fe8, 0xbe383902, 0x3c118569 },
+		{ 0x3e687618, 0xbf2a7aa9, 0x3f30eb6c },
+	},
+	{
+		{ 0xbe9b1d78, 0x3eb1dd18, 0x3e1a2e89 },
+		{ 0x3eed0924, 0x3e5088f4, 0xbf3d00ae },
+		{ 0xbeb8df70, 0x3f619c0f, 0xbe13472f },
+		{ 0xbd69bd3c, 0x3e0e9942, 0xbcba33d5 },
+		{ 0xbf186594, 0x3f40078e, 0x3e7f2844 },
+		{ 0xbe8b14d2, 0x3f29b934, 0xbddd9925 },
+		{ 0x3ec5ceb4, 0xbe681954, 0xbeaef746 },
+	},
+	{
+		{ 0xbe885955, 0xbec54eec, 0xbeb15a2c },
+		{ 0x3d728c78, 0x3e22ef38, 0xbe55154c },
+		{ 0x3d984d54, 0x3e4bb73c, 0xbe83e8bd },
+		{ 0x3c419548, 0x3cf16a07, 0xbd25c2ab },
+		{ 0xbe0e8c2c, 0xbec182b6, 0x3efd13b4 },
+	},
+};
+
+/// A prism with a pyramid as roof. The faces of the roof have the angle inTilt to the horizontal plane.
+static Points sRoof(int inNumSides, float inTilt)
+{
+	Points points;
+	for (int p = 0; p < inNumSides; ++p)
+	{
+		float angle = 2.0f * JPH_PI * float(p) / float(inNumSides);
+		Vec3 v = inNumSides == 4? Vec3(p == 0 || p == 3? 1.0f : -1.0f, p < 2? 1.0f : -1.0f, 0) : Vec3(Cos(angle), Sin(angle), 0);
+		points.push_back(Vec3(v.GetX(), v.GetY(), 0));
+		points.push_back(Vec3(v.GetX(), v.GetY(), -1));
+	}
+	points.push_back(Vec3(0, 0, (inNumSides == 4? 1.0f : 0.5f) * Sin(inTilt) / Cos(inTilt)));
+	return points;
+}
+
+/// Hulls near the limits of the constructor
+static void sLimits(In &i, Out &o)
+{
+	auto test = [&](const Points &inPoints, float inTolerance) {
+		sPush(i.mWords, uint32(inPoints.size()));
+		for (Vec3 p : inPoints)
+			sPush(i.mWords, p);
+		sPush(i.mWords, inTolerance);
+		ConvexHullShapeSettings settings(inPoints, 0.05f);
+		settings.mHullTolerance = inTolerance;
+		sWrite(o, settings);
+		ShapeSettings::ShapeResult result = settings.Create();
+		if (result.IsValid())
+			sShrunk(i, o, *StaticCast<ConvexShape>(result.Get()), Vec3::sOne());
+	};
+	In raw(i.Bits());
+	int error = raw.Int(0, 2);
+	Points points;
+	for (const std::array<uint32, 3> &p : cErrorHulls[error])
+		points.push_back(Vec3(BitCast<float>(p[0]), BitCast<float>(p[1]), BitCast<float>(p[2])));
+	test(points, error == 2? 0.0f : 1.0e-3f);
+	test(sRoof(3, raw.Range(0.1385f, 0.1412f)), 1.0e-5f); // The normals of the roof have a volume near 0.05
+	test(sRoof(3, raw.Range(0.01f, 0.01015f)), 1.0e-5f); // Near 1 degree between the normals
+	test(sRoof(4, raw.Int(0, 1) == 0? 0.05f : 0.5f), 1.0e-5f); // Equal angles or equal volumes
+}
+
+/// A file with points whose fourth float is not Z. Half of the files have two equal planes, so that a corner moves back along
+/// one normal.
+static void sRestore(In &i, Out &o)
+{
+	In raw(i.Bits());
+	Mat44 m = raw.Transform(3.0f);
+	Points points;
+	for (int n = raw.Int(4, 8); n > 0; --n)
+		points.push_back(m * raw.V3(-1, 1));
+	ShapeSettings::ShapeResult result = ConvexHullShapeSettings(points, 0.05f).Create();
+	auto save = [](const Shape &inShape) { std::ostringstream stream; StreamOutWrapper wrapper(stream); inShape.SaveBinaryState(wrapper); return stream.str(); };
+	std::string bytes = save(*result.Get());
+
+	const ConvexHullShape *shape = StaticCast<ConvexHullShape>(result.Get());
+	size_t first_point = 1 + 8 + 4 + 12 + 64 + 24 + 4, planes = first_point + 32 * shape->GetNumPoints() + 4 + 4 * shape->GetNumFaces() + 4;
+	if (memcmp(&bytes[first_point + 8], &bytes[first_point + 12], 4) == 0)
+	{
+		fprintf(stderr, "The fourth float is Z\n");
+		exit(1);
+	}
+	if (raw.Int(0, 1) == 0)
+		memcpy(&bytes[planes], &bytes[planes + 16], 16);
+
+	sPush(i.mWords, uint32(bytes.size()));
+	bytes.resize((bytes.size() + 3) & ~size_t(3));
+	for (size_t b = 0; b < bytes.size(); b += 4)
+	{
+		uint32 word;
+		memcpy(&word, &bytes[b], 4);
+		sPush(i.mWords, word);
+	}
+
+	std::istringstream stream(bytes);
+	StreamInWrapper wrapper(stream);
+	RefConst<Shape> restored = Shape::sRestoreFromBinaryState(wrapper).Get();
+	std::string again = save(*restored);
+	o(uint32(again.size()), sHash(again));
+	sShrunk(i, o, *StaticCast<ConvexShape>(restored), Vec3::sOne());
+	sShrunk(i, o, *StaticCast<ConvexShape>(restored), Vec3(1, -1.5f, 0.5f));
 }
 
 static void sFace(Out &o, const Shape::SupportingFace &inFace)
@@ -420,6 +541,8 @@ static void sCollide(In &i, Out &o)
 
 static Register sHull("phys.hull", {
 	{ "create", sCreate },
+	{ "limits", sLimits },
+	{ "restore", sRestore },
 	{ "queries", sQueries },
 	{ "rays", [](In &i, Out &o) { sRays(i, o, HullAndScale(i)); } },
 	// Two faces: C++ tests the edges with a vertex of the other face
