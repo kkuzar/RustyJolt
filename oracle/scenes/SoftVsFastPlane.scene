@@ -1,0 +1,6 @@
+# The CCD contact plane of a rotated soft body is in its local space
+steps 3
+time_step 0.0105698 4
+soft_body cloth 6 3 0.602276 first_row 0.0391011 3.12326 -0.339982 iterations 4 restitution 0.987959 friction 0.921585 rotation 0.536156942 -0.0299661024 0.326499003 0.777840708 keep_rotation
+add dynamic capsule 0.261221 0.306867  0.317058 10.9603 -0.12184 rotation -0.817068323 -0.527031847 -0.166326396 0.164232512 velocity 15.8486 -291.623 -17.6891 angular_velocity -16.1374 7.78265 -7.4355 linear_cast restitution 0.233638 friction 0.849467
+soft_listener 1 0 4
