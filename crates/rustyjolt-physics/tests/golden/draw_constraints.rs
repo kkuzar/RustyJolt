@@ -416,8 +416,7 @@ fn six_dof_case(i: &mut In, o: &mut Out) {
 
 fn path_case(i: &mut In, o: &mut Out) {
     let fill = |i: &mut In| {
-        let mut path = PathConstraintPathHermite::default();
-        path.is_looping = i.u32() != 0;
+        let mut path = PathConstraintPathHermite { is_looping: i.u32() != 0, ..Default::default() };
         let num_points = if path.is_looping { 4 } else { i.u32() };
         let circle = [Vec3::axis_x(), Vec3::axis_z(), -Vec3::axis_x(), -Vec3::axis_z()];
         for n in 0..num_points as usize {
