@@ -44,7 +44,11 @@ fn settings(i: &mut In) -> HairSettings {
             ..Default::default()
         }
     });
-    let sim_vertices = list(i, |i| SVertex::new(f3(i), i.f32()));
+    let sim_vertices = list(i, |i| {
+        let (position, inv_mass, length) = (f3(i), i.f32(), i.f32());
+        let [x, y, z, w] = i.f32s();
+        SVertex { length, omega0: Float4::new(x, y, z, w), ..SVertex::new(position, inv_mass) }
+    });
     let sim_strands = list(i, |i| SStrand::new(i.u32(), i.u32(), i.u32()));
     let scalp_vertices = list(i, f3);
     let scalp_triangles = list(i, |i| IndexedTriangleNoMaterial::new(i.u32(), i.u32(), i.u32()));
@@ -54,6 +58,7 @@ fn settings(i: &mut In) -> HairSettings {
     let scalp_inverse_bind_pose = list(i, mat);
     let scalp_num_skin_weights_per_vertex = i.u32();
     let scalp_skin_weights = list(i, |i| SkinWeight { joint_idx: i.u32(), weight: i.f32() });
+    let neutral_density = list(i, |i| i.f32());
     let render_vertices = list(i, |i| RVertex {
         position: f3(i),
         influences: std::array::from_fn(|_| SVertexInfluence {
@@ -74,6 +79,7 @@ fn settings(i: &mut In) -> HairSettings {
         scalp_inverse_bind_pose,
         scalp_num_skin_weights_per_vertex,
         scalp_skin_weights,
+        neutral_density,
         render_vertices,
         ..Default::default()
     }
@@ -105,10 +111,16 @@ fn computed(s: &HairSettings) -> String {
 
 fn init(system: &dyn ComputeSystem, i: &mut In, o: &mut Out) {
     let mut s = settings(i);
-    let max_dist_sq = s.init().unwrap();
-    let once = computed(&s);
-    s.init().unwrap();
-    assert_eq!(computed(&s), once, "init twice");
+    let added_to_density = !s.neutral_density.is_empty();
+    let mut max_dist_sq = 0.0;
+    for _ in 0..i.u32() {
+        max_dist_sq = s.init().unwrap();
+    }
+    if !added_to_density && !s.skin_points.is_empty() {
+        let once = computed(&s);
+        s.init().unwrap();
+        assert_eq!(computed(&s), once, "init twice");
+    }
     let s = Arc::new(s);
     let b = s.init_compute(system).unwrap();
 
@@ -229,4 +241,86 @@ fn init_rejects_what_has_no_frame() {
     influences[0].vertex_index = 2;
     s.render_vertices = vec![RVertex { position: p(0.0, 1.0), influences }];
     assert!(s.init().is_err());
+}
+
+/// `init` keeps what it does not calculate. A second one gives the same bits where C++ would read out of range, also with
+/// a smaller scalp.
+#[test]
+fn init_again() {
+    let mut s = HairSettings {
+        materials: vec![Material::default()],
+        sim_vertices: [1.0, 2.0, 3.0].map(|y| SVertex::new(Float3::new(2.0, y, 0.0), 1.0)).to_vec(),
+        sim_strands: vec![SStrand::new(0, 3, 0)],
+        scalp_vertices: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (2.0, 0.0), (3.0, 0.0), (2.0, 1.0)]
+            .map(|(x, z)| Float3::new(x, 0.0, z))
+            .to_vec(),
+        scalp_triangles: vec![IndexedTriangleNoMaterial::new(0, 1, 2), IndexedTriangleNoMaterial::new(3, 4, 5)],
+        ..Default::default()
+    };
+    s.sim_vertices[2].length = 5.0;
+    s.sim_vertices[2].omega0 = Float4::new(1.0, 0.0, 0.0, 0.0);
+    s.init().unwrap();
+    assert_eq!(s.skin_points[0].triangle_index, 1);
+    assert_eq!((s.sim_vertices[2].length, s.sim_vertices[2].omega0), (5.0, Float4::new(1.0, 0.0, 0.0, 0.0)));
+
+    let once = computed(&s);
+    s.init().unwrap();
+    assert_eq!(computed(&s), once);
+
+    // The triangle of the skin point is gone
+    s.scalp_triangles.truncate(1);
+    s.init().unwrap();
+    assert_eq!((s.skin_points.len(), s.skin_points[0].triangle_index), (1, 0));
+    Arc::new(s.clone()).init_compute(&ComputeSystemCPU::default()).unwrap();
+
+    // Without a scalp there are no skin points, and C++ adds the density again
+    s.scalp_triangles.clear();
+    s.init().unwrap();
+    let density = s.neutral_density.clone();
+    s.init().unwrap();
+    assert!(s.skin_points.is_empty());
+    assert_eq!(s.neutral_density, density.iter().map(|d| 2.0 * d).collect::<Vec<_>>());
+}
+
+/// Rods of which the squared length is denormal have a frame in C++, one of which it is zero does not.
+#[test]
+fn init_of_very_short_rods() {
+    let groom = |length: f32| HairSettings {
+        materials: vec![Material::default()],
+        sim_vertices: [0.0, 1.0, 2.0].map(|i| SVertex::new(Float3::new(i * length, i * length, 0.0), 1.0)).to_vec(),
+        sim_strands: vec![SStrand::new(0, 3, 0)],
+        ..Default::default()
+    };
+    assert!(groom(1.0e-21).init().is_ok());
+    assert!(groom(1.0e-30).init().is_err());
+}
+
+/// C++ visits the second child of a node only when it is strictly closer than the closest triangle. Here triangles
+/// overlap, and a visit at the same distance finds triangle 2, closer by rounding only.
+#[test]
+fn init_takes_the_triangle_of_the_tree_order() {
+    let points: [(f32, f32); 8] = [
+        (0.25, 0.25),
+        (0.125, 0.0),
+        (1.75, 0.75),
+        (0.875, 0.5),
+        (1.125, 0.375),
+        (0.75, 1.625),
+        (0.25, 1.625),
+        (1.625, 0.5),
+    ];
+    let triangles = [[5, 0, 2], [5, 0, 2], [7, 4, 5], [1, 4, 3], [5, 7, 0], [2, 5, 7], [2, 3, 7], [0, 6, 2], [5, 3, 4]];
+    let mut s = HairSettings {
+        materials: vec![Material::default()],
+        sim_vertices: vec![
+            SVertex::new(Float3::new(1.2, 0.3, 0.5), 0.0),
+            SVertex::new(Float3::new(1.2, 1.0, 0.5), 1.0),
+        ],
+        sim_strands: vec![SStrand::new(0, 2, 0)],
+        scalp_vertices: points.map(|(x, z)| Float3::new(x, 0.0, z)).to_vec(),
+        scalp_triangles: triangles.map(|[a, b, c]| IndexedTriangleNoMaterial::new(a, b, c)).to_vec(),
+        ..Default::default()
+    };
+    s.init().unwrap();
+    assert_eq!(s.skin_points[0].triangle_index, 6);
 }
