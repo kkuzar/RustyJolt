@@ -126,6 +126,41 @@ static void sChains(Settings &ioSettings, Random &ioRandom)
 	}
 }
 
+/// A large grid with one kind of constraint, so that each connection decides where a group ends
+static void sStrips(Settings &ioSettings, Random &ioRandom)
+{
+	uint32 kind = ioRandom(3), n = 260 + ioRandom(700), width = 2 + ioRandom(30);
+	// At one point all distances are equal, so that the order of the connections decides
+	float scale = ioRandom(3) == 0? 0.0f : 1.0f;
+	for (uint32 i = 0; i < n; ++i)
+		ioSettings.mVertices.emplace_back(Float3(scale * float(i % width), scale * float(i / width), 0), Float3(0, 0, 0), 1.0f);
+	if (kind == 0)
+	{
+		uint32 rods = n / 2, step = 2 + ioRandom(20);
+		for (uint32 i = 0; i < rods; ++i)
+		{
+			uint32 flip = ioRandom(2);
+			ioSettings.mRodStretchShearConstraints.emplace_back(2 * i + flip, 2 * i + 1 - flip, float(i));
+		}
+		for (uint32 i = 0; i + 1 < rods; ++i)
+		{
+			ioSettings.mRodBendTwistConstraints.emplace_back(i, i + 1, float(i));
+			if (i + step < rods && ioRandom(2) == 0)
+				ioSettings.mRodBendTwistConstraints.emplace_back(i + step, i, float(i));
+		}
+		return;
+	}
+	for (uint32 i = 0; i + width + 1 < n; ++i)
+		if (ioRandom(4) != 0)
+		{
+			uint32 v[] = { i, i + 1, i + width, i + width + 1 }, r = ioRandom(4);
+			if (kind == 1)
+				ioSettings.mDihedralBendConstraints.emplace_back(v[r], v[(r + 1) % 4], v[(r + 2) % 4], v[(r + 3) % 4], float(i));
+			else
+				ioSettings.mVolumeConstraints.emplace_back(v[r], v[(r + 1) % 4], v[(r + 2) % 4], v[(r + 3) % 4], float(i));
+		}
+}
+
 template <class T, class F> static void sHashList(Out &o, const T &inList, F inFields)
 {
 	uint64 hash = 0;
@@ -193,6 +228,14 @@ static void sManyGroups(In &i, Out &o)
 	sOptimize(*settings, random, o);
 }
 
+static void sStripsRecord(In &i, Out &o)
+{
+	Random random { std::mt19937(i.Bits()) };
+	Ref<Settings> settings = new Settings;
+	sStrips(*settings, random);
+	sOptimize(*settings, random, o);
+}
+
 /// sCreateCube, which optimizes, and then a second Optimize
 static void sCube(In &i, Out &o)
 {
@@ -210,4 +253,4 @@ static void sCube(In &i, Out &o)
 	sPut(*settings, results, o);
 }
 
-static Register sRegister("phys.soft_body_optimize", { { "random", sRandom }, { "many_groups", sManyGroups }, { "cube", sCube } });
+static Register sRegister("phys.soft_body_optimize", { { "random", sRandom }, { "many_groups", sManyGroups }, { "cube", sCube }, { "strips", sStripsRecord } });

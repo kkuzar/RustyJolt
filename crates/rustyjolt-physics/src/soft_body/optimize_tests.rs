@@ -134,6 +134,42 @@ fn chains(random: &mut Random) -> SoftBodySharedSettings {
     s
 }
 
+/// A large grid with one kind of constraint, so that each connection decides where a group ends.
+fn strips(random: &mut Random) -> SoftBodySharedSettings {
+    let mut s = SoftBodySharedSettings::default();
+    let (kind, n, width) = (below(random, 3), 260 + below(random, 700), 2 + below(random, 30));
+    // At one point all distances are equal, so that the order of the connections decides
+    let scale = if below(random, 3) == 0 { 0.0 } else { 1.0 };
+    s.vertices = (0..n).map(|i| vertex([scale * (i % width) as f32, scale * (i / width) as f32, 0.0], 1.0)).collect();
+    if kind == 0 {
+        let (rods, step) = (n / 2, 2 + below(random, 20));
+        for i in 0..rods {
+            let flip = below(random, 2);
+            s.rod_stretch_shear_constraints.push(RodStretchShear::new(2 * i + flip, 2 * i + 1 - flip, i as f32));
+        }
+        for i in 0..rods - 1 {
+            s.rod_bend_twist_constraints.push(RodBendTwist::new(i, i + 1, i as f32));
+            if i + step < rods && below(random, 2) == 0 {
+                s.rod_bend_twist_constraints.push(RodBendTwist::new(i + step, i, i as f32));
+            }
+        }
+        return s;
+    }
+    for i in 0..n - width - 1 {
+        if below(random, 4) != 0 {
+            let v = [i, i + 1, i + width, i + width + 1];
+            let r = below(random, 4) as usize;
+            let [a, b, c, d] = std::array::from_fn(|k| v[(r + k) % 4]);
+            if kind == 1 {
+                s.dihedral_bend_constraints.push(DihedralBend::new(a, b, c, d, i as f32));
+            } else {
+                s.volume_constraints.push(Volume::new(a, b, c, d, i as f32));
+            }
+        }
+    }
+    s
+}
+
 fn hash_list<T, const N: usize>(o: &mut Out, list: &[T], fields: impl Fn(&T) -> [u32; N]) {
     let mut hash = 0;
     list.iter().flat_map(&fields).for_each(|word| hash_combine(&mut hash, &word));
@@ -200,6 +236,7 @@ fn golden() {
     g.check("random", |i, o| check(i, o, random_settings));
     g.check("many_groups", |i, o| check(i, o, chains));
     g.check("cube", cube);
+    g.check("strips", |i, o| check(i, o, strips));
 }
 
 /// `create_cube`, which optimizes, and then a second `optimize`.
