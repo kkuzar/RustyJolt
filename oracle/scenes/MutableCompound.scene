@@ -1,0 +1,104 @@
+# Mutable compounds that are edited between the steps: a floor, a shelf that gets empty and 4 bodies, with others around them.
+steps 150
+hashes
+limits 1024 16384 8192
+add static compound mutable 3  0 -1 0 0 0 0 1 box 12 1 12 0.05  12 1 0 0 0 0 1 box 0.5 2 12 0.05  -12 1 0 0 0 0 1 box 0.5 2 12 0.05  0 0 0
+add static compound mutable 1  0 0 0 0 0 0 1 box 3 0.2 3 0.05  0 4 0
+add dynamic compound mutable 2  0 0 0 0 0 0 1 box 0.6 0.2 0.3 0.05  0.4 0.5 0 0 0 0.6 0.8 box 0.4 0.15 0.3 0.05  -6 2 -6
+add dynamic compound mutable 2  0 0 0 0 0 0 1 box 0.6 0.2 0.3 0.05  0.4 0.5 0 0 0 0.6 0.8 box 0.4 0.15 0.3 0.05  -2 2 -6
+add dynamic compound mutable 2  0 0 0 0 0 0 1 box 0.6 0.2 0.3 0.05  0.4 0.5 0 0 0 0.6 0.8 box 0.4 0.15 0.3 0.05  2 2 -6
+add dynamic compound mutable 2  0 0 0 0 0 0 1 box 0.6 0.2 0.3 0.05  0.4 0.5 0 0 0 0.6 0.8 box 0.4 0.15 0.3 0.05  6 2 -6
+add dynamic compound mutable 2  0 0 0 0 0 0 1 box 0.6 0.2 0.3 0.05  0.4 0.5 0 0 0 0.6 0.8 box 0.4 0.15 0.3 0.05  -7 7 -7  rotation 0 0.6 0 0.8 grid 4 2 4 4.5 2 4.5
+add dynamic compound static 2  0 0 0 0 0 0 1 box 0.6 0.2 0.3 0.05  0.4 0.5 0 0 0 0.6 0.8 box 0.4 0.15 0.3 0.05  -6 12 -6  grid 3 2 3 6 2 6
+add dynamic sphere 0.4  -6 16 -6  grid 4 2 4 4 2 4
+add dynamic compound mutable 2  0 0 0 0 0 0 1 box 0.6 0.2 0.3 0.05  0.4 0.5 0 0 0 0.6 0.8 box 0.4 0.15 0.3 0.05  -6 24 -6  velocity 0 -150 0 linear_cast grid 3 1 3 6 1 6
+step 5
+compound_add 2 0  0 0.6 0 0 0 0 1 sphere 0.3
+compound_add 3 100  0.9 0 0 0 0 0.6 0.8 box 0.2 0.6 0.2 0.05
+compound_add 0 1  0 1 12 0 0 0 1 box 12 2 0.5 0.05
+step 10
+compound_add 4 1  -0.9 0 0 0 0 0 1 hull 0.05 6 -0.4 0 0 0.4 0 0 0 -0.4 0 0 0.5 0 0 0 -0.4 0 0 0.4
+compound_adjust 4
+compound_remove 1 0
+step 20
+compound_modify 2 1  0.2 0.9 0 0 0 0.28 0.96
+compound_add 1 0  0 0 0 0 0 0.28 0.96 box 2 0.2 2 0.05
+compound_add 5 0  0 -0.6 0 0 0 0 1 compound static 2  0 0 0 0 0 0 1 sphere 0.3  0.5 0 0 0 0 0 1 sphere 0.2
+step 24
+compound_add 2 0  -0.6 0.0 0.1 0 0 0 1 sphere 0.25
+step 28
+compound_modify 3 0  0.2 0.1 0 0 0.6 0 0.8
+compound_adjust 3
+step 32
+compound_replace 4 1  0.7 0 0 0 0 0 1 scaled 1 2 1 box 0.2 0.2 0.2 0.05
+compound_modify 0 0  0 -1 0 0 0 0.0 1
+step 36
+compound_remove 5 0
+compound_adjust 5
+compound_replace 0 1  12 1.5 0 0 0 0 1 box 0.5 2.5 12 0.05
+step 40
+compound_modify 2 0  0.2 0.1 0 0 0.6 0 0.8
+compound_adjust 2
+step 44
+compound_replace 3 1  0.7 0 0 0 0 0 1 scaled 1 2 1 box 0.2 0.2 0.2 0.05
+compound_modify 0 0  0 -1 0 0 0 0.0 1
+step 48
+compound_remove 4 0
+compound_adjust 4
+compound_replace 0 1  12 1.5 0 0 0 0 1 box 0.5 2.5 12 0.05
+step 52
+compound_add 5 1  0.0 0.4 0.1 0 0 0 1 sphere 0.25
+step 56
+compound_replace 2 1  0.7 0 0 0 0 0 1 scaled 1 2 1 box 0.2 0.2 0.2 0.05
+compound_modify 0 0  0 -1 0 0 0 0.0 1
+step 60
+compound_remove 3 0
+compound_adjust 3
+compound_replace 0 1  12 1.5 0 0 0 0 1 box 0.5 2.5 12 0.05
+step 64
+compound_add 4 1  -0.6 0.4 0.1 0 0 0 1 sphere 0.25
+step 68
+compound_modify 5 0  0.4 0.1 0 0 0.6 0 0.8
+compound_adjust 5
+step 72
+compound_remove 2 0
+compound_adjust 2
+compound_replace 0 1  12 1.5 0 0 0 0 1 box 0.5 2.5 12 0.05
+step 76
+compound_add 3 1  0.29999999999999993 0.4 0.1 0 0 0 1 sphere 0.25
+step 80
+compound_modify 4 0  0.4 0.1 0 0 0.6 0 0.8
+compound_adjust 4
+step 84
+compound_replace 5 1  0.7 0 0 0 0 0 1 scaled 1 2 1 box 0.2 0.2 0.2 0.05
+compound_modify 0 0  0 -1 0 0 0 0.0 1
+step 88
+compound_add 2 1  -0.3 0.4 0.1 0 0 0 1 sphere 0.25
+step 92
+compound_modify 3 0  0.4 0.1 0 0 0.6 0 0.8
+compound_adjust 3
+step 96
+compound_replace 4 1  0.7 0 0 0 0 0 1 scaled 1 2 1 box 0.2 0.2 0.2 0.05
+compound_modify 0 0  0 -1 0 0 0 0.0 1
+step 100
+compound_remove 5 0
+compound_adjust 5
+compound_replace 0 1  12 1.5 0 0 0 0 1 box 0.5 2.5 12 0.05
+step 104
+compound_modify 2 0  0.4 0.1 0 0 0.6 0 0.8
+compound_adjust 2
+step 108
+compound_replace 3 1  0.7 0 0 0 0 0 1 scaled 1 2 1 box 0.2 0.2 0.2 0.05
+compound_modify 0 0  0 -1 0 0 0 0.0 1
+step 112
+compound_remove 4 0
+compound_adjust 4
+compound_replace 0 1  12 1.5 0 0 0 0 1 box 0.5 2.5 12 0.05
+step 116
+compound_add 5 2  0.29999999999999993 0.8 0.1 0 0 0 1 sphere 0.25
+step 120
+compound_remove 0 0
+compound_remove 1 0
+step 130
+compound_add 0 0  0 -1 0 0 0 0 1 box 12 1 12 0.05
+compound_add 1 9  0 0 0 0 0 0 1 sphere 1

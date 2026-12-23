@@ -1,2 +1,281 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
+
+#include "Oracle.h"
+#include <Jolt/Core/HashCombine.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/StreamWrapper.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/ObjectStream/ObjectStreamIn.h>
+#include <Jolt/Physics/Collision/CollisionGroup.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
+#include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/PhysicsScene.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <PerformanceTest/Layers.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace {
+
+RefConst<Shape> sShape(In &i, const RefConst<PhysicsMaterial> *inMaterials, int inDepth)
+{
+	const PhysicsMaterial *material = inMaterials[i.Int(0, 2)];
+	// Children are valid: a compound with an invalid scale in it asserts
+	switch (i.Int(0, inDepth > 0? 6 : 2))
+	{
+	case 0:
+		return new SphereShape(i.Range(0.2f, 1), material);
+	case 1:
+		return new BoxShape(i.V3(0.2f, 1), 0.05f, material);
+	case 2:
+		{
+			float half_height = i.Range(0.2f, 1);
+			return new CapsuleShape(half_height, i.Range(0.2f, 0.6f), material);
+		}
+	case 3:
+		{
+			RefConst<Shape> sphere = new SphereShape(i.Range(0.2f, 1), material);
+			return new ScaledShape(sphere, i.V3(0.5f, 2));
+		}
+	case 4:
+		{
+			Vec3 position = i.V3(-1, 1);
+			Quat rotation = i.Rot();
+			RefConst<Shape> box = new BoxShape(i.V3(0.2f, 1), 0.05f, material);
+			RefConst<Shape> rotated = new RotatedTranslatedShape(position, rotation, box);
+			return new ScaledShape(rotated, i.V3(0.5f, 2));
+		}
+	case 5:
+		{
+			StaticCompoundShapeSettings settings;
+			settings.SetEmbedded();
+			for (int n = i.Int(2, 3); n > 0; --n)
+			{
+				Vec3 position = i.V3(-1, 1);
+				Quat rotation = i.Rot();
+				settings.AddShape(position, rotation, sShape(i, inMaterials, inDepth - 1), i.Bits());
+			}
+			return settings.Create().Get();
+		}
+	default:
+		{
+			Vec3 offset = i.V3(-0.5f, 0.5f);
+			return new OffsetCenterOfMassShape(sShape(i, inMaterials, inDepth - 1), offset);
+		}
+	}
+}
+
+/// Shapes, materials and group filters are used by several bodies
+Ref<PhysicsScene> sScene(In &i)
+{
+	RefConst<PhysicsMaterial> materials[3];
+	for (int m = 1; m < 3; ++m)
+	{
+		uint32 color = i.Bits();
+		materials[m] = new PhysicsMaterialSimple(m == 1? "one" : "two", Color(uint8(color), uint8(color >> 8), uint8(color >> 16), uint8(color >> 24)));
+	}
+	Ref<GroupFilterTable> filters[3];
+	for (int f = 1; f < 3; ++f)
+	{
+		filters[f] = new GroupFilterTable(4);
+		for (int n = i.Int(0, 3); n > 0; --n)
+		{
+			int a = i.Int(0, 2);
+			filters[f]->DisableCollision(a, i.Int(a + 1, 3));
+		}
+	}
+	Array<RefConst<Shape>> shapes;
+	for (int n = i.Int(1, 5); n > 0; --n)
+		shapes.push_back(sShape(i, materials, 1));
+
+	Ref<PhysicsScene> scene = new PhysicsScene;
+	int num_bodies = i.Int(0, 10);
+	for (int n = 0; n < num_bodies; ++n)
+	{
+		RefConst<Shape> shape = shapes[i.Int(0, int(shapes.size()) - 1)];
+		Vec3 position = i.V3(-1, 1) + Vec3(float(n % 3) * 1.5f - 1.5f, 1.5f + float(n / 3) * 1.5f, 0);
+		Quat rotation = i.Rot();
+		EMotionType motion_type = EMotionType(i.Int(0, 2));
+		BodyCreationSettings s(shape, RVec3(position), rotation, motion_type, motion_type == EMotionType::Static? Layers::NON_MOVING : Layers::MOVING);
+		s.mLinearVelocity = i.V3(-3, 3);
+		s.mAngularVelocity = i.V3(-3, 3);
+		s.mUserData = i.Bits();
+		s.mCollisionGroup.SetGroupFilter(filters[i.Int(0, 2)]);
+		s.mCollisionGroup.SetGroupID(i.Int(0, 2));
+		s.mCollisionGroup.SetSubGroupID(i.Int(0, 3));
+		static const uint8 cDOFs[] = { 0b111111, 0b100011, 0b000111, 0b111000, 0b111101 };
+		s.mAllowedDOFs = EAllowedDOFs(cDOFs[i.Int(0, 4)]);
+		uint32 flags = i.Bits();
+		s.mAllowDynamicOrKinematic = (flags & 1) != 0;
+		s.mIsSensor = (flags & 0x0e) == 0;
+		s.mCollideKinematicVsNonDynamic = (flags & 0x10) != 0;
+		s.mUseManifoldReduction = (flags & 0x20) != 0;
+		s.mApplyGyroscopicForce = (flags & 0x40) != 0;
+		s.mMotionQuality = (flags & 0x80) != 0? EMotionQuality::LinearCast : EMotionQuality::Discrete;
+		s.mEnhancedInternalEdgeRemoval = (flags & 0x100) != 0;
+		s.mAllowSleeping = (flags & 0x200) != 0;
+		s.mFriction = i.Range(0, 1);
+		s.mRestitution = i.Range(0, 1);
+		s.mLinearDamping = i.Range(0, 0.2f);
+		s.mAngularDamping = i.Range(0, 0.2f);
+		// Above the velocities: C++ asserts it
+		s.mMaxLinearVelocity = i.Range(100, 500);
+		s.mMaxAngularVelocity = i.Range(100, 500);
+		s.mGravityFactor = i.Range(-0.5f, 2);
+		s.mNumVelocityStepsOverride = i.Int(0, 15);
+		s.mNumPositionStepsOverride = i.Int(0, 3);
+		s.mOverrideMassProperties = EOverrideMassProperties(i.Int(0, 2));
+		s.mInertiaMultiplier = i.Range(0.5f, 2);
+		s.mMassPropertiesOverride.mMass = i.Range(1, 10);
+		s.mMassPropertiesOverride.mInertia = Mat44::sScale(i.V3(1, 5));
+		scene->AddBody(s);
+	}
+	return scene;
+}
+
+std::string sSave(const PhysicsScene &inScene, bool inShapes = true, bool inGroupFilter = true)
+{
+	std::stringstream data;
+	StreamOutWrapper stream(data);
+	inScene.SaveBinaryState(stream, inShapes, inGroupFilter);
+	return data.str();
+}
+
+Ref<PhysicsScene> sRestore(const std::string &inData)
+{
+	std::stringstream data(inData);
+	StreamInWrapper stream(data);
+	PhysicsScene::PhysicsSceneResult result = PhysicsScene::sRestoreFromBinaryState(stream);
+	if (result.HasError())
+		abort();
+	return result.Get();
+}
+
+void sHash(Out &o, const std::string &inData)
+{
+	o(uint32(inData.size()), HashBytes(inData.data(), uint(inData.size())));
+}
+
+struct System
+{
+	explicit	System(uint inMaxBodies)
+	{
+		mSystem.Init(inMaxBodies, 0, 1024, 1024, mBroadPhaseLayers, mObjectVsBroadPhase, mObjectVsObject);
+	}
+
+	void		Step(int inSteps)
+	{
+		TempAllocatorMalloc temp_allocator;
+		JobSystemSingleThreaded jobs(cMaxPhysicsJobs);
+		for (int n = 0; n < inSteps; ++n)
+			if (mSystem.Update(1.0f / 60.0f, 1, &temp_allocator, &jobs) != EPhysicsUpdateError::None)
+				abort();
+	}
+
+	BPLayerInterfaceImpl mBroadPhaseLayers;
+	ObjectVsBroadPhaseLayerFilterImpl mObjectVsBroadPhase;
+	ObjectLayerPairFilterImpl mObjectVsObject;
+	PhysicsSystem mSystem;
+};
+
+void sBytes(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sScene(i);
+	for (int flags = 0; flags < 4; ++flags)
+	{
+		bool shapes = (flags & 1) != 0, group_filter = (flags & 2) != 0;
+		std::string data = sSave(*scene, shapes, group_filter);
+		sHash(o, data);
+		sHash(o, sSave(*sRestore(data), shapes, group_filter));
+	}
+	o(scene->FixInvalidScales());
+	sHash(o, sSave(*scene));
+}
+
+/// Creates the bodies in a system that can be too small and reads them back
+void sCreate(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sScene(i);
+	o(scene->FixInvalidScales());
+	System system(uint(i.Int(1, 12)));
+	o(scene->CreateBodies(&system.mSystem));
+	BodyIDVector active;
+	system.mSystem.GetActiveBodies(EBodyType::RigidBody, active);
+	o(uint32(active.size()));
+	for (BodyID id : active)
+		o(id.GetIndexAndSequenceNumber());
+	Ref<PhysicsScene> copy = new PhysicsScene;
+	copy->FromPhysicsSystem(&system.mSystem);
+	o(uint32(copy->GetNumBodies()));
+	sHash(o, sSave(*copy));
+}
+
+void sState(Out &o, const PhysicsScene &inScene)
+{
+	o(uint32(inScene.GetNumBodies()));
+	for (const BodyCreationSettings &b : inScene.GetBodies())
+		o(Vec3(b.mPosition), b.mRotation, b.mLinearVelocity, b.mAngularVelocity);
+	sHash(o, sSave(inScene));
+}
+
+/// 60 steps, save, restore and 60 steps in a new system
+void sSimulate(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sScene(i);
+	BodyCreationSettings floor(new BoxShape(Vec3(50, 1, 50)), RVec3(0, -1, 0), Quat::sIdentity(), EMotionType::Static, Layers::NON_MOVING);
+	scene->AddBody(floor);
+	o(scene->FixInvalidScales());
+	for (int round = 0; round < 2; ++round)
+	{
+		System system(16);
+		if (!scene->CreateBodies(&system.mSystem))
+			abort();
+		system.Step(60);
+		Ref<PhysicsScene> copy = new PhysicsScene;
+		copy->FromPhysicsSystem(&system.mSystem);
+		sState(o, *copy);
+		scene = sRestore(sSave(*copy));
+	}
+}
+
+/// The scenes of `legacy/Assets` as the object stream gives them
+void sTerrain(In &i, Out &o)
+{
+	static Words results[2];
+	int file = i.Int(0, 1);
+	if (results[file].empty())
+	{
+		std::ifstream stream(std::filesystem::path(__FILE__).parent_path() / "../../legacy/Assets" / (file == 0? "terrain1.bof" : "terrain2.bof"), std::ios::binary);
+		Ref<PhysicsScene> scene;
+		if (!ObjectStreamIn::sReadObject(stream, scene))
+			abort();
+		Out out;
+		out(uint32(scene->GetNumBodies()));
+		sHash(out, sSave(*scene));
+		out(scene->FixInvalidScales());
+		sHash(out, sSave(*scene));
+		for (BodyCreationSettings &b : scene->GetBodies())
+			b.mObjectLayer = b.mMotionType == EMotionType::Static? Layers::NON_MOVING : Layers::MOVING;
+		System system(uint(scene->GetNumBodies()));
+		out(scene->CreateBodies(&system.mSystem));
+		Ref<PhysicsScene> copy = new PhysicsScene;
+		copy->FromPhysicsSystem(&system.mSystem);
+		sHash(out, sSave(*copy));
+		results[file] = out.mWords;
+	}
+	for (uint32 word : results[file])
+		o(word);
+}
+
+Register sRegister("phys.scene", { { "bytes", sBytes }, { "create", sCreate }, { "simulate", sSimulate }, { "terrain", sTerrain } });
+
+}
