@@ -1,0 +1,121 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! Compares a sample with the golden file of C++, `oracle/samples/golden/{f,d}/<class>.jsh`.
+//!
+//! The picture of the world is in the golden files too. It is not compared yet, because the bodies and constraints cannot
+//! draw themselves yet.
+
+use crate::{Create, Entry, KeyScript, Port, Runner};
+use rustyjolt_core::{HASH_SEED, JobSystemThreadPool, hash_bytes};
+use rustyjolt_debug::{Command, DebugRenderer, DebugRendererRecorder};
+use rustyjolt_math::Vec3;
+use rustyjolt_physics::{EPhysicsUpdateError, StateRecorder};
+use rustyjolt_stream::BinaryState;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The frames of a golden file.
+pub const NUM_FRAMES: u32 = 600;
+/// The frames that run with 4 threads.
+const NUM_FRAMES_THREADS: u32 = 120;
+
+fn oracle_folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/samples")
+}
+
+/// The folder with the golden files of this precision.
+pub fn golden_folder() -> PathBuf {
+    oracle_folder().join("golden").join(if cfg!(feature = "double-precision") { "d" } else { "f" })
+}
+
+/// Runs a sample from its start and gives the state and the drawing of each frame to `frame`, until it fails.
+pub fn run(
+    create: Create,
+    num_frames: u32,
+    num_threads: usize,
+    mut frame: impl FnMut(u32, &[u8], &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let path = oracle_folder().join("keys.txt");
+    let keys = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let keys = KeyScript::parse(&keys)?;
+    let pool = JobSystemThreadPool::new(Some(num_threads.saturating_sub(1))).map_err(|e| e.to_string())?;
+    let renderer = Arc::new(DebugRendererRecorder::new());
+    let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string())?;
+    for index in 0..num_frames {
+        let error = runner.step(keys.at(index), |_| ());
+        renderer.end_frame();
+        (&*renderer as &dyn DebugRenderer).next_frame();
+        let state = state(&runner, error).map_err(|e| format!("Cannot save the state: {e}"))?;
+        let drawing =
+            without_negative_zeros(&renderer.take_bytes()).map_err(|e| format!("Cannot read the drawing: {e}"))?;
+        frame(index, &state, &drawing)?;
+    }
+    Ok(())
+}
+
+/// Removes the sign of zeros in the bounds of the meshes, because in C++ it is not the same on arm64 and x86.
+fn without_negative_zeros(mut drawing: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut result = Vec::with_capacity(drawing.len());
+    while let Some(mut command) = Command::read(&mut drawing)? {
+        if let Command::Geometry { bounds, .. } = &mut command {
+            bounds.min += Vec3::zero();
+            bounds.max += Vec3::zero();
+        }
+        command.write(&mut result);
+    }
+    Ok(result)
+}
+
+/// The bytes of a step of `jolt-oracle trace` without callbacks, then what the sample saves.
+fn state(runner: &Runner, error: EPhysicsUpdateError) -> std::io::Result<Vec<u8>> {
+    let system = &runner.context().system;
+    let (mut num_bodies, mut bodies) = (0_u32, Vec::new());
+    for id in system.get_bodies() {
+        let lock = system.get_body_lock_interface().read(id);
+        let Some(body) = lock.as_ref().map(|lock| lock.body()).filter(|body| body.is_in_broad_phase()) else {
+            continue;
+        };
+        num_bodies += 1;
+        id.save_binary_state(&mut bodies)?;
+        u32::from(body.can_be_kinematic_or_dynamic()).save_binary_state(&mut bodies)?;
+        let bounds = body.get_world_space_bounds();
+        [bounds.min, bounds.max].save_binary_state(&mut bodies)?;
+    }
+    let mut stream = StateRecorder::default();
+    [error.0, num_bodies].save_binary_state(&mut stream)?;
+    u8::save_elements(&bodies, &mut stream)?;
+    0_u32.save_binary_state(&mut stream)?;
+    HASH_SEED.save_binary_state(&mut stream)?;
+    runner.save_state(&mut stream)?;
+    Ok(stream.get_data().to_vec())
+}
+
+/// Compares a sample with its golden file: 600 frames with 1 thread, then the state of 120 frames with 4 threads. The
+/// error has the first frame that differs. A sample without code or without a golden file is an error too.
+pub fn check(entry: &Entry) -> Result<(), String> {
+    let (create, with_drawing) = match entry.port {
+        Port::Equal(create) => (create, true),
+        Port::State(create, _) => (create, false),
+        Port::Missing => return Err("not ported".into()),
+        Port::NoGolden(_, reason) => return Err(format!("no golden file: {reason}")),
+    };
+    let path = golden_folder().join(entry.class).with_extension("jsh");
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (hashes, rest) = bytes.strip_prefix(b"JSH1").unwrap_or_default().as_chunks::<4>();
+    if hashes.len() != (2 * NUM_FRAMES + NUM_FRAMES / 10) as usize || !rest.is_empty() {
+        return Err(format!("{}: not a golden file", path.display()));
+    }
+    let compare = |what, index: u32, golden: u32, data: &[u8]| {
+        let hash = hash_bytes(data, HASH_SEED) as u32;
+        let golden = u32::from_le_bytes(hashes[golden as usize]);
+        if hash == golden { Ok(()) } else { Err(format!("the {what} of frame {index} differs from C++")) }
+    };
+    run(create, NUM_FRAMES, 1, |index, state, drawing| {
+        compare("state", index, index, state)?;
+        if with_drawing { compare("drawing", index, NUM_FRAMES + index, drawing) } else { Ok(()) }
+    })?;
+    run(create, NUM_FRAMES_THREADS, 4, |index, state, _| compare("state with 4 threads", index, index, state))
+}

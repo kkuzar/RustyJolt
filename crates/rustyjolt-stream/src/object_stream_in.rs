@@ -12,12 +12,13 @@ use rustyjolt_math::{DVec3, Vec3};
 use std::any::Any;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Result};
+use std::io::{Error, ErrorKind, Result};
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// A class as the file declares it.
 struct ClassDescription<'a> {
+    name: &'a [u8],
     /// `None` when the factory does not have the class.
     rtti: Option<&'static RTTI>,
     attributes: Vec<AttributeDescription<'a>>,
@@ -72,6 +73,8 @@ pub struct ObjectStreamIn<'a> {
     height: u32,
     /// Limits what the file can ask for without data of its own.
     budget: usize,
+    /// Data of a class that the factory does not have is an error.
+    complete: bool,
 }
 
 /// Reads a text or binary file: its first object, with all objects that it refers to. In C++
@@ -96,6 +99,16 @@ pub struct ObjectStreamIn<'a> {
 /// classes: an array element with one `uint8` in the file can be a large struct. A cycle of references, which only C++
 /// can have, becomes null at the reference that closes it, also when that is a `Weak`.
 pub fn read_object<T: ?Sized + 'static>(data: &[u8], factory: &Factory) -> Result<Arc<T>> {
+    read(data, factory, false)
+}
+
+/// As [`read_object`], but an object or instance of a class that the factory does not have is an error with the name of
+/// the class, instead of being left out. A class that the file only declares is not an error.
+pub fn read_object_complete<T: ?Sized + 'static>(data: &[u8], factory: &Factory) -> Result<Arc<T>> {
+    read(data, factory, true)
+}
+
+fn read<T: ?Sized + 'static>(data: &[u8], factory: &Factory, complete: bool) -> Result<Arc<T>> {
     let (is_text, start) = match data.split_at_checked(8) {
         Some((b"TOS 1.00", start)) => (true, start),
         Some((b"BOS 1.00", start)) => (false, start),
@@ -112,6 +125,7 @@ pub fn read_object<T: ?Sized + 'static>(data: &[u8], factory: &Factory) -> Resul
         depth: 0,
         height: 0,
         budget: budget(data.len()),
+        complete,
     };
     // First find all objects. Then each can be read when the first reference to it is read, so that it is complete
     // before others share it
@@ -175,7 +189,7 @@ impl<'a> ObjectStreamIn<'a> {
             }
             attributes.push(attribute);
         }
-        match self.classes.insert(name, Rc::new(ClassDescription { rtti, attributes })) {
+        match self.classes.insert(name, Rc::new(ClassDescription { name, rtti, attributes })) {
             Some(_) => Err(invalid("Class declared twice")),
             None => Ok(()),
         }
@@ -238,6 +252,10 @@ impl<'a> ObjectStreamIn<'a> {
         class: &ClassDescription,
         instance: Option<&mut dyn SerializableObject>,
     ) -> Result<()> {
+        if self.complete && class.rtti.is_none() {
+            let message = format!("Class {} is not ported yet", String::from_utf8_lossy(class.name));
+            return Err(Error::new(ErrorKind::InvalidData, message));
+        }
         let mut attributes = instance.map_or_else(Vec::new, |instance| instance.attributes_mut());
         let length = self.data.len();
         self.nested(|stream| {

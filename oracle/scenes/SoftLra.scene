@@ -1,0 +1,9 @@
+# Soft cloths without LRA, with euclidean and with geodesic LRA constraints
+steps 100
+soft_attributes 1e-3 1e-3 1e-3 none 1.0 none
+soft_body cloth 4 5 0.5 first_row -3 5 0
+soft_attributes 1e-3 1e-3 1e-3 euclidean 1.0 none
+soft_body cloth 4 5 0.5 first_row 0 5 0
+soft_attributes 1e-3 1e-3 1e-3 geodesic 1.1 none
+soft_body cloth 4 5 0.5 first_row 3 5 0
+add static box 30 1 30 0.05  0 -1 0

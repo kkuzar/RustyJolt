@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! A scene with static compounds against the trace of C++, for each number of threads.
+//! Scenes with compounds against the trace of C++, for each number of threads.
 
 #[path = "common/scene.rs"]
 #[allow(dead_code)] // Only the traces
@@ -13,10 +13,20 @@ use rustyjolt_testkit::Trace;
 
 #[test]
 fn compounds() {
-    let golden = Trace::load("Compounds");
+    compare("Compounds");
+}
+
+/// The compounds change between the steps.
+#[test]
+fn mutable_compounds() {
+    compare("MutableCompound");
+}
+
+fn compare(name: &str) {
+    let golden = Trace::load(name);
     for num_threads in [1, 2, 4, 8, 13] {
-        if let Err(error) = golden.compare(&scene::trace("Compounds", num_threads, &golden)) {
-            panic!("{num_threads} threads: {error}");
+        if let Err(error) = golden.compare(&scene::trace(name, num_threads, &golden)) {
+            panic!("{name}, {num_threads} threads: {error}");
         }
     }
 }

@@ -22,8 +22,10 @@
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <PerformanceTest/Layers.h>
 #include <PerformanceTest/PerformanceTestScene.h>
+#include "SceneSoftBody.h"
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -116,9 +118,12 @@ public:
 	void				UpdateTest(PhysicsSystem &inSystem, TempAllocator &inAllocator, float) override
 	{
 		Execute(inSystem, mStep++);
+		mSoft.Update(inSystem, mDeltaTime);
 		for (const auto &group : mGroups)
 			group->BeforeUpdate(inSystem, inAllocator, mDeltaTime);
 	}
+
+	SoftScene			mSoft;														///< The soft body lines
 
 	void				AfterUpdate(PhysicsSystem &inSystem)
 	{
@@ -349,7 +354,7 @@ private:
 			mCollisionSteps = Get<int>(ioLine);
 			return;
 		}
-		if (mConstraints.Execute(ioSystem, mBodies, command, ioLine))
+		if (mSoft.Execute(ioSystem, mBodies, command, ioLine) || mConstraints.Execute(ioSystem, mBodies, command, ioLine))
 			return;
 		for (const auto &group : mGroups)
 			if (group->Execute(command, *this, ioSystem, ioLine))
@@ -385,8 +390,42 @@ private:
 			Quat rotation = GetQuat(ioLine);
 			ioBodies.MoveKinematic(id, position, rotation, 1.0f / 60.0f);
 		}
+		else if (command.rfind("compound_", 0) == 0)
+			EditCompound(ioBodies, id, command, ioLine);
 		else
 			Fail(ioLine);
+	}
+
+	/// Changes a mutable compound and tells the system
+	void				EditCompound(BodyInterface &ioBodies, BodyID inID, const std::string &inCommand, Line &ioLine)
+	{
+		ShapeRefC shape = ioBodies.GetShape(inID);
+		if (shape->GetSubType() != EShapeSubType::MutableCompound)
+			Fail(ioLine);
+		MutableCompoundShape *compound = static_cast<MutableCompoundShape *>(const_cast<Shape *>(shape.GetPtr()));
+		Vec3 center_of_mass = compound->GetCenterOfMass();
+		if (inCommand == "compound_adjust")
+			compound->AdjustCenterOfMass();
+		else
+		{
+			uint index = Get<uint>(ioLine);
+			if (inCommand == "compound_remove")
+				compound->RemoveShape(index);
+			else
+			{
+				Vec3 position = GetVec3(ioLine);
+				Quat rotation = GetQuat(ioLine);
+				if (inCommand == "compound_add")
+					compound->AddShape(position, rotation, GetShape(ioLine), 0, index);
+				else if (inCommand == "compound_modify")
+					compound->ModifyShape(index, position, rotation);
+				else if (inCommand == "compound_replace")
+					compound->ModifyShape(index, position, rotation, GetShape(ioLine));
+				else
+					Fail(ioLine);
+			}
+		}
+		ioBodies.NotifyShapeChanged(inID, center_of_mass, true, EActivation::Activate);
 	}
 
 	void				Add(BodyInterface &ioBodies, Line &ioLine)

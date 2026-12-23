@@ -16,12 +16,12 @@ use std::array::from_fn;
 use std::sync::Arc;
 
 /// A value of `sRecord`.
-fn recorded<'a, T>(i: &mut In<'a>, read: fn(&mut In<'a>) -> T) -> T {
+pub(super) fn recorded<'a, T>(i: &mut In<'a>, read: fn(&mut In<'a>) -> T) -> T {
     i.u32();
     read(i)
 }
 
-fn mat44(i: &mut In) -> Mat44 {
+pub(super) fn mat44(i: &mut In) -> Mat44 {
     let [x, y, z, w] = from_fn(|_| {
         let [x, y, z, w] = i.f32s();
         Vec4::new(x, y, z, w)
@@ -29,18 +29,18 @@ fn mat44(i: &mut In) -> Mat44 {
     Mat44::new(x, y, z, w)
 }
 
-fn put_box(o: &mut Out, b: AABox) {
+pub(super) fn put_box(o: &mut Out, b: AABox) {
     put(o, b.min);
     put(o, b.max);
 }
 
 /// `sHash` of the oracle.
-fn hash(words: &[u32]) -> u64 {
+pub(super) fn hash(words: &[u32]) -> u64 {
     let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
     hash_bytes(&bytes, 0xcbf2_9ce4_8422_2325)
 }
 
-fn bits(v: Vec3) -> [u32; 3] {
+pub(super) fn bits(v: Vec3) -> [u32; 3] {
     from_fn(|i| if v[i].is_nan() { 0x7fc0_0000 } else { v[i].to_bits() })
 }
 
@@ -215,7 +215,7 @@ fn queries(i: &mut In, o: &mut Out) {
 }
 
 /// `sSetCollector` of the oracle.
-fn set_collector<R, T: CollisionCollectorTraits>(i: &mut In, collector: &mut dyn CollisionCollector<R, T>) {
+pub(super) fn set_collector<R, T: CollisionCollectorTraits>(i: &mut In, collector: &mut dyn CollisionCollector<R, T>) {
     let context = TransformedShape { body_id: BodyID::new(i.u32()), ..Default::default() };
     collector.set_context((i.u32() == 0).then_some(&context));
     if i.u32() == 0 {
@@ -223,15 +223,15 @@ fn set_collector<R, T: CollisionCollectorTraits>(i: &mut In, collector: &mut dyn
     }
 }
 
-fn id(i: &mut In) -> SubShapeIDCreator {
+pub(super) fn id(i: &mut In) -> SubShapeIDCreator {
     SubShapeIDCreator::default().push_id(i.u32(), 4)
 }
 
-fn back_face_mode(i: &mut In) -> EBackFaceMode {
+pub(super) fn back_face_mode(i: &mut In) -> EBackFaceMode {
     if i.u32() == 0 { EBackFaceMode::IgnoreBackFaces } else { EBackFaceMode::CollideWithBackFaces }
 }
 
-struct Filter;
+pub(super) struct Filter;
 
 impl ShapeFilter for Filter {
     fn should_collide(&self, _: &Shape, id2: SubShapeID, _: BodyID) -> bool {
@@ -301,7 +301,7 @@ fn soft_body(i: &mut In, o: &mut Out) {
     }
 }
 
-fn result_words(r: &CollideShapeResult) -> Vec<u32> {
+pub(super) fn result_words(r: &CollideShapeResult) -> Vec<u32> {
     let mut words = [r.contact_point_on1, r.contact_point_on2, r.penetration_axis].map(bits).concat();
     words.push(r.penetration_depth.to_bits());
     words.extend([
@@ -316,7 +316,7 @@ fn result_words(r: &CollideShapeResult) -> Vec<u32> {
     words
 }
 
-fn cast_words(hit: &ShapeCastResult) -> Vec<u32> {
+pub(super) fn cast_words(hit: &ShapeCastResult) -> Vec<u32> {
     let mut words = result_words(&hit.base);
     words.extend([hit.fraction.to_bits(), hit.is_back_face_hit.into()]);
     words
@@ -343,7 +343,7 @@ fn with_collectors<R: CollisionResult + Clone, T: CollisionCollectorTraits>(
     closest.hit.iter().for_each(|hit| o.u32s(&words(hit)));
 }
 
-fn base_settings(i: &mut In) -> CollideSettingsBase {
+pub(super) fn base_settings(i: &mut In) -> CollideSettingsBase {
     CollideSettingsBase {
         active_edge_mode: if i.u32() != 0 {
             EActiveEdgeMode::CollideOnlyWithActive
@@ -357,7 +357,7 @@ fn base_settings(i: &mut In) -> CollideSettingsBase {
 }
 
 /// `sConvex` of the oracle.
-fn convex(i: &mut In, is_sphere: bool) -> (Shape, Vec3) {
+pub(super) fn convex(i: &mut In, is_sphere: bool) -> (Shape, Vec3) {
     let kind = if is_sphere { 0 } else { i.u32() };
     let scale = recorded(i, vec3);
     let shape = match kind {

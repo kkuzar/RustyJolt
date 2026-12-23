@@ -1,0 +1,11 @@
+# A sphere with pressure that one kinematic vertex drags over a floor into a box
+steps 120
+soft_body sphere 1 5 8 0 2 0 pressure 2000
+vertex_inv_mass 0 0 0
+vertex_velocity 0 0 0 0 5
+add dynamic box 0.5 0.5 0.5 0.05  0.2 0.5 4
+add static box 30 1 30 0.05  0 -1 0
+step 45
+vertex_velocity 0 0 0 0 -5
+step 100
+vertex_velocity 0 0 0 0 5

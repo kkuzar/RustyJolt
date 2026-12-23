@@ -8,6 +8,7 @@
 
 use crate::bits::invalid;
 use crate::body_flags::*;
+use crate::soft_body::{SoftBodyCreationSettings, SoftBodyError, SoftBodyMotionProperties, SoftBodyMut, SoftBodyShape};
 use crate::*;
 use rustyjolt_geometry::{AABox, Plane, Sphere};
 use rustyjolt_math::*;
@@ -15,7 +16,7 @@ use rustyjolt_stream::{BinaryState, StreamIn};
 use std::borrow::Cow;
 use std::io::Result;
 use std::ops::Deref;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Reads a body. In C++ this is `const Body` with its `MotionProperties`.
 ///
@@ -65,6 +66,8 @@ pub enum CreateBodyError {
     NotFinite,
     /// The broad phase has no more nodes.
     OutOfNodes,
+    /// The settings of a soft body cannot be used.
+    SoftBody(SoftBodyError),
 }
 
 /// `R * D * R^-1` with the diagonal `D`.
@@ -85,8 +88,25 @@ fn dofs_mask(allowed_dofs: EAllowedDOFs, axes: UVec4) -> UVec4 {
 /// Lowers the length to `max`.
 fn clamped(v: Vec3, max: f32) -> Vec3 {
     let len_sq = v.length_sq();
-    debug_assert!(len_sq.is_finite());
+    // NaN passes: C++ computes it for valid input, for example the push of a `CharacterVirtual` on a body without
+    // translation
+    debug_assert!(!len_sq.is_infinite());
     if len_sq > square(max) { v * (max / len_sq.sqrt()) } else { v }
+}
+
+/// The inverse inertia as C++ calculates it: an axis without inertia can give infinity.
+fn invert_inertia(allowed_dofs: EAllowedDOFs, inv_mass: f32, mass_properties: &MassProperties) -> Inertia {
+    if allowed_dofs.0 & 0b11_1000 == 0 {
+        return Inertia::new(Vec3::zero(), Quat::identity());
+    }
+    // The inertia is proportional to the mass, so compare it relative to the mass
+    match mass_properties.decompose_principal_moments_of_inertia() {
+        Some((rotation, diagonal)) if !(diagonal / std_max(mass_properties.mass, 1.0e-12)).is_near_zero(1.0e-12) => {
+            Inertia::new(diagonal.reciprocal(), rotation.get_quaternion())
+        }
+        // The inertia of a sphere with radius 1
+        _ => Inertia::new(Vec3::replicate(2.5 * inv_mass), Quat::identity()),
+    }
 }
 
 /// The inverse mass and inertia. The result can be used without a division by zero.
@@ -108,18 +128,7 @@ fn invert_mass(
         return error("The mass is not positive. Some shapes, such as meshes, cannot calculate it: provide it");
     };
 
-    let inertia = if allowed_dofs.0 & 0b11_1000 == 0 {
-        Inertia::new(Vec3::zero(), Quat::identity())
-    } else {
-        // The inertia is proportional to the mass, so compare it relative to the mass
-        match mass_properties.decompose_principal_moments_of_inertia() {
-            Some((rotation, diagonal)) if !(diagonal / std_max(mass, 1.0e-12)).is_near_zero(1.0e-12) => {
-                Inertia::new(diagonal.reciprocal(), rotation.get_quaternion())
-            }
-            // The inertia of a sphere with radius 1
-            _ => Inertia::new(Vec3::replicate(2.5 * inv_mass), Quat::identity()),
-        }
-    };
+    let inertia = invert_inertia(allowed_dofs, inv_mass, mass_properties);
 
     let diagonal = inertia.get_inverse_diagonal();
     if !inv_mass.is_finite() || !(0..3).all(|i| diagonal[i].is_finite()) {
@@ -154,6 +163,19 @@ impl Body {
         let mut body = Self::with_shape(shape);
         body.0.0.set_flag(0, HAS_MOTION_PROPERTIES, settings.has_mass_properties());
         body.as_mut().apply_body_creation_settings(settings, layer_interface)?;
+        Ok(body)
+    }
+
+    /// Creates a soft body. C++ calls it `BodyManager::AllocateSoftBody`.
+    pub fn new_soft(
+        settings: &SoftBodyCreationSettings,
+        layer_interface: &dyn BroadPhaseLayerInterface,
+    ) -> std::result::Result<Self, CreateBodyError> {
+        let shape = Arc::new(SoftBodyShape::new(SoftBodyMotionProperties::default()));
+        let mut body = Self::with_shape(shape.into());
+        body.0.0.set_body_type(0, EBodyType::SoftBody);
+        body.0.0.set_flag(0, HAS_MOTION_PROPERTIES, true);
+        body.as_mut().apply_soft_body_creation_settings(settings, layer_interface)?;
         Ok(body)
     }
 
@@ -411,6 +433,42 @@ impl<'a> BodyRef<'a> {
     /// The shape.
     pub fn get_shape(self) -> &'a Shape {
         &self.cold.shape
+    }
+
+    /// A snapshot of the state of a soft body, `None` for a rigid body.
+    pub fn get_soft_body(self) -> Option<Arc<SoftBodyMotionProperties>> {
+        self.soft_body_shape().map(|shape| shape.snapshot())
+    }
+
+    fn soft_body_shape(self) -> Option<&'a SoftBodyShape> {
+        // A rigid body can have the shape of a soft body too
+        if self.is_soft_body() { self.cold.shape.as_soft_body().map(|shape| &**shape) } else { None }
+    }
+
+    /// The settings that would create the soft body again. As in C++ `make_rotation_identity` is true, although the
+    /// rotation of the body is returned: the vertices of the new body start at those of the shared settings.
+    pub fn get_soft_body_creation_settings(self) -> Option<SoftBodyCreationSettings> {
+        let motion = self.get_soft_body()?;
+        Some(SoftBodyCreationSettings {
+            settings: Some(motion.get_settings().clone()),
+            position: self.get_position(),
+            rotation: self.get_rotation(),
+            user_data: self.get_user_data(),
+            object_layer: self.get_object_layer(),
+            collision_group: self.get_collision_group().clone(),
+            friction: self.get_friction(),
+            restitution: self.get_restitution(),
+            num_iterations: motion.num_iterations,
+            linear_damping: self.get_linear_damping(),
+            max_linear_velocity: self.get_max_linear_velocity(),
+            gravity_factor: self.get_gravity_factor(),
+            pressure: motion.pressure,
+            update_position: motion.update_position,
+            vertex_radius: motion.vertex_radius,
+            allow_sleeping: self.get_allow_sleeping(),
+            faces_double_sided: motion.faces_double_sided,
+            make_rotation_identity: true,
+        })
     }
 
     /// The position of the origin of the shape.
@@ -699,7 +757,6 @@ impl<'a> BodyRef<'a> {
 
     /// Saves what the simulation changes.
     pub fn save_state(self, stream: &mut StateRecorder) -> Result<()> {
-        debug_assert!(self.is_rigid_body());
         self.get_center_of_mass_position().save_binary_state(stream)?;
         self.get_rotation().save_binary_state(stream)?;
         if self.can_be_kinematic_or_dynamic() {
@@ -717,6 +774,9 @@ impl<'a> BodyRef<'a> {
             }
             arrays.get_sleep_timer(index).save_binary_state(stream)?;
             self.get_allow_sleeping().save_binary_state(stream)?;
+        }
+        if let Some(motion) = self.get_soft_body() {
+            motion.save_state(stream)?;
         }
         Ok(())
     }
@@ -785,8 +845,16 @@ impl<'a> BodyStep<'a> {
     #[inline(always)]
     fn set_position_step(self, position: RVec3) {
         self.assert_can_move();
-        debug_assert!(self.is_rigid_body() && !position.is_nan());
+        debug_assert!(!position.is_nan());
         self.arrays.set_center_of_mass_position(self.index, position);
+    }
+
+    /// Moves a soft body at the end of its update, and its bounding box. The sleep timer goes on.
+    pub(crate) fn move_soft_body(self, delta_position: Vec3) {
+        debug_assert!(self.is_soft_body());
+        let position = self.get_position() + delta_position;
+        self.set_position_step(position + self.get_rotation() * self.get_shape().get_center_of_mass());
+        self.calculate_world_space_bounds_internal();
     }
 
     /// Rotates by the angle `sign * |step|` around `step`.
@@ -805,6 +873,16 @@ impl<'a> BodyStep<'a> {
         if allow {
             self.reset_sleep_timer();
         }
+    }
+
+    /// The timer of [`accumulate_sleep_time`](Self::accumulate_sleep_time) alone, for a soft body.
+    pub(crate) fn reset_sleep_test_timer(self) {
+        self.arrays.set_sleep_timer(self.motion_index(), 0.0);
+    }
+
+    /// Write access to the state of a soft body, `None` for a rigid body.
+    pub fn get_soft_body_mut(self) -> Option<SoftBodyMut<'a>> {
+        self.body.soft_body_shape().map(SoftBodyShape::write)
     }
 
     /// Lets the body stay awake for at least
@@ -1345,9 +1423,8 @@ impl<'a> BodyMut<'a> {
             body.set_angular_damping(settings.angular_damping);
             body.set_max_linear_velocity(settings.max_linear_velocity);
             body.set_max_angular_velocity(settings.max_angular_velocity);
-            // `set_linear_velocity` is not for a body that is static now
-            debug_assert!(settings.linear_velocity.length() <= settings.max_linear_velocity);
-            debug_assert!(settings.angular_velocity.length() <= settings.max_angular_velocity);
+            // `set_linear_velocity` is not for a body that is static now. A clamped velocity can be above its maximum by one
+            // bit, so nothing asserts the maximum
             arrays.set_linear_velocity(index, body.lock_translation(settings.linear_velocity));
             arrays.set_angular_velocity(index, body.lock_angular(settings.angular_velocity));
             arrays.set_gravity_factor(index, settings.gravity_factor);
@@ -1358,6 +1435,89 @@ impl<'a> BodyMut<'a> {
         }
         self.set_position_and_rotation_internal(settings.position, settings.rotation, true);
         Ok(())
+    }
+
+    /// Write access to the state of a soft body, `None` for a rigid body.
+    pub fn get_soft_body_mut(&mut self) -> Option<SoftBodyMut<'_>> {
+        self.as_ref().soft_body_shape().map(SoftBodyShape::write)
+    }
+
+    /// Puts the settings into a soft body that is not in the world. As C++, the local bounds keep the old ones. After an
+    /// error nothing has changed.
+    pub fn apply_soft_body_creation_settings(
+        &mut self,
+        settings: &SoftBodyCreationSettings,
+        layer_interface: &dyn BroadPhaseLayerInterface,
+    ) -> std::result::Result<(), CreateBodyError> {
+        let body = self.as_ref();
+        debug_assert!(body.is_soft_body() && !body.is_in_broad_phase());
+        let error = |text: &'static str| CreateBodyError::SoftBody(SoftBodyError(text.into()));
+        let numbers = [
+            settings.restitution,
+            settings.friction,
+            settings.linear_damping,
+            settings.pressure,
+            settings.gravity_factor,
+            settings.vertex_radius,
+        ];
+        if !(0..3).all(|i| settings.position[i].is_finite())
+            || !settings.rotation.is_normalized(1.0e-5)
+            || !numbers.into_iter().all(f32::is_finite)
+            // Infinite is no maximum
+            || settings.max_linear_velocity.is_nan()
+        {
+            return Err(CreateBodyError::NotFinite);
+        }
+        if settings.num_iterations == 0 {
+            return Err(error("The number of iterations is 0"));
+        }
+        if settings.vertex_radius < 0.0 || settings.linear_damping < 0.0 || settings.max_linear_velocity < 0.0 {
+            return Err(error("A radius, damping or maximum velocity is negative"));
+        }
+        let shared = settings.settings.clone().ok_or_else(|| error("No shared settings"))?;
+        shared.validate().map_err(CreateBodyError::SoftBody)?;
+        let shape = self.cold.shape.as_soft_body().expect("a soft body has its shape").clone();
+        let mut motion = (*shape.snapshot()).clone();
+        motion.initialize(settings, shared);
+
+        // From here there are no errors
+        shape.set_state(motion);
+        self.cold.allowed_dofs = EAllowedDOFs::ALL;
+        self.calculate_soft_body_mass_and_inertia();
+        self.set_collision_group(settings.collision_group.clone());
+        self.set_object_layer_internal(settings.object_layer, layer_interface);
+        let (arrays, index) = (self.arrays, self.index);
+        arrays.set_user_data(index, settings.user_data);
+        arrays.set_friction(index, settings.friction);
+        arrays.set_restitution(index, settings.restitution);
+        arrays.set_motion_type(index, EMotionType::Dynamic);
+        arrays.set_linear_damping(index, settings.linear_damping);
+        arrays.set_angular_damping(index, 0.0);
+        arrays.set_max_linear_velocity(index, settings.max_linear_velocity);
+        arrays.set_max_angular_velocity(index, f32::MAX);
+        arrays.set_linear_velocity(index, Vec3::zero());
+        arrays.set_angular_velocity(index, Vec3::zero());
+        arrays.set_gravity_factor(index, settings.gravity_factor);
+        arrays.set_motion_quality(index, EMotionQuality::Discrete);
+        arrays.set_flag(index, ALLOW_SLEEPING, settings.allow_sleeping);
+        let rotation = if settings.make_rotation_identity { Quat::identity() } else { settings.rotation };
+        self.set_position_and_rotation_internal(settings.position, rotation, true);
+        Ok(())
+    }
+
+    /// Calculates the mass and inertia of a soft body again, after the inverse masses of its vertices changed. As C++
+    /// (`SoftBodyMotionProperties::CalculateMassAndInertia`), vertices on a line give an infinite inverse inertia.
+    pub fn calculate_soft_body_mass_and_inertia(&mut self) {
+        let Some(motion) = self.as_ref().get_soft_body() else { return };
+        let (inv_mass, inertia) = match motion.calculate_mass_properties() {
+            Some(mp) => {
+                let inv_mass = 1.0 / mp.mass;
+                (inv_mass, invert_inertia(EAllowedDOFs::ALL, inv_mass, &mp))
+            }
+            // A kinematic vertex
+            None => (0.0, Inertia::new(Vec3::zero(), Quat::identity())),
+        };
+        (self.cold.inv_mass, self.cold.inertia) = (inv_mass, inertia);
     }
 
     /// Sets the mass and the axes in which the body can move.
@@ -1435,13 +1595,16 @@ impl<'a> BodyMut<'a> {
     }
 
     /// Changes the shape, but not the broad phase. Use [`BodyInterface::set_shape`](crate::BodyInterface::set_shape).
-    /// After an error, because the shape has no mass, the body did not change.
+    /// After an error, because the shape has no mass, the body did not change. A soft body keeps its shape.
     pub fn set_shape_internal(
         &mut self,
         shape: Shape,
         update_mass_properties: bool,
     ) -> std::result::Result<(), CreateBodyError> {
-        debug_assert!(self.as_ref().is_rigid_body());
+        // The shape of a soft body has its state. C++ only asserts this.
+        if self.as_ref().is_soft_body() {
+            return Ok(());
+        }
         if update_mass_properties && self.as_ref().can_be_kinematic_or_dynamic() {
             self.set_mass_properties(self.cold.allowed_dofs, &shape.get_mass_properties())?;
         }
@@ -1459,17 +1622,23 @@ impl<'a> BodyMut<'a> {
     }
 
     /// Restores what [`BodyRef::save_state`] saved. After an error the body did not change.
+    ///
+    /// The position and rotation must be those of a body. For a soft body also the positions and velocities of the
+    /// vertices and the bounds must be finite: so the state of a soft body that exploded, which C++ can save and
+    /// restore, is an error.
     pub fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
         let (arrays, index, body) = (self.arrays, self.index, self.as_ref());
-        debug_assert!(body.is_rigid_body());
-        let stream = &mut StreamIn::without_factory(stream);
+        let recorder = stream;
+        let stream = &mut StreamIn::without_factory(recorder);
         let (mut position, mut rotation) = (body.get_center_of_mass_position(), body.get_rotation());
         position.restore_binary_state(stream)?;
         rotation.restore_binary_state(stream)?;
         if !(0..3).all(|i| position[i].is_finite()) || !rotation.is_normalized(1.0e-5) {
             return Err(invalid("Not a position and rotation of a body"));
         }
-        if body.can_be_kinematic_or_dynamic() {
+        #[cfg(feature = "double-precision")]
+        let mut sleep_offset = arrays.get_sleep_offset(index);
+        let rigid = if body.can_be_kinematic_or_dynamic() {
             let mut vectors = [
                 arrays.get_linear_velocity(index),
                 arrays.get_angular_velocity(index),
@@ -1477,8 +1646,6 @@ impl<'a> BodyMut<'a> {
                 arrays.get_torque(index),
             ];
             vectors.restore_binary_state(stream)?;
-            #[cfg(feature = "double-precision")]
-            let mut sleep_offset = arrays.get_sleep_offset(index);
             #[cfg(feature = "double-precision")]
             sleep_offset.restore_binary_state(stream)?;
             let mut spheres = [0, 1, 2].map(|i| {
@@ -1492,7 +1659,21 @@ impl<'a> BodyMut<'a> {
             let (mut sleep_timer, mut allow_sleeping) = (arrays.get_sleep_timer(index), body.get_allow_sleeping());
             sleep_timer.restore_binary_state(stream)?;
             allow_sleeping.restore_binary_state(stream)?;
+            Some((vectors, spheres, sleep_timer, allow_sleeping))
+        } else {
+            None
+        };
+        // Read all of it before the body changes
+        let soft_body = match body.get_soft_body() {
+            Some(motion) => {
+                let mut motion = (*motion).clone();
+                motion.restore_state(recorder)?;
+                Some(motion)
+            }
+            None => None,
+        };
 
+        if let Some((vectors, spheres, sleep_timer, allow_sleeping)) = rigid {
             arrays.set_linear_velocity(index, vectors[0]);
             arrays.set_angular_velocity(index, vectors[1]);
             arrays.set_force(index, vectors[2]);
@@ -1507,6 +1688,9 @@ impl<'a> BodyMut<'a> {
         }
         arrays.set_center_of_mass_position(index, position);
         arrays.set_rotation(index, rotation);
+        if let Some((shape, motion)) = self.as_ref().soft_body_shape().zip(soft_body) {
+            shape.set_state(motion);
+        }
         self.as_step().calculate_world_space_bounds_internal();
         Ok(())
     }
