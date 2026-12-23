@@ -315,6 +315,12 @@ struct World
 			const float fractions[] = { 0.0f, 0.001f, 0.5f, 0.5f, 1.0f, 1.001f };
 			// Many similar contacts of one character, so that the order of the hit reduction shows
 			bool similar = s(2) == 0;
+			if (similar)
+			{
+				// Low enough that the reduction runs, high enough that the bodies leave room
+				mCharacter->SetMaxNumHits(3 + s(10));
+				mCharacter->SetHitReductionCosMaxAngle(s(2) == 0? 0.5f : 0.999f);
+			}
 			for (uint32 n = 1 + s(16); n > 0; --n)
 			{
 				Hit hit;
