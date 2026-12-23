@@ -43,6 +43,14 @@ static void sControllerSettings(Out &o, const TrackedVehicleControllerSettings &
 	sSettings(o, inSettings, inSettings.GetRTTI()->GetHash());
 }
 
+static TrackedVehicleControllerSettings sDefault()
+{
+	TrackedVehicleControllerSettings s;
+	for (VehicleTrackSettings &t : s.mTracks)
+		t.mDrivenWheel = 0; // Has no default in C++
+	return s;
+}
+
 /// Settings from random numbers that the constructor of the controller allows
 static TrackedVehicleControllerSettings sRandom(In &i)
 {
@@ -109,7 +117,7 @@ static Register sVehicleTracked("phys.vehicle_tracked_settings", {
 		s.mLateralFriction = i.Range(-10, 10);
 		sSettings(o, s); } },
 	{ "settings", [](In &i, Out &o) {
-		sControllerSettings(o, TrackedVehicleControllerSettings());
+		sControllerSettings(o, sDefault());
 		sControllerSettings(o, sRandom(i)); } },
 	{ "controller", sController },
 });

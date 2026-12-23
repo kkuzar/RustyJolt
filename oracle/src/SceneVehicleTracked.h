@@ -24,6 +24,8 @@ inline Ref<VehicleControllerSettings> SceneVehicle::TrackedSettings(const std::v
 	}
 
 	TrackedVehicleControllerSettings *controller = new TrackedVehicleControllerSettings;
+	for (VehicleTrackSettings &track : controller->mTracks)
+		track.mDrivenWheel = 0; // Has no default in C++
 	for (const std::string &words : inLines)
 	{
 		std::istringstream line(words);
