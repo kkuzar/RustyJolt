@@ -8,7 +8,7 @@
 use crate::{Error, assets::read_asset, layers};
 use rustyjolt_math::{JPH_PI, Quat, RVec3, Real, Vec3, degrees_to_radians};
 use rustyjolt_physics::*;
-use rustyjolt_stream::{Factory, HasRTTI, dynamic_cast, read_object};
+use rustyjolt_stream::{Factory, HasRTTI, dynamic_cast, read_object_complete};
 use std::sync::Arc;
 
 /// The constraints that replace those of the file. C++ has names as `TypeFixed`.
@@ -24,8 +24,7 @@ pub enum EConstraintOverride {
     Ragdoll,
 }
 
-/// The classes of the files with ragdolls and animations, and of the constraints that a sample adds. An object of
-/// a class that is not here is skipped without an error.
+/// The classes of the files with ragdolls and animations, and of the constraints that a sample adds.
 pub fn factory() -> Factory {
     let mut factory = Factory::default();
     for rtti in [
@@ -45,6 +44,11 @@ pub fn factory() -> Factory {
         assert!(factory.register(rtti), "a class is there twice");
     }
     factory
+}
+
+/// Reads a skeleton or an animation of `legacy/Assets/Human`.
+pub fn read_human<T: 'static>(name: &str) -> Result<Arc<T>, Error> {
+    Ok(read_object_complete(&read_asset(&format!("Human/{name}.tof"))?, &factory())?)
 }
 
 /// The skeleton of a file does not have the indices of the parents.
@@ -114,7 +118,8 @@ pub fn load(
     constraint_override: EConstraintOverride,
 ) -> Result<RagdollSettings, Error> {
     // Read the ragdoll
-    let mut ragdoll = Arc::unwrap_or_clone(read_object::<RagdollSettings>(&read_asset(file_name)?, &factory())?);
+    let mut ragdoll =
+        Arc::unwrap_or_clone(read_object_complete::<RagdollSettings>(&read_asset(file_name)?, &factory())?);
 
     for part in &mut ragdoll.parts {
         // Update motion type
