@@ -4,13 +4,16 @@
 // SPDX-License-Identifier: MIT
 
 //! The words of a scene for a path, as `oracle/src/PathScene.h`.
-#![expect(unused_variables)]
-
 use super::Line;
-use rustyjolt_physics::PathConstraintPath;
+use rustyjolt_physics::{PathConstraintPath, PathConstraintPathHermite};
 use std::sync::Arc;
 
-/// Reads the path of a `constraint Path i j`, before the attributes.
+/// Reads the path of a `constraint Path i j`, before the attributes: `looping n`, then `n` times the position, tangent and
+/// normal of a point.
 pub fn path(line: &mut Line) -> Arc<dyn PathConstraintPath> {
-    todo!()
+    let mut path = PathConstraintPathHermite { is_looping: line.get::<u32>() != 0, ..Default::default() };
+    for _ in 0..line.get::<u32>() {
+        path.add_point(line.vec3(), line.vec3(), line.vec3());
+    }
+    Arc::new(path)
 }

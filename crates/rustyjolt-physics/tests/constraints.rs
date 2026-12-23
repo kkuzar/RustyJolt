@@ -428,6 +428,46 @@ fn sorted_by_priority_and_place() {
     }
 }
 
+/// The sort uses the priority of the last setup, or of the last change by the user.
+#[test]
+fn priority_that_changes() {
+    let (bodies, ids) = world([EMotionType::Dynamic; 2].into_iter());
+    let lock = bodies.lock_all_bodies();
+    let manager = constraints();
+    let constraint_ids = manager.add((0..3).map(|i| Pull::boxed(i, 1, [ids[0], ids[1]])).collect());
+    let list = manager.lock_all();
+    let sorted = || {
+        let indices = atomics(0..3);
+        list.sort_constraints(&[0, 1, 2], &indices);
+        load(&indices)
+    };
+    assert_eq!(sorted(), [0, 1, 2]);
+    list.with_constraint(constraint_ids[0], |c| c.base_mut().constraint_priority = 2).unwrap();
+    assert_eq!(sorted(), [1, 2, 0]);
+    list.lock(2).base_mut().constraint_priority = 0;
+    list.setup_velocity_constraints(&[2], lock.bodies(), 0.1);
+    assert_eq!(sorted(), [2, 1, 0]);
+}
+
+/// The warm start scales the impulses of all three motors.
+#[test]
+fn warm_start_ratio_of_swing_twist_motors() {
+    let (manager, ids) = world([EMotionType::Dynamic; 2].into_iter());
+    let lock = manager.lock_all_bodies();
+    let bodies = lock.bodies();
+    let [body1, body2] = [0, 1].map(|i| bodies.get(ids[i].get_index()));
+    let mut constraint = SwingTwistConstraint::new(body1, body2, &SwingTwistConstraintSettings::default());
+    constraint.set_swing_motor_state(EMotorState::Velocity);
+    constraint.set_twist_motor_state(EMotorState::Velocity);
+    constraint.set_target_angular_velocity_cs(Vec3::new(1.0, 2.0, 3.0));
+    constraint.setup_velocity_constraint(bodies, 0.1);
+    constraint.solve_velocity_constraint(bodies, 0.1);
+    let impulse = constraint.get_total_lambda_motor();
+    assert!((0..3).all(|i| impulse[i] != 0.0), "{impulse:?}");
+    constraint.warm_start_velocity_constraint(bodies, 0.25);
+    assert_eq!(constraint.get_total_lambda_motor(), impulse * 0.25);
+}
+
 #[test]
 fn solver_calls_all_in_order() {
     let (manager, ids) = world([EMotionType::Dynamic; 2].into_iter());

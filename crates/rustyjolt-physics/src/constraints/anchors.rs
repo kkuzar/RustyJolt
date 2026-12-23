@@ -6,7 +6,7 @@
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use crate::*;
-use rustyjolt_math::{Mat44, RVec3, Real, Vec3};
+use rustyjolt_math::{RVec3, Real, Vec3};
 
 /// The two bodies and the position on each relative to its center of mass. For the point, fixed, distance
 /// and cone constraint.
@@ -59,10 +59,6 @@ impl Anchors {
             self.point2 -= delta_com;
         }
     }
-}
-
-pub(super) fn rotations(bodies: &[BodyStep; 2]) -> [Mat44; 2] {
-    bodies.map(|body| Mat44::rotation(body.get_rotation()))
 }
 
 /// The body that can move, or the point between both that is closer to the lightest.

@@ -6,6 +6,8 @@
 //! The only place that names atomics and locks. `--cfg loom` replaces them with the model checker loom.
 //! For exclusive access assign a new atomic: loom has no `get_mut`.
 
+use std::sync::PoisonError;
+
 #[cfg(loom)]
 pub use loom::{
     sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, atomic::Ordering},
@@ -26,6 +28,28 @@ pub use std::{
 pub use loom::sync::MutexGuard;
 #[cfg(not(loom))]
 pub use std::sync::MutexGuard;
+
+#[cfg(not(loom))]
+use std::sync::TryLockError;
+
+/// How often a lock is tried before the thread sleeps.
+#[cfg(not(loom))]
+pub(crate) const SPINS: u32 = 300;
+
+/// Locks a mutex whose data stays consistent when a thread panics, so that poison has no meaning. Tries it for a short
+/// time first: most locks are held for less than a microsecond, and to sleep and wake up takes much longer.
+#[inline]
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    #[cfg(not(loom))]
+    for _ in 0..SPINS {
+        match mutex.try_lock() {
+            Ok(guard) => return guard,
+            Err(TryLockError::Poisoned(error)) => return error.into_inner(),
+            Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
+        }
+    }
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Loom 0.7.3 remembers only the last access to an atomic. In `load; compare_exchange` by one thread its own load hides
 /// an earlier load by another thread, so loom never tries the exchange before that other load: a test can pass

@@ -29,6 +29,13 @@ impl From<Vec4> for Lanes {
     }
 }
 
+impl From<Quat> for Lanes {
+    #[inline(always)]
+    fn from(q: Quat) -> Self {
+        q.get_xyzw().into()
+    }
+}
+
 impl From<Lanes> for Vec3 {
     #[inline(always)]
     fn from(v: Lanes) -> Self {
@@ -161,6 +168,36 @@ impl Lanes {
         Vec3::from(self).is_nan()
     }
 
+    /// A bit for each lane: `self < v`.
+    #[inline(always)]
+    pub fn less(self, v: Self) -> u32 {
+        self.0.simd_lt(v.0).to_bitmask()
+    }
+
+    /// A bit for each lane: `self <= v`.
+    #[inline(always)]
+    pub fn less_or_equal(self, v: Self) -> u32 {
+        self.0.simd_le(v.0).to_bitmask()
+    }
+
+    /// `if a < b { x } else { y }` for each lane.
+    #[inline(always)]
+    pub fn select_less(a: Self, b: Self, x: Self, y: Self) -> Self {
+        Self(a.0.simd_lt(b.0).bitselect(x.0, y.0))
+    }
+
+    /// The square root of each lane.
+    #[inline(always)]
+    pub fn sqrt(self) -> Self {
+        Self(self.0.sqrt())
+    }
+
+    /// Rows from columns and columns from rows.
+    #[inline(always)]
+    pub fn transpose([a, b, c, d]: [Self; 4]) -> [Self; 4] {
+        f32x4::transpose([a.0, b.0, c.0, d.0]).map(Self)
+    }
+
     /// [`Vec3::cross`]
     #[inline(always)]
     pub fn cross(self, v: Self) -> Self {
@@ -219,8 +256,8 @@ impl From<Mat44> for Columns {
 impl Columns {
     /// [`Mat44::rotation`]
     #[inline(always)]
-    pub fn rotation(q: Quat) -> Self {
-        let q = Lanes::from(q.get_xyzw());
+    pub fn rotation(q: impl Into<Lanes>) -> Self {
+        let q: Lanes = q.into();
         let t = q + q;
         let square = t * q;
         let d = Lanes::splat(1.0) - square.swizzle::<1, 2, 0, 3>() - square.swizzle::<2, 0, 1, 3>();
@@ -287,7 +324,7 @@ impl Columns {
         if det == 0.0 {
             return None;
         }
-        let [a, b, c, _] = f32x4::transpose([x.0, y.0, z.0, Lanes::zero().0]).map(Lanes);
+        let [a, b, c, _] = Lanes::transpose([x, y, z, Lanes::zero()]);
         let (a1, a2) = (a.swizzle::<1, 2, 0, 3>(), a.swizzle::<2, 0, 1, 3>());
         let (b1, b2) = (b.swizzle::<1, 2, 0, 3>(), b.swizzle::<2, 0, 1, 3>());
         let (c1, c2) = (c.swizzle::<1, 2, 0, 3>(), c.swizzle::<2, 0, 1, 3>());

@@ -67,15 +67,15 @@ impl Mix4 {
     }
 }
 
-/// The center of mass, with W = +0, and the rotation.
+/// The center of mass, with W = +0, and the rotation as XY and ZW.
 #[cfg(not(feature = "double-precision"))]
 #[repr(C, align(32))]
-struct Pose(Mix4, Mix4);
+struct Pose(Mix4, [AtomicU64; 2]);
 
 #[cfg(not(feature = "double-precision"))]
 impl Pose {
     fn new() -> Self {
-        Self(Mix4::new(), Mix4::new())
+        Self(Mix4::new(), zeros())
     }
 
     fn position(&self) -> RVec3 {
@@ -85,14 +85,6 @@ impl Pose {
 
     fn set_position(&self, v: RVec3) {
         self.0.store([v[0], v[1], v[2], 0.0]);
-    }
-
-    fn rotation(&self) -> [f32; 4] {
-        self.1.load()
-    }
-
-    fn set_rotation(&self, v: [f32; 4]) {
-        self.1.store(v);
     }
 }
 
@@ -114,16 +106,6 @@ impl Pose {
 
     fn set_position(&self, v: RVec3) {
         (0..3).for_each(|i| self.0[i].store(v[i].to_bits(), Relaxed));
-    }
-
-    fn rotation(&self) -> [f32; 4] {
-        let ([x, y], [z, w]) = (load2(&self.1[0]), load2(&self.1[1]));
-        [x, y, z, w]
-    }
-
-    fn set_rotation(&self, [x, y, z, w]: [f32; 4]) {
-        store2(&self.1[0], [x, y]);
-        store2(&self.1[1], [z, w]);
     }
 }
 
@@ -339,13 +321,28 @@ impl BodyArrays {
 
     /// The rotation.
     pub fn get_rotation(&self, index: u32) -> Quat {
-        let [x, y, z, w] = self.pose[index as usize].rotation();
+        let [x, y, z, w] = self.get_rotation_lanes(index).to_array();
         Quat::new(x, y, z, w)
+    }
+
+    /// The rotation in a register.
+    #[inline(always)]
+    pub(crate) fn get_rotation_lanes(&self, index: u32) -> Lanes {
+        let [xy, zw] = &self.pose[index as usize].1;
+        Lanes::from([xy.load(Relaxed), zw.load(Relaxed)])
     }
 
     /// See [`get_rotation`](Self::get_rotation).
     pub fn set_rotation(&self, index: u32, v: Quat) {
-        self.pose[index as usize].set_rotation([v.get_x(), v.get_y(), v.get_z(), v.get_w()]);
+        self.set_rotation_lanes(index, v.into());
+    }
+
+    /// See [`get_rotation`](Self::get_rotation).
+    #[inline(always)]
+    pub(crate) fn set_rotation_lanes(&self, index: u32, v: Lanes) {
+        let (words, [xy, zw]) = (&self.pose[index as usize].1, v.into());
+        words[0].store(xy, Relaxed);
+        words[1].store(zw, Relaxed);
     }
 
     /// The bounding box in world space.

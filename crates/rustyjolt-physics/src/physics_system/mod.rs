@@ -19,12 +19,11 @@ mod update;
 
 use crate::*;
 use physics_lock::EPhysicsLockTypes;
-use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
+use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, lock};
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Mat44, Vec3};
 use std::any::Any;
 use std::sync::{Arc, PoisonError};
-use step_world::lock;
 
 /// Finds the collisions of two bodies during a step, see [`PhysicsSystem::set_sim_collide_body_vs_body`]. The
 /// transforms are relative to body 1.

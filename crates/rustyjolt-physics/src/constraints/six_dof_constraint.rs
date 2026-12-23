@@ -517,9 +517,8 @@ impl Constraint for SixDOFConstraint {
         self.translation_axes = from_fn(|i| axes.get_column3(i));
 
         if self.is_translation_fully_constrained() {
-            let (r1, r2) = (self.local_space_position1, self.local_space_position2);
-            let (rotation1, rotation2) = (Mat44::rotation(rotation1), Mat44::rotation(rotation2));
-            self.point_part.calculate_constraint_properties(b, rotation1, r1, rotation2, r2);
+            let points = [self.local_space_position1, self.local_space_position2];
+            self.point_part.calculate(&BodyFrame::present(b), points);
         } else if self.is_translation_constrained() || self.translation_motor_active {
             let [r1_plus_u, r2, u] = self.get_position_constraint_properties(*b[0], *b[1]);
             for i in 0..3 {
@@ -552,8 +551,7 @@ impl Constraint for SixDOFConstraint {
         }
 
         if self.is_rotation_fully_constrained() {
-            let (rotation1, rotation2) = (Mat44::rotation(rotation1), Mat44::rotation(rotation2));
-            self.rotation_part.calculate_constraint_properties(b, rotation1, rotation2);
+            self.rotation_part.calculate(&BodyFrame::present(b));
         } else if self.is_rotation_constrained() || self.rotation_motor_active {
             let body2_to_world = rotation2 * self.constraint_to_body2;
             let q = body1_to_world.conjugated() * body2_to_world;
@@ -669,13 +667,11 @@ impl Constraint for SixDOFConstraint {
     fn solve_position_constraint(&mut self, bodies: Bodies, _: f32, baumgarte: f32) -> bool {
         let b = &two_bodies([self.body1, self.body2], bodies);
         let (c1, c2) = (self.constraint_to_body1, self.constraint_to_body2);
-        let rotations = || b.map(|body| Mat44::rotation(body.get_rotation()));
         let mut applied = false;
         if self.is_rotation_fully_constrained() {
             // The rotation of the constraint is the one at the limits. With q2 = q1 r0 and q2 c2 = q1 c1 q, r0^* = c2 (c1 q)^*.
             let inv_initial_orientation = c2 * (c1 * Quat::euler_angles(self.get_rotation_limits_min())).conjugated();
-            let [rotation1, rotation2] = rotations();
-            self.rotation_part.calculate_constraint_properties(b, rotation1, rotation2);
+            self.rotation_part.calculate(&BodyFrame::present(b));
             applied |= self.rotation_part.solve_position_constraint(b, inv_initial_orientation, baumgarte);
         } else if self.is_rotation_constrained() {
             let q = self.get_rotation_in_constraint_space(*b[0], *b[1]);
@@ -684,8 +680,7 @@ impl Constraint for SixDOFConstraint {
 
         if self.is_translation_fully_constrained() {
             let r1 = self.local_space_position1 + c1 * self.get_translation_limits_min();
-            let [rotation1, rotation2] = rotations();
-            self.point_part.calculate_constraint_properties(b, rotation1, r1, rotation2, self.local_space_position2);
+            self.point_part.calculate(&BodyFrame::present(b), [r1, self.local_space_position2]);
             applied |= self.point_part.solve_position_constraint(b, baumgarte);
         } else if self.is_translation_constrained() {
             for (i, rotate_axis) in
