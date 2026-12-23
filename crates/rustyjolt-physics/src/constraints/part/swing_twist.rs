@@ -5,7 +5,7 @@
 
 use crate::*;
 use rustyjolt_geometry::Ellipse;
-use rustyjolt_math::{Float2, Mat44, Quat, Vec3, Vec4, degrees_to_radians, square, std_max};
+use rustyjolt_math::{Float2, Quat, Vec3, Vec4, degrees_to_radians, square, std_max};
 use rustyjolt_stream::StreamIn;
 use std::f32::consts::PI;
 use std::io::{Result, Write};
@@ -341,8 +341,7 @@ impl SwingTwistConstraintPart {
         }
         let inv_initial_orientation = constraint_to_body2 * (constraint_to_body1 * q_swing * q_twist).conjugated();
         let mut part = RotationEulerConstraintPart::default();
-        let [rotation1, rotation2] = bodies.map(|body| Mat44::rotation(body.get_rotation()));
-        part.calculate_constraint_properties(bodies, rotation1, rotation2);
+        part.calculate(&BodyFrame::present(bodies));
         part.solve_position_constraint(bodies, inv_initial_orientation, baumgarte)
     }
 

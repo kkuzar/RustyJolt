@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
-use super::anchors::{Anchors, rotations};
+use super::anchors::Anchors;
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{Mat44, Vec3, Vec4, acos, cos};
@@ -87,15 +87,14 @@ impl ConeConstraint {
     }
 
     #[inline]
-    fn calculate_point_properties(&mut self, bodies: &[BodyStep; 2], [rotation1, rotation2]: [Mat44; 2]) {
-        let Anchors { point1, point2, .. } = self.anchors;
-        self.point_constraint_part.calculate_constraint_properties(bodies, rotation1, point1, rotation2, point2);
+    fn calculate_point_properties(&mut self, frames: &[BodyFrame; 2]) {
+        self.point_constraint_part.calculate(frames, [self.anchors.point1, self.anchors.point2]);
     }
 
     #[inline]
-    fn calculate_rotation_properties(&mut self, bodies: &[BodyStep; 2], [rotation1, rotation2]: [Mat44; 2]) {
-        let twist1 = rotation1.multiply_3x3(self.local_space_twist_axis1);
-        let twist2 = rotation2.multiply_3x3(self.local_space_twist_axis2);
+    fn calculate_rotation_properties(&mut self, bodies: &[BodyStep; 2], frames: &[BodyFrame; 2]) {
+        let twist1 = Vec3::from(frames[0].rotation.multiply_3x3(self.local_space_twist_axis1.into()));
+        let twist2 = Vec3::from(frames[1].rotation.multiply_3x3(self.local_space_twist_axis2.into()));
         self.cos_theta = twist1.dot(twist2);
         if self.cos_theta < self.cos_half_cone_angle {
             let rotation_axis = twist2.cross(twist1);
@@ -124,9 +123,9 @@ impl Constraint for ConeConstraint {
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) {
         let bodies = &self.anchors.setup(bodies);
-        let rotations = rotations(bodies);
-        self.calculate_point_properties(bodies, rotations);
-        self.calculate_rotation_properties(bodies, rotations);
+        let frames = &BodyFrame::present(bodies);
+        self.calculate_point_properties(frames);
+        self.calculate_rotation_properties(bodies, frames);
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
@@ -149,10 +148,10 @@ impl Constraint for ConeConstraint {
 
     fn solve_position_constraint(&mut self, bodies: Bodies, _delta_time: f32, baumgarte: f32) -> bool {
         let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        self.calculate_point_properties(bodies, rotations(bodies));
+        self.calculate_point_properties(&BodyFrame::present(bodies));
         let mut applied = self.point_constraint_part.solve_position_constraint(bodies, baumgarte);
         // The bodies have rotated
-        self.calculate_rotation_properties(bodies, rotations(bodies));
+        self.calculate_rotation_properties(bodies, &BodyFrame::present(bodies));
         if self.angle_constraint_part.is_active() {
             let c = self.cos_theta - self.cos_half_cone_angle;
             applied |= self.angle_constraint_part.solve_position_constraint(bodies, c, baumgarte);

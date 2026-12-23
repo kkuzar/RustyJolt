@@ -81,8 +81,10 @@ impl RackAndPinionConstraint {
 
     #[inline]
     fn calculate_properties(&mut self, bodies: &[BodyStep; 2]) {
-        self.world_space_hinge_axis = Mat44::rotation(bodies[0].get_rotation()) * self.local_space_hinge_axis;
-        self.world_space_slider_axis = Mat44::rotation(bodies[1].get_rotation()) * self.local_space_slider_axis;
+        self.world_space_hinge_axis =
+            Columns::rotation(bodies[0].get_rotation_lanes()).transform(self.local_space_hinge_axis.into()).into();
+        self.world_space_slider_axis =
+            Columns::rotation(bodies[1].get_rotation_lanes()).transform(self.local_space_slider_axis.into()).into();
         self.part.calculate_constraint_properties(
             bodies,
             self.world_space_hinge_axis,

@@ -21,6 +21,10 @@ One command per line, words separated by spaces, `#` starts a comment. Lengths i
 | `position_steps n` | `PhysicsSettings::mNumPositionSteps` |
 | `in_flight_body_pairs n` | `PhysicsSettings::mMaxInFlightBodyPairs`: places in the queues of all jobs together |
 | `change_contacts` | the listener asks for `OnContactSolved` and sets the inverse mass and inertia scales of row `(user data 1 + 2 * user data 2) % 4` in `CallbackLog::Change` |
+| `character shape x y z options` | creates a `Character` and adds its body, which takes the next body number. Its layer is 1. Options: `rotation x y z w`, `slope radians`, `supporting nx ny nz c`, `enhanced`, `mass m`, `friction f`, `gravity_factor f`, `separation d` (of `PostSimulation` after each step, default 0.05) |
+| `character_velocity i x y z` | sets the velocity of character i, counted from 0 |
+| `character_walk i x z` | from now on, before each step in which character i is supported: its velocity becomes x and z plus that of the ground, y does not change |
+| `character_shape i max_penetration shape` | `SetShape` |
 | `step n` | the lines below run before step n (from 0); lines above the first `step` run at the start |
 | `add motion shape x y z options` | creates and adds a body. `motion`: `static`, `kinematic`, `dynamic`. `shape`: see below |
 | `remove i`, `insert i`, `destroy i` | `RemoveBody`, `AddBody` (activates), `DestroyBody` |
@@ -62,4 +66,4 @@ Options of `add`; the rest has the defaults of `BodyCreationSettings`:
 
 Constraints have numbers `c` in the order of creation. `class` is a value of `EConstraintSubType`, such as `SixDOF`. `axis` is 0 to 5 for `SixDOF`, 0 (twist, X) to 2 for `SwingTwist`, and 0 for the others.
 
-The attributes are names and values as in an ObjectStream file, with the defaults of the settings: `constraint Hinge 0 1 mPoint1 0 1 0 mPoint2 0 1 0 mLimitsMin -1`. Enums are numbers: `mSpace 0` is `LocalToBodyCOM`. An array starts with its length, and springs and motors are all their values: `mMaxFriction 6 0 0 0 1 1 1`, `mMotorSettings 0 2 1 -10 10 -10 10`. For a `Path` the words of the path come first, see `oracle/src/PathScene.h`.
+The attributes are names and values as in an ObjectStream file, with the defaults of the settings: `constraint Hinge 0 1 mPoint1 0 1 0 mPoint2 0 1 0 mLimitsMin -1`. Enums are numbers: `mSpace 0` is `LocalToBodyCOM`. An array starts with its length, and springs and motors are all their values: `mMaxFriction 6 0 0 0 1 1 1`, `mMotorSettings 0 2 1 -10 10 -10 10`. For a `Path` the words of the path come first, `looping n` and `n` points with position, tangent and normal, see `oracle/src/PathScene.h`.

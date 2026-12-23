@@ -396,7 +396,7 @@ impl Constraint for HingeConstraint {
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
         let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
         self.bodies = SolverBodies::new(bodies);
-        let frames = &[BodyFrame::new(bodies[0]), BodyFrame::new(bodies[1])];
+        let frames = &BodyFrame::present(bodies);
         self.calculate_point_properties(frames);
         self.calculate_rotation_properties(frames);
         self.calculate_a1_and_theta(bodies);
@@ -447,11 +447,11 @@ impl Constraint for HingeConstraint {
     fn solve_position_constraint(&mut self, bodies: Bodies, delta_time: f32, baumgarte: f32) -> bool {
         // The motor works only on the velocities
         let bodies = &two_bodies([self.get_body1(), self.get_body2()], bodies);
-        let mut frames = [BodyFrame::new(bodies[0]), BodyFrame::new(bodies[1])];
+        let mut frames = BodyFrame::present(bodies);
         self.calculate_point_properties(&frames);
         let mut applied = self.point_constraint_part.solve_position_constraint(bodies, baumgarte);
         if applied {
-            frames = [BodyFrame::new(bodies[0]), BodyFrame::new(bodies[1])];
+            frames = BodyFrame::present(bodies);
         }
         self.calculate_rotation_properties(&frames);
         applied |= self.rotation_constraint_part.solve_position_constraint(bodies, baumgarte);

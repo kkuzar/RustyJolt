@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
-use super::anchors::{Anchors, detect_point, rotations};
+use super::anchors::{Anchors, detect_point};
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{Mat44, Quat, Vec3};
@@ -77,11 +77,9 @@ impl Constraint for FixedConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) {
-        let bodies = &self.anchors.setup(bodies);
-        let [rotation1, rotation2] = rotations(bodies);
-        let Anchors { point1, point2, .. } = self.anchors;
-        self.rotation_constraint_part.calculate_constraint_properties(bodies, rotation1, rotation2);
-        self.point_constraint_part.calculate_constraint_properties(bodies, rotation1, point1, rotation2, point2);
+        let frames = &BodyFrame::present(&self.anchors.setup(bodies));
+        self.rotation_constraint_part.calculate(frames);
+        self.point_constraint_part.calculate(frames, [self.anchors.point1, self.anchors.point2]);
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
@@ -101,16 +99,16 @@ impl Constraint for FixedConstraint {
 
     fn solve_position_constraint(&mut self, bodies: Bodies, _delta_time: f32, baumgarte: f32) -> bool {
         let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let [rotation1, rotation2] = rotations(bodies);
-        self.rotation_constraint_part.calculate_constraint_properties(bodies, rotation1, rotation2);
+        let mut frames = BodyFrame::present(bodies);
+        self.rotation_constraint_part.calculate(&frames);
         let inv_initial_orientation = self.inv_initial_orientation;
         let rotated =
             self.rotation_constraint_part.solve_position_constraint(bodies, inv_initial_orientation, baumgarte);
 
-        // The bodies have rotated
-        let [rotation1, rotation2] = rotations(bodies);
-        let Anchors { point1, point2, .. } = self.anchors;
-        self.point_constraint_part.calculate_constraint_properties(bodies, rotation1, point1, rotation2, point2);
+        if rotated {
+            frames = BodyFrame::present(bodies);
+        }
+        self.point_constraint_part.calculate(&frames, [self.anchors.point1, self.anchors.point2]);
         let moved = self.point_constraint_part.solve_position_constraint(bodies, baumgarte);
         rotated || moved
     }
