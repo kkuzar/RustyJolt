@@ -11,6 +11,10 @@
 //!
 //! The crate can grow without a change of the samples: they only read [`SampleContext`], [`InputParams`] and
 //! [`PreUpdateParams`], which can get new fields, and each method of [`Sample`] but `initialize` has a default.
+//!
+//! To port a sample, touch only its own file, and the `mod` line and the [`Entry`] in the `mod.rs` of its category. Samples
+//! of rigs that draw a pose need its draw settings, which [`PreUpdateParams`] gets later. `BigWorldTest` must use a
+//! [`Value::Choice`] with fixed names for "Goto pile": a restart sets the values before `initialize`, which makes the piles.
 
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 

@@ -14,22 +14,23 @@ use std::process::{Command, ExitCode};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// How many samples have code. Raise it with each port: so a merge that loses a port fails.
+/// At least so many samples have code, so that a merge that loses a port fails. Do not change it in a port, because two equal
+/// changes merge without a conflict: only the coordinator raises it, after the merge.
 const NUM_PORTED: usize = 6;
 /// How many samples run at once.
 const MAX_PROCESSES: usize = 4;
 
 /// Runs a sample and says how it went. `Err` when it failed.
 fn run(entry: &Entry) -> Result<String, String> {
-    let suffix = match entry.port {
+    let text = match entry.port {
         Port::Missing | Port::NoGolden(..) => unreachable!("only samples with a golden file run"),
-        Port::State(_, reason) => format!(", but the drawing is not compared: {reason}"),
-        Port::Equal(_) => String::new(),
+        Port::State(_, reason) => format!("state equal, drawing not compared: {reason}"),
+        Port::Equal(_) => "equal".into(),
     };
     let output = Command::new(env!("CARGO_BIN_EXE_samples")).args(["check", entry.class]).output();
     let output = output.map_err(|e| e.to_string())?;
     if output.status.success() {
-        return Ok(format!("ok{suffix}"));
+        return Ok(format!("{text}, world picture not compared"));
     }
     Err(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim_end()))
 }
@@ -58,8 +59,8 @@ fn main() -> ExitCode {
         failures.push(error);
     }
     let ported = all.iter().filter(|entry| entry.create().is_some()).count();
-    if ported != NUM_PORTED {
-        failures.push(format!("{ported} samples have code, but NUM_PORTED is {NUM_PORTED}"));
+    if ported < NUM_PORTED {
+        failures.push(format!("only {ported} samples have code, but NUM_PORTED is {NUM_PORTED}"));
     }
     for filter in &filters {
         if !all.iter().any(|entry| entry.class.contains(filter)) {
@@ -120,7 +121,7 @@ fn main() -> ExitCode {
     failures.iter().for_each(|failure| println!("\n{failure}"));
     let word = if failures.is_empty() { "ok" } else { "FAILED" };
     println!(
-        "\ntest result: {word}. {passed} passed; {} failed; {not_ported} not ported; {no_golden} not compared\n",
+        "\ntest result: {word}. {passed} passed (world picture not compared); {} failed; {not_ported} not ported; {no_golden} not compared\n",
         failures.len()
     );
     if failures.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
