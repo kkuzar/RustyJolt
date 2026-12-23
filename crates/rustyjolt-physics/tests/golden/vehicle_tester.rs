@@ -306,7 +306,7 @@ fn run(seed: u32, kind: u32) -> Out {
     let height = range(random, 0.3, 2.0);
     let tilt = range3(random, -0.2, 0.2);
     let mut vehicle_rotation = Quat::new(tilt[0], tilt[1], tilt[2], 1.0).normalized();
-    if below(random, 4) == 0 {
+    if below(random, 2) == 0 {
         vehicle_rotation = Quat::identity();
     }
     let shape: Shape = BoxShape::new(Vec3::new(0.6, 0.25, 1.2), DEFAULT_CONVEX_RADIUS, None).unwrap().into();
@@ -317,11 +317,12 @@ fn run(seed: u32, kind: u32) -> Out {
 
     // The ground
     let mut positions = [Vec3::zero(); NUM_BODIES];
+    let mut last: Option<(u32, Shape, Vec3, Quat)> = None;
     for body_position in &mut positions {
-        let kind = below(random, 9);
-        let shape = new_shape(random, kind);
+        let mut kind = below(random, 9);
+        let mut shape = new_shape(random, kind);
         let offset = range3(random, -2.0, 2.0);
-        let position = Vec3::new(offset[0], 0.4 * offset[1] - 0.8, offset[2]);
+        let mut position = Vec3::new(offset[0], 0.4 * offset[1] - 0.8, offset[2]);
         let mut rotation = Quat::identity();
         let r = random.bits();
         if r % 4 == 1 {
@@ -331,6 +332,13 @@ fn run(seed: u32, kind: u32) -> Out {
             let axis = if (r >> 2).is_multiple_of(2) { Vec3::axis_x() } else { Vec3::axis_z() };
             rotation = Quat::rotation(axis, max_angle + delta);
         }
+        // Twice the same body, so that two hits are equal
+        if below(random, 8) == 0
+            && let Some(last) = &last
+        {
+            (kind, shape, position, rotation) = last.clone();
+        }
+        last = Some((kind, shape.clone(), position, rotation));
         let motion = if (5..=7).contains(&kind) {
             EMotionType::Static
         } else {
@@ -361,7 +369,7 @@ fn run(seed: u32, kind: u32) -> Out {
         wheel.suspension_min_length = 0.0;
         wheel.suspension_max_length = if (r >> 6).is_multiple_of(8) { 0.0 } else { length };
         wheel.position = range3(random, -1.0, 1.0);
-        if (r >> 9).is_multiple_of(2) {
+        if (r >> 9).is_multiple_of(4) {
             let q = random_rotation(random);
             wheel.steering_axis = q * Vec3::axis_y();
             wheel.wheel_up = q * Vec3::axis_y();
@@ -379,7 +387,7 @@ fn run(seed: u32, kind: u32) -> Out {
     drop(lock);
     for wheel in vehicle.get_wheels_mut() {
         let (steer, angle) = (range(random, -4.0, 4.0), range(random, 0.0, 6.0));
-        let straight = below(random, 4) == 0;
+        let straight = below(random, 2) == 0;
         wheel.set_steer_angle(if straight { 0.0 } else { steer });
         wheel.set_rotation_angle(if straight { 0.0 } else { angle });
     }
