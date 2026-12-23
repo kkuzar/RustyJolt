@@ -425,8 +425,8 @@ pub trait CustomShape: Any + Send + Sync {
 
     /// The children of a compound, with their transforms. In C++ `CompoundShape::GetSubShapes`.
     #[doc(hidden)]
-    fn compound_sub_shapes(&self) -> &[SubShape] {
-        &[]
+    fn compound_sub_shapes(&self) -> Cow<'_, [SubShape]> {
+        Cow::Borrowed(&[])
     }
 
     /// The children, for the application to save.
@@ -631,7 +631,7 @@ impl Shape {
         save_binary_state(stream: &mut dyn Write) -> Result<()>;
         save_material_state() -> Vec<Option<PhysicsMaterialRef>>;
         save_sub_shape_state() -> Vec<Option<Shape>>;
-        compound_sub_shapes() -> &[SubShape];
+        compound_sub_shapes() -> Cow<'_, [SubShape]>;
     }
 
     forward! {

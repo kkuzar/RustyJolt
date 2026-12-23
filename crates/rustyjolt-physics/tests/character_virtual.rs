@@ -245,6 +245,83 @@ fn a_callback_panics() {
     assert!(names(&listener.take()).contains(&"added"));
 }
 
+/// A panic leaves the tracking that the application started itself.
+#[test]
+fn panic_in_a_tracking_of_the_application() {
+    let system = world();
+    add_floor(&system);
+    let mut c = character(&system, 1, 0.0);
+    let armed = Arc::new(Mutex::new(false));
+    let trigger = armed.clone();
+    let listener = Listener::new(move |_, _| {
+        if std::mem::take(&mut *trigger.lock().unwrap()) {
+            panic!("callback");
+        }
+    });
+    c.set_listener(Some(listener.clone()));
+    update(&mut c, &system, Vec3::zero());
+
+    c.start_tracking_contact_changes();
+    *armed.lock().unwrap() = true;
+    assert!(catch_unwind(AssertUnwindSafe(|| update(&mut c, &system, Vec3::zero()))).is_err());
+    listener.take();
+    c.finish_tracking_contact_changes();
+    update(&mut c, &system, Vec3::zero());
+    assert_eq!(names(&listener.take()), ["validate", "persisted"]);
+}
+
+/// Only a contact that collided counts for `has_collided_with`, and a change of up is seen by others at once.
+#[test]
+fn contacts_at_a_distance_did_not_collide() {
+    let system = world();
+    let wall = add_box(&system, RVec3::new(-1.57, 0.5, 0.0), Vec3::new(1.0, 1.0, 1.0), false);
+    let (mut a, mut b) = (character(&system, 1, 0.0), character(&system, 2, 1.08));
+    let list = Arc::new(CharacterVsCharacterCollisionSimple::default());
+    for c in [&mut a, &mut b] {
+        list.add(c.get_handle().clone());
+        c.set_character_vs_character_collision(Some(list.clone()));
+    }
+    a.update(&system, DT, Vec3::zero(), &CharacterFilters::default());
+    assert_eq!(a.get_active_contacts().len(), 2);
+    assert!(!a.has_collided_with(wall) && !a.has_collided_with_character(CharacterID::new(2)));
+
+    a.set_up(Vec3::axis_x());
+    assert_eq!(a.get_handle().get_state().up, Vec3::axis_x());
+}
+
+/// A sweep onto a compound takes the face of the child that it hit.
+#[test]
+fn padding_at_a_face_of_a_compound() {
+    let system = world();
+    let child = Shape::from(BoxShape::new(Vec3::new(5.0, 0.5, 5.0), 0.0, None).unwrap());
+    let mut base = CompoundShapeSettings::default();
+    base.add_shape(Vec3::zero(), Quat::identity(), child.clone(), 0);
+    base.add_shape(Vec3::new(100.0, 0.0, 0.0), Quat::identity(), child, 0);
+    let shape = StaticCompoundShapeSettings { base }.create().unwrap();
+    let position = RVec3::new(0.0, -0.5, 0.0);
+    let settings = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Static, ObjectLayer(0));
+    system.get_body_interface().create_and_add_body(&settings, EActivation::DontActivate).unwrap();
+
+    let mut c = character(&system, 1, 0.0);
+    c.set_position(&system, RVec3::new(0.0, 2.0, 0.0));
+    let filters = CharacterFilters::default();
+    let contact = c.validate_movement(&system, c.get_position(), Vec3::new(2.0, -2.0, 0.0), &[], &filters).unwrap();
+    // The center, which is the padding above the position, can go down to the radius and the padding
+    assert!((contact.fraction - (2.02 - 0.52) / 2.0).abs() < 1.0e-4, "{}", contact.fraction);
+}
+
+/// `move_to_contact` adds the contact when the new position does not find it.
+#[test]
+fn move_to_a_contact_that_is_not_found() {
+    let system = world();
+    add_floor(&system);
+    let far = add_box(&system, RVec3::new(20.0, 0.0, 0.0), Vec3::replicate(1.0), false);
+    let mut c = character(&system, 1, 0.0);
+    let contact = CharacterContact { key: ContactKey::body(far, SubShapeID::default()), ..Default::default() };
+    c.move_to_contact(&system, c.get_position(), &contact, &CharacterFilters::default());
+    assert!(c.has_collided_with(far));
+}
+
 /// The early returns of `walk_stairs` end the tracking, else no contact would be removed later.
 #[test]
 fn walk_stairs_that_cannot_step_ends_the_tracking() {
@@ -331,6 +408,15 @@ fn state_of_a_character() {
     assert!(other.restore_state(&mut state.clone()).is_err());
     state.is_validating = false;
 
+    // A rotation that drifted, as after some hundred products, is restored as it is
+    let drifted = Quat::new(0.0, 0.0, 0.0, 1.0001);
+    let mut turned = character(&system, 4, 3.0);
+    turned.set_rotation(&system, drifted);
+    let mut state_of_turned = save(&turned);
+    turned.set_rotation(&system, Quat::identity());
+    turned.restore_state(&mut state_of_turned).unwrap();
+    assert_eq!(turned.get_rotation(), drifted);
+
     // Damaged data: an error or another character, never a panic
     let data = state.get_data().to_vec();
     let recorder = |data: &[u8]| {
@@ -353,8 +439,11 @@ fn state_of_a_character() {
             if c.restore_state(&mut recorder(&damaged)).is_err() {
                 errors += 1;
             }
-            c.update_ground_velocity(&system);
-            update(&mut c, &system, Vec3::new(1.0, 0.0, 0.0));
+            // With a rotation that is not normalized C++ asserts later, and so does a debug build here
+            if c.get_rotation().is_normalized(1.0e-5) {
+                c.update_ground_velocity(&system);
+                update(&mut c, &system, Vec3::new(1.0, 0.0, 0.0));
+            }
         }
     }
     assert!(errors > 0);

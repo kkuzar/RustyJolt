@@ -517,6 +517,29 @@ mod tests {
     }
 
     #[test]
+    fn saved_delta_time() {
+        let system = crate::PhysicsSystem::new(PhysicsSystemSettings {
+            max_bodies: 1,
+            num_body_mutexes: 0,
+            max_body_pairs: 0,
+            max_contact_constraints: 0,
+            broad_phase_layer_interface: Arc::new(BroadPhaseLayerInterfaceTable::new(1, 1)),
+            object_vs_broad_phase_layer_filter: Arc::new(()),
+            object_layer_pair_filter: Arc::new(()),
+        })
+        .unwrap();
+        let mut settings = CharacterVirtualSettings::default();
+        settings.base.shape = Some(SphereShape::new(0.5, None).unwrap().into());
+        let new = || CharacterVirtual::new(&settings, RVec3::zero(), Quat::identity(), 0, &system).unwrap();
+        let (mut saved, mut restored) = (new(), new());
+        saved.update(&system, 0.25, Vec3::zero(), &CharacterFilters::default());
+        let mut state = StateRecorder::default();
+        saved.save_state(&mut state).unwrap();
+        restored.restore_state(&mut state).unwrap();
+        assert_eq!(restored.last_delta_time, 0.25);
+    }
+
+    #[test]
     fn getters_and_inner_body() {
         let system = PhysicsSystem::new(PhysicsSystemSettings {
             max_bodies: 2,

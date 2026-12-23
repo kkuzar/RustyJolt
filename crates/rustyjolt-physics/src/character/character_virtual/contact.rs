@@ -166,7 +166,9 @@ impl Default for CharacterContactSettings {
 /// The callbacks of a [`CharacterVirtual`]. A callback cannot change its own character; change the settings or the
 /// velocities that it gets. Several characters can share a listener, also in different threads.
 pub trait CharacterContactListener: Send + Sync {
-    /// Can change the velocity of a body as the character sees it. The body is locked for reading: do not lock it.
+    /// Can change the velocity of a body as the character sees it. As in C++ it runs while the body is locked for
+    /// reading, so body access is not possible here: use only `body2`, not the body interface or a body lock. Another
+    /// body can share the lock.
     fn on_adjust_body_velocity(
         &self,
         _character: &CharacterVirtual,

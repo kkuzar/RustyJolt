@@ -623,10 +623,6 @@ macro_rules! compound_functions {
             self.data().make_scale_valid(scale)
         }
 
-        fn compound_sub_shapes(&self) -> &[SubShape] {
-            &self.data().sub_shapes
-        }
-
         fn save_sub_shape_state(&self) -> Vec<Option<Shape>> {
             self.data().save_sub_shape_state()
         }
