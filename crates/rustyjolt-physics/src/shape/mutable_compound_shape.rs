@@ -7,14 +7,14 @@ use super::base::invalid;
 use super::compound_shape::*;
 use super::compound_shape_visitors::*;
 use crate::*;
-use rustyjolt_core::sync::{Arc, Mutex, RwLock};
+use rustyjolt_core::sync::{Mutex, RwLock};
 use rustyjolt_geometry::{AABox, AABox4, OrientedBox, RayInvDirection, aabox4_vs_box, aabox4_vs_oriented_box};
 use rustyjolt_math::*;
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
 use std::collections::BTreeSet;
 use std::io::{Result, Write};
 use std::ops::Deref;
-use std::sync::{LazyLock, PoisonError};
+use std::sync::{Arc, LazyLock, PoisonError};
 
 /// Creates a shape that consists of other shapes, which can change later. The children are in [`CompoundShapeSettings`].
 #[derive(Clone, Default)]
@@ -97,8 +97,11 @@ impl MutableData {
     }
 }
 
-/// Only one edit of all mutable compounds at a time, so that two threads cannot make a cycle together.
-static EDIT: LazyLock<Mutex<()>> = LazyLock::new(Mutex::default);
+/// Only one edit that adds a shape at a time, in all mutable compounds, so that two threads cannot make a cycle together.
+fn lock_shape_edits() -> impl Drop {
+    static SHAPE_EDITS: LazyLock<Mutex<()>> = LazyLock::new(Mutex::default);
+    SHAPE_EDITS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn no_sub_shape() -> ShapeError {
     ShapeError("No sub shape with this index".into())
@@ -145,17 +148,10 @@ impl MutableCompoundShape {
         self.data.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Changes a copy of the values and then puts it in place. After an error nothing changed.
-    fn edit<T>(
-        &self,
-        change: impl FnOnce(&mut MutableData) -> std::result::Result<T, ShapeError>,
-    ) -> std::result::Result<T, ShapeError> {
-        let _edit = EDIT.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut data = MutableData::clone(&self.data());
-        let result = change(&mut data)?;
-        data.validate()?;
-        *self.data.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(data);
-        Ok(result)
+    /// Gives the values to `change`, which must test all of its input before it changes something. Queries wait until it
+    /// returns, and those that started before keep the old values.
+    fn edit<T>(&self, change: impl FnOnce(&mut MutableData) -> T) -> T {
+        change(Arc::make_mut(&mut self.data.write().unwrap_or_else(PoisonError::into_inner)))
     }
 
     /// A shape in a shape in itself would recurse without end. C++ has no test.
@@ -174,7 +170,8 @@ impl MutableCompoundShape {
 
     /// A shape with the same values that can change on its own. The children are not copied. C++ calls it `Clone`.
     pub fn clone_shape(&self) -> Self {
-        Self::new(self.base.get_user_data(), MutableData::clone(&self.data()))
+        // The first edit of one of them makes a copy
+        Self { base: ShapeBase::new(self.base.get_user_data()), data: RwLock::new(self.data()) }
     }
 
     /// A copy of the list of the children.
@@ -196,12 +193,16 @@ impl MutableCompoundShape {
         user_data: u32,
         index: usize,
     ) -> std::result::Result<usize, ShapeError> {
+        let _edit = lock_shape_edits();
+        self.check_cycle(&shape)?;
         self.edit(|data| {
-            self.check_cycle(&shape)?;
-            let mut sub_shapes = data.sub_shapes.clone();
-            let index = index.min(sub_shapes.len());
-            sub_shapes.insert(index, SubShape::new(shape, position, rotation, user_data, data.center_of_mass)?);
-            data.compound.set_sub_shapes(sub_shapes)?;
+            let index = index.min(data.sub_shapes.len());
+            let sub_shape = SubShape::new(shape, position, rotation, user_data, data.center_of_mass)?;
+            data.compound.sub_shapes.insert(index, sub_shape);
+            if let Err(error) = data.compound.update_totals() {
+                data.compound.sub_shapes.remove(index);
+                return Err(error);
+            }
             data.update(index, data.sub_shapes.len() - index);
             Ok(index)
         })
@@ -210,12 +211,15 @@ impl MutableCompoundShape {
     /// Removes a child. Those after it move up.
     pub fn remove_shape(&self, index: usize) -> std::result::Result<(), ShapeError> {
         self.edit(|data| {
-            let mut sub_shapes = data.sub_shapes.clone();
-            if index >= sub_shapes.len() {
+            if index >= data.sub_shapes.len() {
                 return Err(no_sub_shape());
             }
-            sub_shapes.remove(index);
-            data.compound.set_sub_shapes(sub_shapes)?;
+            let removed = data.compound.sub_shapes.remove(index);
+            // Only a child that was edited after it was added can need too many bits now
+            if let Err(error) = data.compound.update_totals() {
+                data.compound.sub_shapes.insert(index, removed);
+                return Err(error);
+            }
             data.update(index, data.sub_shapes.len() - index);
             Ok(())
         })
@@ -240,26 +244,36 @@ impl MutableCompoundShape {
         transforms: &[(Vec3, Quat)],
         shapes: Option<&[Shape]>,
     ) -> std::result::Result<(), ShapeError> {
-        self.edit(|data| {
-            let mut sub_shapes = data.sub_shapes.clone();
-            let changed = sub_shapes.get_mut(start..).and_then(|s| s.get_mut(..transforms.len()));
-            let changed = changed.ok_or_else(no_sub_shape)?;
-            if let Some(shapes) = shapes {
+        let _edit = match shapes {
+            Some(shapes) => {
                 if shapes.len() != transforms.len() {
                     return Err(ShapeError("Wrong number of shapes".into()));
                 }
-                for (sub_shape, shape) in changed.iter_mut().zip(shapes) {
-                    self.check_cycle(shape)?;
+                let lock = lock_shape_edits();
+                shapes.iter().try_for_each(|shape| self.check_cycle(shape))?;
+                Some(lock)
+            }
+            None => None,
+        };
+        self.edit(|data| {
+            let end = start.checked_add(transforms.len()).filter(|&end| end <= data.sub_shapes.len());
+            let end = end.ok_or_else(no_sub_shape)?;
+            for &(position, rotation) in transforms {
+                SubShape::check_transform(position, rotation, data.center_of_mass)?;
+            }
+            if let Some(shapes) = shapes {
+                let old = data.sub_shapes[start..end].to_vec();
+                for (sub_shape, shape) in data.compound.sub_shapes[start..end].iter_mut().zip(shapes) {
                     sub_shape.shape = shape.clone();
                 }
+                if let Err(error) = data.compound.update_totals() {
+                    data.compound.sub_shapes[start..end].clone_from_slice(&old);
+                    return Err(error);
+                }
             }
-            for (sub_shape, &(position, rotation)) in changed.iter_mut().zip(transforms) {
-                sub_shape.set_transform(position, rotation, data.center_of_mass)?;
-            }
-            if shapes.is_some() {
-                data.compound.set_sub_shapes(sub_shapes)?;
-            } else {
-                data.compound.sub_shapes = sub_shapes;
+            let center_of_mass = data.center_of_mass;
+            for (sub_shape, &(position, rotation)) in data.compound.sub_shapes[start..end].iter_mut().zip(transforms) {
+                sub_shape.set_transform(position, rotation, center_of_mass);
             }
             data.update(start, transforms.len());
             Ok(())
@@ -278,6 +292,9 @@ impl MutableCompoundShape {
             }
             if mass > 0.0 {
                 center_of_mass /= mass;
+            }
+            for s in &data.sub_shapes {
+                SubShape::check_transform(s.get_position_com(), Quat::identity(), center_of_mass)?;
             }
 
             let compound = &mut data.compound;

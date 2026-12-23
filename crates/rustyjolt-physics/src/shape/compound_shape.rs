@@ -71,7 +71,7 @@ impl SubShape {
         Self::new(shape, settings.position, settings.rotation, settings.user_data, Vec3::zero())
     }
 
-    /// See [`Self::set_transform`].
+    /// A child at this place, see [`Self::check_transform`].
     pub(super) fn new(
         shape: Shape,
         position: Vec3,
@@ -81,28 +81,31 @@ impl SubShape {
     ) -> std::result::Result<Self, ShapeError> {
         let (position_com, is_rotation_identity) = (Float3::default(), true);
         let mut sub_shape = Self { shape, position_com, rotation: Float3::default(), user_data, is_rotation_identity };
-        sub_shape.set_transform(position, rotation, center_of_mass)?;
+        Self::check_transform(position, rotation, center_of_mass)?;
+        sub_shape.set_transform(position, rotation, center_of_mass);
         Ok(sub_shape)
     }
 
-    /// Moves the child. `center_of_mass` is that of the compound.
-    pub(super) fn set_transform(
-        &mut self,
+    /// C++ only asserts that the rotation is normalized. The position is relative to `center_of_mass`.
+    pub(super) fn check_transform(
         position: Vec3,
         rotation: Quat,
         center_of_mass: Vec3,
     ) -> std::result::Result<(), ShapeError> {
-        // C++ only asserts
         if !rotation.is_normalized(1.0e-5) {
             return Err(ShapeError("Rotation needs to be normalized!".into()));
         }
+        // The square of a position, because the inertia needs it
+        let valid = (position - center_of_mass).length_sq().is_finite();
+        if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
+    }
+
+    /// Moves the child. `center_of_mass` is that of the compound.
+    pub(super) fn set_transform(&mut self, position: Vec3, rotation: Quat, center_of_mass: Vec3) {
         self.position_com = (position - center_of_mass + rotation * self.shape.get_center_of_mass()).store_float3();
         self.is_rotation_identity =
             rotation.is_close(Quat::identity(), 1.0e-12) || rotation.is_close(-Quat::identity(), 1.0e-12);
         self.rotation = if self.is_rotation_identity { Float3::default() } else { rotation.store_float3() };
-        // The square of a position, because the inertia needs it
-        let valid = self.get_position_com().length_sq().is_finite();
-        if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
     }
 
     /// The shape.
@@ -266,10 +269,9 @@ impl CompoundData {
         if valid { Ok(()) } else { Err(ShapeError(NOT_FINITE.into())) }
     }
 
-    /// Replaces the children. After an error nothing changed.
-    pub(super) fn set_sub_shapes(&mut self, sub_shapes: Vec<SubShape>) -> std::result::Result<(), ShapeError> {
-        self.totals = Totals::new(sub_shapes.iter().map(|s| &s.shape))?;
-        self.sub_shapes = sub_shapes;
+    /// Calculates the [`Totals`] again, after the children changed. After an error they are the old ones.
+    pub(super) fn update_totals(&mut self) -> std::result::Result<(), ShapeError> {
+        self.totals = Totals::new(self.sub_shapes.iter().map(|s| &s.shape))?;
         Ok(())
     }
 
