@@ -13,6 +13,8 @@ use rustyjolt_compute::hlsl::{
 };
 
 pub(super) fn calculate_collision_planes(s: &mut HairCalculateCollisionPlanes, threads: Threads) {
+    // The counts in a buffer of a user can be wrong: nothing is read after its end, where C++ reads other memory
+    let num_indices = u32::try_from(s.shape_indices.len()).unwrap_or(u32::MAX);
     for i in threads.x() {
         // Check if this is a valid vertex
         let vtx = i.wrapping_add(s.context.num_strands); // Skip the root of each strand, it's fixed
@@ -44,6 +46,10 @@ pub(super) fn calculate_collision_planes(s: &mut HairCalculateCollisionPlanes, t
             }
 
             for _ in 0..nf {
+                if current_idx >= num_indices {
+                    break;
+                }
+
                 // Get the plane
                 let plane = s.shape_planes.get(current_plane);
                 current_plane = current_plane.wrapping_add(1);
@@ -71,7 +77,7 @@ pub(super) fn calculate_collision_planes(s: &mut HairCalculateCollisionPlanes, t
                 let vi_end = s.shape_indices.get(max_plane_face_info.wrapping_add(1));
                 let vertex = |vi| s.shape_vertices.get(s.shape_indices.get(vi));
                 let mut p1 = vertex(vi_end.wrapping_sub(1));
-                for vi in vi..vi_end {
+                for vi in vi..vi_end.min(num_indices) {
                     // Get edge points
                     let p2 = vertex(vi);
 
@@ -113,5 +119,32 @@ pub(super) fn calculate_collision_planes(s: &mut HairCalculateCollisionPlanes, t
         }
 
         s.collision_planes.set(vtx, collision_plane);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::hair::shaders::HairCalculateCollisionPlanes;
+    use crate::hair::structs::HairUpdateContext;
+    use rustyjolt_compute::ShaderType;
+    use rustyjolt_compute::cpu::{Slot, Slots, Threads};
+
+    /// Counts that wrap the place in the buffer around, so that it comes back to the first one. C++ reads other memory.
+    #[test]
+    fn counts_beyond_the_buffer_end_the_loops() {
+        let mut context = vec![0; HairUpdateContext::WORDS];
+        HairUpdateContext { num_vertices: 1, ..Default::default() }.write(&mut context);
+        let indices = [1 << 31, (1 << 31) - 1];
+        let mut planes = [0; 8];
+        let slots = vec![
+            Slot::Read(&context),
+            Slot::Read(&[]),
+            Slot::Read(&[]),
+            Slot::Read(&[]),
+            Slot::Read(&indices),
+            Slot::Write(&mut planes),
+        ];
+        (HairCalculateCollisionPlanes::SHADER.dispatch)(Slots::new(slots), Threads([1, 1, 1]));
+        assert_ne!(planes, [0; 8]);
     }
 }
