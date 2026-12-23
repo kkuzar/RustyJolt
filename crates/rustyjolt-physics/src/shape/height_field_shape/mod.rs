@@ -3,18 +3,20 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! `HeightFieldShape`: terrain. The queries are not ported yet.
+//! `HeightFieldShape`: terrain.
 
 mod edit;
 mod materials;
+mod query;
 mod samples;
 mod settings;
+mod triangles;
+mod walk;
 
 use self::materials::{MAX_MATERIALS, Materials};
 use self::samples::*;
 use super::base::invalid;
 use super::decorated_shape::is_finite;
-use super::unported::unported_triangles;
 use crate::shape::scale_helpers::is_inside_out;
 use crate::*;
 use rustyjolt_core::sync::{AtomicU32, Mutex, Ordering::Relaxed, RwLock};
@@ -24,8 +26,7 @@ use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::{Result, Write};
 
 pub use settings::HeightFieldShapeSettings;
-
-unported_triangles!(HeightFieldTriangles);
+pub(super) use triangles::HeightFieldTriangles;
 
 /// Terrain: a grid of heights that are stored with few bits. Only static and kinematic bodies can have it.
 ///
@@ -302,9 +303,9 @@ impl HeightFieldShape {
     fn block_offset_and_scale(&self, block_x: usize, block_y: usize) -> (f32, f32) {
         let num_blocks = (self.sample_count / self.block_size) as usize;
         let offset = grid_offset(max_level(num_blocks) - 1);
-        let range = self.data.range_block(offset + (block_y >> 1) * num_blocks.div_ceil(2) + (block_x >> 1));
-        let entry = ((block_y & 1) << 1) + (block_x & 1);
-        let (min, max) = (i32::from(range[entry]), i32::from(range[4 + entry]));
+        let block = offset + (block_y >> 1) * num_blocks.div_ceil(2) + (block_x >> 1);
+        let (min, max) = self.data.range(block, ((block_y & 1) << 1) + (block_x & 1));
+        let (min, max) = (i32::from(min), i32::from(max));
         (min as f32, (max - min) as f32 / f32::from(self.sample_mask))
     }
 
@@ -427,8 +428,6 @@ impl HeightFieldShape {
     fn buffer_sizes(&self) -> [usize; 3] {
         buffer_sizes(self.sample_count as usize, self.block_size as usize, self.bits_per_sample.into())
     }
-
-    pub(crate) fn register(_: &mut CollisionDispatch) {}
 }
 
 impl CustomShape for HeightFieldShape {
@@ -531,23 +530,25 @@ impl CustomShape for HeightFieldShape {
         SubmergedVolume::default()
     }
 
-    fn cast_ray(&self, _: &RayCast, _: SubShapeIDCreator, _: &mut RayCastResult) -> bool {
-        debug_assert!(false, "not ported yet");
-        false
+    fn cast_ray(&self, ray: &RayCast, id: SubShapeIDCreator, hit: &mut RayCastResult) -> bool {
+        self.cast_ray_closest(ray, id, hit)
     }
 
     fn cast_ray_all(
         &self,
-        _: &Shape,
-        _: &RayCast,
-        _: &RayCastSettings,
-        _: SubShapeIDCreator,
-        _: &mut CastRayCollector,
-        _: ShapeFilterArg,
+        this: &Shape,
+        ray: &RayCast,
+        settings: &RayCastSettings,
+        id: SubShapeIDCreator,
+        collector: &mut CastRayCollector,
+        filter: ShapeFilterArg,
     ) {
-        debug_assert!(false, "not ported yet");
+        if filter.should_collide(this, id.get_id()) {
+            self.cast_ray_collect(ray, settings, id, collector);
+        }
     }
 
+    /// A height field has no volume, so no point is inside it.
     fn collide_point(
         &self,
         _: &Shape,
@@ -556,16 +557,26 @@ impl CustomShape for HeightFieldShape {
         _: &mut CollidePointCollector,
         _: ShapeFilterArg,
     ) {
-        debug_assert!(false, "not ported yet");
     }
 
-    fn collide_soft_body_vertices(&self, _: Mat44, _: Vec3, _: &mut [CollideSoftBodyVertex], _: i32) {
-        debug_assert!(false, "not ported yet");
+    fn collide_soft_body_vertices(
+        &self,
+        center_of_mass_transform: Mat44,
+        scale: Vec3,
+        vertices: &mut [CollideSoftBodyVertex],
+        colliding_shape_index: i32,
+    ) {
+        self.collide_vertices(center_of_mass_transform, scale, vertices, colliding_shape_index);
     }
 
-    fn get_triangles_start<'a>(&'a self, _: &AABox, _: Vec3, _: Quat, _: Vec3) -> GetTrianglesContext<'a> {
-        debug_assert!(false, "not ported yet");
-        GetTrianglesContext::default()
+    fn get_triangles_start<'a>(
+        &'a self,
+        bounds: &AABox,
+        position_com: Vec3,
+        rotation: Quat,
+        scale: Vec3,
+    ) -> GetTrianglesContext<'a> {
+        HeightFieldTriangles::start(self, bounds, position_com, rotation, scale)
     }
 
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
