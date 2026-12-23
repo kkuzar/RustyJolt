@@ -9,6 +9,7 @@ use super::rotated_translated_shape::ROTATION_TOLERANCE;
 use crate::*;
 use rustyjolt_core::sync::{Mutex, RwLock};
 use rustyjolt_geometry::{AABox, AABox4, OrientedBox, RayInvDirection, aabox4_vs_box, aabox4_vs_oriented_box};
+use rustyjolt_math::lanes;
 use rustyjolt_math::*;
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
 use std::collections::BTreeSet;
