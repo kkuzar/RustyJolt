@@ -313,6 +313,35 @@ fn gear_parts() {
     });
 }
 
+/// A part that was active stops when it gets bodies that it cannot move.
+#[test]
+fn gear_parts_become_inactive() {
+    let manager = BodyManager::new(4, 0, Arc::new(Layers));
+    // Two free bodies, one that only moves and one that only rotates
+    let [free1, free2, moves, rotates] =
+        [EAllowedDOFs::ALL, EAllowedDOFs::ALL, EAllowedDOFs(7), EAllowedDOFs(56)].map(|dofs| {
+            let shape = SphereShape::new(0.5, None).unwrap();
+            let mut b = BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), D, ObjectLayer(0));
+            b.allowed_dofs = dofs;
+            manager.add_body(Body::new(&b, &Layers).unwrap()).ok().unwrap()
+        });
+    let lock = manager.lock_all_bodies();
+    let pair = |id1, id2| [id1, id2].map(|id| lock.bodies().get_or_fixed_to_world(id));
+    let (axis, zero) = (Vec3::axis_x(), Vec3::zero());
+    let mut gear = GearConstraintPart::default();
+    let mut rack = RackAndPinionConstraintPart::default();
+    let mut independent = IndependentAxisConstraintPart::default();
+    for (active, gears, racks, others) in [
+        (true, [free1, free2], [free1, free2], [free1, free2]),
+        (false, [moves, moves], [moves, rotates], [rotates, rotates]),
+    ] {
+        gear.calculate_constraint_properties(&pair(gears[0], gears[1]), axis, axis, 1.0);
+        rack.calculate_constraint_properties(&pair(racks[0], racks[1]), axis, axis, 1.0);
+        independent.calculate_constraint_properties(&pair(others[0], others[1]), zero, axis, zero, axis, 1.0);
+        assert_eq!([gear.is_active(), rack.is_active(), independent.is_active()], [active; 3]);
+    }
+}
+
 /// The bodies, points and axes of a hinge or slider between a frame and a body.
 fn reference(c: &mut Case, axis: Vec3, body: BodyID) -> ([BodyID; 2], [RVec3; 2], [Vec3; 2]) {
     let frame = c.add_frame();
