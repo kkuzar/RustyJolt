@@ -79,7 +79,7 @@ impl Walk {
             if level >= max_level {
                 // Restored data with wrong ranges can lead outside of the field
                 if x < num_blocks && y < num_blocks {
-                    block.decode(shape, x, y);
+                    block.decode(shape, x, y, max_level);
                     block.visit_triangles(x * shape.block_size, y * shape.block_size, top, visitor);
                 }
             } else {
@@ -155,7 +155,7 @@ impl Default for Block {
 
 impl Block {
     #[inline(always)]
-    fn decode(&mut self, shape: &HeightFieldShape, x: u32, y: u32) {
+    fn decode(&mut self, shape: &HeightFieldShape, x: u32, y: u32, max_level: u32) {
         let size = shape.block_size as usize;
         let (block_x, block_y) = (x as usize, y as usize);
         let num_blocks = (shape.sample_count / shape.block_size) as usize;
@@ -167,8 +167,9 @@ impl Block {
 
         for row in 0..size + usize::from(has_next[1]) {
             let below = row / size;
-            let own = shape.block_offset_and_scale(block_x, block_y + below);
-            let next = if has_next[0] { shape.block_offset_and_scale(block_x + 1, block_y + below) } else { own };
+            let own = shape.block_offset_and_scale(block_x, block_y + below, max_level);
+            let next =
+                if has_next[0] { shape.block_offset_and_scale(block_x + 1, block_y + below, max_level) } else { own };
             let sample_x = block_x * size;
             let sample_y = block_y * size + row;
             let z = sample_y as f32;
