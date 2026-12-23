@@ -157,6 +157,9 @@ wheel -0.9 -0.18 1.5
 wheel 0.9 -0.18 -1.5
 wheel -0.9 -0.18 -1.5
 vehicle 23 free ray 1
+# A contact of this vehicle, which must be solved in the same split as the vehicle
+add dynamic box 0.4 0.3 0.4 0.05  -10 2.55 0.5
+constraint Distance 23 168 mPoint1 -10 2 0 mPoint2 -10 2.55 0.5
 step 40
 vehicle_input 0 -2 -0.2 0
 vehicle_input 1 -1 0 0.25
