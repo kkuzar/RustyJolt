@@ -51,7 +51,7 @@ impl World {
     /// With a box whose top is at Y = 0.
     fn new(is_custom: bool) -> Self {
         let system = PhysicsSystem::new(PhysicsSystemSettings {
-            max_bodies: 16,
+            max_bodies: 80,
             num_body_mutexes: 0,
             max_body_pairs: 16,
             max_contact_constraints: 16,
@@ -254,4 +254,57 @@ fn the_time_before_sleep() {
         (0..10).for_each(|_| world.update(cube));
         assert_eq!(world.system.get_body_interface().is_active(cube), is_active);
     }
+}
+
+/// The index and if the body is active now, in the order of the calls.
+#[derive(Default)]
+struct Activations(Mutex<Vec<(u32, bool)>>);
+
+impl BodyActivationListener for Activations {
+    fn on_body_activated(&self, id: BodyID, _: u64) {
+        self.0.lock().unwrap().push((id.get_index(), true));
+    }
+
+    fn on_body_deactivated(&self, id: BodyID, _: u64) {
+        self.0.lock().unwrap().push((id.get_index(), false));
+    }
+}
+
+/// C++ puts 64 bodies to sleep at once, wherever they are in the list, and the others after the last body has hit the box.
+#[test]
+fn the_order_of_activations() {
+    let run = |hit_in_step: Option<u32>| {
+        let world = World::new(false);
+        world.system.set_gravity(Vec3::zero());
+        world.system.set_physics_settings(PhysicsSettings { time_before_sleep: 0.05, ..Default::default() });
+        let bi = world.system.get_body_interface();
+        let shape = BoxShape::new(Vec3::replicate(1.0), 0.0, None).unwrap();
+        let position = RVec3::zero() + Vec3::new(0.0, 500.0, 0.0);
+        let sleeping_box = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Dynamic, HITS);
+        let sleeping_box = bi.create_and_add_body(&sleeping_box, EActivation::DontActivate).unwrap();
+        let cubes: Vec<_> = (0..69).map(|i| world.add_cube(3.0 + 3.0 * i as f32, HITS)).collect();
+        let listener = Arc::new(Activations::default());
+        world.system.set_body_activation_listener(Some(listener.clone()));
+        for step in 0..20 {
+            if hit_in_step == Some(step) {
+                let last = world.add_cube(501.4, HITS);
+                assert!(last.get_index() > cubes[cubes.len() - 1].get_index());
+                bi.set_linear_velocity(last, Vec3::new(0.0, -5.0, 0.0));
+                listener.0.lock().unwrap().clear();
+            }
+            bi.reset_sleep_timer(cubes[0]);
+            world.update(cubes[0]);
+            let calls = std::mem::take(&mut *listener.0.lock().unwrap());
+            if !calls.is_empty() {
+                return (step, calls, sleeping_box.get_index(), cubes[0].get_index());
+            }
+        }
+        panic!("nothing sleeps");
+    };
+    let (step, ..) = run(None);
+    let (same_step, calls, sleeping_box, first) = run(Some(step));
+    assert_eq!(same_step, step);
+    let sleeping = |range: std::ops::Range<u32>| range.map(move |i| (first + i, false));
+    let expected: Vec<_> = sleeping(1..65).chain([(sleeping_box, true)]).chain(sleeping(65..69)).collect();
+    assert_eq!(calls, expected);
 }
