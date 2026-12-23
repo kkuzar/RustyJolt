@@ -10,7 +10,11 @@ use rustyjolt_math::{Mat44, Quat, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
 use rustyjolt_testkit::Random;
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::io::{ErrorKind, Result};
+use std::iter::successors;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 fn restore(mut data: &[u8]) -> Result<Option<Shape>> {
@@ -198,6 +202,9 @@ fn an_overflow_is_an_error() {
     };
     assert!(sphere().get_mass_properties().mass.is_finite());
     assert_eq!(error(&row([sphere(), sphere(), sphere(), sphere()])), NOT_FINITE);
+    // The sum of position * mass is finite here
+    let near = |x: f32| (Vec3::new(x, 0.0, 0.0), sphere());
+    assert_eq!(error(&settings([near(0.1), near(0.2), near(0.1), near(0.2)])), NOT_FINITE);
     assert_eq!(error(&row([heavy, cube()])), NOT_FINITE);
     // The bounds: two corners are finite, but not their distance
     let far = |x: f32| (Vec3::new(x, 0.0, 0.0), empty());
@@ -221,9 +228,45 @@ fn the_number_of_children_must_be_right() {
     }
     let children = [Some(cube()), Some(cube()), Some(cube())];
     assert!(restore_alone(&shape).restore_sub_shape_state(&children).is_err());
+    let children = [Some(cube()), None, Some(cube())];
+    assert!(restore_alone(&shape).restore_sub_shape_state(&children).is_err());
+    let children = [Some(cube()), Some(cube())];
     let mut restored = restore_alone(&shape);
-    restored.restore_sub_shape_state(&children[..2]).unwrap();
+    restored.restore_sub_shape_state(&children).unwrap();
     assert_eq!(save(&restored), save(&shape));
+}
+
+/// The center of mass, the bounds and the inner radius come after the type and the user data.
+#[test]
+fn wrong_saved_values_are_errors() {
+    let mut data = Vec::new();
+    row([cube(), cube()]).create().unwrap().save_binary_state(&mut data).unwrap();
+    let read = |data: &[u8]| Shape::restore_from_binary_state(&mut StreamIn::without_factory(&mut &data[..]));
+    for value in 0..10 {
+        let mut data = data.clone();
+        data[9 + 4 * value..][..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(read(&data).is_err(), "{value}");
+    }
+    // The size of the bounds is infinite
+    let mut large = data.clone();
+    large[21..25].copy_from_slice(&(-3.0e38_f32).to_le_bytes());
+    large[33..37].copy_from_slice(&3.0e38_f32.to_le_bytes());
+    assert!(read(&large).is_err());
+    let mut swapped = data.clone();
+    swapped[21..45].rotate_left(12);
+    assert!(read(&swapped).is_err());
+
+    // One child: no other error than the number
+    let (count, nodes) = (49, 49 + 4 + 2 * 28);
+    assert_eq!([data[count], data[nodes]], [2, 1]);
+    let mut one = data[..count].to_vec();
+    one.extend(1_u32.to_le_bytes());
+    one.extend(&data[count + 4..][..28]);
+    one.extend(&data[nodes..]);
+    let children: Vec<usize> = (one.len() - 16..one.len()).step_by(4).collect();
+    let second = children.iter().find(|&&at| one[at..at + 4] == 0x8000_0001_u32.to_le_bytes()).unwrap();
+    one[*second..*second + 4].copy_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+    assert!(read(&one).is_err());
 }
 
 /// Changes the nodes of a tree with 2 levels: 5 empty shapes on a line.
@@ -333,8 +376,8 @@ fn the_number_of_leaves_has_a_limit() {
 /// Pairs left and right of the center of mass. Each node takes 2 shapes from the far end of a side.
 #[test]
 fn the_tree_has_a_limit() {
-    let pairs = |count: i32| {
-        let x = (0..count).map(|n| 2.5_f32.powi(n - 43)).flat_map(|x| [x, -x]);
+    let pairs = |count: usize| {
+        let x = successors(Some(1.0e-17_f32), |x| Some(2.5 * x)).take(count).flat_map(|x| [x, -x]);
         settings(x.map(|x| (Vec3::new(x, 0.0, 0.0), empty())))
     };
     let shape = pairs(85).create().unwrap();
@@ -342,8 +385,8 @@ fn the_tree_has_a_limit() {
     for shape in [shape, restored] {
         let mut found = [0; 200];
         let count = as_compound(&shape).get_intersecting_sub_shapes(&AABox::biggest(), &mut found);
-        found[..count].sort_unstable();
-        assert!(found[..count].iter().copied().eq(0..170));
+        assert_eq!(count, 170);
+        assert!(found[..count].iter().copied().collect::<BTreeSet<_>>().into_iter().eq(0..170));
     }
     assert_eq!(error(&pairs(86)), TOO_MANY_BITS);
 }
@@ -405,5 +448,133 @@ fn a_wrong_scale_is_an_error() {
     assert!(shape.scale_shape(Vec3::new(1.0, 0.0, 1.0)).is_err());
     for large in [1.0e15, 1.0e30, f32::MAX] {
         let _ = shape.scale_shape(Vec3::new(1.0, large, 2.0)); // It does not panic
+    }
+}
+
+#[test]
+fn one_child_needs_no_compound() {
+    let (cube, rotation) = (cube(), Quat::rotation(Vec3::axis_x(), 1.0));
+    let create = |position, rotation| {
+        let mut settings = StaticCompoundShapeSettings::default();
+        settings.base.add_shape(position, rotation, cube.clone(), 0);
+        settings.create().unwrap()
+    };
+    assert_eq!(save(&create(Vec3::zero(), Quat::identity())), save(&cube));
+    for (position, rotation) in [(Vec3::axis_x(), Quat::identity()), (Vec3::zero(), rotation)] {
+        let shape = create(position, rotation);
+        let expected = RotatedTranslatedShape::new(position, rotation, cube.clone()).unwrap().into();
+        assert_eq!(save(&shape), save(&expected));
+    }
+}
+
+/// -1 is the same rotation as 1.
+#[test]
+fn the_negative_identity_is_no_rotation() {
+    let mut settings = row([cube(), cube()]);
+    settings.base.sub_shapes[1].rotation = -Quat::identity();
+    assert_eq!(save(&settings.create().unwrap()), save(&row([cube(), cube()]).create().unwrap()));
+}
+
+/// A leaf whose scale becomes 1 gets no [`ScaledShape`].
+#[test]
+fn scale_shape_can_remove_a_scale() {
+    let scaled = ScaledShape::new(cube(), Vec3::new(0.5, 1.0, 1.0)).unwrap().into();
+    let mut settings = row([scaled, cube()]);
+    settings.base.sub_shapes[1].rotation = Quat::rotation(Vec3::axis_z(), 1.0);
+    let shape = settings.create().unwrap().scale_shape(Vec3::new(2.0, 1.0, 1.0)).unwrap();
+    let types: Vec<_> = as_compound(&shape).get_sub_shapes().iter().map(|s| s.get_shape().get_sub_type()).collect();
+    assert_eq!(types, [EShapeSubType::Box, EShapeSubType::Scaled]);
+}
+
+/// The shape passes a child at 0.05, which is less than the extra radius.
+#[test]
+fn a_cast_finds_a_child_in_the_extra_radius() {
+    let shape = row([cube(), cube()]).create().unwrap();
+    let sphere = SphereShape::new(0.5, None).unwrap().into();
+    let mut settings = ShapeCastSettings::default();
+    for (extra_convex_radius, num_hits) in [(0.0, 0), (0.1, 1)] {
+        settings.extra_convex_radius = extra_convex_radius;
+        // The left box is from x = -3 to -1 around the center of mass
+        let start = Mat44::translation(Vec3::new(-3.55, 0.0, -10.0));
+        let (mut all, id) = (AllHitCollisionCollector::default(), SubShapeIDCreator::default());
+        CollisionDispatch::cast_shape_vs_shape_local_space(
+            &ShapeCast::new(&sphere, Vec3::one(), start, 20.0 * Vec3::axis_z()),
+            &settings,
+            &shape,
+            Vec3::one(),
+            ShapeFilterArg::default(),
+            &Mat44::identity(),
+            id,
+            id,
+            &mut all,
+        );
+        assert_eq!(all.hits.len(), num_hits);
+    }
+}
+
+/// Wants no more after one hit.
+struct OneHit<T>(f32, PhantomData<T>);
+
+impl<R, T: CollisionCollectorTraits> CollisionCollector<R, T> for OneHit<T> {
+    fn get_early_out_fraction(&self) -> f32 {
+        self.0
+    }
+
+    fn reset_early_out_fraction(&mut self, fraction: f32) {
+        self.0 = fraction;
+    }
+
+    fn set_context(&mut self, _: Option<&TransformedShape>) {}
+
+    fn get_context(&self) -> Option<&TransformedShape> {
+        None
+    }
+
+    fn add_hit(&mut self, _: &R) {
+        self.0 = T::SHOULD_EARLY_OUT_FRACTION;
+    }
+}
+
+/// Counts the shapes without children.
+#[derive(Default)]
+struct LeafCounter(Cell<u32>);
+
+impl ShapeFilter for LeafCounter {
+    fn should_collide(&self, shape2: &Shape, _: SubShapeID, _: BodyID) -> bool {
+        self.0.set(self.0.get() + u32::from(shape2.get_type() == EShapeType::Convex));
+        true
+    }
+
+    fn should_collide_pair(&self, s1: &Shape, _: SubShapeID, s2: &Shape, _: SubShapeID, _: BodyID) -> bool {
+        self.0.set(self.0.get() + u32::from([s1, s2].iter().all(|s| s.get_type() == EShapeType::Convex)));
+        true
+    }
+}
+
+/// A walk ends when the collector has what it wants.
+#[test]
+fn a_collector_stops_the_walk() {
+    fn check<T: CollisionCollectorTraits>(f: impl FnOnce(&mut OneHit<T>, ShapeFilterArg)) {
+        let filter = LeafCounter::default();
+        f(&mut OneHit(T::INITIAL_EARLY_OUT_FRACTION, PhantomData), ShapeFilterArg::new(&filter));
+        assert_eq!(filter.0.get(), 1);
+    }
+    let shape = settings(vec![(Vec3::zero(), cube()); 6]).create().unwrap();
+    let (cube, one, t, id) = (cube(), Vec3::one(), Mat44::identity(), SubShapeIDCreator::default());
+    let ray = RayCast { origin: Vec3::zero(), direction: Vec3::axis_x() };
+    check(|c, filter| shape.cast_ray_all(&ray, &RayCastSettings::default(), id, c, filter));
+    check(|c, filter| shape.collide_point(Vec3::zero(), id, c, filter));
+    check(|c, filter| {
+        shape.collect_transformed_shapes(&AABox::biggest(), Vec3::zero(), Quat::identity(), one, id, c, filter);
+    });
+    for (s1, s2) in [(&shape, &cube), (&cube, &shape)] {
+        let settings = CollideShapeSettings::default();
+        check(|c, filter| {
+            CollisionDispatch::collide_shape_vs_shape(s1, s2, one, one, &t, &t, id, id, &settings, c, filter);
+        });
+        let (cast, settings) = (ShapeCast::new(s1, one, t, one), ShapeCastSettings::default());
+        check(|c, filter| {
+            CollisionDispatch::cast_shape_vs_shape_local_space(&cast, &settings, s2, one, filter, &t, id, id, c);
+        });
     }
 }

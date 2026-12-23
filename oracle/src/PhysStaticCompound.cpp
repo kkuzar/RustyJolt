@@ -222,7 +222,7 @@ void sQueries(In &i, Out &o)
 	Vec3 scale = sScale(i, *shape), any_scale = i.V3(-2, 2);
 	Mat44 transform = i.Transform(10);
 	AABox world = shape->GetWorldSpaceBounds(transform, scale);
-	o(world.mMin, world.mMax, shape->IsValidScale(scale), shape->IsValidScale(any_scale), shape->MakeScaleValid(any_scale), shape->IsValidScale(Vec3(1, 0, 1)));
+	o(world.mMin, world.mMax, shape->IsValidScale(scale), shape->IsValidScale(any_scale), shape->MakeScaleValid(any_scale), shape->MakeScaleValid(any_scale * Vec3(1, 0, 1)), shape->IsValidScale(Vec3(1, 0, 1)));
 
 	for (int n = 0; n < 3; ++n)
 	{
@@ -264,6 +264,14 @@ void sQueries(In &i, Out &o)
 		sWrite(o, ts);
 }
 
+/// Takes one of the collectors. With the closest hit the walk gets shorter with each hit.
+template <class C> C &sCollector(In &i, AllHitCollisionCollector<C> &inAll, ClosestHitCollisionCollector<C> &inOne)
+{
+	if (i.Int(0, 1) != 0)
+		return inOne;
+	return inAll;
+}
+
 void sRays(In &i, Out &o)
 {
 	RefConst<Shape> shape = sCompound(i, true, 1);
@@ -283,10 +291,14 @@ void sRays(In &i, Out &o)
 		settings.mBackFaceModeConvex = i.Int(0, 1) == 0? EBackFaceMode::IgnoreBackFaces : EBackFaceMode::CollideWithBackFaces;
 		settings.mTreatConvexAsSolid = i.Int(0, 1) != 0;
 		AllHitCollisionCollector<CastRayCollector> all;
-		all.SetContext(&context);
+		ClosestHitCollisionCollector<CastRayCollector> one;
+		CastRayCollector &collector = sCollector(i, all, one);
+		collector.SetContext(&context);
 		if (i.Int(0, 3) == 0)
-			all.ResetEarlyOutFraction(0.0f);
-		shape->CastRay(ray, settings, id, all, Filter(o));
+			collector.ResetEarlyOutFraction(0.0f);
+		shape->CastRay(ray, settings, id, collector, Filter(o));
+		if (one.HadHit())
+			all.mHits.push_back(one.mHit);
 		o(uint32(all.mHits.size()));
 		for (const RayCastResult &h : all.mHits)
 			o(h.mBodyID.GetIndexAndSequenceNumber(), h.mFraction, h.mSubShapeID2.GetValue());
@@ -482,25 +494,18 @@ void sPerLeaf(In &i, Out &o)
 	settings.mMaxSeparationDistance = i.Range(0, 1);
 	SubShapeIDCreator id1 = sID(i), id2 = sID(i);
 	bool any = i.Int(0, 1) != 0;
-	bool closest = i.Int(0, 1) != 0; // The result has only the deepest hit
 	TransformedShape context;
 	context.mBodyID = BodyID(7);
-	auto collide = [&](CollideShapeCollector &ioCollector) {
-		ioCollector.SetContext(&context);
-		if (any)
-			CollideShapeVsShapePerLeaf<AnyHitCollisionCollector<CollideShapeCollector>>(shape1, shape2, scale1, scale2, transform1, transform2, id1, id2, settings, ioCollector, Filter(o));
-		else
-			CollideShapeVsShapePerLeaf<ClosestHitCollisionCollector<CollideShapeCollector>>(shape1, shape2, scale1, scale2, transform1, transform2, id1, id2, settings, ioCollector, Filter(o)); };
 	AllHitCollisionCollector<CollideShapeCollector> all;
 	ClosestHitCollisionCollector<CollideShapeCollector> one;
-	if (closest)
-	{
-		collide(one);
-		if (one.HadHit())
-			all.mHits.push_back(one.mHit);
-	}
+	CollideShapeCollector &collector = sCollector(i, all, one);
+	collector.SetContext(&context);
+	if (any)
+		CollideShapeVsShapePerLeaf<AnyHitCollisionCollector<CollideShapeCollector>>(shape1, shape2, scale1, scale2, transform1, transform2, id1, id2, settings, collector, Filter(o));
 	else
-		collide(all);
+		CollideShapeVsShapePerLeaf<ClosestHitCollisionCollector<CollideShapeCollector>>(shape1, shape2, scale1, scale2, transform1, transform2, id1, id2, settings, collector, Filter(o));
+	if (one.HadHit())
+		all.mHits.push_back(one.mHit);
 	o(uint32(all.mHits.size()));
 	for (const CollideShapeResult &hit : all.mHits)
 		sWrite(o, hit);
@@ -524,12 +529,16 @@ void sCast(In &i, Out &o)
 	settings.mExtraConvexRadius = 0.1f * float(i.Int(0, 1));
 	SubShapeIDCreator id1 = sID(i), id2 = sID(i);
 	AllHitCollisionCollector<CastShapeCollector> all;
-	all.SetContext(&context);
+	ClosestHitCollisionCollector<CastShapeCollector> one;
+	CastShapeCollector &collector = sCollector(i, all, one);
+	collector.SetContext(&context);
 	int early_out = i.Int(0, 3);
 	if (early_out < 2)
-		all.ResetEarlyOutFraction(early_out == 0? 0.3f : -4.0f);
+		collector.ResetEarlyOutFraction(early_out == 0? 0.3f : -4.0f);
 	ShapeCast cast(shape1, scale1, start, direction);
-	CollisionDispatch::sCastShapeVsShapeLocalSpace(cast, settings, shape2, scale2, Filter(o), transform2, id1, id2, all);
+	CollisionDispatch::sCastShapeVsShapeLocalSpace(cast, settings, shape2, scale2, Filter(o), transform2, id1, id2, collector);
+	if (one.HadHit())
+		all.mHits.push_back(one.mHit);
 	o(uint32(all.mHits.size()));
 	for (const ShapeCastResult &hit : all.mHits)
 	{

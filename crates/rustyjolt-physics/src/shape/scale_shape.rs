@@ -5,7 +5,6 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
-use super::decorated_shape::is_finite;
 use crate::*;
 use rustyjolt_math::{Mat44, Vec3};
 
@@ -18,9 +17,6 @@ impl Shape {
         if scale.is_near_zero(1.0e-12) {
             return Err(ShapeError("Can't use zero scale!".into()));
         }
-        if !is_finite(scale) {
-            return Err(ShapeError("Invalid scale".into()));
-        }
         if self.is_valid_scale(scale) {
             return if is_unit(scale) { Ok(self.clone()) } else { Ok(ScaledShape::new(self.clone(), scale)?.into()) };
         }
@@ -31,7 +27,7 @@ impl Shape {
         for leaf in leaves.hits {
             let (scale, rotation) = (leaf.get_shape_scale(), leaf.shape_rotation);
             let Some(mut shape) = leaf.shape else { continue };
-            // When the scale is almost 0 in one direction, the transforms have no exact rotation. C++ only asserts.
+            // When the scale is not finite or almost 0 in one direction, the transforms have no exact rotation. C++ only asserts.
             if !rotation.is_normalized(1.0e-5) {
                 return Err(ShapeError("Invalid scale".into()));
             }

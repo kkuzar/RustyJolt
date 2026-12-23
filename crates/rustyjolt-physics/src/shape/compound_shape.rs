@@ -67,9 +67,6 @@ pub struct SubShape {
 impl SubShape {
     fn from_settings(settings: &SubShapeSettings) -> std::result::Result<Self, ShapeError> {
         let shape = settings.shape.get().ok_or(ShapeError("Sub shape is null!".into()))??;
-        if shape.get_depth() >= StreamIn::MAX_DEPTH {
-            return Err(ShapeError(TOO_DEEP.into()));
-        }
         // C++ only asserts
         if !settings.rotation.is_normalized(1.0e-5) {
             return Err(ShapeError("Rotation needs to be normalized!".into()));
@@ -293,7 +290,7 @@ impl CompoundData {
 
     pub(super) fn get_world_space_bounds(&self, center_of_mass_transform: Mat44, scale: Vec3) -> AABox {
         if self.sub_shapes.is_empty() {
-            // An invalid box would overflow in the broad phase
+            // Only a mutable compound can be empty. An invalid box would overflow in the broad phase.
             let position = center_of_mass_transform.get_translation();
             AABox::new(position, position)
         } else if self.sub_shapes.len() <= 10 {

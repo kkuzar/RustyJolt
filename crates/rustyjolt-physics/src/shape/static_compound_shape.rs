@@ -178,7 +178,7 @@ fn build_node(nodes: &mut Vec<Node>, items: &mut [Item], level: u32) -> std::res
     Ok((index as u32, node_bounds))
 }
 
-/// Tests that a walk ends and finds each node and sub shape once. All children come after their parent.
+/// Tests that a walk ends and finds each node and sub shape once. A child comes after its parent, or its level is still 0.
 fn is_valid_tree(nodes: &[Node], num_sub_shapes: usize) -> bool {
     let (mut levels, mut found) = (vec![0; nodes.len()], vec![false; num_sub_shapes]);
     if let Some(level) = levels.first_mut() {
@@ -191,8 +191,7 @@ fn is_valid_tree(nodes: &[Node], num_sub_shapes: usize) -> bool {
         }
         for child in node.children.into_iter().filter(|&child| child != INVALID_NODE) {
             let is_new = if child & IS_SUB_SHAPE == 0 {
-                let child = child as usize;
-                child > index && levels.get_mut(child).is_some_and(|l| std::mem::replace(l, level + 1) == 0)
+                levels.get_mut(child as usize).is_some_and(|l| std::mem::replace(l, level + 1) == 0)
             } else {
                 found.get_mut((child ^ IS_SUB_SHAPE) as usize).is_some_and(|found| !std::mem::replace(found, true))
             };
