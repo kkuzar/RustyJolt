@@ -5,6 +5,7 @@
 // library is sqrt, which is exact.
 
 #include "Oracle.h"
+#include <atomic> // HLSLToCPP.h does not include it
 #include <Jolt/Compute/CPU/HLSLToCPP.h> // Last: it defines macros like xyz
 
 namespace HairShadersCommonOracle {
