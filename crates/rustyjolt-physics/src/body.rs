@@ -88,7 +88,9 @@ fn dofs_mask(allowed_dofs: EAllowedDOFs, axes: UVec4) -> UVec4 {
 /// Lowers the length to `max`.
 fn clamped(v: Vec3, max: f32) -> Vec3 {
     let len_sq = v.length_sq();
-    debug_assert!(len_sq.is_finite());
+    // NaN passes: C++ computes it for valid input, for example the push of a `CharacterVirtual` on a body without
+    // translation
+    debug_assert!(!len_sq.is_infinite());
     if len_sq > square(max) { v * (max / len_sq.sqrt()) } else { v }
 }
 

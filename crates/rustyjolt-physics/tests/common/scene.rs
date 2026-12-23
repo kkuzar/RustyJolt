@@ -473,8 +473,36 @@ fn execute(interface: BodyInterface, bodies: &mut Vec<BodyID>, line: &mut Line) 
             let (position, rotation) = (line.rvec3(), line.quat());
             interface.move_kinematic(id, position, rotation, 1.0 / 60.0);
         }
+        _ if command.starts_with("compound_") => edit_compound(interface, id, command, line),
         _ => panic!("unknown command {command}"),
     }
+}
+
+/// Changes a mutable compound and tells the system.
+fn edit_compound(interface: BodyInterface, id: BodyID, command: &str, line: &mut Line) {
+    let shape = interface.get_shape(id).unwrap();
+    let compound = shape.as_mutable_compound().unwrap();
+    let center_of_mass = shape.get_center_of_mass();
+    if command == "compound_adjust" {
+        compound.adjust_center_of_mass().unwrap();
+    } else {
+        let index = line.get();
+        if command == "compound_remove" {
+            compound.remove_shape(index).unwrap();
+        } else {
+            let (position, rotation) = (line.vec3(), line.quat());
+            let mut child = || shape_settings(line).create().unwrap();
+            match command {
+                "compound_add" => {
+                    compound.add_shape(position, rotation, child(), 0, index).unwrap();
+                }
+                "compound_modify" => compound.modify_shape(index, position, rotation, None).unwrap(),
+                "compound_replace" => compound.modify_shape(index, position, rotation, Some(child())).unwrap(),
+                _ => panic!("unknown command {command}"),
+            }
+        }
+    }
+    interface.notify_shape_changed(id, center_of_mass, true, EActivation::Activate).unwrap();
 }
 
 /// The heights of `mesh_grid` and `height_field`: 5 different ones.
