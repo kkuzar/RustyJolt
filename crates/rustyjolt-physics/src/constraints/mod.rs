@@ -5,6 +5,7 @@
 
 //! Contacts and constraints between bodies.
 
+mod anchors;
 mod cone_constraint;
 pub(crate) mod contact;
 mod distance_constraint;
