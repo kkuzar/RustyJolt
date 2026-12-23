@@ -5,6 +5,7 @@
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
@@ -100,7 +101,10 @@ Body *sBody(In &r, BodyInterface &inInterface, bool inExact, EMotionType inType)
 		position += r.V3(-0.5f, 0.5f);
 		rotation = r.Rot();
 	}
-	BodyCreationSettings b(new BoxShape(half_extent), RVec3(position), rotation, inType, 0);
+	RefConst<Shape> shape = new BoxShape(half_extent);
+	if (r.Int(0, 1) == 0)
+		shape = new OffsetCenterOfMassShape(shape, inExact? sGrid(r) : r.V3(-0.5f, 0.5f));
+	BodyCreationSettings b(shape, RVec3(position), rotation, inType, 0);
 	const int cDOFs[] = { 63, 63, 63, 0b111000, 0b000111, r.Int(1, 63) };
 	b.mAllowedDOFs = EAllowedDOFs(cDOFs[r.Int(0, 5)]);
 	b.mLinearVelocity = inExact? sGrid(r) : r.V3(-3, 3);

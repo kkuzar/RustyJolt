@@ -47,6 +47,7 @@ pub struct SixDOFConstraint {
     target_angular_velocity: Vec3,
     target_position: Vec3,
     target_orientation: Quat,
+    bodies: SolverBodies,
     /// The axes in world space.
     translation_axes: [Vec3; 3],
     rotation_axes: [Vec3; 3],
@@ -105,6 +106,7 @@ impl SixDOFConstraint {
             target_angular_velocity: Vec3::zero(),
             target_position: Vec3::zero(),
             target_orientation: Quat::identity(),
+            bodies: SolverBodies::default(),
             translation_axes: Default::default(),
             rotation_axes: Default::default(),
             displacement: Default::default(),
@@ -507,7 +509,8 @@ impl Constraint for SixDOFConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
-        let b = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let b = &two_bodies([self.body1, self.body2], bodies);
+        self.bodies = SolverBodies::new(b);
         let [rotation1, rotation2] = b.map(|body| body.get_rotation());
         let body1_to_world = rotation1 * self.constraint_to_body1;
         let axes = Mat44::rotation(body1_to_world);
@@ -581,8 +584,7 @@ impl Constraint for SixDOFConstraint {
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let b = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let v = &mut VelocityPair::load(b);
+        let v = &mut self.bodies.load(bodies);
         let ratio = warm_start_impulse_ratio;
         if self.translation_motor_active {
             for (part, axis) in self.motor_translation_parts.iter_mut().zip(self.translation_axes) {
@@ -611,12 +613,11 @@ impl Constraint for SixDOFConstraint {
                 }
             }
         }
-        v.store(b);
+        v.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) -> bool {
-        let b = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let v = &mut VelocityPair::load(b);
+        let v = &mut self.bodies.load(bodies);
         let mut impulse = false;
         if self.translation_motor_active {
             for i in 0..3 {
@@ -661,12 +662,12 @@ impl Constraint for SixDOFConstraint {
                 }
             }
         }
-        v.store(b);
+        v.store_all(bodies);
         impulse
     }
 
     fn solve_position_constraint(&mut self, bodies: Bodies, _: f32, baumgarte: f32) -> bool {
-        let b = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let b = &two_bodies([self.body1, self.body2], bodies);
         let (c1, c2) = (self.constraint_to_body1, self.constraint_to_body2);
         let rotations = || b.map(|body| Mat44::rotation(body.get_rotation()));
         let mut applied = false;
