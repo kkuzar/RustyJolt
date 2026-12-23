@@ -8,13 +8,19 @@
 mod cone_constraint_test;
 mod constraint_priority_test;
 mod constraint_singularity_test;
+mod constraint_vs_com_change_test;
 mod distance_constraint_test;
 mod fixed_constraint_test;
+mod gear_constraint_test;
 mod hinge_constraint_test;
+mod path_constraint_test;
 mod point_constraint_test;
 mod powered_hinge_constraint_test;
 mod powered_slider_constraint_test;
 mod powered_swing_twist_constraint_test;
+mod pulley_constraint_test;
+mod rack_and_pinion_constraint_test;
+mod six_dof_constraint_test;
 mod slider_constraint_test;
 mod spring_test;
 mod swing_twist_constraint_friction_test;
@@ -89,11 +95,36 @@ pub(crate) const SAMPLES: &[Entry] = &[
         Port::Equal(|| Box::<swing_twist_constraint_friction_test::SwingTwistConstraintFrictionTest>::default()),
         "",
     ),
-    Entry::new("SixDOFConstraintTest", "Six DOF Constraint", Port::Missing, ""),
-    Entry::new("PathConstraintTest", "Path Constraint", Port::Missing, ""),
-    Entry::new("RackAndPinionConstraintTest", "Rack And Pinion Constraint", Port::Missing, ""),
-    Entry::new("GearConstraintTest", "Gear Constraint", Port::Missing, ""),
-    Entry::new("PulleyConstraintTest", "Pulley Constraint", Port::Missing, ""),
+    Entry::new(
+        "SixDOFConstraintTest",
+        "Six DOF Constraint",
+        Port::Equal(|| Box::<six_dof_constraint_test::SixDOFConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "PathConstraintTest",
+        "Path Constraint",
+        Port::Equal(|| Box::<path_constraint_test::PathConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "RackAndPinionConstraintTest",
+        "Rack And Pinion Constraint",
+        Port::Equal(|| Box::<rack_and_pinion_constraint_test::RackAndPinionConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "GearConstraintTest",
+        "Gear Constraint",
+        Port::Equal(|| Box::<gear_constraint_test::GearConstraintTest>::default()),
+        "",
+    ),
+    Entry::new(
+        "PulleyConstraintTest",
+        "Pulley Constraint",
+        Port::Equal(|| Box::<pulley_constraint_test::PulleyConstraintTest>::default()),
+        "",
+    ),
     Entry::new("SpringTest", "Spring", Port::Equal(|| Box::<spring_test::SpringTest>::default()), ""),
     Entry::new(
         "ConstraintSingularityTest",
@@ -104,7 +135,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ConstraintVsCOMChangeTest",
         "Constraint vs Center Of Mass Change",
-        Port::Missing,
+        Port::Equal(|| Box::<constraint_vs_com_change_test::ConstraintVsCOMChangeTest>::default()),
         "This test demonstrates how to notify a constraint that the center of mass of a body changed.\nConstraints store their attachment points in center of mass space.",
     ),
     Entry::new(
