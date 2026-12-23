@@ -14,6 +14,8 @@ use std::io::Result;
 use std::sync::Arc;
 
 /// Holds two bodies together at one point and limits the angle between their twist axes.
+///
+/// At least one of the bodies must be able to translate. If not, the result can be NaN, as in C++.
 #[derive(Clone)]
 pub struct ConeConstraint {
     base: ConstraintBase,
