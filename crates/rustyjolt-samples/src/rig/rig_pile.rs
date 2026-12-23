@@ -29,7 +29,7 @@ impl Default for RigPileTest {
     }
 }
 
-fn load_scene(name: &str, context: &SampleContext) -> Result<(), Error> {
+pub(crate) fn load_scene(name: &str, context: &SampleContext) -> Result<(), Error> {
     let mut factory = ragdoll_loader::factory();
     for rtti in [
         PhysicsScene::RTTI,

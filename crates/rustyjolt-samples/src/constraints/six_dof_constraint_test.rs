@@ -6,7 +6,7 @@
 use super::point_constraint_test::{add_constraint, group};
 use super::powered_hinge_constraint_test::{MOTOR_NAMES, MOTOR_STATES, choice, slider};
 use crate::{CameraState, Error, Sample, SampleContext, Setting, Value, layers};
-use rustyjolt_math::{Quat, RVec3, Vec3, degrees_to_radians};
+use rustyjolt_math::{Quat, RVec3, Vec3, degrees_to_radians, std_max, std_min};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -22,11 +22,7 @@ pub struct SixDOFConstraintTest {
     limit_max: [f32; EAxis::NUM],
     enable_limits: [bool; EAxis::NUM],
     max_motor_acceleration: f32,
-    motor_state: [usize; EAxis::NUM],
-    target_velocity: [f32; 3],
-    target_position: [f32; 3],
-    target_angular_velocity: [f32; 3],
-    target_orientation: [f32; 3],
+    runtime: Runtime,
     constraint: Option<ConstraintId>,
 }
 
@@ -43,19 +39,32 @@ impl Default for SixDOFConstraintTest {
             limit_max: [0.0; EAxis::NUM],
             enable_limits: [true; EAxis::NUM],
             max_motor_acceleration: 250.0,
-            motor_state: [0; EAxis::NUM],
-            target_velocity: [0.0; 3],
-            target_position: [0.0; 3],
-            target_angular_velocity: [0.0; 3],
-            target_orientation: [0.0; 3],
+            runtime: Runtime::default(),
             constraint: None,
         }
     }
 }
 
-fn radians(degrees: [f32; 3]) -> Vec3 {
+/// The runtime settings. C++ keeps them in the constraint, so a restart resets them.
+#[derive(Default)]
+struct Runtime {
+    motor_state: [usize; EAxis::NUM],
+    target_velocity: [f32; 3],
+    target_position: [f32; 3],
+    target_angular_velocity: [f32; 3],
+    target_orientation: [f32; 3],
+    /// The orientation that the constraint has.
+    applied_orientation: [f32; 3],
+}
+
+pub(super) fn radians(degrees: [f32; 3]) -> Vec3 {
     let [x, y, z] = degrees.map(degrees_to_radians);
     Vec3::new(x, y, z)
+}
+
+/// The target of the angle sliders. +/- 180 degrees is ambiguous, so it has a little bit of a margin.
+pub(super) fn target_orientation(degrees: [f32; 3]) -> Quat {
+    Quat::euler_angles(radians(degrees.map(|angle| std_min(std_max(angle, -179.99), 179.99))))
 }
 
 impl Sample for SixDOFConstraintTest {
@@ -111,7 +120,7 @@ impl Sample for SixDOFConstraintTest {
 
         // Create constraint
         self.constraint = Some(add_constraint(context, &self.settings, body1, body2));
-        self.settings_changed(context);
+        self.runtime = Runtime::default();
         Ok(())
     }
 
@@ -123,16 +132,21 @@ impl Sample for SixDOFConstraintTest {
     /// The runtime settings of C++, which change the constraint.
     fn settings_changed(&mut self, context: &mut SampleContext) {
         let Some(id) = self.constraint else { return };
+        let runtime = &mut self.runtime;
         context.system.with_constraint_as(id, |c: &mut SixDOFConstraint| {
-            for (axis, &state) in EAxis::ALL.into_iter().zip(&self.motor_state) {
+            for (axis, &state) in EAxis::ALL.into_iter().zip(&runtime.motor_state) {
                 c.set_motor_state(axis, MOTOR_STATES[state]);
             }
-            let [x, y, z] = self.target_velocity;
+            let [x, y, z] = runtime.target_velocity;
             c.set_target_velocity_cs(Vec3::new(x, y, z));
-            let [x, y, z] = self.target_position;
+            let [x, y, z] = runtime.target_position;
             c.set_target_position_cs(Vec3::new(x, y, z));
-            c.set_target_angular_velocity_cs(radians(self.target_angular_velocity));
-            c.set_target_orientation_cs(Quat::euler_angles(radians(self.target_orientation)));
+            c.set_target_angular_velocity_cs(radians(runtime.target_angular_velocity));
+            // C++ sets it only when a slider moves, and the constraint clamps it to its limits
+            if runtime.applied_orientation != runtime.target_orientation {
+                runtime.applied_orientation = runtime.target_orientation;
+                c.set_target_orientation_cs(target_orientation(runtime.target_orientation));
+            }
         });
     }
 
@@ -141,6 +155,9 @@ impl Sample for SixDOFConstraintTest {
             Setting { restart: true, ..setting }
         }
         let check = |name, value| restart(Setting { name, value: Value::Bool(value), restart: true });
+
+        // C++ disables the runtime settings of a translation axis that cannot move
+        let fixed: [bool; 3] = std::array::from_fn(|i| self.enable_limits[i] && self.limit_min[i] >= self.limit_max[i]);
 
         // Configuration settings (limits)
         let mut settings = vec![restart(choice("Swing Type", &mut self.swing_type, &["Cone", "Pyramid"]))];
@@ -163,32 +180,35 @@ impl Sample for SixDOFConstraintTest {
         for (value, axis) in self.settings.max_friction.iter_mut().zip(AXIS_NAMES) {
             settings.push(restart(slider(format!("Max Friction {axis}"), value, 0.0, 500.0, 1.0)));
         }
-        for (motor, axis) in self.settings.motor_settings.iter_mut().zip(AXIS_NAMES) {
-            let spring = &mut motor.spring_settings;
-            let name = format!("Motor Frequency {axis} (Hz)");
-            settings.push(restart(slider(name, &mut spring.frequency, 0.0, 20.0, 0.1)));
-            settings.push(restart(slider(format!("Motor Damping {axis}"), &mut spring.damping, 0.0, 2.0, 0.01)));
+        let springs = self.settings.motor_settings.iter_mut().map(|motor| &mut motor.spring_settings);
+        let (frequencies, dampings): (Vec<_>, Vec<_>) =
+            springs.map(|spring| (&mut spring.frequency, &mut spring.damping)).unzip();
+        for (frequency, axis) in frequencies.into_iter().zip(AXIS_NAMES) {
+            settings.push(restart(slider(format!("Motor Frequency {axis} (Hz)"), frequency, 0.0, 20.0, 0.1)));
+        }
+        for (damping, axis) in dampings.into_iter().zip(AXIS_NAMES) {
+            settings.push(restart(slider(format!("Motor Damping {axis}"), damping, 0.0, 2.0, 0.01)));
         }
         let acceleration = &mut self.max_motor_acceleration;
         settings.push(restart(slider("Motor Max Acceleration (m/s^2)", acceleration, 0.0, 250.0, 1.0)));
 
         // Runtime settings
-        for (value, axis) in self.motor_state.iter_mut().zip(AXIS_NAMES) {
-            settings.push(choice(format!("Motor {axis}"), value, &MOTOR_NAMES));
-        }
+        let runtime = &mut self.runtime;
         let [x, y, z, rx, ry, rz] = AXIS_NAMES;
-        for (value, axis) in self.target_velocity.iter_mut().zip([x, y, z]) {
-            settings.push(slider(format!("Target Velocity {axis}"), value, -10.0, 10.0, 0.1));
+        let (translation, rotation) = runtime.motor_state.split_at_mut(3);
+        let values = translation.iter_mut().zip(&mut runtime.target_velocity).zip(&mut runtime.target_position);
+        for (((motor, velocity), position), (axis, fixed)) in values.zip([x, y, z].into_iter().zip(fixed)) {
+            if !fixed {
+                settings.push(choice(format!("Motor {axis}"), motor, &MOTOR_NAMES));
+                settings.push(slider(format!("Target Velocity {axis}"), velocity, -10.0, 10.0, 0.1));
+                settings.push(slider(format!("Target Position {axis}"), position, -10.0, 10.0, 0.1));
+            }
         }
-        for (value, axis) in self.target_position.iter_mut().zip([x, y, z]) {
-            settings.push(slider(format!("Target Position {axis}"), value, -10.0, 10.0, 0.1));
-        }
-        for (value, axis) in self.target_angular_velocity.iter_mut().zip([rx, ry, rz]) {
-            settings.push(slider(format!("Target Velocity {axis}"), value, -90.0, 90.0, 1.0));
-        }
-        for (value, axis) in self.target_orientation.iter_mut().zip([rx, ry, rz]) {
-            // +/- 180 degrees is ambiguous, so add a little bit of a margin
-            settings.push(slider(format!("Target Position {axis}"), value, -179.99, 179.99, 1.0));
+        let values = rotation.iter_mut().zip(&mut runtime.target_angular_velocity).zip(&mut runtime.target_orientation);
+        for (((motor, velocity), position), axis) in values.zip([rx, ry, rz]) {
+            settings.push(choice(format!("Motor {axis}"), motor, &MOTOR_NAMES));
+            settings.push(slider(format!("Target Velocity {axis}"), velocity, -90.0, 90.0, 1.0));
+            settings.push(slider(format!("Target Position {axis}"), position, -180.0, 180.0, 1.0));
         }
         settings
     }

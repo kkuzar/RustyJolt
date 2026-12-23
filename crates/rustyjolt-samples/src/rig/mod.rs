@@ -13,7 +13,7 @@ mod load_save_binary_rig;
 mod load_save_rig;
 mod powered_rig;
 pub(crate) mod ragdoll_loader;
-mod rig_pile;
+pub(crate) mod rig_pile;
 mod skeleton_mapper;
 
 use crate::registry::{Entry, Port};

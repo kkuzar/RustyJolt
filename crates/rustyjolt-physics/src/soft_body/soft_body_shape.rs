@@ -10,6 +10,8 @@ use crate::soft_body::SoftBodyMotionProperties;
 use crate::*;
 use rustyjolt_core::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rustyjolt_geometry::{AABox, Plane, ray_triangle};
+#[cfg(feature = "debug-renderer")]
+use rustyjolt_math::{Color, RMat44};
 use rustyjolt_math::{Float3, Mat44, Quat, Vec3};
 use rustyjolt_stream::StreamIn;
 use std::io::Result;
@@ -56,6 +58,16 @@ impl SoftBodyShape {
 
     fn read(&self) -> RwLockReadGuard<'_, Arc<SoftBodyMotionProperties>> {
         self.state.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The faces at the positions of the vertices. C++: `Draw`.
+    #[cfg(feature = "debug-renderer")]
+    pub(crate) fn draw(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, com: RMat44, color: Color) {
+        let state = self.snapshot(); // The renderer runs without the lock
+        for face in state.get_faces() {
+            let corners = face.vertex.map(|i| com * state.get_vertices()[i as usize].position);
+            renderer.draw_triangle(corners, color, rustyjolt_debug::CastShadow::On);
+        }
     }
 
     /// The state now.
