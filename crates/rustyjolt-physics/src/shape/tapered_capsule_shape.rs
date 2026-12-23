@@ -10,6 +10,7 @@ use crate::*;
 use rustyjolt_geometry::{AABox, Plane};
 use rustyjolt_math::{JPH_PI, Mat44, Quat, Vec3, sign, square, std_max, std_min};
 use rustyjolt_stream::{BinaryState, StreamIn, rtti};
+use std::hint::select_unpredictable;
 use std::io::{Result, Write};
 
 /// Creates a capsule with two radii.
@@ -217,7 +218,7 @@ impl TaperedCapsuleSupport {
         // Check if the support of the top sphere or bottom sphere is bigger
         let support_top = self.top_center + (self.top_radius / length) * direction;
         let support_bottom = self.bottom_center + (self.bottom_radius / length) * direction;
-        if support_top.dot(direction) > support_bottom.dot(direction) { support_top } else { support_bottom }
+        select_unpredictable(support_top.dot(direction) > support_bottom.dot(direction), support_top, support_bottom)
     }
 }
 
