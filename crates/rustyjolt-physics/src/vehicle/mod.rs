@@ -5,6 +5,8 @@
 
 //! Vehicles.
 
+#[cfg(feature = "debug-renderer")]
+mod draw;
 mod motorcycle_controller;
 mod tracked_vehicle_controller;
 mod vehicle_anti_roll_bar;
