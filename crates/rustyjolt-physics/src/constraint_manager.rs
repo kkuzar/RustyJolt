@@ -223,8 +223,12 @@ impl ConstraintManager {
         (self.list.lock().unwrap_or_else(PoisonError::into_inner), scope)
     }
 
-    /// Adds constraints at the end of the list.
+    /// Adds constraints at the end of the list. Panics when one has the same body twice.
     pub fn add(&self, constraints: Vec<Box<dyn Constraint>>) -> Vec<ConstraintId> {
+        for constraint in constraints.iter().filter_map(|constraint| constraint.as_two_body_constraint()) {
+            let id = constraint.get_body1();
+            assert!(id.is_invalid() || id != constraint.get_body2(), "a constraint has body {id:?} twice");
+        }
         let (mut list, _scope) = self.lock("PhysicsSystem::add_constraints");
         let add = |constraint| {
             let id = ConstraintId(self.next_id.fetch_add(1, Relaxed));

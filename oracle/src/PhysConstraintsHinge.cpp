@@ -51,6 +51,26 @@ struct HingeCase
 	}
 };
 
-Register sRegister("phys.constraints_hinge", { { "solve", ConstraintCase::sCases<HingeCase> } });
+/// At the angle PI both limits are equally far away. Only the motor and the limits have work to do.
+void sOpposite(In &i, Out &o)
+{
+	ConstraintCase::World world;
+	Body &body = world.Add(Vec3::sZero());
+	HingeConstraintSettings settings;
+	settings.mNormalAxis2 = -settings.mNormalAxis1;
+	settings.mLimitsMin = -0.5f;
+	settings.mLimitsMax = 0.5f;
+	Ref<HingeConstraint> c = static_cast<HingeConstraint *>(settings.Create(Body::sFixedToWorld, body));
+	c->SetMotorState(EMotorState::Velocity);
+	c->SetTargetAngularVelocity(i.Range(-3, 3));
+	c->SetupVelocityConstraint(1.0f / 60.0f);
+	for (int k = 0; k < 3; ++k)
+		o(c->SolveVelocityConstraint(1.0f / 60.0f), body.GetAngularVelocity());
+	for (int k = 0; k < 2; ++k)
+		o(c->SolvePositionConstraint(1.0f / 60.0f, 0.2f), body.GetRotation());
+	HingeCase::sResult(*c, o);
+}
+
+Register sRegister("phys.constraints_hinge", { { "solve", ConstraintCase::sCases<HingeCase> }, { "opposite", sOpposite } });
 
 } // namespace

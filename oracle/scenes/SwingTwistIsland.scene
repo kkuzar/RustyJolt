@@ -1,0 +1,35 @@
+# One island with more than 128 swing twist constraints, which is split: 8 chains that hang on one beam and hit the floor
+steps 50
+hashes
+limits 1024 4096 4096
+add static box 40 1 40 0.05  0 -4 0
+add dynamic box 0.5 0.5 9 0.05  0 0 7  velocity 0 0 1 angular_velocity 0 0 0.5
+add dynamic box 0.4 0.3 0.4 0.05  1 0 0  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 2  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 4  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 6  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 8  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 10  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 12  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 14  grid 20 1 1 1 0 0
+constraint SwingTwist 1 2  mPosition1 0.55 0 0 mPosition2 0.55 0 0 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0
+chain SwingTwist 2 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0 mMaxFrictionTorque 0
+constraint SwingTwist 1 22  mPosition1 0.55 0 2 mPosition2 0.55 0 2 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1
+chain SwingTwist 22 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1 mMaxFrictionTorque 1
+constraint SwingTwist 1 42  mPosition1 0.55 0 4 mPosition2 0.55 0 4 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0
+chain SwingTwist 42 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0 mMaxFrictionTorque 2
+constraint SwingTwist 1 62  mPosition1 0.55 0 6 mPosition2 0.55 0 6 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1
+chain SwingTwist 62 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1 mMaxFrictionTorque 0
+constraint SwingTwist 1 82  mPosition1 0.55 0 8 mPosition2 0.55 0 8 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0
+chain SwingTwist 82 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0 mMaxFrictionTorque 1
+constraint SwingTwist 1 102  mPosition1 0.55 0 10 mPosition2 0.55 0 10 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1
+chain SwingTwist 102 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1 mMaxFrictionTorque 2
+constraint SwingTwist 1 122  mPosition1 0.55 0 12 mPosition2 0.55 0 12 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0
+chain SwingTwist 122 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 0 mMaxFrictionTorque 0
+constraint SwingTwist 1 142  mPosition1 0.55 0 14 mPosition2 0.55 0 14 mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1
+chain SwingTwist 142 19  mNormalHalfConeAngle 0.5 mPlaneHalfConeAngle 0.3 mTwistMinAngle -0.2 mTwistMaxAngle 0.4 mSwingType 1 mMaxFrictionTorque 1
+step 20
+motor 5 0 1 3 0
+motor 30 1 2 0 0.4
+friction 50 0 200
+constraint_limits 100 1 0 0.1

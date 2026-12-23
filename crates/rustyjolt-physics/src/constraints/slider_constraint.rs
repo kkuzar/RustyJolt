@@ -171,7 +171,8 @@ impl SliderConstraint {
         self.reference.get_current_position(body1, body2)
     }
 
-    /// For [`RackAndPinionConstraint::set_constraints`]. Call that again after [`Constraint::notify_shape_changed`].
+    /// For [`RackAndPinionConstraint::set_constraints`]. It is a copy: after a change of a
+    /// shape, call [`Constraint::notify_shape_changed`] for the slider and for the rack, and do not set it again.
     pub fn get_reference(&self) -> SliderReference {
         self.reference
     }

@@ -276,6 +276,10 @@ impl PhysicsSystem {
     }
 
     /// Adds a constraint.
+    ///
+    /// # Panics
+    /// When a constraint has the same body twice, before anything is added. C++ does not check this. Two times
+    /// [`Body::fixed_to_world`] is allowed, such a constraint is never active.
     pub fn add_constraint(&self, constraint: Box<dyn Constraint>) -> ConstraintId {
         self.add_constraints(vec![constraint])[0]
     }
@@ -286,6 +290,10 @@ impl PhysicsSystem {
     }
 
     /// Adds constraints.
+    ///
+    /// # Panics
+    /// When a constraint has the same body twice, before anything is added. C++ does not check this. Two times
+    /// [`Body::fixed_to_world`] is allowed, such a constraint is never active.
     pub fn add_constraints(&self, constraints: Vec<Box<dyn Constraint>>) -> Vec<ConstraintId> {
         self.shared.constraints.add(constraints)
     }

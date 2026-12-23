@@ -245,7 +245,8 @@ Body *sCreate(Script &s, BodyInterface &inInterface, float inOffset, EMotionType
 }
 
 /// Two steps with one part. Writes a hash of all values and the last impulse, but nothing when a value is not finite: a
-/// matrix that is almost singular can give that.
+/// matrix that is almost singular can give that. C++ and Rust then give NaN in the same places, but debug builds assert
+/// that a velocity is not NaN, and the sign of a NaN can differ.
 template <class T>
 bool sCase(Script s, BodyInterface &inInterface, EMotionType inType1, EMotionType inType2, Out &o)
 {

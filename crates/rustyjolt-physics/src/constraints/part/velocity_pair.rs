@@ -27,6 +27,7 @@ impl SolverBodies {
     /// Reads the data of the bodies.
     #[inline(always)]
     pub fn new(bodies: &[BodyStep; 2]) -> Self {
+        debug_assert!(bodies[0].get_id().is_invalid() || bodies[0].get_id() != bodies[1].get_id());
         let inverse_mass = |i: usize| if bodies[i].is_static() { 0.0 } else { bodies[i].get_inverse_mass_unchecked() };
         Self {
             index: [bodies[0].get_index(), bodies[1].get_index()],
