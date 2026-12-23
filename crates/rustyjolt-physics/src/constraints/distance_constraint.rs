@@ -14,6 +14,8 @@ use std::io::Result;
 use std::sync::Arc;
 
 /// Keeps the distance of two points between a minimum and a maximum.
+///
+/// Bodies with locked degrees of freedom can, rarely, give NaN, as in C++.
 #[derive(Clone)]
 pub struct DistanceConstraint {
     base: ConstraintBase,
