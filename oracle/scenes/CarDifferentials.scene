@@ -1,0 +1,143 @@
+# Differentials: none, open, limited slip between wheels and between axles, uneven splits and one wheel only, on floors
+# where a box lifts the left or the front wheels
+steps 420
+hashes
+add static box 300 1 300 0.05  0 -1 0
+add static box 0.5 0.5 0.5 0.05  1 0.5 0
+add static box 0.5 0.5 0.5 0.05  9 0.5 0
+add static box 0.5 0.5 0.5 0.05  17 0.5 0
+add static box 0.5 0.5 0.5 0.05  25 0.5 0
+add static box 0.5 0.5 0.5 0.05  33 0.5 0
+add static box 0.5 0.5 0.5 0.05  41 0.5 0
+add static box 0.5 0.5 0.5 0.05  49 0.5 0
+add static box 0.5 0.5 0.5 0.05  56 0.5 1.5
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  0 2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  8 2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  16 2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  24 2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  32 2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  40 2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  48 2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  56 2 0
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 9 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 3.4028235e38 0.5
+controller differential 2 3 3.42 0.5 3.4028235e38 0.5
+controller limited_slip 3.4028235e38
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 10 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 3.4028235e38 0.5
+controller differential 2 3 3.42 0.5 3.4028235e38 0.5
+controller limited_slip 1.4
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 11 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+controller limited_slip 1.4
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 12 wheeled sphere 1 0.05
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.3 2 0.7
+controller differential 2 3 4.1 0.8 1.2 0.3
+controller limited_slip 3
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 13 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential -1 1 3.42 0.5 1.4 0.25
+controller differential 2 -1 3 0.5 1.4 0.5
+controller differential -1 -1 3 0.5 1.4 0.3
+controller differential 3 -1 2 0.5 1.4 0.25
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 14 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0 longitudinal 0 lateral 2 0 0.2 30 0.8
+wheel -0.9 -0.18 -1.4 -- steer 0 longitudinal 0 lateral 2 0 0.2 30 0.8
+controller differential 2 3 3.42 0.5 1.4 1
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 15 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 0.5
+controller differential 2 3 3.42 0.5 1.4 0.5
+controller limited_slip 1.4
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 16 wheeled ray 1
+vehicle_input 1 tire 10
+vehicle_input 2 tire 10
+vehicle_input 3 tire 10
+step 90
+vehicle_input 0 1 0 0 0
+vehicle_input 1 1 0 0 0
+vehicle_input 2 1 0 0 0
+vehicle_input 3 1 0 0 0
+vehicle_input 4 1 0 0 0
+vehicle_input 5 1 0 0 0
+vehicle_input 6 1 0 0 0
+vehicle_input 7 1 0 0 0
+activate 9
+activate 10
+activate 11
+activate 12
+activate 13
+activate 14
+activate 15
+activate 16
+step 240
+vehicle_input 0 -1 0.3 0 0
+vehicle_input 1 -1 0.3 0 0
+vehicle_input 2 -1 0.3 0 0
+vehicle_input 3 -1 0.3 0 0
+vehicle_input 4 -1 0.3 0 0
+vehicle_input 5 -1 0.3 0 0
+vehicle_input 6 -1 0.3 0 0
+vehicle_input 7 -1 0.3 0 0
+activate 9
+activate 10
+activate 11
+activate 12
+activate 13
+activate 14
+activate 15
+activate 16
+step 360
+vehicle_input 0 0 0 0.5 0.5
+vehicle_input 1 0 0 0.5 0.5
+vehicle_input 2 0 0 0.5 0.5
+vehicle_input 3 0 0 0.5 0.5
+vehicle_input 4 0 0 0.5 0.5
+vehicle_input 5 0 0 0.5 0.5
+vehicle_input 6 0 0 0.5 0.5
+vehicle_input 7 0 0 0.5 0.5

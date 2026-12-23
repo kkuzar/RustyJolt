@@ -21,12 +21,16 @@ use super::{Line, SceneGroup};
 use super::{
     scene_vehicle_motorcycle as motorcycle, scene_vehicle_tracked as tracked, scene_vehicle_wheeled as wheeled,
 };
+use rustyjolt_math::{JPH_PI, Vec3, degrees_to_radians};
 use rustyjolt_physics::*;
+use rustyjolt_stream::{BinaryState, SerializableObject, StreamIn, rtti};
+use std::io::Write;
 use std::sync::Arc;
 
 /// What the command `wheel` has: the common settings and the words for the controller.
 pub(super) struct SceneWheel {
     pub base: WheelSettingsBase,
+    #[allow(dead_code)] // The free controller has no own words
     pub words: Vec<String>,
 }
 
@@ -133,7 +137,7 @@ impl Group {
             _ => panic!("unknown controller {kind}"),
         };
         let mut settings = VehicleConstraintSettings {
-            wheels,
+            wheels: wheels.into_iter().map(Some).collect(),
             anti_roll_bars: std::mem::take(&mut self.anti_roll_bars),
             controller: Some(controller),
             ..Default::default()
@@ -164,17 +168,120 @@ impl Group {
     }
 }
 
-fn collision_tester(_kind: &str, _line: &mut Line) -> Arc<dyn VehicleCollisionTester> {
-    todo!("J7, with the testers of J8")
+/// The testers have the up axis and the slope limit of the C++ defaults.
+fn collision_tester(kind: &str, line: &mut Line) -> Arc<dyn VehicleCollisionTester> {
+    let layer = ObjectLayer(line.get());
+    match kind {
+        "ray" => Arc::new(VehicleCollisionTesterRay::new(layer, Vec3::axis_y(), degrees_to_radians(80.0))),
+        "sphere" => Arc::new(
+            VehicleCollisionTesterCastSphere::new(layer, line.get(), Vec3::axis_y(), degrees_to_radians(80.0)).unwrap(),
+        ),
+        "cylinder" => Arc::new(VehicleCollisionTesterCastCylinder::new(layer, line.get()).unwrap()),
+        _ => panic!("no {kind} tester"),
+    }
+}
+
+/// A controller without engine, as `FreeVehicleController` in the oracle: the wheels hold the vehicle sideways and brake.
+#[derive(Default)]
+pub struct FreeControllerSettings;
+
+rtti!(FreeControllerSettings, "FreeVehicleControllerSettings": dyn VehicleControllerSettings);
+
+impl VehicleControllerSettings for FreeControllerSettings {
+    fn construct_controller(
+        &self,
+        wheels: &[Arc<dyn WheelSettings>],
+    ) -> Result<Box<dyn VehicleController>, VehicleError> {
+        Ok(Box::new(FreeController { brake: 0.0, friction: vec![[0.0; 2]; wheels.len()] }))
+    }
+
+    fn save_binary_state(&self, stream: &mut dyn Write) -> std::io::Result<()> {
+        self.get_rtti().get_hash().save_binary_state(stream)
+    }
+
+    fn restore_binary_state(&mut self, _stream: &mut StreamIn) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct FreeController {
+    brake: f32,
+    /// The longitudinal and lateral friction of each wheel.
+    friction: Vec<[f32; 2]>,
+}
+
+impl VehicleController for FreeController {
+    fn get_settings(&self, _vehicle: &Vehicle) -> Arc<dyn VehicleControllerSettings> {
+        Arc::new(FreeControllerSettings)
+    }
+
+    fn allow_sleep(&self) -> bool {
+        true
+    }
+
+    fn pre_collide(&mut self, vehicle: &mut Vehicle, _context: &StepListenerContext, delta_time: f32) {
+        for wheel in vehicle.get_wheels_mut() {
+            let angle = wheel.get_rotation_angle() + wheel.get_angular_velocity() * delta_time;
+            wheel.set_rotation_angle(angle % (2.0 * JPH_PI));
+        }
+    }
+
+    fn post_collide(&mut self, vehicle: &mut Vehicle, context: &StepListenerContext, _delta_time: f32) {
+        for (i, friction) in (0..).zip(&mut self.friction) {
+            let wheel = &vehicle.get_wheels()[i as usize];
+            let (id, sub_shape) = (wheel.get_contact_body_id(), wheel.get_contact_sub_shape_id());
+            if let Some(body) = context.step.body(id) {
+                let [mut longitudinal, mut lateral] = [1.0, 1.0];
+                vehicle.combine_friction(i, &mut longitudinal, &mut lateral, body, sub_shape);
+                *friction = [longitudinal, lateral];
+            }
+        }
+    }
+
+    fn solve_longitudinal_and_lateral_constraints(
+        &mut self,
+        vehicle: &mut Vehicle,
+        bodies: Bodies,
+        _delta_time: f32,
+    ) -> bool {
+        let mut impulse = false;
+        let brake = self.brake;
+        for (wheel, [longitudinal, lateral]) in vehicle.get_wheels_mut().iter_mut().zip(&self.friction) {
+            if wheel.has_contact() {
+                let max_lateral = lateral * wheel.get_suspension_lambda();
+                impulse |= wheel.solve_lateral_constraint_part(bodies, -max_lateral, max_lateral);
+                let max_longitudinal = brake * longitudinal * wheel.get_suspension_lambda();
+                impulse |= wheel.solve_longitudinal_constraint_part(bodies, -max_longitudinal, max_longitudinal);
+            }
+        }
+        impulse
+    }
+
+    fn save_state(&self, stream: &mut StateRecorder) -> std::io::Result<()> {
+        self.brake.save_binary_state(stream)
+    }
+
+    fn restore_state(&mut self, stream: &mut StateRecorder) -> std::io::Result<()> {
+        self.brake.restore_binary_state(&mut StreamIn::without_factory(stream))
+    }
 }
 
 fn free_settings(
-    _wheels: &[SceneWheel],
+    wheels: &[SceneWheel],
     _lines: &[Vec<String>],
 ) -> (Vec<Arc<dyn WheelSettings>>, Arc<dyn VehicleControllerSettings>) {
-    todo!("J7")
+    let wheels = wheels.iter().map(|wheel| Arc::new(wheel.base.clone()) as Arc<dyn WheelSettings>).collect();
+    (wheels, Arc::new(FreeControllerSettings))
 }
 
-fn free_input(_vehicle: &mut VehicleConstraint, _line: &mut Line) {
-    todo!("J7")
+/// `angular_velocity steer brake`: the velocity of all wheels, the steering of the first two and the brake.
+fn free_input(vehicle: &mut VehicleConstraint, line: &mut Line) {
+    let (angular_velocity, steer, brake) = (line.get(), line.get(), line.get());
+    for (i, wheel) in vehicle.get_wheels_mut().iter_mut().enumerate() {
+        wheel.set_angular_velocity(angular_velocity);
+        if i < 2 {
+            wheel.set_steer_angle(steer);
+        }
+    }
+    vehicle.get_controller_as_mut::<FreeController>().expect("a free controller").brake = brake;
 }
