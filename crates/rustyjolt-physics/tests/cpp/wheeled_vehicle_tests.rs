@@ -13,7 +13,7 @@ use crate::test_layers::layers;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::LinearCurve;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const FL_WHEEL: usize = 0;
 const FR_WHEEL: usize = 1;
@@ -606,11 +606,11 @@ fn wheeled_speed_at_clutch_and_settings() {
         v.get_controller().get_settings(v).save_binary_state(&mut saved).unwrap();
         assert_eq!(saved, bytes);
 
-        // Without driven wheels, where C++ divides 0 by 0
+        // Without driven wheels this is 0 / 0, as in C++
         let controller = v.get_controller_as_mut::<WheeledVehicleController>().unwrap();
         controller.get_differentials_mut().clear();
         let controller = v.get_controller_as::<WheeledVehicleController>().unwrap();
-        assert_eq!(controller.get_wheel_speed_at_clutch(v), 0.0);
+        assert!(controller.get_wheel_speed_at_clutch(v).is_nan());
     });
 }
 
@@ -630,10 +630,22 @@ fn wheeled_no_contact_and_no_sleep() {
         controller.get_transmission_mut().mode = ETransmissionMode::Manual;
         controller.get_transmission_mut().set(0, 1.0);
     });
-    car.set_driver_input(&c, 1.0e-4, 0.0, 0.0, 0.0);
-    c.system.get_body_interface().activate_body(car.body);
-    c.simulate(6.0, || {});
-    assert!(state(&c, car.body).4);
+    for forward in [1.0e-4, -1.0e-4] {
+        car.set_driver_input(&c, forward, 0.0, 0.0, 0.0);
+        c.system.get_body_interface().activate_body(car.body);
+        c.simulate(6.0, || {});
+        assert!(state(&c, car.body).4);
+    }
+
+    // A shift in progress keeps the car awake, without any input
+    car.controller(&c, |controller| {
+        controller.set_driver_input(0.0, 0.0, 0.0, 0.0);
+        let transmission = controller.get_transmission_mut();
+        transmission.mode = ETransmissionMode::Auto;
+        assert!(controller.allow_sleep());
+        controller.get_transmission_mut().update(1.0 / 60.0, 1000.0, 1.0, true);
+        assert!(!controller.allow_sleep());
+    });
 
     let slips = |c: &PhysicsTestContext| {
         car.controller(c, |controller| {
@@ -655,4 +667,177 @@ fn wheeled_no_contact_and_no_sleep() {
     c.system.get_body_interface().set_position(car.body, RVec3::new(0.0, 10.0, 0.0), EActivation::Activate);
     c.simulate_single_step();
     assert_eq!(slips(&c), [[0.0; 4]; 4]);
+}
+
+/// A dynamic floor that is removed between two collision tests, which C++ cannot do: the wheels have no contact with it.
+#[test]
+fn wheeled_removed_contact_body() {
+    let c = PhysicsTestContext::default();
+    let floor = c.create_box(
+        RVec3::new(0.0, -1.0, 0.0),
+        Quat::identity(),
+        EMotionType::Dynamic,
+        EMotionQuality::Discrete,
+        layers::MOVING,
+        Vec3::new(100.0, 1.0, 100.0),
+        EActivation::DontActivate,
+    );
+    c.system.get_body_interface().set_gravity_factor(floor, 0.0);
+    let car = add_vehicle(&c, &VehicleSettings::default());
+    c.simulate(1.0, || {});
+
+    car.with(&c, |v| {
+        v.set_num_steps_between_collision_test_active(0);
+        v.set_num_steps_between_collision_test_inactive(0);
+    });
+    car.set_driver_input(&c, 1.0, 0.0, 0.0, 0.0);
+    let bodies = c.system.get_body_interface();
+    bodies.activate_body(car.body);
+    c.simulate(0.5, || {});
+    let slips = |c: &PhysicsTestContext| {
+        car.controller(c, |controller| {
+            controller
+                .get_wheels()
+                .iter()
+                .map(|w| [w.longitudinal_slip, w.combined_longitudinal_friction])
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(slips(&c).iter().flatten().any(|&value| value > 0.0));
+
+    bodies.remove_body(floor);
+    c.simulate_single_step();
+    assert_eq!(car.contacts(&c), [BodyID::INVALID; 4]);
+    assert_eq!(slips(&c), [[0.0; 2]; 4]);
+    bodies.destroy_body(floor);
+}
+
+/// C++ does not examine the indices that are changed after the controller was made.
+#[test]
+fn wheeled_bad_differential_index() {
+    for index in [-2, 4] {
+        let c = PhysicsTestContext::default();
+        c.create_floor();
+        let car = add_vehicle(&c, &VehicleSettings::default());
+        c.simulate(1.0, || {});
+        car.controller(&c, |controller| controller.get_differentials_mut()[0].right_wheel = index);
+        car.set_driver_input(&c, 1.0, 0.0, 0.0, 0.0);
+        c.system.get_body_interface().activate_body(car.body);
+        let position = state(&c, car.body).0;
+        c.simulate(1.0, || {});
+        // It only settles on its suspension
+        let moved = state(&c, car.body).0 - position;
+        assert!(moved.get_x().abs() < 1.0e-2 && moved.get_z().abs() < 1.0e-2);
+        car.with(&c, |v| {
+            let controller = v.get_controller_as::<WheeledVehicleController>().unwrap();
+            assert!(controller.get_wheel_speed_at_clutch(v).is_nan());
+        });
+    }
+}
+
+/// The inputs and the last delta time are part of the state.
+#[test]
+fn wheeled_restore_state() {
+    let c = PhysicsTestContext::default();
+    c.create_floor();
+    let car = add_vehicle(&c, &VehicleSettings::default());
+    car.set_driver_input(&c, 1.0, 0.1, 0.1, 0.0);
+    c.system.get_body_interface().activate_body(car.body);
+    c.simulate(2.0, || {});
+    let mut saved = StateRecorder::default();
+    c.system.save_state(&mut saved, EStateRecorderState::ALL, None).unwrap();
+    let run = || {
+        c.simulate_single_step();
+        car.with(&c, |v| {
+            let wheels: Vec<f32> = v.get_wheels().iter().map(Wheel::get_angular_velocity).collect();
+            let controller = v.get_controller_as::<WheeledVehicleController>().unwrap();
+            (wheels, controller.get_engine().get_current_rpm())
+        })
+    };
+    let expected = run();
+
+    car.controller(&c, |controller| controller.set_brake_input(1.0));
+    assert_eq!(c.system.update(1.0 / 240.0, 1, &c.jobs), EPhysicsUpdateError::NONE);
+    saved.rewind();
+    c.system.restore_state(&mut saved, None).unwrap();
+    car.controller(&c, |controller| assert_eq!(controller.get_brake_input(), 0.1));
+    assert_eq!(run(), expected);
+}
+
+/// Both callbacks get the index of the wheel, and the tire callback the slips in their order.
+#[test]
+fn wheeled_callbacks() {
+    let c = PhysicsTestContext::default();
+    c.create_floor();
+    let car = add_vehicle(&c, &VehicleSettings::default());
+    c.simulate(1.0, || {});
+    let tires = Arc::new(Mutex::new(Vec::new()));
+    let record = tires.clone();
+    car.with(&c, |v| {
+        v.set_combine_friction(Some(Box::new(|wheel, longitudinal, lateral, _, _| {
+            *longitudinal = 1.0 + wheel as f32;
+            *lateral = 5.0 + wheel as f32;
+        })));
+        v.get_controller_as_mut::<WheeledVehicleController>().unwrap().set_tire_max_impulse_callback(Box::new(
+            move |wheel, _, _, _, longitudinal_friction, lateral_friction, longitudinal_slip, lateral_slip, _| {
+                let values = [longitudinal_friction, lateral_friction, longitudinal_slip, lateral_slip];
+                record.lock().unwrap().push((wheel as usize, values));
+            },
+        ));
+    });
+    c.system.get_body_interface().activate_body(car.body);
+    c.system.get_body_interface().set_linear_velocity(car.body, Vec3::new(3.0, 0.0, 10.0));
+    c.simulate_single_step();
+    let wheels = car.controller(&c, |controller| {
+        controller
+            .get_wheels()
+            .iter()
+            .map(|w| {
+                [w.combined_longitudinal_friction, w.combined_lateral_friction, w.longitudinal_slip, w.lateral_slip]
+            })
+            .collect::<Vec<_>>()
+    });
+    for (i, w) in wheels.iter().enumerate() {
+        assert_eq!(w[..2], [1.0 + i as f32, 5.0 + i as f32]);
+        assert_ne!(w[2], w[3]);
+    }
+    let tires = tires.lock().unwrap();
+    for i in 0..4 {
+        assert!(tires.iter().any(|&(wheel, _)| wheel == i));
+    }
+    assert!(tires.iter().all(|&(wheel, values)| values == wheels[wheel]));
+}
+
+/// A brake torque that is just the torque that locks a wheel does not lock it.
+#[test]
+fn wheeled_brake_equal_to_locking_torque() {
+    for k in 1..200 {
+        let c = PhysicsTestContext::default();
+        let car = add_vehicle(&c, &VehicleSettings::default());
+        let w = k as f32 * 0.37;
+        let inertia = WheelSettingsWV::default().inertia;
+        let torque = w * inertia / c.delta_time;
+        let expected = w - torque * c.delta_time / inertia;
+        // The angular damping comes before the brake
+        let damping = 1.0 - 0.2 * c.delta_time;
+        let mut before = w / damping;
+        for _ in 0..8 {
+            if before * damping != w {
+                before = if before * damping < w { before.next_up() } else { before.next_down() };
+            }
+        }
+        // Rounding must leave the values that tell the two branches apart
+        if expected == 0.0 || before * damping != w || torque / 1500.0 * 1500.0 != torque {
+            continue;
+        }
+        car.controller(&c, |controller| {
+            controller.get_transmission_mut().mode = ETransmissionMode::Manual;
+            controller.set_brake_input(torque / 1500.0);
+        });
+        car.with(&c, |v| v.get_wheels_mut()[BR_WHEEL].set_angular_velocity(before));
+        c.simulate_single_step();
+        assert_eq!(car.with(&c, |v| v.get_wheels()[BR_WHEEL].get_angular_velocity()), expected);
+        return;
+    }
+    panic!("no speed gives an equal torque");
 }

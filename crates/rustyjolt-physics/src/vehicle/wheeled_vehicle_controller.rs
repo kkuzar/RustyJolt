@@ -422,7 +422,7 @@ impl WheeledVehicleController {
         &self.differentials
     }
 
-    /// The differentials. Changes work from the next step; their wheel indices must stay valid.
+    /// The differentials. Changes work from the next step. One with a wheel index that does not exist drives nothing.
     pub fn get_differentials_mut(&mut self) -> &mut Vec<VehicleDifferentialSettings> {
         &mut self.differentials
     }
@@ -437,26 +437,25 @@ impl WheeledVehicleController {
         self.differential_limited_slip_ratio = ratio;
     }
 
-    /// Replaces the function that limits the impulses of the tires: by default friction times suspension impulse.
+    /// Replaces the function that limits the impulses of the tires: by default friction times suspension impulse. It
+    /// runs while the solver holds the bodies and the constraints, so it must not call the physics system: that can panic
+    /// or can wait for ever.
     pub fn set_tire_max_impulse_callback(&mut self, callback: Box<TireMaxImpulseCallback>) {
         self.tire_max_impulse_callback = callback;
     }
 
-    /// The average speed of the driven wheels, as revolutions per minute at the clutch. 0 without driven wheels, where
-    /// C++ divides 0 by 0.
+    /// The average speed of the driven wheels, as revolutions per minute at the clutch. NaN without driven wheels, as
+    /// C++, which divides 0 by 0.
     pub fn get_wheel_speed_at_clutch(&self, vehicle: &Vehicle) -> f32 {
         let mut speed = 0.0;
         let mut num_driven_wheels = 0;
-        for d in &self.differentials {
+        for d in self.usable_differentials() {
             for wheel in [d.left_wheel, d.right_wheel] {
                 if wheel >= 0 {
                     speed += vehicle.wheels[wheel as usize].angular_velocity * d.differential_ratio;
                     num_driven_wheels += 1;
                 }
             }
-        }
-        if num_driven_wheels == 0 {
-            return 0.0;
         }
         speed / num_driven_wheels as f32
             * VehicleEngine::ANGULAR_VELOCITY_TO_RPM
@@ -473,11 +472,19 @@ impl WheeledVehicleController {
         }
     }
 
+    /// The differentials whose wheels exist. The indices can be changed after `new`, and C++ does not examine them.
+    fn usable_differentials(&self) -> impl Iterator<Item = &VehicleDifferentialSettings> {
+        let wheels = self.wheels.len() as i32;
+        self.differentials
+            .iter()
+            .filter(move |d| [d.left_wheel, d.right_wheel].iter().all(|w| (-1..wheels).contains(w)))
+    }
+
     /// The differentials that have wheels, with the part of the engine torque of each.
     fn driven_differentials(&self, vehicle: &Vehicle) -> Vec<DrivenDifferential> {
         let mut driven = Vec::with_capacity(self.differentials.len());
         let (mut omega_min, mut omega_max) = (f32::MAX, 0.0_f32);
-        for d in &self.differentials {
+        for d in self.usable_differentials() {
             let mut omega = 0.0;
             let mut count = 0;
             for wheel in [d.left_wheel, d.right_wheel] {
@@ -527,7 +534,9 @@ impl WheeledVehicleController {
         }
 
         debug_assert!(
-            driven.is_empty() || (driven.iter().fold(0.0, |sum, d| sum + d.torque_ratio) - 1.0_f32).abs() < 1.0e-6
+            driven.is_empty()
+                || self.usable_differentials().count() < self.differentials.len()
+                || (driven.iter().fold(0.0, |sum, d| sum + d.torque_ratio) - 1.0_f32).abs() < 1.0e-6
         );
         driven
     }
@@ -639,8 +648,8 @@ impl WheeledVehicleController {
         a[(engine, engine)] = 1.0 + dt_div_ie * clutch_strength;
         b[(engine, 0)] = engine_velocity + dt_div_ie * engine_torque;
 
+        // A very strong clutch gets here. C++ asserts, and without assertions lets the engine run free
         if !gaussian_elimination(&mut a, &mut b, 1.0e-16) {
-            debug_assert!(false, "New engine/wheel speeds could not be calculated!");
             return false;
         }
 
