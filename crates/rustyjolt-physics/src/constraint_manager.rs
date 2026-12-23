@@ -12,6 +12,7 @@ use rustyjolt_core::{
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind, Result};
+use std::ops::{Deref, DerefMut};
 use std::sync::PoisonError;
 
 /// The number of a constraint in a [`PhysicsSystem`]. It is never used again.
@@ -22,8 +23,40 @@ struct Entry {
     id: ConstraintId,
     /// Finds a thread that uses this constraint twice.
     context: PhysicsLockContext,
-    /// Step listeners and jobs change the constraint through `&self`. Two jobs never wait for one.
-    constraint: Mutex<Box<dyn Constraint>>,
+    /// Step listeners and jobs change the constraint through `&self`. Two jobs never wait for one. `None` while a batch of
+    /// a large island has it.
+    constraint: Mutex<Option<Box<dyn Constraint>>>,
+}
+
+/// A locked constraint.
+pub struct ConstraintGuard<'a>(MutexGuard<'a, Option<Box<dyn Constraint>>>);
+
+const IN_BATCH: &str = "no one else uses the constraints of a batch";
+
+impl Deref for ConstraintGuard<'_> {
+    type Target = dyn Constraint;
+
+    fn deref(&self) -> &Self::Target {
+        &**self.0.as_ref().expect(IN_BATCH)
+    }
+}
+
+impl DerefMut for ConstraintGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut **self.0.as_mut().expect(IN_BATCH)
+    }
+}
+
+/// The constraints of a batch of a large island, with their places in the list. It has them from the first to the last
+/// iteration of a phase, so that not every iteration locks them.
+#[derive(Default)]
+pub struct BatchConstraints(Vec<(u32, Box<dyn Constraint>)>);
+
+impl BatchConstraints {
+    /// The constraints.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut dyn Constraint> {
+        self.0.iter_mut().map(|(_, constraint)| &mut **constraint as &mut dyn Constraint)
+    }
 }
 
 /// The constraints. The order is that of C++: the last one takes the place of one that is removed.
@@ -54,8 +87,21 @@ impl ConstraintList {
     }
 
     /// One constraint, for a job.
-    pub fn lock(&self, index: u32) -> MutexGuard<'_, Box<dyn Constraint>> {
-        self.constraints[index as usize].constraint.lock().unwrap_or_else(PoisonError::into_inner)
+    pub fn lock(&self, index: u32) -> ConstraintGuard<'_> {
+        ConstraintGuard(self.constraints[index as usize].constraint.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Moves constraints into a batch.
+    pub fn take_batch(&self, constraints: &[AtomicU32], batch: &mut BatchConstraints) {
+        debug_assert!(batch.0.is_empty());
+        batch
+            .0
+            .extend(constraints.iter().map(|c| c.load(Relaxed)).map(|i| (i, self.lock(i).0.take().expect(IN_BATCH))));
+    }
+
+    /// Moves the constraints of a batch back.
+    pub fn put_batch(&self, batch: &mut BatchConstraints) {
+        batch.0.drain(..).for_each(|(i, constraint)| *self.lock(i).0 = Some(constraint));
     }
 
     /// Calls `f` with a constraint, `None` when it does not exist. Another thread waits until `f` ends, but `f` panics
@@ -67,12 +113,12 @@ impl ConstraintList {
         context.check("with_constraint for a constraint that this thread uses");
         let _constraint_scope = context.enter_step();
         let _system_scope = self.context.map(PhysicsLockContext::enter_step);
-        Some(f(&mut **self.lock(index)))
+        Some(f(&mut *self.lock(index)))
     }
 
     /// Locks the constraints of an island that is not split, for all its iterations. No other job waits for them,
     /// because a constraint is in one island. Drop them before a callback of the user runs.
-    pub fn lock_island(&self, constraints: &[AtomicU32]) -> Vec<MutexGuard<'_, Box<dyn Constraint>>> {
+    pub fn lock_island(&self, constraints: &[AtomicU32]) -> Vec<ConstraintGuard<'_>> {
         constraints.iter().map(|c| self.lock(c.load(Relaxed))).collect()
     }
 
@@ -185,7 +231,7 @@ impl ConstraintManager {
             let place = list.len();
             list.places.insert(id, place);
             let context = PhysicsLockContext::unique();
-            list.constraints.push(Entry { id, context, constraint: Mutex::new(constraint) });
+            list.constraints.push(Entry { id, context, constraint: Mutex::new(Some(constraint)) });
             id
         };
         constraints.into_iter().map(add).collect()
@@ -200,7 +246,7 @@ impl ConstraintManager {
             if let Some(moved) = list.constraints.get(place as usize).map(|entry| entry.id) {
                 list.places.insert(moved, place);
             }
-            Some(removed.constraint.into_inner().unwrap_or_else(PoisonError::into_inner))
+            removed.constraint.into_inner().unwrap_or_else(PoisonError::into_inner)
         };
         ids.iter().map(remove).collect()
     }
@@ -225,7 +271,7 @@ impl ConstraintManager {
     /// Saves the state of the constraints with their places in the list.
     pub fn save_state(&self, stream: &mut StateRecorder, filter: Option<&dyn StateRecorderFilter>) -> Result<()> {
         let (list, _scope) = self.lock("PhysicsSystem::save_state");
-        let should_save = |i: &u32| filter.is_none_or(|filter| filter.should_save_constraint(&**list.lock(*i)));
+        let should_save = |i: &u32| filter.is_none_or(|filter| filter.should_save_constraint(&*list.lock(*i)));
         let places: Vec<u32> = (0..list.len()).filter(should_save).collect();
         (places.len() as u32).save_binary_state(stream)?;
         places.into_iter().try_for_each(|i| {
