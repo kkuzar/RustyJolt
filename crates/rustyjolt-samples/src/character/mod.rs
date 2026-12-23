@@ -8,6 +8,7 @@
 mod character_base_test;
 mod character_gathering_test;
 mod character_test;
+mod character_virtual_test;
 
 use crate::registry::{Entry, Port};
 
@@ -21,7 +22,10 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "CharacterVirtualTest",
         "Character Virtual",
-        Port::Missing,
+        Port::State(
+            || Box::<character_virtual_test::CharacterVirtualTest>::default(),
+            "it draws the shape of the character with `Shape::Draw`, which is not there yet",
+        ),
         "Shows the CharacterVirtual class. Move around with the arrow keys, Shift for crouch and Ctrl for jump.",
     ),
     Entry::new(
