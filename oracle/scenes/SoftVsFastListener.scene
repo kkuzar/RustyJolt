@@ -1,0 +1,22 @@
+# Bodies with LinearCast hit soft bodies, with a listener that scales the masses, makes sensors and rejects
+steps 38
+time_step 0.033333335 3
+soft_body cloth 6 6 1 corners 0 8 0 rotation 0.156511436 0.378134331 0.060029520 0.910447722 fixed_position keep_rotation
+soft_body cloth 5 5 1 corners 10 8 0 rotation 0.156511436 0.378134331 0.060029520 0.910447722
+soft_body cloth 5 5 1 corners 14.3 8.05 0 rotation 0.156511436 0.378134331 0.060029520 0.910447722
+soft_body cloth 4 4 1 corners 22 8 0 rotation 0.156511436 0.378134331 0.060029520 0.910447722 iterations 3
+soft_body cloth 4 4 1.2 corners 22.2 6 0 rotation 0.156511436 0.378134331 0.060029520 0.910447722
+add static box 30 1 30 0.05  0 -1 0
+add dynamic sphere 0.6  -1.1 14 -0.3 velocity 0 -250 0 linear_cast
+add dynamic sphere 0.6  1.2 16 0.4 velocity 0 -300 0 linear_cast angular_velocity 20 5 -30
+add dynamic box 0.4 0.3 0.5 0.05  0.1 19 1.6 velocity 3 -400 0 angular_velocity 7 9 11 linear_cast restitution 0.8
+add dynamic sphere 0.6  12.1 13 0.2 velocity 0 -250 0 linear_cast angular_velocity 0 0 25
+add dynamic sphere 0.6  22.1 14 0.1 velocity 0 -350 0 linear_cast restitution 0.5
+add static box 3 0.2 3 0.05  10 10.5 0 sensor
+soft_listener 0 6 1
+soft_listener 0 7 2
+soft_listener 0 8 4
+soft_listener 1 9 3
+soft_listener 2 9 6
+soft_listener 3 10 5
+soft_listener 4 10 2
