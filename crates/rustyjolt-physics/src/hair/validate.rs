@@ -13,8 +13,6 @@ use rustyjolt_math::{Float3, Float4, Vec3};
 /// The count of a strand and the index of its material are one byte.
 const MAX_VERTICES_PER_STRAND: u32 = 255;
 const MAX_MATERIALS: usize = 256;
-/// Our limits of the grid: C++ has none.
-const MAX_GRID_SIZE: u32 = 1024;
 
 fn check(ok: bool, message: &'static str) -> Result<(), HairError> {
     if ok { Ok(()) } else { Err(HairError::Invalid(message.into())) }
@@ -107,22 +105,21 @@ impl HairSettings {
                 && self.skin_points.iter().all(|p| (p.triangle_index as usize) < num_triangles),
             "The skin points do not fit the strands and the scalp",
         )?;
+        // Only a skinned scalp reads the weights: those of its vertices, and the joint of one that is above 0
+        if !skinned {
+            return Ok(());
+        }
+        check(num_triangles > 0 && self.scalp_num_skin_weights_per_vertex > 0, "The skinning data is not complete")?;
+        let weights = self.scalp_vertices.len().checked_mul(self.scalp_num_skin_weights_per_vertex as usize);
+        let weights = weights.and_then(|n| self.scalp_skin_weights.get(..n));
+        check(weights.is_some(), "Too few skin weights")?;
         let num_joints = self.scalp_inverse_bind_pose.len();
         check(
-            self.scalp_skin_weights
-                .iter()
+            weights
+                .into_iter()
+                .flatten()
                 .all(|w| (w.joint_idx as usize) < num_joints || w.weight <= 0.0 || w.weight.is_nan()),
             "A skin weight has a bad joint index",
-        )?;
-        let weights = self.scalp_vertices.len().checked_mul(self.scalp_num_skin_weights_per_vertex as usize);
-        check(
-            !skinned || (num_triangles > 0 && self.scalp_num_skin_weights_per_vertex > 0),
-            "The skinning data is not complete",
-        )?;
-        check(
-            (!skinned && self.scalp_skin_weights.is_empty())
-                || weights.is_some_and(|n| n <= self.scalp_skin_weights.len()),
-            "Too few skin weights",
         )
     }
 
@@ -165,9 +162,8 @@ impl HairSettings {
         )?;
         let size = [self.grid_size.get_x(), self.grid_size.get_y(), self.grid_size.get_z()];
         check(
-            size.iter().all(|n| (2..=MAX_GRID_SIZE).contains(n))
-                && u64::from(self.num_grid_cells()) <= max_threads(HAIR_PER_GRID_CELL_BATCH),
-            "The grid must have 2 to 1024 cells per axis, and at most 2097120 cells",
+            size.iter().all(|&n| n >= 2) && u64::from(self.num_grid_cells()) <= max_threads(HAIR_PER_GRID_CELL_BATCH),
+            "The grid must have at least 2 cells per axis, and at most 2097120 cells",
         )
     }
 

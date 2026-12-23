@@ -53,7 +53,7 @@ type Change = fn(&mut HairSettings);
 
 #[test]
 fn validate_refuses_what_the_shaders_cannot_use() {
-    let refused: [Change; 35] = [
+    let refused: [Change; 34] = [
         |s| s.materials.clear(),
         |s| s.materials = vec![Material::default(); 257],
         |s| s.sim_strands.clear(),
@@ -78,7 +78,6 @@ fn validate_refuses_what_the_shaders_cannot_use() {
         |s| s.render_vertices[0].influences[2].vertex_index = 3,
         |s| s.scalp_triangles[0].idx[2] = 3,
         |s| s.grid_size = UVec4::new(1, 2, 2, 0),
-        |s| s.grid_size = UVec4::new(2, 1025, 2, 0),
         |s| {
             s.grid_size = UVec4::new(1024, 1024, 2, 0);
             s.neutral_density = vec![0.0; 2 << 20];
@@ -145,7 +144,7 @@ fn validate_refuses_what_the_shaders_cannot_use() {
 
 #[test]
 fn validate_accepts_the_limits() {
-    let accepted: [Change; 11] = [
+    let accepted: [Change; 14] = [
         |s| s.materials = vec![Material::default(); 256],
         |s| {
             s.sim_vertices = (0..255).map(|i| SVertex::new(Float3::new(i as f32, 0.0, 0.0), 0.0)).collect();
@@ -167,6 +166,16 @@ fn validate_accepts_the_limits() {
         |s| s.sim_vertices[1].inv_mass = f32::NAN,
         |s| s.scalp_skin_weights[2] = HairSkinWeight { joint_idx: 7, weight: -1.0 },
         |s| s.render_strands.push(RStrand::new(2, 2)),
+        // As C++: a long axis, a weight that no vertex has, and weights without joints
+        |s| {
+            s.grid_size = UVec4::new(2048, 2, 2, 0);
+            s.neutral_density = vec![0.0; 8192];
+        },
+        |s| s.scalp_skin_weights.push(HairSkinWeight { joint_idx: 7, weight: 1.0 }),
+        |s| {
+            s.scalp_inverse_bind_pose.clear();
+            s.scalp_skin_weights.truncate(2);
+        },
     ];
     for (index, change) in accepted.iter().enumerate() {
         let mut s = settings();
