@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::{BodyID, BodyPair, SubShapeID, SubShapeIDPair};
+use crate::contact_solver::{Points, transpose};
+use crate::{BodyID, BodyPair, Lanes, SubShapeID, SubShapeIDPair};
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_core::{KeyValue, StaticArray};
 use rustyjolt_math::Float3;
@@ -112,6 +113,33 @@ impl CachedManifold {
     }
 }
 
+/// A new manifold with its points in lanes, as [`MKeyValue::points_in_lanes`]. All impulses are 0.
+pub(crate) struct NewManifold {
+    pub next_with_same_body_pair: u32,
+    pub contact_normal: Lanes,
+    pub num_points: usize,
+    pub local: [Points; 2],
+}
+
+impl NewManifold {
+    pub(super) fn words(&self) -> u32 {
+        (HEAD_WORDS + self.num_points.max(1) * POINT_WORDS) as u32
+    }
+
+    #[inline(always)]
+    pub(super) fn store(&self, words: &[AtomicU32]) {
+        let [x, y, z, _] = self.contact_normal.to_array().map(f32::to_bits);
+        store(words, [self.next_with_same_body_pair, x, y, z, 0, 0, 0, (self.num_points as u32) << 16]);
+        let [[x1, y1, z1], [x2, y2, z2]] = self.local;
+        let (a, b) = (transpose([x1, y1, z1, x2]), transpose([y2, z2, Lanes::zero(), Lanes::zero()]));
+        let (points, _) = words[HEAD_WORDS..].as_chunks::<POINT_WORDS>();
+        for (words, (a, b)) in points.iter().zip(a.into_iter().zip(b)) {
+            let ([x1, y1, z1, x2], [y2, z2, _, _]) = (a.to_array(), b.to_array());
+            store(words, [x1, y1, z1, x2, y2, z2, 0.0].map(f32::to_bits));
+        }
+    }
+}
+
 /// An entry of the cache: a [`SubShapeIDPair`] and its [`CachedManifold`].
 #[derive(Clone, Copy)]
 pub struct MKeyValue<'a>(pub(super) KeyValue<'a, 4>);
@@ -178,6 +206,48 @@ impl<'a> MKeyValue<'a> {
         let words = self.0.value();
         let num_points = (words[FLAGS_AND_NUM_POINTS].load(Relaxed) >> 16) as usize;
         words[HEAD_WORDS..][..num_points * POINT_WORDS].as_chunks().0.iter().map(CachedContactPoint::load)
+    }
+
+    /// The points and impulses, one in each lane: the positions in the space of body 1 and 2. 0 behind the last point.
+    #[inline(always)]
+    pub(crate) fn points_in_lanes(&self) -> ([Points; 2], Lanes) {
+        let (points, _) = self.value()[HEAD_WORDS..].as_chunks::<POINT_WORDS>();
+        let row = |i: usize| match points.get(i) {
+            Some(p) => [
+                Lanes::new(float(p, 0), float(p, 1), float(p, 2), float(p, 3)),
+                Lanes::new(float(p, 4), float(p, 5), float(p, 6), 0.0),
+            ],
+            None => [Lanes::zero(); 2],
+        };
+        let [[a, e], [b, f], [c, g], [d, h]] = [row(0), row(1), row(2), row(3)];
+        let ([x1, y1, z1, x2], [y2, z2, lambdas, _]) = (transpose([a, b, c, d]), transpose([e, f, g, h]));
+        ([[x1, y1, z1], [x2, y2, z2]], lambdas)
+    }
+
+    /// The normal in the space of body 2.
+    #[inline(always)]
+    pub(crate) fn contact_normal(&self) -> Lanes {
+        let words = self.0.value();
+        Lanes::new(float(words, 1), float(words, 2), float(words, 3), 0.0)
+    }
+
+    /// The friction impulses and the angular friction impulse.
+    #[inline(always)]
+    pub(crate) fn friction_lambdas(&self) -> [f32; 3] {
+        let words = self.0.value();
+        [float(words, 4), float(words, 5), float(words, 6)]
+    }
+
+    /// See [`CachedManifold::next_with_same_body_pair`].
+    #[inline(always)]
+    pub(crate) fn next_with_same_body_pair(&self) -> u32 {
+        self.0.value()[0].load(Relaxed)
+    }
+
+    /// The number of contact points.
+    #[inline(always)]
+    pub(crate) fn num_points(&self) -> usize {
+        (self.0.value()[FLAGS_AND_NUM_POINTS].load(Relaxed) >> 16) as usize
     }
 
     /// The words of the manifold, to copy it.
@@ -262,5 +332,44 @@ impl BPKeyValue<'_> {
     #[inline]
     pub fn set_first_cached_manifold(&self, handle: u32) {
         self.0.value()[6].store(handle, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `NewManifold` writes the same words as `CachedManifold`.
+    #[test]
+    fn new_manifold_has_the_words_of_a_cached_manifold() {
+        for num_points in 0..=MAX_CONTACT_POINTS {
+            let value = |i: usize, k: usize| if i < num_points { (i * 6 + k) as f32 - 7.5 } else { 0.0 };
+            let lanes = |k: usize| Lanes::new(value(0, k), value(1, k), value(2, k), value(3, k));
+            let new = NewManifold {
+                next_with_same_body_pair: 12,
+                contact_normal: Lanes::new(0.6, -0.0, 0.8, 0.0),
+                num_points,
+                local: [[lanes(0), lanes(1), lanes(2)], [lanes(3), lanes(4), lanes(5)]],
+            };
+            let point = |i: usize| CachedContactPoint {
+                position1: Float3::new(value(i, 0), value(i, 1), value(i, 2)),
+                position2: Float3::new(value(i, 3), value(i, 4), value(i, 5)),
+                non_penetration_lambda: 0.0,
+            };
+            let cached = CachedManifold {
+                next_with_same_body_pair: 12,
+                contact_normal: Float3::new(0.6, -0.0, 0.8),
+                contact_points: (0..num_points).map(point).collect(),
+                ..Default::default()
+            };
+            assert_eq!(new.words(), cached.words());
+            // The old data must not stay
+            let memory = |words: u32| (0..words).map(|_| AtomicU32::new(!0)).collect::<Vec<_>>();
+            let (a, b) = (memory(new.words()), memory(cached.words()));
+            new.store(&a);
+            cached.store(&b);
+            let load = |words: &[AtomicU32]| words.iter().map(|word| word.load(Relaxed)).collect::<Vec<_>>();
+            assert_eq!(load(&a), load(&b), "{num_points} points");
+        }
     }
 }
