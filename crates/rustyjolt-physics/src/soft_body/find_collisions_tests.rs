@@ -240,6 +240,38 @@ fn compound(i: &mut In) -> (Shape, bool) {
     (shape, false)
 }
 
+/// `sHeightFieldOrMutable` of the oracle.
+fn height_field_or_mutable(i: &mut In) -> (Shape, bool) {
+    let static_only = int(i, 0, 1) == 0;
+    let shape = if static_only {
+        let n = int(i, 4, 7) as u32;
+        let sample = |i: &mut In| if int(i, 0, 11) == 0 { HeightFieldShape::NO_COLLISION_VALUE } else { i.f32() };
+        let samples = (0..n * n).map(|_| sample(i)).collect();
+        let scale = vec3(i);
+        let offset = -0.5 * (n - 1) as f32;
+        let offset = Vec3::new(offset, 0.0, offset) * scale;
+        let mut settings = HeightFieldShapeSettings::new(samples, offset, scale, n, Vec::new(), Vec::new());
+        settings.block_size = 2;
+        settings.create().unwrap()
+    } else {
+        let mut settings = MutableCompoundShapeSettings::default();
+        for _ in 0..4 {
+            let (position, half_extent) = (vec3(i), vec3(i));
+            let rotation = quat(i);
+            let shape = BoxShapeSettings::new(half_extent, 0.05, None).create().unwrap();
+            settings.base.add_shape(position, rotation, shape, 0);
+        }
+        let shape = settings.create().unwrap();
+        let compound = shape.as_mutable_compound().unwrap();
+        let position = vec3(i);
+        compound.modify_shape(1, position, quat(i), None).unwrap();
+        compound.remove_shape(0).unwrap();
+        shape
+    };
+    shape.set_user_data(int(i, 0, 7) as u64);
+    (shape, static_only)
+}
+
 fn mat44(o: &mut Out, m: Mat44) {
     (0..4).for_each(|c| (0..4).for_each(|r| o.f32(m[(r, c)])));
 }
@@ -258,7 +290,7 @@ fn leaves(o: &mut Out, shapes: &[LeafShape]) {
     }
 }
 
-fn collide(i: &mut In, o: &mut Out, dense: bool, in_compounds: bool) {
+fn collide(i: &mut In, o: &mut Out, dense: bool, in_compounds: bool, shape: fn(&mut In) -> (Shape, bool)) {
     let vs_broad_phase = if int(i, 0, 3) == 0 { int(i, 0, 63) } else { 63 } as u32;
     let pairs = if int(i, 0, 3) == 0 { int(i, 0, 511) } else { 511 } as u32;
     let layers = Arc::new(Layers { vs_broad_phase, pairs });
@@ -348,7 +380,7 @@ fn collide(i: &mut In, o: &mut Out, dense: bool, in_compounds: bool) {
         () => int(i, 0, 6),
     };
     for b in 0..num_bodies as usize {
-        let (shape, static_only) = if in_compounds { compound(i) } else { shape(i) };
+        let (shape, static_only) = shape(i);
         let p = vec3(i);
         let q = quat(i);
         let mut motion = [EMotionType::Static, EMotionType::Kinematic, EMotionType::Dynamic][int(i, 0, 2) as usize];
@@ -482,7 +514,15 @@ fn collide(i: &mut In, o: &mut Out, dense: bool, in_compounds: bool) {
 #[test]
 fn golden_soft_body_collide() {
     let golden = Golden::load("phys.soft_body_collide");
-    golden.check("collide", |i, o| collide(i, o, false, false));
-    golden.check("dense", |i, o| collide(i, o, true, false));
-    golden.check("compounds", |i, o| collide(i, o, false, true));
+    golden.check("collide", |i, o| collide(i, o, false, false, shape));
+    golden.check("dense", |i, o| collide(i, o, true, false, shape));
+    golden.check("compounds", |i, o| collide(i, o, false, true, compound));
+}
+
+#[test]
+fn golden_soft_body_collide_shapes() {
+    let golden = Golden::load("phys.soft_body_collide_shapes");
+    golden.check("height_fields_and_mutable_compounds", |i, o| {
+        collide(i, o, false, false, height_field_or_mutable);
+    });
 }

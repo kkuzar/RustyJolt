@@ -19,7 +19,6 @@ pub struct GetTrianglesContext<'a>(pub(super) Triangles<'a>);
 
 /// The triangles that were not returned yet. The larger variants are on the heap, so that the others stay small.
 #[derive(Default)]
-#[allow(dead_code, reason = "the shapes are not ported yet")]
 pub(super) enum Triangles<'a> {
     #[default]
     Empty,
