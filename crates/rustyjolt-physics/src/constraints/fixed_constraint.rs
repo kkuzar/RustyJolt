@@ -77,7 +77,7 @@ impl Constraint for FixedConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &self.anchors.setup(bodies);
         let [rotation1, rotation2] = rotations(bodies);
         let Anchors { point1, point2, .. } = self.anchors;
         self.rotation_constraint_part.calculate_constraint_properties(bodies, rotation1, rotation2);
@@ -85,19 +85,17 @@ impl Constraint for FixedConstraint {
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let mut velocities = VelocityPair::load(bodies);
-        self.rotation_constraint_part.warm_start(&mut velocities, warm_start_impulse_ratio);
-        self.point_constraint_part.warm_start(&mut velocities, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
+        self.rotation_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
+        self.point_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) -> bool {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let mut velocities = VelocityPair::load(bodies);
-        let rotated = self.rotation_constraint_part.solve_velocity_constraint(&mut velocities);
-        let moved = self.point_constraint_part.solve_velocity_constraint(&mut velocities);
-        velocities.store(bodies);
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
+        let rotated = self.rotation_constraint_part.solve_velocity_constraint(velocities);
+        let moved = self.point_constraint_part.solve_velocity_constraint(velocities);
+        velocities.store_all(bodies);
         rotated || moved
     }
 

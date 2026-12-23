@@ -123,29 +123,27 @@ impl Constraint for ConeConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
+        let bodies = &self.anchors.setup(bodies);
         let rotations = rotations(bodies);
         self.calculate_point_properties(bodies, rotations);
         self.calculate_rotation_properties(bodies, rotations);
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let mut velocities = VelocityPair::load(bodies);
-        self.point_constraint_part.warm_start(&mut velocities, warm_start_impulse_ratio);
-        self.angle_constraint_part.warm_start(&mut velocities, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
+        self.point_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
+        self.angle_constraint_part.warm_start(velocities, warm_start_impulse_ratio);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) -> bool {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let mut velocities = VelocityPair::load(bodies);
-        let mut applied = self.point_constraint_part.solve_velocity_constraint(&mut velocities);
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
+        let mut applied = self.point_constraint_part.solve_velocity_constraint(velocities);
         if self.angle_constraint_part.is_active() {
             let axis = self.world_space_rotation_axis;
-            applied |= self.angle_constraint_part.solve_velocity_constraint(&mut velocities, axis, 0.0, f32::MAX);
+            applied |= self.angle_constraint_part.solve_velocity_constraint(velocities, axis, 0.0, f32::MAX);
         }
-        velocities.store(bodies);
+        velocities.store_all(bodies);
         applied
     }
 

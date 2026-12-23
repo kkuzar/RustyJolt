@@ -147,25 +147,24 @@ impl Constraint for DistanceConstraint {
     }
 
     fn setup_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) {
-        self.calculate_constraint_properties(&(self as &dyn TwoBodyConstraint).bodies(bodies), delta_time);
+        let bodies = &self.anchors.setup(bodies);
+        self.calculate_constraint_properties(bodies, delta_time);
     }
 
     fn warm_start_velocity_constraint(&mut self, bodies: Bodies, warm_start_impulse_ratio: f32) {
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let mut velocities = VelocityPair::load(bodies);
-        self.axis_constraint.warm_start(&mut velocities, self.world_space_normal, warm_start_impulse_ratio);
-        velocities.store(bodies);
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
+        self.axis_constraint.warm_start(velocities, self.world_space_normal, warm_start_impulse_ratio);
+        velocities.store_all(bodies);
     }
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, _delta_time: f32) -> bool {
         if !self.axis_constraint.is_active() {
             return false;
         }
-        let bodies = &(self as &dyn TwoBodyConstraint).bodies(bodies);
-        let mut velocities = VelocityPair::load(bodies);
+        let velocities = &mut self.anchors.solver_bodies.load(bodies);
         let (normal, min_lambda, max_lambda) = (self.world_space_normal, self.min_lambda, self.max_lambda);
-        let applied = self.axis_constraint.solve_velocity_constraint(&mut velocities, normal, min_lambda, max_lambda);
-        velocities.store(bodies);
+        let applied = self.axis_constraint.solve_velocity_constraint(velocities, normal, min_lambda, max_lambda);
+        velocities.store_all(bodies);
         applied
     }
 
