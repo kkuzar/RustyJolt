@@ -9,120 +9,12 @@
 
 use crate::constraints_basic::offset_shape;
 use crate::constraints_hinge::{Layers, quat};
+use crate::draw_logger::DrawLogger;
 use crate::vec3;
-use rustyjolt_core::{HASH_SEED, hash_bytes};
-use rustyjolt_debug::*;
-use rustyjolt_geometry::AABox;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::{Golden, In, Out};
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-
-/// The minimum and maximum of NEON order -0 before 0, those of SSE do not.
-fn no_negative_zero(b: &AABox) -> AABox {
-    AABox { min: b.min + Vec3::zero(), max: b.max + Vec3::zero() }
-}
-
-/// The `Logger` of the oracle: a recorder, and beside its bytes what it does not record.
-struct Logger {
-    base: DebugRendererBase,
-    recorder: DebugRendererRecorder,
-    extra: Mutex<Vec<u32>>,
-    /// The geometries with their normalized bounds, by the number of the original one.
-    geometries: Mutex<BTreeMap<u64, GeometryRef>>,
-}
-
-impl Logger {
-    fn new() -> Self {
-        let logger = Self {
-            base: DebugRendererBase::default(),
-            recorder: DebugRendererRecorder::new(),
-            extra: Mutex::default(),
-            geometries: Mutex::default(),
-        };
-        logger.dynamic().initialize();
-        logger.recorder.take_bytes();
-        logger
-    }
-
-    fn dynamic(&self) -> &(dyn DebugRenderer + 'static) {
-        self
-    }
-
-    fn push(&self, words: impl IntoIterator<Item = u32>) {
-        self.extra.lock().unwrap().extend(words);
-    }
-
-    fn push_f32(&self, values: &[f32]) {
-        self.push(values.iter().map(|v| if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() }));
-    }
-
-    fn result(&self, o: &mut Out) {
-        self.recorder.end_frame();
-        let bytes = self.recorder.take_bytes();
-        o.u32(bytes.len() as u32);
-        o.u64(hash_bytes(&bytes, HASH_SEED));
-        let words = std::mem::take(&mut *self.extra.lock().unwrap());
-        let extra: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        o.u64(hash_bytes(&extra, HASH_SEED));
-    }
-}
-
-impl DebugRenderer for Logger {
-    fn base(&self) -> &DebugRendererBase {
-        &self.base
-    }
-
-    fn draw_line(&self, from: RVec3, to: RVec3, color: Color) {
-        self.recorder.draw_line(from, to, color);
-    }
-
-    fn draw_triangle(&self, vertices: [RVec3; 3], color: Color, cast_shadow: CastShadow) {
-        self.recorder.draw_triangle(vertices, color, cast_shadow);
-    }
-
-    fn create_triangle_batch(&self, triangles: &[Triangle]) -> Batch {
-        self.recorder.create_triangle_batch(triangles)
-    }
-
-    fn create_indexed_batch(&self, vertices: &[Vertex], indices: &[u32]) -> Batch {
-        self.recorder.create_indexed_batch(vertices, indices)
-    }
-
-    fn draw_geometry_with_bounds(&self, instance: &GeometryInstance, geometry: &GeometryRef) {
-        let normalized = self
-            .geometries
-            .lock()
-            .unwrap()
-            .entry(geometry.id())
-            .or_insert_with(|| {
-                let mut normalized = Geometry::new(no_negative_zero(&geometry.bounds));
-                normalized.lods.clone_from(&geometry.lods);
-                GeometryRef::new(normalized)
-            })
-            .clone();
-        let world = no_negative_zero(&instance.world_space_bounds);
-        for v in [world.min, world.max] {
-            self.push_f32(&[v.get_x(), v.get_y(), v.get_z()]);
-        }
-        self.push_f32(&[instance.lod_scale_sq]);
-        self.recorder.draw_geometry_with_bounds(instance, &normalized);
-    }
-
-    fn draw_text_3d(&self, position: RVec3, text: &str, color: Color, height: f32) {
-        #[cfg(not(feature = "double-precision"))]
-        self.push_f32(&[position[0], position[1], position[2]]);
-        #[cfg(feature = "double-precision")]
-        for i in 0..3 {
-            let bits = position[i].to_bits();
-            self.push([bits as u32, (bits >> 32) as u32]);
-        }
-        self.push([color.get_u32()]);
-        self.push_f32(&[height]);
-        self.push(text.bytes().map(u32::from));
-    }
-}
+use std::sync::Arc;
 
 fn body(i: &mut In) -> Body {
     let kind = i.u32();
@@ -180,7 +72,7 @@ fn draw<C: TwoBodyConstraint, S: TwoBodyConstraintSettings>(
     set_up(i, &mut c);
     c.setup_velocity_constraint(all, 1.0 / 60.0);
 
-    let logger = Logger::new();
+    let logger = DrawLogger::new();
     let renderer = logger.dynamic();
     c.draw_constraint(renderer, all);
     c.draw_constraint_limits(renderer, all);

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#include "Oracle.h"
+#include "DrawLogger.h"
 #include "OffsetShape.h"
-#include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
@@ -19,65 +18,8 @@
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/Renderer/DebugRendererRecorder.h>
-#include <sstream>
 
 namespace { // Other files have types and functions with these names
-
-/// A recorder, and beside its bytes what it does not record: the bounds and the LOD scale of a geometry, and the texts
-class Logger : public DebugRenderer
-{
-public:
-	Logger()												{ Initialize(); Take(); mExtra.clear(); }
-
-	virtual void	DrawLine(RVec3Arg inFrom, RVec3Arg inTo, ColorArg inColor) override { mRecorder.DrawLine(inFrom, inTo, inColor); }
-	virtual void	DrawTriangle(RVec3Arg inV1, RVec3Arg inV2, RVec3Arg inV3, ColorArg inColor, ECastShadow inCastShadow) override { mRecorder.DrawTriangle(inV1, inV2, inV3, inColor, inCastShadow); }
-	virtual Batch	CreateTriangleBatch(const Triangle *inTriangles, int inTriangleCount) override { return Base().CreateTriangleBatch(inTriangles, inTriangleCount); }
-	virtual Batch	CreateTriangleBatch(const Vertex *inVertices, int inVertexCount, const uint32 *inIndices, int inIndexCount) override { return Base().CreateTriangleBatch(inVertices, inVertexCount, inIndices, inIndexCount); }
-
-	virtual void	DrawText3D(RVec3Arg inPosition, const string_view &inString, ColorArg inColor, float inHeight) override
-	{
-		sPush(mExtra, inPosition);
-		sPush(mExtra, inColor.mU32);
-		sPush(mExtra, inHeight);
-		for (char c : inString)
-			mExtra.push_back(uint32(uint8(c)));
-	}
-
-	virtual void	DrawGeometry(RMat44Arg inModelMatrix, const AABox &inWorldSpaceBounds, float inLODScaleSq, ColorArg inModelColor, const GeometryRef &inGeometry, ECullMode inCullMode, ECastShadow inCastShadow, EDrawMode inDrawMode) override
-	{
-		// The minimum and maximum of NEON order -0 before 0, those of SSE do not
-		AABox &bounds = const_cast<Geometry *>(inGeometry.GetPtr())->mBounds;
-		bounds.mMin += Vec3::sZero();
-		bounds.mMax += Vec3::sZero();
-		AABox world = inWorldSpaceBounds;
-		world.mMin += Vec3::sZero();
-		world.mMax += Vec3::sZero();
-		sPush(mExtra, world.mMin);
-		sPush(mExtra, world.mMax);
-		sPush(mExtra, inLODScaleSq);
-		mRecorder.DrawGeometry(inModelMatrix, inWorldSpaceBounds, inLODScaleSq, inModelColor, inGeometry, inCullMode, inCastShadow, inDrawMode);
-	}
-
-	std::string		Take()									{ std::string bytes = mData.str(); mData.str({}); return bytes; }
-
-	/// The end of a frame and what was drawn since the last call
-	void			Result(Out &o)
-	{
-		mRecorder.EndFrame();
-		std::string bytes = Take();
-		o(uint32(bytes.size()), uint64(HashBytes(bytes.data(), uint(bytes.size()))), uint64(HashBytes(mExtra.data(), uint(4 * mExtra.size()))));
-		mExtra.clear();
-	}
-
-private:
-	DebugRenderer &	Base()									{ return mRecorder; }
-
-	std::ostringstream		mData;
-	StreamOutWrapper		mStream { mData };
-	DebugRendererRecorder	mRecorder { mStream };
-	Words					mExtra;
-};
 
 struct Layers final : BroadPhaseLayerInterface
 {
@@ -143,7 +85,7 @@ void sDraw(In &i, Out &o, FillSettings inFill, SetUp inSetUp, int inMaxFixed = 4
 	inSetUp(i, *c);
 	c->SetupVelocityConstraint(1.0f / 60.0f);
 
-	Logger logger;
+	DrawLogger logger;
 	c->DrawConstraint(&logger);
 	c->DrawConstraintLimits(&logger);
 	c->DrawConstraintReferenceFrame(&logger);

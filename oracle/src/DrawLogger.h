@@ -8,7 +8,8 @@
 #include <Jolt/Renderer/DebugRendererRecorder.h>
 #include <sstream>
 
-/// A recorder, and beside its bytes what it does not record: the bounds and the LOD scale of a geometry. It is
+/// A recorder, and beside its bytes what it does not record: the bounds and the LOD scale of a geometry, and the
+/// texts. It is
 /// `DebugRenderer::sInstance` as long as it lives. `tests/golden/draw_logger.rs` is the same in Rust
 class DrawLogger : public DebugRenderer
 {
@@ -19,7 +20,14 @@ public:
 	virtual void	DrawTriangle(RVec3Arg inV1, RVec3Arg inV2, RVec3Arg inV3, ColorArg inColor, ECastShadow inCastShadow) override { mRecorder.DrawTriangle(inV1, inV2, inV3, inColor, inCastShadow); }
 	virtual Batch	CreateTriangleBatch(const Triangle *inTriangles, int inTriangleCount) override { return Base().CreateTriangleBatch(inTriangles, inTriangleCount); }
 	virtual Batch	CreateTriangleBatch(const Vertex *inVertices, int inVertexCount, const uint32 *inIndices, int inIndexCount) override { return Base().CreateTriangleBatch(inVertices, inVertexCount, inIndices, inIndexCount); }
-	virtual void	DrawText3D(RVec3Arg inPosition, const string_view &inString, ColorArg inColor, float inHeight) override { mRecorder.DrawText3D(inPosition, inString, inColor, inHeight); }
+	virtual void	DrawText3D(RVec3Arg inPosition, const string_view &inString, ColorArg inColor, float inHeight) override
+	{
+		sPush(mExtra, inPosition);
+		sPush(mExtra, inColor.mU32);
+		sPush(mExtra, inHeight);
+		for (char c : inString)
+			mExtra.push_back(uint32(uint8(c)));
+	}
 
 	virtual void	DrawGeometry(RMat44Arg inModelMatrix, const AABox &inWorldSpaceBounds, float inLODScaleSq, ColorArg inModelColor, const GeometryRef &inGeometry, ECullMode inCullMode, ECastShadow inCastShadow, EDrawMode inDrawMode) override
 	{
