@@ -76,7 +76,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "BigWorldTest",
         "Big World",
-        Port::State(|| Box::<big_world::BigWorldTest>::default(), "Shape::Draw is not ported"),
+        Port::Equal(|| Box::<big_world::BigWorldTest>::default()),
         "Tests the stability of a pile of ragdolls on a terrain at various distances from the origin.\nRenders far away ragdoll piles at the origin in wireframe.",
     ),
 ];
