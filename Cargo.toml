@@ -17,6 +17,8 @@ rustyjolt-math = { path = "crates/rustyjolt-math" }
 rustyjolt-physics = { path = "crates/rustyjolt-physics" }
 rustyjolt-stream = { path = "crates/rustyjolt-stream" }
 rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
+# The only external crate of the engine
+wide = { version = "1.8", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
