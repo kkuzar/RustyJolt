@@ -292,10 +292,18 @@ fn custom(i: &mut In, o: &mut Out) {
 
     let others: Vec<BodyID> = (0..i.u32())
         .map(|_| {
-            let shape = if i.u32() == 0 {
-                SphereShapeSettings::new(i.f32(), None).create()
-            } else {
-                BoxShapeSettings::new(vec3(i), 0.05, None).create()
+            let shape = match i.u32() {
+                0 | 1 => SphereShapeSettings::new(i.f32(), None).create(),
+                2 => BoxShapeSettings::new(vec3(i), 0.05, None).create(),
+                _ => {
+                    let mut compound = StaticCompoundShapeSettings::default();
+                    for _ in 0..3 {
+                        let (position, rotation) = (vec3(i), quat(i));
+                        let child = BoxShapeSettings::new(vec3(i), 0.05, None).create().unwrap();
+                        compound.base.add_shape(position, rotation, child, 0);
+                    }
+                    compound.create()
+                }
             };
             let position = base + vec3(i);
             let rotation = quat(i);
@@ -632,4 +640,17 @@ fn wrong_arguments_of_a_custom_update() {
         assert!(system.custom_update_soft_body(soft, delta_time).is_err());
     }
     assert_eq!(system.custom_update_soft_body(soft, 0.02), Ok(()));
+}
+
+/// The settings do not allow this, but the update must end.
+#[test]
+fn a_body_without_vertices_and_groups() {
+    let system = new_system();
+    let mut settings = SoftBodySharedSettings::create_cube(2, 1.0).unwrap();
+    settings.optimize().unwrap();
+    let creation = SoftBodyCreationSettings::new(Arc::new(settings), RVec3::zero(), Quat::identity(), LAYER);
+    let id = system.get_body_interface().create_soft_body(&creation).unwrap();
+    with_soft_body(&system, id, |motion, _| *motion = SoftBodyMotionProperties::default());
+    system.custom_update_soft_body(id, 0.02).unwrap();
+    assert_eq!(system.get_body_interface().get_position(id), RVec3::zero());
 }

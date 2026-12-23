@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/SoftBody/SoftBodyContactListener.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
@@ -285,10 +286,22 @@ void sCustom(In &i, Out &o)
 	for (int b = 0; b < num_others; ++b)
 	{
 		RefConst<Shape> shape;
-		if (i.Int(0, 1) == 0)
+		int kind = i.Int(0, 3);
+		if (kind <= 1)
 			shape = new SphereShape(i.Range(0.1f, 0.5f));
-		else
+		else if (kind == 2)
 			shape = new BoxShape(i.V3(0.1f, 0.5f), 0.05f);
+		else
+		{
+			StaticCompoundShapeSettings compound;
+			for (int c = 0; c < 3; ++c)
+			{
+				Vec3 child = i.V3(-0.5f, 0.5f);
+				Quat child_rotation = i.Rot();
+				compound.AddShape(child, child_rotation, new BoxShape(i.V3(0.1f, 0.3f), 0.05f));
+			}
+			shape = compound.Create().Get();
+		}
 		Vec3 p = i.V3(-0.8f, 0.8f);
 		Quat q = i.Rot();
 		BodyCreationSettings other(shape, base + p, q, EMotionType(i.Int(0, 2)), 0);

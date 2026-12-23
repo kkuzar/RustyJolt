@@ -68,7 +68,8 @@ impl States {
             num_parallel_groups,
             num_iterations,
             num_sensors: zero(),
-            state: AtomicU32::new(COLLIDE_VERTICES),
+            // Without vertices no thread would get work
+            state: AtomicU32::new(if num_vertices == 0 { DONE } else { COLLIDE_VERTICES }),
             next_vertex: zero(),
             num_vertices_processed: zero(),
             next_sensor: zero(),

@@ -90,7 +90,13 @@ impl SoftBodyUpdate {
         let gravity = center_of_mass_transform.multiply_3x3_transposed(soft_body.get_gravity_factor() * gravity);
         let iterations = motion.num_iterations as f32;
         let sub_step_delta_time = delta_time / iterations;
-        let num_parallel_groups = motion.layout.rods.len() as u32 - 1;
+        let num_parallel_groups = (motion.layout.rods.len() as u32).saturating_sub(1);
+        let output = OnceLock::new();
+        if motion.vertices.is_empty() {
+            // The update is done
+            let (velocity_changes, delta_position, can_sleep) = (Vec::new(), Vec3::zero(), ECanSleep::CannotSleep);
+            let _ = output.set(Output { velocity_changes, delta_position, can_sleep });
+        }
         Self {
             body_id: soft_body.get_id(),
             center_of_mass_transform,
@@ -110,12 +116,12 @@ impl SoftBodyUpdate {
             sub_step_delta_time,
             is_flat: num_parallel_groups == 0,
             states: States::new(motion.vertices.len() as u32, num_parallel_groups, motion.num_iterations),
-            motion,
             bodies: RwLock::default(),
             planes: Mutex::default(),
             touched_sensors: Mutex::default(),
             solver: OnceLock::new(),
-            output: OnceLock::new(),
+            output,
+            motion,
         }
     }
 
