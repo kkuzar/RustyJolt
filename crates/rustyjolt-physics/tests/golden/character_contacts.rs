@@ -501,6 +501,34 @@ impl World {
     }
 }
 
+/// A scaled compound of boxes and a compound of boxes.
+fn compound(s: &mut Script) -> Shape {
+    // Any rotation only allows a uniform scale
+    let uniform = s.u(2) == 0;
+    let add = |s: &mut Script, settings: &mut CompoundShapeSettings, axis: Vec3, child: Shape| {
+        let position = s.v(-0.8, 0.8);
+        let rotation = if uniform {
+            s.rot()
+        } else if s.u(2) == 0 {
+            Quat::identity()
+        } else {
+            Quat::rotation(axis, 0.5 * std::f32::consts::PI)
+        };
+        settings.add_shape(position, rotation, child, 0);
+    };
+    let create = |base| StaticCompoundShapeSettings { base }.create().unwrap();
+    let (mut inner, mut outer) = (CompoundShapeSettings::default(), CompoundShapeSettings::default());
+    for _ in 0..2 {
+        let child = shape(s, 1);
+        add(s, &mut inner, Vec3::axis_z(), child);
+    }
+    add(s, &mut outer, Vec3::axis_y(), create(inner));
+    let child = shape(s, 1);
+    add(s, &mut outer, Vec3::axis_x(), child);
+    let scale = if uniform { Vec3::replicate(s.f(0.5, 1.5)) } else { s.v(0.5, 1.5) };
+    ScaledShape::new(create(outer), scale).unwrap().into()
+}
+
 fn put_contact(o: &mut Out, c: &CharacterContact) {
     o.u32s(&[
         c.key.body_b.get_index_and_sequence_number(),
@@ -570,6 +598,11 @@ fn contacts(i: &mut In, o: &mut Out) {
 fn sweep(i: &mut In, o: &mut Out) {
     let World { mut s, system, listener, mut character, _others, ignored } = World::new(i.u32());
     let filters = CharacterFilters { body: &ignored, ..Default::default() };
+    // To cast each child for the character padding
+    if s.u(2) == 0 {
+        let shape = compound(&mut s);
+        assert!(character.set_shape(&system, &shape, f32::MAX, &filters));
+    }
     let shape = character.get_shape().clone();
     let mut contacts = Vec::new();
     let position = character.get_position();

@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/TriangleShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
@@ -94,6 +95,25 @@ static ShapeRefC sShape(Script &s, uint32 inKind)
 		return new RotatedTranslatedShape(position, rotation, new ScaledShape(inner, Vec3::sReplicate(scale)));
 	}
 	}
+}
+
+/// A scaled compound of boxes and a compound of boxes
+static ShapeRefC sCompound(Script &s)
+{
+	// Any rotation only allows a uniform scale
+	bool uniform = s(2) == 0;
+	auto rotation = [&s, uniform](Vec3Arg inAxis) { return uniform? s.Rot() : s(2) == 0? Quat::sIdentity() : Quat::sRotation(inAxis, 0.5f * JPH_PI); };
+	auto add = [&s, &rotation](CompoundShapeSettings &ioSettings, Vec3Arg inAxis, const Shape *inShape) {
+		Vec3 position = s.V(-0.8f, 0.8f);
+		ioSettings.AddShape(position, rotation(inAxis), inShape);
+	};
+	StaticCompoundShapeSettings inner, outer;
+	for (int i = 0; i < 2; ++i)
+		add(inner, Vec3::sAxisZ(), sShape(s, 1));
+	add(outer, Vec3::sAxisY(), inner.Create().Get());
+	add(outer, Vec3::sAxisX(), sShape(s, 1));
+	Vec3 scale = uniform? Vec3::sReplicate(s.F(0.5f, 1.5f)) : s.V(0.5f, 1.5f);
+	return new ScaledShape(outer.Create().Get(), scale);
 }
 
 class Listener : public CharacterContactListener
@@ -420,6 +440,10 @@ static void sSweep(In &i, Out &o)
 	CharacterVirtual &c = *w.mCharacter;
 	TempAllocatorMalloc allocator;
 	IgnoreSingleBodyFilter body_filter(w.mIgnored);
+
+	// To cast each child for the character padding
+	if (s(2) == 0)
+		c.SetShape(sCompound(s), FLT_MAX, { }, { }, body_filter, { }, allocator);
 
 	CharacterVirtual::TempContactList contacts(allocator);
 	c.GetContactsAtPosition(c.GetPosition(), Vec3::sZero(), c.GetShape(), contacts, { }, { }, body_filter, { });

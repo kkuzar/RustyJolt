@@ -39,3 +39,8 @@ fn cv_platform() {
 fn cv_crowd() {
     check("CvCrowd");
 }
+
+#[test]
+fn compound() {
+    check("CvCompound");
+}

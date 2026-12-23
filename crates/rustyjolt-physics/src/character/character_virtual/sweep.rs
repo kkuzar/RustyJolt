@@ -45,8 +45,18 @@ fn correct_fraction_for_character_padding(
             polygon,
             fraction,
         ),
-        // C++ also casts each child of a compound, which is not ported yet. Other shapes are not supported
-        _ => false,
+        // Each child runs, also after a hit
+        _ if shape.get_type() == EShapeType::Compound => shape.compound_sub_shapes().iter().fold(false, |hit, s| {
+            hit | correct_fraction_for_character_padding(
+                s.get_shape(),
+                start * s.get_local_transform_no_scale(scale),
+                displacement,
+                s.transform_scale(scale),
+                polygon,
+                fraction,
+            )
+        }),
+        _ => false, // Not supported, as in C++
     }
 }
 
