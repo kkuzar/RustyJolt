@@ -16,6 +16,8 @@ pub(super) struct Anchors {
     pub(super) body2: BodyID,
     pub(super) point1: Vec3,
     pub(super) point2: Vec3,
+    /// For the velocity phase.
+    pub(super) solver_bodies: SolverBodies,
 }
 
 /// The point relative to the center of mass of the body.
@@ -34,7 +36,16 @@ impl Anchors {
             body2: body2.get_id(),
             point1: local_point(space, points[0], body1),
             point2: local_point(space, points[1], body2),
+            solver_bodies: SolverBodies::default(),
         }
+    }
+
+    /// For [`Constraint::setup_velocity_constraint`]: finds the bodies and reads what does not change during a step.
+    #[inline(always)]
+    pub(super) fn setup<'a>(&mut self, bodies: Bodies<'a>) -> [BodyStep<'a>; 2] {
+        let bodies = two_bodies([self.body1, self.body2], bodies);
+        self.solver_bodies = SolverBodies::new(&bodies);
+        bodies
     }
 
     /// For [`Constraint::notify_shape_changed`]. The world has an invalid ID, and its shape never changes.
