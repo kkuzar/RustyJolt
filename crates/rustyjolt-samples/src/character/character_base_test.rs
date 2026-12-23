@@ -5,6 +5,7 @@
 
 //! The test scene of the character samples. C++: `CharacterBaseTest`.
 
+use crate::assets::read_asset;
 use crate::{CameraState, Error, InputParams, Key, PreUpdateParams, SampleContext, Setting, Value, layers};
 use rustyjolt_debug::{CastShadow, DrawMode};
 use rustyjolt_geometry::{AABox, IndexedTriangle, Plane, Triangle};
@@ -12,7 +13,7 @@ use rustyjolt_math::{
     Color, Float3, JPH_PI, Mat44, Quat, RMat44, RVec3, Vec3, cos, degrees_to_radians, sin, std_max, std_min, tan,
 };
 use rustyjolt_physics::*;
-use rustyjolt_stream::{BinaryState, StreamIn};
+use rustyjolt_stream::{BinaryState, Factory, HasRTTI, StreamIn, read_object_complete};
 use std::io::Result;
 use std::sync::Arc;
 
@@ -22,9 +23,15 @@ const HEIGHT_CROUCHING: f32 = 0.8;
 const RADIUS_CROUCHING: f32 = 0.3;
 const INNER_SHAPE_FRACTION: f32 = 0.9;
 
-/// C++ can also load `Terrain1` and `Terrain2`, which needs the object stream.
-const SCENES: [&str; 5] =
-    ["PerlinMesh", "PerlinHeightField", "ObstacleCourse", "InitiallyIntersecting", "InitiallyIntersecting2"];
+const SCENES: [&str; 7] = [
+    "PerlinMesh",
+    "PerlinHeightField",
+    "ObstacleCourse",
+    "InitiallyIntersecting",
+    "InitiallyIntersecting2",
+    "Terrain1",
+    "Terrain2",
+];
 
 const RAMP_BLOCKS_TIME: f32 = 5.0;
 
@@ -220,7 +227,8 @@ impl CharacterBaseTest {
                 settings.rotation = rotation(-75.0);
                 add(context, &settings, EActivation::DontActivate)?;
             }
-            _ => self.obstacle_course(context)?,
+            "ObstacleCourse" => self.obstacle_course(context)?,
+            name => load_scene(context, name)?,
         }
         Ok(())
     }
@@ -888,6 +896,36 @@ pub(super) fn draw_padded_character(context: &SampleContext, shape: &Shape, padd
         }
         _ => {}
     }
+}
+
+/// A scene of `legacy/Assets`, all static.
+fn load_scene(context: &SampleContext, name: &str) -> std::result::Result<(), Error> {
+    let mut factory = Factory::default();
+    for rtti in [
+        PhysicsScene::RTTI,
+        BodyCreationSettings::RTTI,
+        PhysicsMaterialSimple::RTTI,
+        BoxShapeSettings::RTTI,
+        SphereShapeSettings::RTTI,
+        CapsuleShapeSettings::RTTI,
+        TaperedCapsuleShapeSettings::RTTI,
+        ConvexHullShapeSettings::RTTI,
+        StaticCompoundShapeSettings::RTTI,
+        RotatedTranslatedShapeSettings::RTTI,
+        ScaledShapeSettings::RTTI,
+        MeshShapeSettings::RTTI,
+        HeightFieldShapeSettings::RTTI,
+    ] {
+        assert!(factory.register(rtti), "a class is there twice");
+    }
+    let data = read_asset(&format!("{}.bof", name.to_ascii_lowercase()))?;
+    let mut scene = Arc::unwrap_or_clone(read_object_complete::<PhysicsScene>(&data, &factory)?);
+    scene.fix_invalid_scales();
+    for body in &mut scene.bodies {
+        body.object_layer = layers::NON_MOVING;
+        body.friction = 0.5;
+    }
+    Ok(scene.create_bodies(&context.system)?)
 }
 
 fn fixed(shape: impl Into<Shape>, position: RVec3, rotation: Quat) -> BodyCreationSettings {
