@@ -325,8 +325,8 @@ struct World
 			CharacterVirtual::Constraint constraint;
 			constraint.mContact = &c;
 			Vec3 velocity = s.V(5);
-			// Not pushed at all
-			if (s(8) == 0)
+			// Not pushed at all. C++ divides 0 by 0 when such a body has no translation.
+			if (s(8) == 0 && c.mBodyB != mBodies[5])
 				velocity = c.mLinearVelocity;
 			float dt = s(2) == 0? 1.0f / 60.0f : s.F(0.001f, 0.1f);
 			o(mCharacter->HandleContact(velocity, constraint, dt));
