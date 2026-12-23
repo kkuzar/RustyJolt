@@ -107,6 +107,7 @@ impl Sample for WaterShapeTest {
             &SpecifiedBroadPhaseLayerFilter(layers::broad_phase_layers::MOVING),
             &SpecifiedObjectLayerFilter(layers::MOVING),
         );
+        // C++ applies the impulse in the collector, during the query
         let gravity = context.system.get_gravity();
         for &id in &collector.hits {
             let Some(mut lock) = context.system.get_body_lock_interface().write(id) else { continue };
