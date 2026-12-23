@@ -112,6 +112,11 @@ impl SoftScene {
                     settings.calculate_skinned_constraint_normals().unwrap();
                     optimize = true;
                 }
+                "skin_free" => {
+                    let k: u32 = line.get();
+                    settings.skinned_constraints.retain(|s| s.vertex % k != 0);
+                    settings.calculate_skinned_constraint_normals().unwrap();
+                }
                 "volume_compliance" => {
                     let compliance = line.get();
                     settings.volume_constraints.iter_mut().for_each(|v| v.compliance = compliance);
