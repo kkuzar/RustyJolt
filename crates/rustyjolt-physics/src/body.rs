@@ -1423,9 +1423,8 @@ impl<'a> BodyMut<'a> {
             body.set_angular_damping(settings.angular_damping);
             body.set_max_linear_velocity(settings.max_linear_velocity);
             body.set_max_angular_velocity(settings.max_angular_velocity);
-            // `set_linear_velocity` is not for a body that is static now
-            debug_assert!(settings.linear_velocity.length() <= settings.max_linear_velocity);
-            debug_assert!(settings.angular_velocity.length() <= settings.max_angular_velocity);
+            // `set_linear_velocity` is not for a body that is static now. A clamped velocity can be above its maximum by one
+            // bit, so nothing asserts the maximum
             arrays.set_linear_velocity(index, body.lock_translation(settings.linear_velocity));
             arrays.set_angular_velocity(index, body.lock_angular(settings.angular_velocity));
             arrays.set_gravity_factor(index, settings.gravity_factor);

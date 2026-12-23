@@ -58,6 +58,7 @@ mod physics_settings;
 mod physics_step_listener;
 mod physics_system;
 mod physics_update_error;
+mod ragdoll;
 mod ray_cast;
 mod shape;
 mod shape_cast;
@@ -123,14 +124,14 @@ pub use sub_shape_id::{SubShapeID, SubShapeIDCreator, SubShapeIDPair};
 pub use transformed_shape::TransformedShape;
 pub use two_body_constraint::*;
 
-// Empty until their packages are merged. Remove the attribute after stage 6
-#[allow(unused_imports)]
-pub use {skeleton::*, vehicle::*};
+pub use {ragdoll::*, skeleton::*, vehicle::*};
 
-// Empty until their packages are merged. Remove the attribute after stage 4
-#[allow(unused_imports)]
 pub use {
     cast_convex_vs_triangles::*, cast_sphere_vs_triangles::*, collide_convex_vs_triangles::*,
     collide_shape_vs_shape_per_leaf::*, collide_soft_body_vertices_vs_triangles::*, collide_sphere_vs_triangles::*,
-    estimate_collision_response::*, narrow_phase_query::*, physics_scene::*,
+    estimate_collision_response::*, narrow_phase_query::*,
 };
+
+// Empty until its package is merged
+#[allow(unused_imports)]
+pub use physics_scene::*;

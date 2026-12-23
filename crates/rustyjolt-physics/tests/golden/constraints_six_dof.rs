@@ -12,7 +12,7 @@ use crate::{put, vec3};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
-use rustyjolt_testkit::{Golden, In, Out, Random};
+use rustyjolt_testkit::{Golden, In, Out, Random, canonical_state};
 use std::sync::Arc;
 
 struct Layers;
@@ -204,7 +204,7 @@ impl Log {
         self.vec3(c.get_total_lambda_motor_rotation());
         let mut state = StateRecorder::default();
         c.save_state(&mut state).unwrap();
-        self.hash(state.get_data());
+        self.hash(&canonical_state(state.get_data()));
     }
 }
 

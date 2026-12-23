@@ -117,6 +117,10 @@ impl TwoBodyConstraintSettings for PathConstraintSettings {
     fn create(&self, body1: BodyRef, body2: BodyRef) -> Box<dyn TwoBodyConstraint> {
         Box::new(PathConstraint::new(body1, body2, self))
     }
+
+    fn clone_settings(&self) -> Arc<dyn TwoBodyConstraintSettings> {
+        Arc::new(self.clone())
+    }
 }
 
 impl Default for PathConstraintSettings {

@@ -1,0 +1,127 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! `check` must find each difference, and the state has all bodies that C++ writes.
+
+use rustyjolt_debug::*;
+use rustyjolt_geometry::AABox;
+use rustyjolt_math::*;
+use rustyjolt_physics::*;
+use rustyjolt_samples::*;
+use rustyjolt_stream::BinaryState;
+use std::sync::Arc;
+
+/// SimpleTest with a mistake.
+struct Wrong {
+    sample: Box<dyn Sample>,
+    draws: bool,
+    needs_one_thread: bool,
+    has_threads: bool,
+}
+
+fn wrong(draws: bool, needs_one_thread: bool) -> Box<dyn Sample> {
+    let sample = find("SimpleTest").unwrap().create().unwrap()();
+    Box::new(Wrong { sample, draws, needs_one_thread, has_threads: false })
+}
+
+impl Sample for Wrong {
+    fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
+        self.has_threads = context.jobs.max_concurrency() > 1;
+        self.sample.initialize(context)
+    }
+
+    fn pre_physics_update(&mut self, context: &mut SampleContext, _: &PreUpdateParams) {
+        if self.draws {
+            context.renderer.draw_line(RVec3::zero(), RVec3::zero(), Color::WHITE);
+        }
+    }
+
+    fn save_state(&self, _: &SampleContext, stream: &mut StateRecorder) -> std::io::Result<()> {
+        if self.needs_one_thread && self.has_threads { 1_u32.save_binary_state(stream) } else { Ok(()) }
+    }
+}
+
+#[test]
+fn check_finds_a_wrong_drawing_and_a_wrong_state() {
+    let check = |port| check::check(&Entry { port, ..*find("SimpleTest").unwrap() });
+    assert_eq!(check(Port::Equal(|| wrong(false, false))), Ok(()));
+    assert_eq!(check(Port::State(|| wrong(true, false), "draws a line")), Ok(()));
+    assert_eq!(check(Port::Equal(|| wrong(true, false))), Err("the drawing of frame 0 differs from C++".into()));
+    let error = "the state with 4 threads of frame 0 differs from C++";
+    assert_eq!(check(Port::Equal(|| wrong(false, true))), Err(error.into()));
+}
+
+/// `Main.cpp` writes the bodies in the broad phase, with a flag for those that have motion properties.
+#[test]
+fn the_state_has_the_bodies_of_the_broad_phase() {
+    struct Bodies;
+    impl Sample for Bodies {
+        fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
+            let motion = EMotionType::Static;
+            let (position, rotation) = (RVec3::zero(), Quat::identity());
+            let shape = SphereShape::new(1.0, None)?;
+            let mut settings = BodyCreationSettings::new(shape, position, rotation, motion, layers::NON_MOVING);
+            let bodies = context.body_interface();
+            bodies.create_and_add_body(&settings, EActivation::DontActivate)?;
+            bodies.create_body(&settings)?;
+            settings.allow_dynamic_or_kinematic = true;
+            bodies.create_and_add_body(&settings, EActivation::DontActivate)?;
+            Ok(())
+        }
+    }
+    let run = check::run(
+        || Box::new(Bodies),
+        1,
+        1,
+        |_, state, _| {
+            let numbers = state.as_chunks::<4>().0.iter().map(|bytes| u32::from_le_bytes(*bytes)).collect::<Vec<_>>();
+            // The error and the number of bodies, then for each body its ID, the flag and the bounds
+            assert_eq!(numbers[..2], [0, 2]);
+            assert_eq!([numbers[2] & 0xffff, numbers[3], numbers[10] & 0xffff, numbers[11]], [0, 0, 2, 1]);
+            Ok(())
+        },
+    );
+    assert_eq!(run, Ok(()));
+}
+
+/// As `Recorder` of `Main.cpp`.
+#[test]
+fn the_bounds_of_a_mesh_have_no_negative_zero() {
+    struct Mesh;
+    impl Sample for Mesh {
+        fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
+            let batch = context.renderer.create_triangle_batch(&[]);
+            let zero = Vec3::replicate(-0.0);
+            let geometry = Arc::new(Geometry::with_batch(batch, AABox::new(zero, zero)));
+            let instance = GeometryInstance {
+                model_matrix: RMat44::identity(),
+                world_space_bounds: geometry.bounds,
+                lod_scale_sq: 1.0,
+                model_color: Color::WHITE,
+                cull_mode: CullMode::Off,
+                cast_shadow: CastShadow::Off,
+                draw_mode: DrawMode::Solid,
+            };
+            context.renderer.draw_geometry_with_bounds(&instance, &geometry);
+            Ok(())
+        }
+    }
+    let run = check::run(
+        || Box::new(Mesh),
+        1,
+        1,
+        |_, _, mut drawing| {
+            let mut last = None;
+            while let Some(command) = Command::read(&mut drawing).unwrap() {
+                if let Command::Geometry { bounds, .. } = command {
+                    last = Some([bounds.min, bounds.max]);
+                }
+            }
+            assert_eq!(last.unwrap().map(|v| v.get_x().to_bits()), [0, 0]);
+            Ok(())
+        },
+    );
+    assert_eq!(run, Ok(()));
+}
