@@ -47,6 +47,8 @@ impl Ragdoll {
     /// Adds the bodies and then the constraints to the world. It must not be added already. After an error nothing is
     /// added.
     pub fn add_to_physics_system(&mut self, system: &PhysicsSystem, activation: EActivation) -> Result<(), OutOfNodes> {
+        // In a callback the add would panic only after it has prepared the bodies, which stay so
+        drop(system.get_body_lock_interface().write_multi_for("Ragdoll::add_to_physics_system", &[]));
         // Adding sorts the IDs
         let mut ids = self.body_ids.clone();
         let interface = system.get_body_interface();
@@ -215,10 +217,11 @@ impl Ragdoll {
             let target = pose.joints[i].rotation;
             // In the space of body 1
             let velocity = (target * previous.joints[i].rotation.conjugated()).get_angular_velocity(delta_time);
-            // Body 1 is that of the parent part. No lock of a body is taken while the constraint is locked
-            let Some(&pair) = self.settings.get_constraint_index_to_body_idx_pair().get(index) else { continue };
+            // The bodies of the constraint. No lock of a body is taken while the constraint is locked
+            let bodies = |c: &mut dyn Constraint| c.as_two_body_constraint().map(|c| [c.get_body1(), c.get_body2()]);
+            let Some(Some(bodies)) = self.with_constraint(system, index, bodies) else { continue };
             let interface = system.get_body_interface();
-            let [rotation1, rotation2] = pair.map(|part| interface.get_rotation(self.body_ids[part as usize]));
+            let [rotation1, rotation2] = bodies.map(|id| interface.get_rotation(id));
             self.with_constraint(system, index, |constraint| {
                 let constraint = constraint as &mut dyn Any;
                 if let Some(swing_twist) = constraint.downcast_mut::<SwingTwistConstraint>() {
