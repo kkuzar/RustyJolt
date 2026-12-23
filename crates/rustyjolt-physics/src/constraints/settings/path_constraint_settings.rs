@@ -3,13 +3,11 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![expect(unused_variables)]
-
 use crate::bits::binary_enum32;
 use crate::*;
 use rustyjolt_math::{Quat, Vec3};
-use rustyjolt_stream::{StreamIn, enum_attribute, rtti};
-use std::io::{Result, Write};
+use rustyjolt_stream::{BinaryState, HasRTTI, StreamIn, enum_attribute, restore_object, rtti, save_object};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::sync::Arc;
 
 /// How a path limits the rotation of body 2.
@@ -89,11 +87,29 @@ impl ConstraintSettings for PathConstraintSettings {
     }
 
     fn save_binary_state(&self, stream: &mut dyn Write) -> Result<()> {
-        todo!()
+        // C++ reads a null pointer here
+        let path =
+            self.path.as_deref().ok_or_else(|| Error::new(ErrorKind::InvalidInput, "The settings have no path"))?;
+        self.base.base.save_binary_state(Self::RTTI.get_hash(), stream)?;
+        save_object(path, stream)?;
+        self.path_position.save_binary_state(stream)?;
+        self.path_rotation.save_binary_state(stream)?;
+        self.path_fraction.save_binary_state(stream)?;
+        self.max_friction_force.save_binary_state(stream)?;
+        self.rotation_constraint_type.save_binary_state(stream)?;
+        self.position_motor_settings.save_binary_state(stream)
     }
 
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
-        todo!()
+        self.base.base.restore_binary_state(stream)?;
+        // C++ goes on without a path when this fails
+        self.path = Some(restore_object(stream)?);
+        self.path_position.restore_binary_state(stream)?;
+        self.path_rotation.restore_binary_state(stream)?;
+        self.path_fraction.restore_binary_state(stream)?;
+        self.max_friction_force.restore_binary_state(stream)?;
+        self.rotation_constraint_type.restore_binary_state(stream)?;
+        self.position_motor_settings.restore_binary_state(stream)
     }
 }
 
