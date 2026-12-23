@@ -392,7 +392,6 @@ pub struct OptimizationResults {
 }
 
 /// The kinematic vertex that is closest to a vertex.
-#[allow(dead_code)] // Until `create_constraints` is ported
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ClosestKinematic {
     pub(super) vertex: u32,
@@ -407,7 +406,6 @@ impl Default for ClosestKinematic {
 }
 
 /// The end index of each constraint list for one group of constraints that can run in parallel with the other groups.
-#[allow(dead_code)] // Until `optimize` is ported
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct UpdateGroup {
     pub(super) edge_end_index: u32,
@@ -444,7 +442,6 @@ pub struct SoftBodySharedSettings {
     /// The materials of the faces.
     pub materials: Vec<Option<PhysicsMaterialRef>>,
     /// A cache of `create_constraints`, which `optimize` frees.
-    #[allow(dead_code)] // Until `create_constraints` is ported
     pub(super) closest_kinematic: Vec<ClosestKinematic>,
     /// Set by `optimize`.
     pub(super) update_groups: Vec<UpdateGroup>,
