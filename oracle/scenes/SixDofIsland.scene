@@ -1,0 +1,36 @@
+# One island with more than 128 constraints, which is split: 8 chains that hang on one beam and hit the floor
+steps 50
+hashes
+limits 1024 4096 4096
+add static box 40 1 40 0.05  0 -4 0
+add dynamic box 0.5 0.5 9 0.05  0 0 7  velocity 0 0 1 angular_velocity 0 0 0.5
+add dynamic box 0.4 0.3 0.4 0.05  1 0 0  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 2  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 4  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 6  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 8  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 10  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 12  grid 20 1 1 1 0 0
+add dynamic box 0.4 0.3 0.4 0.05  1 0 14  grid 20 1 1 1 0 0
+constraint SixDOF 1 2  mPosition1 0.55 0 0 mPosition2 0.55 0 0 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.5 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.3 0.5
+chain SixDOF 2 19  mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.5 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.3 0.5
+constraint SixDOF 1 22  mPosition1 0.55 0 2 mPosition2 0.55 0 2 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.2 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.1 0.5 mSwingType 1 mMaxFriction 6 0 0 0 1 1 1
+chain SixDOF 22 19  mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.2 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.1 0.5 mSwingType 1 mMaxFriction 6 0 0 0 1 1 1
+constraint SixDOF 1 42  mPosition1 0.55 0 4 mPosition2 0.55 0 4 mLimitMin 6 -0.05 3.40282347e+38 3.40282347e+38 -0.2 3.40282347e+38 -0.5 mLimitMax 6 0.05 -3.40282347e+38 -3.40282347e+38 0.4 -3.40282347e+38 0.5 mMaxFriction 6 5 0 0 0 0 1
+chain SixDOF 42 19  mLimitMin 6 -0.05 3.40282347e+38 3.40282347e+38 -0.2 3.40282347e+38 -0.5 mLimitMax 6 0.05 -3.40282347e+38 -3.40282347e+38 0.4 -3.40282347e+38 0.5 mMaxFriction 6 5 0 0 0 0 1
+constraint SixDOF 1 62  mPosition1 0.55 0 6 mPosition2 0.55 0 6 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitsSpringSettings 3 0 8 0.5 0 8 0.5 0 8 0.5
+chain SixDOF 62 19  mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitsSpringSettings 3 0 8 0.5 0 8 0.5 0 8 0.5
+constraint SixDOF 1 82  mPosition1 0.55 0 8 mPosition2 0.55 0 8 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.5 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.3 0.5
+chain SixDOF 82 19  mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.5 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.3 0.5
+constraint SixDOF 1 102  mPosition1 0.55 0 10 mPosition2 0.55 0 10 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.2 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.1 0.5 mSwingType 1 mMaxFriction 6 0 0 0 1 1 1
+chain SixDOF 102 19  mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.2 -0.3 -0.2 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.4 0.1 0.5 mSwingType 1 mMaxFriction 6 0 0 0 1 1 1
+constraint SixDOF 1 122  mPosition1 0.55 0 12 mPosition2 0.55 0 12 mLimitMin 6 -0.05 3.40282347e+38 3.40282347e+38 -0.2 3.40282347e+38 -0.5 mLimitMax 6 0.05 -3.40282347e+38 -3.40282347e+38 0.4 -3.40282347e+38 0.5 mMaxFriction 6 5 0 0 0 0 1
+chain SixDOF 122 19  mLimitMin 6 -0.05 3.40282347e+38 3.40282347e+38 -0.2 3.40282347e+38 -0.5 mLimitMax 6 0.05 -3.40282347e+38 -3.40282347e+38 0.4 -3.40282347e+38 0.5 mMaxFriction 6 5 0 0 0 0 1
+constraint SixDOF 1 142  mPosition1 0.55 0 14 mPosition2 0.55 0 14 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitsSpringSettings 3 0 8 0.5 0 8 0.5 0 8 0.5
+chain SixDOF 142 19  mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitsSpringSettings 3 0 8 0.5 0 8 0.5 0 8 0.5
+step 20
+motor 5 3 1 3 0
+motor 30 4 2 0 0.4
+friction 50 3 200
+constraint_limits 100 4 0 0.1
+spring 70 1 0 0 0

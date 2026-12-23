@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `Vec3` to `RVec3`
 
+use crate::constraints_basic::offset_shape;
 use crate::{put, vec3};
 use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_math::*;
@@ -98,9 +99,9 @@ fn quat(i: &mut In) -> Quat {
 }
 
 fn body(i: &mut In, offset: f32, motion_type: EMotionType) -> Body {
-    let shape = BoxShape::new(vec3(i), DEFAULT_CONVEX_RADIUS, None).unwrap();
-    let position = Vec3::replicate(offset) + vec3(i);
-    let mut b = BodyCreationSettings::new(shape, position.into(), quat(i), motion_type, ObjectLayer(0));
+    let (half_extent, position, rotation) = (vec3(i), Vec3::replicate(offset) + vec3(i), quat(i));
+    let shape = offset_shape(i.u32(), half_extent);
+    let mut b = BodyCreationSettings::new(shape, position.into(), rotation, motion_type, ObjectLayer(0));
     if i.u32() == 0 {
         b.allowed_dofs = EAllowedDOFs(i.u32() as u8);
     }
@@ -220,8 +221,8 @@ pub fn with_constraint<C: Case>(
     f(&mut C::create(*bodies[0], *bodies[1], settings), lock.bodies(), bodies);
 }
 
-/// Body 1 becomes kinematic and dynamic again, then with another mass.
-pub fn changed_body<C: Case>(i: &mut In, o: &mut Out) {
+/// Body 1 becomes kinematic and dynamic again, then with another mass, and a velocity that the constraint must change.
+pub fn changed_body<C: TwoBodyConstraint>(i: &mut In, o: &mut Out, create: fn(BodyRef, BodyRef) -> C) {
     let manager = BodyManager::new(2, 0, Arc::new(Layers));
     let ids = [(); 2].map(|()| {
         let body = plain_body(vec3(i), vec3(i), EAllowedDOFs::ALL);
@@ -234,9 +235,10 @@ pub fn changed_body<C: Case>(i: &mut In, o: &mut Out) {
         body1.set_motion_type(if step == 1 { EMotionType::Kinematic } else { EMotionType::Dynamic });
         if step == 2 {
             body1.set_inverse_mass(0.01);
+            body1.as_step().set_linear_velocity(Vec3::new(1.0, 2.0, 3.0));
         }
         let bodies = ids.map(|id| lock.bodies().get_step(id.get_index()));
-        let c = constraint.get_or_insert_with(|| C::create(*bodies[0], *bodies[1], &C::Settings::default()));
+        let c = constraint.get_or_insert_with(|| create(*bodies[0], *bodies[1]));
         c.setup_velocity_constraint(lock.bodies(), 1.0 / 60.0);
         c.solve_velocity_constraint(lock.bodies(), 1.0 / 60.0);
         for body in bodies {
@@ -341,7 +343,7 @@ fn constraints_hinge() {
     let golden = Golden::load("phys.constraints_hinge");
     golden.check("solve", cases::<HingeConstraint>);
     golden.check("opposite", opposite);
-    golden.check("changed_body", changed_body::<HingeConstraint>);
+    golden.check("changed_body", |i, o| changed_body(i, o, |b1, b2| HingeConstraint::new(b1, b2, &Default::default())));
 }
 
 /// The solver has a copy of the velocities of each body.

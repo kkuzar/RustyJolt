@@ -1,0 +1,34 @@
+# Soft limits of the translation in the three modes, alone and with fixed or limited rotations, changed between the steps
+steps 80
+add dynamic box 0.4 0.2 0.3 0.05  0 0 0  no_sleep velocity 0.5 1 -1 grid 1 1 6 0 0 2
+add kinematic box 0.4 0.2 0.3 0.05  5 0 0  velocity 0 1 0 angular_velocity 0 1 0.5
+add dynamic box 0.4 0.2 0.3 0.05  6 0 0  grid 3 1 1 1 0 0
+constraint SixDOF world 0  mPosition1 0.4 0 0 mPosition2 0.4 0 0 mLimitMin 6 0 0 0 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitMax 6 0 0 0 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitsSpringSettings 3 0 2 0.1 0 3 0.5 0 1 1
+constraint SixDOF world 1  mPosition1 0 0 2 mPosition2 0 0 2 mLimitMin 6 -0.1 -0.1 0 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 0.1 0.2 0.1 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitsSpringSettings 3 1 900 40 1 2000 0 1 0 50
+constraint SixDOF 2 world  mPosition1 0.4 0 4 mPosition2 0.4 0 4 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.3 -0.3 -0.3 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.3 0.3 0.3 mLimitsSpringSettings 3 2 50 2 2 90 0 2 0 5
+constraint SixDOF world 3  mPosition1 0 0 6 mPosition2 0 0 6 mLimitMin 6 3.40282347e+38 -0.1 3.40282347e+38 3.40282347e+38 3.40282347e+38 3.40282347e+38 mLimitMax 6 -3.40282347e+38 0.1 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 mLimitsSpringSettings 3 0 0 1 0 4 0.2 0 0 0
+constraint SixDOF 4 5  mPosition1 0 0 9 mPosition2 0 0 9 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.5 3.40282347e+38 -0.2 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.5 -3.40282347e+38 0.2 mLimitsSpringSettings 3 0 5 0.3 0 5 0.3 0 5 0.3
+constraint SixDOF 6 7  mPosition1 5.5 0 0 mPosition2 5.5 0 0 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.3 -0.3 -0.3 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.3 0.3 0.3 mLimitsSpringSettings 3 0 6 0.5 0 6 0.5 0 6 0.5
+chain SixDOF 7 2  mSwingType 1 mLimitMin 6 3.40282347e+38 3.40282347e+38 3.40282347e+38 -0.3 -0.3 -0.3 mLimitMax 6 -3.40282347e+38 -3.40282347e+38 -3.40282347e+38 0.3 0.3 0.3 mLimitsSpringSettings 3 0 8 1 0 0 0 0 0 0
+step 15
+spring 0 1 0 0 0
+spring 2 0 0 0 0
+spring 2 1 0 0 0
+spring 2 2 0 0 0
+spring 3 0 2 300 4
+spring 1 0 0 0 0
+step 30
+save
+spring 4 0 0 0 0
+spring 4 1 0 0 0
+spring 4 2 0 0 0
+spring 0 0 1 3000 10
+step 45
+restore
+spring 2 2 0 7 0.2
+step 60
+spring 5 0 1 0 0
+spring 5 1 1 0 0
+spring 5 2 1 0 0
+spring 6 0 0 0 1
+constraint_limits 1 0 0 0
