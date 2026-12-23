@@ -193,6 +193,27 @@ fn soft_bodies() {
     assert_eq!(read(1).unwrap_err().to_string(), "Class SoftBodyCreationSettings is not ported yet");
 }
 
+/// The names of C++ for the members of a connected constraint.
+#[test]
+fn attribute_names() {
+    #[derive(Default)]
+    struct Connected {
+        body1: u32,
+        body2: u32,
+    }
+    rtti!(Connected, "PhysicsScene::ConnectedConstraint" { "mBody1": body1, "mBody2": body2 });
+    #[derive(Default)]
+    struct Scene {
+        constraints: Vec<Connected>,
+    }
+    rtti!(Scene, "PhysicsScene" { "mConstraints": constraints });
+
+    let mut file = Vec::new();
+    write_object(&Scene { constraints: vec![Connected { body1: 1, body2: 2 }] }, EStreamType::Text, &mut file).unwrap();
+    let scene: Arc<PhysicsScene> = read_object_complete(&file, &factory()).unwrap();
+    assert_eq!((scene.constraints[0].body1, scene.constraints[0].body2), (1, 2));
+}
+
 /// It loads, but its height field is not ported yet, so its bodies cannot be created. The golden file of `golden/scene.rs`
 /// has terrain1.bof without its height field, and needs both files complete when this test fails.
 #[test]
