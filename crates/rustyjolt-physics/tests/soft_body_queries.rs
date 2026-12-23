@@ -151,14 +151,20 @@ fn get_triangles_keeps_the_snapshot() {
     assert_eq!(context.get_triangles_next(32, &mut vertices, None), 0);
 }
 
-/// An ID of no face, for example of a body whose settings changed, gives the defaults. C++ reads past the faces.
+/// An ID with the number of no face gives the defaults. C++ reads past the faces.
 #[test]
 fn an_id_of_no_face() {
-    let body = body();
+    let mut settings = creation(RVec3::zero());
+    let shared = Arc::make_mut(settings.settings.as_mut().unwrap());
+    // Not the default material, so that the material of face 0 differs from it
+    shared.materials = vec![Some(Arc::new(PhysicsMaterialSimple::default()) as PhysicsMaterialRef)];
+    let body = Body::new_soft(&settings, &Layers).unwrap();
     let shape = body.as_ref().get_shape();
     let Shape::SoftBody(soft) = shape else { panic!("not a soft body") };
     let id = SubShapeIDCreator::default().push_id(3, 2).get_id();
     assert_eq!(soft.get_face_index(id), 3);
+    let first = SubShapeIDCreator::default().push_id(0, 2).get_id();
+    assert!(!Arc::ptr_eq(&shape.get_material(first), default_physics_material()));
     assert!(Arc::ptr_eq(&shape.get_material(id), default_physics_material()));
     assert_eq!(shape.get_surface_normal(id, Vec3::zero()), Vec3::axis_y());
     let mut face = Face::default();
@@ -198,6 +204,39 @@ fn double_sided_faces_have_no_back() {
             assert_eq!(hits.hits.len(), num_hits);
         }
     }
+}
+
+/// The back face test takes the normal as C++ does, `(x2 - x1) x (x3 - x1)`. This ray is in the plane of the face, where
+/// the rounding decides: with this order the dot product is 0, so the face is hit, with another first corner it is above 0.
+#[test]
+fn a_ray_in_the_plane_of_a_face() {
+    let corners =
+        [Vec3::new(-0.3, 0.59999996, -0.5), Vec3::new(0.8, 0.19999999, 0.100000024), Vec3::new(-0.5, -0.8, 0.19999999)];
+    let [x1, x2, x3] = corners;
+    let direction = 0.5 * (x2 - x1) + 0.25 * (x3 - x1);
+    let ray = RayCast { origin: (x1 + x2 + x3) / 3.0 - 0.5 * direction, direction };
+    assert_eq!((x2 - x1).cross(x3 - x1).dot(direction), 0.0);
+    assert!((x3 - x2).cross(x1 - x2).dot(direction) > 0.0 && (x1 - x3).cross(x2 - x3).dot(direction) > 0.0);
+
+    let mut settings = SoftBodySharedSettings::default();
+    for v in corners {
+        settings.vertices.push(rustyjolt_physics::soft_body::SoftBodySharedSettingsVertex {
+            position: v.store_float3(),
+            velocity: Float3::default(),
+            inv_mass: 1.0,
+        });
+    }
+    settings.add_face(SoftFace::new(0, 1, 2, 0));
+    settings.optimize().unwrap();
+    let mut creation =
+        SoftBodyCreationSettings::new(Arc::new(settings), RVec3::zero(), Quat::identity(), ObjectLayer(0));
+    // The vertices keep their bits
+    creation.make_rotation_identity = false;
+    let body = Body::new_soft(&creation, &Layers).unwrap();
+    let mut hits = AllHitCollisionCollector::default();
+    let (id, filter) = (SubShapeIDCreator::default(), ShapeFilterArg::default());
+    body.as_ref().get_shape().cast_ray_all(&ray, &RayCastSettings::default(), id, &mut hits, filter);
+    assert_eq!(hits.hits.len(), 1);
 }
 
 /// Faces at the same place give one hit to a collector that wants only closer ones, as in C++.
