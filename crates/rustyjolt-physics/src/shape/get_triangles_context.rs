@@ -7,6 +7,7 @@ use super::convex_hull_shape::HullTriangles;
 use super::height_field_shape::HeightFieldTriangles;
 use super::mesh_shape::MeshTriangles;
 use super::tapered_cylinder_shape::TaperedCylinderTriangles;
+use crate::soft_body::SoftBodyTriangles;
 use crate::{CustomShape, ESupportMode, PhysicsMaterialRef, Shape, SupportBuffer};
 use rustyjolt_geometry::Support;
 use rustyjolt_math::{Float3, JPH_PI, Mat44, Vec3, cos, sin};
@@ -28,6 +29,7 @@ pub(super) enum Triangles<'a> {
     Hull(HullTriangles<'a>),
     Mesh(Box<MeshTriangles<'a>>),
     HeightField(Box<HeightFieldTriangles<'a>>),
+    SoftBody(SoftBodyTriangles),
 }
 
 /// `GetTrianglesContextVertexList`, `GetTrianglesContextMultiVertexList` and `CSGetTrianglesContext` in C++.
@@ -67,6 +69,10 @@ impl<'a> GetTrianglesContext<'a> {
         Self(Triangles::VertexLists(VertexLists { is_inside_out, parts, shape: None, material }))
     }
 
+    pub(crate) fn soft_body(triangles: SoftBodyTriangles) -> Self {
+        Self(Triangles::SoftBody(triangles))
+    }
+
     /// One or two triangles in world space, for the triangle and the plane.
     #[allow(dead_code, reason = "for the triangle and the plane")]
     pub(super) fn fixed(triangles: &[[Vec3; 3]], material: PhysicsMaterialRef) -> Self {
@@ -101,6 +107,7 @@ impl<'a> GetTrianglesContext<'a> {
             Triangles::Hull(t) => return t.get_triangles_next(max_triangles, vertices, materials),
             Triangles::Mesh(t) => return t.get_triangles_next(max_triangles, vertices, materials),
             Triangles::HeightField(t) => return t.get_triangles_next(max_triangles, vertices, materials),
+            Triangles::SoftBody(t) => return t.get_triangles_next(max_triangles, vertices, materials),
         };
         if let Some(materials) = materials {
             materials[..num_triangles].fill(material.clone());
