@@ -11,7 +11,7 @@ use rustyjolt_core::hash_bytes;
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_stream::StreamIn;
-use rustyjolt_testkit::{Golden, In, Out};
+use rustyjolt_testkit::{Canonical, Golden, In, Out};
 use std::io::Write;
 
 struct Script(u32);
@@ -408,15 +408,15 @@ impl Log {
 
     fn velocities(&mut self, b: &[BodyStep; 2]) {
         for v in b.iter().flat_map(|b| [b.get_linear_velocity(), b.get_angular_velocity()]) {
-            (0..3).for_each(|i| self.u(v[i].to_bits()));
+            (0..3).for_each(|i| self.u(v[i].canonical().to_bits()));
         }
     }
 
     fn poses(&mut self, b: &[BodyStep; 2]) {
         for b in b {
             let (position, rotation) = (b.get_center_of_mass_position(), b.get_rotation().get_xyzw());
-            (0..3).for_each(|i| self.0.write_all(&position[i].to_le_bytes()).unwrap());
-            (0..4).for_each(|i| self.u(rotation[i].to_bits()));
+            (0..3).for_each(|i| self.0.write_all(&position[i].canonical().to_le_bytes()).unwrap());
+            (0..4).for_each(|i| self.u(rotation[i].canonical().to_bits()));
         }
     }
 }

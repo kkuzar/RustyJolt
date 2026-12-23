@@ -6,6 +6,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/DMat44.h>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <random>
@@ -31,6 +32,21 @@ inline void sPush(Words &w, QuatArg v)	{ sPush(w, v.GetXYZW()); }
 inline void sPush(Words &w, DVec3Arg v)	{ for (int i = 0; i < 3; ++i) sPush(w, v[i]); }
 inline void sPush(Words &w, Mat44Arg v)	{ for (int i = 0; i < 4; ++i) sPush(w, v.GetColumn4(i)); }
 inline void sPush(Words &w, DMat44Arg v) { for (int i = 0; i < 3; ++i) sPush(w, v.GetColumn4(i)); sPush(w, v.GetTranslation()); }
+
+/// The saved state of a constraint, a bool and then words, with one NaN for each NaN as above: the compiler and the CPU decide
+/// the sign of a NaN. `canonical_state` in Rust.
+inline std::string sCanonicalState(std::string ioState)
+{
+	for (size_t i = 1; i + sizeof(float) <= ioState.size(); i += sizeof(float))
+	{
+		float f;
+		memcpy(&f, &ioState[i], sizeof(float));
+		uint32 nan = 0x7fc00000U;
+		if (f != f)
+			memcpy(&ioState[i], &nan, sizeof(float));
+	}
+	return ioState;
+}
 
 // Rust follows the SSE4.1 code. There every input is allowed; elsewhere the inputs for which NEON differs are left out.
 #ifdef JPH_USE_SSE4_1
