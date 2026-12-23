@@ -26,6 +26,13 @@ pub struct SoftBodyVertex {
     pub(crate) has_contact: bool,
 }
 
+impl SoftBodyVertex {
+    /// If the vertex collided in the last update.
+    pub fn has_contact(&self) -> bool {
+        self.has_contact
+    }
+}
+
 #[allow(dead_code)] // S7 and S10 use it
 impl SoftBodyVertex {
     /// A vertex without a collision.

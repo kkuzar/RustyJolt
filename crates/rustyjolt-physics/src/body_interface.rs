@@ -360,7 +360,7 @@ impl<'a> BodyInterface<'a> {
     }
 
     /// Changes the shape. `update_mass_properties` calculates mass and inertia from it. When the shape has no mass, the
-    /// result is `Err` and the body did not change.
+    /// result is `Err` and the body did not change. A soft body keeps its shape.
     pub fn set_shape(
         &self,
         id: BodyID,
@@ -370,7 +370,7 @@ impl<'a> BodyInterface<'a> {
     ) -> Result<(), CreateBodyError> {
         self.locks().write_for("BodyInterface::set_shape", id).map_or(Ok(()), |mut lock| {
             let mut body = lock.body();
-            if body.as_ref().get_shape().ptr_eq(&shape) {
+            if body.as_ref().is_soft_body() || body.as_ref().get_shape().ptr_eq(&shape) {
                 return Ok(());
             }
             body.set_shape_internal(shape, update_mass_properties)?;

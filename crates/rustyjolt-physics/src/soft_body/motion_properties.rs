@@ -6,6 +6,7 @@
 //! The run-time data of a soft body. C++: `SoftBodyMotionProperties`; mass, damping, velocity and sleeping stay
 //! where rigid bodies have them.
 
+use crate::bits::invalid;
 use crate::soft_body::layout::Layout;
 use crate::soft_body::{Face, SoftBodyCreationSettings, SoftBodySharedSettings, SoftBodyVertex};
 use crate::*;
@@ -63,9 +64,10 @@ pub struct SoftBodyMotionProperties {
     pub(crate) need_contact_callback: bool,
 }
 
-/// Without vertices, before [`SoftBodyMotionProperties::initialize`].
-impl Default for SoftBodyMotionProperties {
-    fn default() -> Self {
+impl SoftBodyMotionProperties {
+    /// Without vertices, before [`Self::initialize`]. Not the public `Default`: a user could then leave a body without
+    /// groups, with `mem::take`.
+    pub(crate) fn default() -> Self {
         Self {
             settings: Arc::default(),
             layout: Arc::default(),
@@ -347,8 +349,8 @@ impl SoftBodyMotionProperties {
         Ok(())
     }
 
-    /// Restores what [`Self::save_state`] saved. The stream has no counts: the body must have the same settings. After
-    /// an error the part before it is restored.
+    /// Restores what [`Self::save_state`] saved. The stream has no counts: the body must have the same settings. `Err`
+    /// also for a position, velocity or bounds that are not finite. After an error `self` is partly restored.
     pub(crate) fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()> {
         let stream = &mut StreamIn::without_factory(stream);
         for v in &mut self.vertices {
@@ -367,6 +369,14 @@ impl SoftBodyMotionProperties {
         for bounds in [&mut self.local_bounds, &mut self.local_predicted_bounds] {
             bounds.min.restore_binary_state(stream)?;
             bounds.max.restore_binary_state(stream)?;
+        }
+        // The skin states can be not a number without a fault
+        let finite = |v: Vec3| (0..3).all(|i| v[i].is_finite());
+        let bounds = [self.local_bounds, self.local_predicted_bounds];
+        if !self.vertices.iter().all(|v| finite(v.position) && finite(v.velocity))
+            || !bounds.iter().all(|b| finite(b.min) && finite(b.max))
+        {
+            return Err(invalid("A vertex or the bounds of a soft body are not finite"));
         }
         Ok(())
     }
