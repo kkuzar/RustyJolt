@@ -137,7 +137,7 @@ impl CharacterBase {
     }
 
     /// If the system of slopes is off: the maximum angle is close to 0.
-    #[allow(dead_code)] // For `CharacterVirtual`
+    #[allow(dead_code)] // For the ground of `CharacterVirtual`
     pub(crate) fn has_no_max_slope(&self) -> bool {
         self.cos_max_slope_angle > NO_MAX_SLOPE_ANGLE
     }
@@ -223,7 +223,6 @@ impl CharacterBase {
 }
 
 /// The functions of [`CharacterBase`] that only read, for the `impl` of a character with a field `base`.
-#[allow(unused_macros)] // Until the characters are there
 macro_rules! character_base_getters {
     () => {
         /// The part that all characters have.
@@ -302,7 +301,6 @@ macro_rules! character_base_getters {
         }
     };
 }
-#[allow(unused_imports)]
 pub(crate) use character_base_getters;
 
 #[cfg(test)]
