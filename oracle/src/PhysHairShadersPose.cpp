@@ -6,6 +6,7 @@
 // library, which is exact.
 
 #include "Oracle.h"
+#include <atomic> // HLSLToCPP.h does not include it
 #include <Jolt/Compute/CPU/ComputeSystemCPU.h>
 #include <Jolt/Compute/CPU/ComputeBufferCPU.h>
 #include <Jolt/Shaders/HairWrapper.h>
