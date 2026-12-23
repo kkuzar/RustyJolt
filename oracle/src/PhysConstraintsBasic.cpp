@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#include "OffsetShape.h"
+#include "ConstraintCase.h"
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
@@ -320,6 +320,10 @@ Register sRegister("phys.constraints_basic", {
 	{ "fixed", sCases<FixedCase> },
 	{ "distance", sCases<DistanceCase> },
 	{ "cone", sCases<ConeCase> },
+	{ "point_changed_body", ConstraintCase::sChangedBody<PointCase> },
+	{ "fixed_changed_body", ConstraintCase::sChangedBody<FixedCase> },
+	{ "distance_changed_body", ConstraintCase::sChangedBody<DistanceCase> },
+	{ "cone_changed_body", ConstraintCase::sChangedBody<ConeCase> },
 });
 
 } // namespace
