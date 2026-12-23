@@ -53,7 +53,7 @@ mod stream_utils;
 pub use attribute::{Attribute, AttributeType};
 pub use binary_state::{BinaryState, StreamIn};
 pub use linear_curve::{LinearCurve, LinearCurvePoint};
-pub use object_stream_in::{ObjectStreamIn, read_object};
+pub use object_stream_in::{ObjectStreamIn, read_object, read_object_complete};
 pub use object_stream_out::{EStreamType, ObjectStreamOut, write_object};
 pub use primitive::EOSDataType;
 pub use rtti::*;
