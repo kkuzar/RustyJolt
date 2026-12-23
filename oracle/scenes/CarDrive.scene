@@ -1,0 +1,80 @@
+# Cars with a wheeled controller: an automatic one that shifts up and down, brakes, reverses, slides with the hand brake
+# and turns; a manual one on the cylinder tester; one on the sphere tester with its own curves, engine and gears
+steps 720
+hashes
+add static box 300 1 300 0.05  0 -1 0
+add static box 4 0.1 6 0.05  0 0.25 45  rotation -0.0436194 0 0 0.9990482
+add static box 0.5 0.1 0.5 0.05  8.9 0.05 7
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  0 1.2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  8 1.2 0
+add dynamic offset_center_of_mass 0 -0.2 0 box 0.9 0.2 2 0.05  -8 1.2 0
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 1
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 3 wheeled ray 1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0
+wheel -0.9 -0.18 -1.4 -- steer 0
+controller differential 0 1 3.42 0.5 1.4 1
+controller differential 2 3 3 0.5 1.4 0
+controller transmission manual 0.4 0.2 0.3 4000 2000 8
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 4 wheeled cylinder 1 0.1
+wheel 0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel -0.9 -0.18 1.4 -- steer 0.5235988 handbrake 0
+wheel 0.9 -0.18 -1.4 -- steer 0 inertia 1.5 damping 0.6 brake 800 handbrake 3000 longitudinal 3 0 0 0.1 1.5 1 0.5 lateral 4 0 0 2 1 10 1.4 45 0.6
+wheel -0.9 -0.18 -1.4 -- steer 0 inertia 1.5 damping 0.6 brake 800 handbrake 3000 longitudinal 3 0 0 0.1 1.5 1 0.5 lateral 4 0 0 2 1 10 1.4 45 0.6
+controller engine 900 800 7000 0.7 0.3
+controller transmission auto 0.2 0.1 0.2 3500 1500 20
+controller gears 3 3 2 1.2
+controller reverse 2 -3 -2
+controller differential 2 3 4 0.5 1.4 1
+anti_roll 0 1 1000
+anti_roll 2 3 1000
+vehicle 5 wheeled sphere 1 0.05
+vehicle_input 0 1 0 0 0
+vehicle_input 1 1 0 0 0 1 1
+vehicle_input 2 0.8 0.1 0 0
+step 120
+vehicle_input 1 1 0.2 0 0 2 0.5
+step 150
+vehicle_input 1 1 0.2 0 0 2 1
+step 200
+save
+vehicle_input 1 1 -0.2 0 0 3 1
+step 240
+restore
+vehicle_input 2 1 -0.6 0 0
+step 260
+vehicle_input 0 1 0.4 0 0
+vehicle_input 1 0.5 0 0 0 0 1
+step 300
+vehicle_input 0 0 0 1 0
+vehicle_input 1 0.5 0 1 0
+step 330
+time_step 0.0333333333 2
+step 360
+time_step 0.0166666667 1
+vehicle_input 0 -1 0 0 0
+vehicle_input 1 1 0 0 0 -1 1
+vehicle_input 2 0 0 0.3 0
+step 480
+vehicle_input 0 1 1 0 0
+vehicle_input 2 1 0.5 0 0
+step 540
+vehicle_input 0 1 1 0 1
+vehicle_input 1 0 0 0 1
+vehicle_input 2 -0.5 0 0 0
+step 580
+vehicle_input 0 0 0 1 1
+vehicle_input 1 0 0 1 0 0 1
+vehicle_input 2 0 0 1 0
+step 660
+vehicle_input 0 1 -1 0 0
+activate 3
