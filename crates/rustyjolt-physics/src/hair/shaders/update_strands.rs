@@ -218,6 +218,15 @@ mod tests {
     use rustyjolt_compute::{ComputeSystem, EBufferType, ShaderType};
     use rustyjolt_testkit::{Golden, In, Out};
 
+    /// A vertex at exactly the largest distance stays. To project it would move it: `x0 + (v - x0)` is not `v` here.
+    #[test]
+    fn lra_at_the_largest_distance() {
+        let root = Float3::new(1.0e8, 0.0, 0.0);
+        let mut vertex = HairPosition { position: Float3::new(1.0, 0.0, 0.0), ..Default::default() };
+        apply_lra(root, 1.0e8, &mut vertex);
+        assert_eq!(vertex.position, Float3::new(1.0, 0.0, 0.0));
+    }
+
     /// The words of a buffer: the length, then for each 32 words a mask and the words that are not zero.
     fn buffer(i: &mut In) -> Vec<u32> {
         let mut words = vec![0; i.u32() as usize];
