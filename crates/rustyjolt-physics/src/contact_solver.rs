@@ -18,34 +18,23 @@ use rustyjolt_core::{
     quick_sort,
     sync::{AtomicU32, Ordering::Relaxed},
 };
-use rustyjolt_math::{Mat44, Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square};
+use rustyjolt_math::{Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, square};
 use std::hint::black_box;
 use wide::f32x4;
 
-/// The compiler does not know that W is 0, so it keeps instructions with four lanes.
-#[inline(always)]
-pub(crate) fn v4(q: &Quad) -> Vec4 {
-    let [x, y, z, w] = q.0;
-    Vec4::new(x, y, z, w)
-}
-
-#[inline(always)]
-fn quad(v: Vec4) -> Quad {
-    Quad([v.get_x(), v.get_y(), v.get_z(), v.get_w()])
-}
-
 /// `Vec3::reduce_sum`, for a vector whose W is +0 (not -0, or the result could be -0).
 #[inline(always)]
-fn sum(v: Vec4) -> f32 {
-    v.reduce_sum()
+fn sum(v: Lanes) -> f32 {
+    let [x, y, z, w] = v.to_array();
+    (x + y) + (z + w)
 }
 
 /// The velocities of both bodies. W is +0.
 pub(crate) struct Velocities {
-    pub linear1: Vec4,
-    pub angular1: Vec4,
-    pub linear2: Vec4,
-    pub angular2: Vec4,
+    pub linear1: Lanes,
+    pub angular1: Lanes,
+    pub linear2: Lanes,
+    pub angular2: Lanes,
 }
 
 impl Velocities {
@@ -53,10 +42,10 @@ impl Velocities {
     fn load<const A: u8, const B: u8>(velocities: &[[Quad; 2]], [place1, place2]: [u32; 2]) -> Self {
         let get = |place: u32| {
             let [linear, angular] = &velocities[place as usize];
-            (v4(linear), v4(angular))
+            (Lanes::from(*linear), Lanes::from(*angular))
         };
         // When the compiler knows that a body does not move, it splits the vectors of the other body
-        let zero = (black_box(Vec4::zero()), Vec4::zero());
+        let zero = (black_box(Lanes::zero()), Lanes::zero());
         let (linear1, angular1) = if A != STATIC { get(place1) } else { zero };
         let (linear2, angular2) = if B != STATIC { get(place2) } else { zero };
         Self { linear1, angular1, linear2, angular2 }
@@ -64,9 +53,9 @@ impl Velocities {
 
     #[inline(always)]
     fn store<const A: u8, const B: u8>(self, velocities: &mut [[Quad; 2]], [place1, place2]: [u32; 2], c: &Contact) {
-        let mut set = |place: u32, linear, angular, dofs| {
+        let mut set = |place: u32, linear: Lanes, angular: Lanes, dofs| {
             let velocity = &mut velocities[place as usize];
-            *velocity = [quad(linear), quad(angular)];
+            *velocity = [Quad::from(linear), Quad::from(angular)];
             if dofs & 7 != 7 {
                 velocity[0] = lock_translation_slow(&velocity[0], dofs);
             }
@@ -84,12 +73,17 @@ impl Velocities {
 #[cold]
 #[inline(never)]
 fn lock_translation_slow(v: &Quad, dofs: u8) -> Quad {
-    quad(Vec4::and(v4(v), dofs_mask(dofs, UVec4::new(1, 2, 4, 0))))
+    and(*v, dofs_mask(dofs, UVec4::new(1, 2, 4, 0)))
 }
 
 #[inline(always)]
-fn lock_translation(v: Vec4, dofs: u8) -> Vec4 {
-    if dofs & 7 == 7 { v } else { v4(&lock_translation_slow(&quad(v), dofs)) }
+fn lock_translation(v: Lanes, dofs: u8) -> Lanes {
+    if dofs & 7 == 7 { v } else { lock_translation_slow(&v.into(), dofs).into() }
+}
+
+fn and(Quad([x, y, z, w]): Quad, mask: Vec4) -> Quad {
+    let v = Vec4::and(Vec4::new(x, y, z, w), mask);
+    Quad([v.get_x(), v.get_y(), v.get_z(), v.get_w()])
 }
 
 fn dofs_mask(dofs: u8, bits: UVec4) -> Vec4 {
@@ -99,17 +93,17 @@ fn dofs_mask(dofs: u8, bits: UVec4) -> Vec4 {
 impl ContactPart {
     /// C++ `ApplyVelocityStep`.
     #[inline(always)]
-    fn apply<const A: u8, const B: u8>(&self, v: &mut Velocities, c: &Contact, axis: Vec4, lambda: f32) -> bool {
+    fn apply<const A: u8, const B: u8>(&self, v: &mut Velocities, c: &Contact, axis: Lanes, lambda: f32) -> bool {
         if lambda == 0.0 {
             return false;
         }
         if A == DYNAMIC {
             v.linear1 -= (lambda * c.inv_mass1) * axis;
-            v.angular1 -= lambda * v4(&self.i1);
+            v.angular1 -= lambda * Lanes::from(self.i1);
         }
         if B == DYNAMIC {
             v.linear2 += (lambda * c.inv_mass2) * axis;
-            v.angular2 += lambda * v4(&self.i2);
+            v.angular2 += lambda * Lanes::from(self.i2);
         }
         true
     }
@@ -120,7 +114,7 @@ impl ContactPart {
         &self,
         v: &mut Velocities,
         c: &Contact,
-        axis: Vec4,
+        axis: Lanes,
         lambda: &mut f32,
         ratio: f32,
     ) -> bool {
@@ -130,15 +124,15 @@ impl ContactPart {
 
     /// C++ `SolveVelocityConstraintGetTotalLambda`.
     #[inline(always)]
-    pub(crate) fn get_total_lambda<const A: u8, const B: u8>(&self, v: &Velocities, axis: Vec4, lambda: f32) -> f32 {
+    pub(crate) fn get_total_lambda<const A: u8, const B: u8>(&self, v: &Velocities, axis: Lanes, lambda: f32) -> f32 {
         // For a static body C++ has `axis * v1` or `axis * -v2`. The difference to 0 has other signs of zeros, which `sum`
         // removes.
         let mut acc = axis * (v.linear1 - v.linear2);
         if A != STATIC {
-            acc += v4(&self.r1) * v.angular1;
+            acc += Lanes::from(self.r1) * v.angular1;
         }
         if B != STATIC {
-            acc -= v4(&self.r2) * v.angular2;
+            acc -= Lanes::from(self.r2) * v.angular2;
         }
         lambda + self.r1.0[3] * (sum(acc) - self.r2.0[3])
     }
@@ -149,7 +143,7 @@ impl ContactPart {
         &self,
         v: &mut Velocities,
         c: &Contact,
-        axis: Vec4,
+        axis: Lanes,
         lambda: &mut f32,
         total: f32,
     ) -> bool {
@@ -167,10 +161,10 @@ impl AngularPart {
             return false;
         }
         if A == DYNAMIC {
-            v.angular1 -= lambda * v4(&self.i1);
+            v.angular1 -= lambda * Lanes::from(self.i1);
         }
         if B == DYNAMIC {
-            v.angular2 += lambda * v4(&self.i2);
+            v.angular2 += lambda * Lanes::from(self.i2);
         }
         true
     }
@@ -180,7 +174,7 @@ impl AngularPart {
     pub(crate) fn solve_velocity<const A: u8, const B: u8>(
         &self,
         v: &mut Velocities,
-        axis: Vec4,
+        axis: Lanes,
         lambda: &mut f32,
         max: f32,
     ) -> bool {
@@ -209,16 +203,16 @@ fn warm_start<const A: u8, const B: u8>(
     let mut v = Velocities::load::<A, B>(velocities, places);
     let mut any = false;
     if c.flags & 1 != 0 {
-        any |= c.friction1.warm_start::<A, B>(&mut v, c, v4(&c.tangent1), &mut l[FRICTION1], ratio);
+        any |= c.friction1.warm_start::<A, B>(&mut v, c, Lanes::from(c.tangent1), &mut l[FRICTION1], ratio);
     }
     if c.flags & 2 != 0 {
-        any |= c.friction2.warm_start::<A, B>(&mut v, c, v4(&c.tangent2), &mut l[FRICTION2], ratio);
+        any |= c.friction2.warm_start::<A, B>(&mut v, c, Lanes::from(c.tangent2), &mut l[FRICTION2], ratio);
     }
     if c.flags & 4 != 0 {
         l[ANGULAR_FRICTION] *= ratio;
         any |= c.angular_friction.apply::<A, B>(&mut v, l[ANGULAR_FRICTION]);
     }
-    let normal = v4(&c.normal);
+    let normal = Lanes::from(c.normal);
     for (point, l) in c.points.iter().zip(&mut l[POINTS..]).take(c.num_points.into()) {
         any |= point.warm_start::<A, B>(&mut v, c, normal, l, ratio);
     }
@@ -234,7 +228,7 @@ fn solve_velocity<const A: u8, const B: u8>(
     l: &mut Lambdas,
     velocities: &mut [[Quad; 2]],
 ) -> bool {
-    let (tangent1, tangent2, normal) = (v4(&c.tangent1), v4(&c.tangent2), v4(&c.normal));
+    let (tangent1, tangent2, normal) = (Lanes::from(c.tangent1), Lanes::from(c.tangent2), Lanes::from(c.normal));
     let mut v = Velocities::load::<A, B>(velocities, places);
     let mut any = false;
     let num_points = c.num_points.into();
@@ -308,7 +302,7 @@ pub struct ContactSolver {
     bodies: Vec<u32>,
     velocities: Vec<[Quad; 2]>,
     lambdas: Vec<Lambdas>,
-    /// A hash table from the index of a body to its place.
+    /// The place of a body by its index. It has old values: a place is only right when `bodies` has the body there.
     table: Vec<u32>,
 }
 
@@ -329,7 +323,6 @@ fn with_velocities(c: &Contact, bodies: Bodies, f: impl FnOnce(&mut [[Quad; 2]])
 
 /// The bit of a body that does not change.
 const KINEMATIC_BODY: u32 = 1 << 31;
-const NO_PLACE: u32 = !0;
 
 impl ContactSolver {
     /// Starts with these contacts, and copies the velocities of their bodies.
@@ -338,8 +331,6 @@ impl ContactSolver {
         self.places.clear();
         self.bodies.clear();
         self.lambdas.clear();
-        self.table.clear();
-        self.table.resize((4 * handles.len()).next_power_of_two(), NO_PLACE);
         for handle in handles {
             let handle = handle.load(Relaxed);
             let c = contacts.get(handle);
@@ -356,21 +347,19 @@ impl ContactSolver {
         if motion_type == STATIC {
             return 0;
         }
+        let index = body.get_index() as usize;
         let body = body.get_index() | if motion_type == KINEMATIC { KINEMATIC_BODY } else { 0 };
-        let mask = self.table.len() - 1;
-        let mut slot = (body.wrapping_mul(0x9e37_79b1) >> 8) as usize & mask;
-        loop {
-            match self.table[slot] {
-                NO_PLACE => {
-                    let place = self.bodies.len() as u32;
-                    self.table[slot] = place;
-                    self.bodies.push(body);
-                    return place;
-                }
-                place if self.bodies[place as usize] == body => return place,
-                _ => slot = (slot + 1) & mask,
-            }
+        if index >= self.table.len() {
+            self.table.resize((index + 1).next_power_of_two(), 0);
         }
+        let place = self.table[index];
+        if self.bodies.get(place as usize) == Some(&body) {
+            return place;
+        }
+        let place = self.bodies.len() as u32;
+        self.table[index] = place;
+        self.bodies.push(body);
+        place
     }
 
     /// Copies the velocities again.
@@ -538,29 +527,9 @@ pub(crate) fn effective_masses(inverse: Lanes) -> Lanes {
     select_less(inverse, Lanes::splat(f32::MIN_POSITIVE), Lanes::zero(), Lanes::splat(1.0) / inverse)
 }
 
-#[inline(always)]
-pub(crate) fn columns(m: Mat44) -> [Vec4; 3] {
-    // Not `map`, here and below: LLVM does not inline it
-    [m.get_column4(0), m.get_column4(1), m.get_column4(2)]
-}
-
 /// [`BodyRef::get_inverse_inertia_for_rotation`] times `scale`, faster when no axis is locked.
 #[inline(always)]
-pub(crate) fn inverse_inertia(body: BodyRef, rotation: &[Vec4; 3], scale: f32, dofs: u8) -> [Vec4; 3] {
-    let multiply = |a: Vec4| a.get_x() * rotation[0] + a.get_y() * rotation[1] + a.get_z() * rotation[2];
-    let inertia = body.get_inertia();
-    let a = inertia.get_axes();
-    let r = [multiply(a[0]), multiply(a[1]), multiply(a[2])];
-    let d = inertia.get_inverse_diagonal();
-    let s = [quad(d[0] * r[0]), quad(d[1] * r[1]), quad(d[2] * r[2])];
-    let column = |i: usize| scale * (s[0].0[i] * r[0] + s[1].0[i] * r[1] + s[2].0[i] * r[2]);
-    let m = [column(0), column(1), column(2)];
-    if dofs & 56 == 56 { m } else { lock_inertia_slow(&m.map(quad), dofs).map(|q| v4(&q)) }
-}
-
-/// As [`inverse_inertia`].
-#[inline(always)]
-pub(crate) fn inverse_inertia_columns(body: BodyRef, rotation: &Columns, scale: f32, dofs: u8) -> Columns {
+pub(crate) fn inverse_inertia(body: BodyRef, rotation: &Columns, scale: f32, dofs: u8) -> Columns {
     let (axes, d) = (body.get_inertia().get_axes(), body.get_inertia().get_inverse_diagonal());
     let r = rotation.multiply(&Columns([axes[0].into(), axes[1].into(), axes[2].into()]));
     let s = Columns([d.get_x() * r.0[0], d.get_y() * r.0[1], d.get_z() * r.0[2]]);
@@ -579,7 +548,7 @@ pub(crate) fn inverse_inertia_columns(body: BodyRef, rotation: &Columns, scale: 
 fn lock_inertia_slow(m: &[Quad; 3], dofs: u8) -> [Quad; 3] {
     let mask = dofs_mask(dofs, UVec4::new(8, 16, 32, 0));
     let rows = [mask.splat_x(), mask.splat_y(), mask.splat_z()];
-    [0, 1, 2].map(|i| quad(Vec4::and(v4(&m[i]), Vec4::and(mask, rows[i]))))
+    [0, 1, 2].map(|i| and(m[i], Vec4::and(mask, rows[i])))
 }
 
 /// The poses do not change while C++ goes over the points, so all of them are calculated together, one in each lane.
@@ -629,21 +598,21 @@ fn correct_position<const A: u8, const B: u8>(
     let axis = normals(Vec3::from(Lanes::from(c.normal)));
     if A == DYNAMIC {
         let r1_axis = cross(r1, &axis);
-        let inertia = inverse_inertia_columns(bodies.get(index1), &rotations[0], c.inv_inertia_scale1, c.dofs1);
+        let inertia = inverse_inertia(bodies.get(index1), &rotations[0], c.inv_inertia_scale1, c.dofs1);
         let [x, y, z] = multiply(&inertia, &r1_axis);
         inverse = Lanes::splat(c.inv_mass1) + dot(&[x, y, z], &r1_axis);
         i1 = transpose([x, y, z, Lanes::zero()]);
     }
     if B == DYNAMIC {
         let r2_axis = cross(r2, &axis);
-        let inertia = inverse_inertia_columns(bodies.get(index2), &rotations[1], c.inv_inertia_scale2, c.dofs2);
+        let inertia = inverse_inertia(bodies.get(index2), &rotations[1], c.inv_inertia_scale2, c.dofs2);
         let [x, y, z] = multiply(&inertia, &r2_axis);
         inverse += Lanes::splat(c.inv_mass2) + dot(&[x, y, z], &r2_axis);
         i2 = transpose([x, y, z, Lanes::zero()]);
     }
     let (effective_masses, separations) = (effective_masses(inverse).to_array(), separations.to_array());
 
-    let normal = v4(&c.normal);
+    let normal = Lanes::from(c.normal);
     while hits != 0 {
         let i = hits.trailing_zeros() as usize & 3;
         hits &= hits - 1;
@@ -719,6 +688,7 @@ impl Contacts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustyjolt_math::Mat44;
 
     /// `std_max(-0, 0)` is -0 and `std_max(NaN, 0)` is NaN. `fmaxnm` of arm64 gives 0 for both.
     #[test]
