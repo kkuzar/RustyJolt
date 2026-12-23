@@ -112,7 +112,7 @@ impl CapsuleShape {
 
     /// The top of the cylinder and the radius with a scale.
     fn get_scaled(&self, scale: Vec3) -> (Vec3, f32) {
-        debug_assert!(self.is_valid_scale(scale));
+        // No assert: a compound gets the bounds of an invalid scale, before `scale_shape` can fix it
         let scale = scale.abs().get_x();
         (Vec3::new(0.0, scale * self.half_height_of_cylinder, 0.0), scale * self.radius)
     }
