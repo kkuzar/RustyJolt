@@ -17,7 +17,9 @@
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -103,6 +105,29 @@ RefConst<Shape> sCompound(Draw &r, const Shape *inChild)
 	return settings.Create().Get();
 }
 
+/// 8 x 8 heights with holes, from -2 to 2 in X and Z
+RefConst<Shape> sHeightField(Draw &r)
+{
+	float samples[64];
+	for (float &sample : samples)
+		sample = r.Int(16) == 0? HeightFieldShapeConstants::cNoCollisionValue : r.F(-0.5f, 0.5f);
+	return HeightFieldShapeSettings(samples, Vec3(-2, 0, -2), Vec3(4.0f / 7.0f, 1, 4.0f / 7.0f), 8).Create().Get();
+}
+
+RefConst<Shape> sMutableCompound(Draw &r)
+{
+	MutableCompoundShapeSettings settings;
+	settings.SetEmbedded();
+	Vec3 position1 = r.V(-1, 1);
+	Quat rotation1 = r.Rot();
+	Vec3 half_extent = r.V(0.2f, 1);
+	settings.AddShape(position1, rotation1, new BoxShape(half_extent));
+	Vec3 position2 = r.V(-1.5f, 1.5f);
+	float radius = r.F(0.2f, 0.6f);
+	settings.AddShape(position2, Quat::sIdentity(), new SphereShape(radius));
+	return settings.Create().Get();
+}
+
 /// A kind of shape. Two shapes that are not convex (mStatic) have no functions against each other.
 struct Kind
 {
@@ -125,6 +150,8 @@ const Kind cKinds[] = {
 	{ "plane", true, [](Draw &r) -> RefConst<Shape> { Vec3 n = r.V(-1, 1); float c = r.F(-1, 1); float half_extent = r.F(1, 5); return new PlaneShape(Plane(n.NormalizedOr(Vec3::sAxisY()), c), nullptr, half_extent); } },
 	{ "empty", false, [](Draw &r) -> RefConst<Shape> { return new EmptyShape(r.V(-2, 2)); } },
 	{ "compound", false, [](Draw &r) -> RefConst<Shape> { Vec3 half_extent = r.V(0.2f, 1); return sCompound(r, new BoxShape(half_extent)); } },
+	{ "mutable_compound", false, sMutableCompound },
+	{ "height_field", true, sHeightField },
 };
 
 /// A scale that inShape can have
