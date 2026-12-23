@@ -12,6 +12,7 @@ publish.workspace = true
 double-precision = ["rustyjolt-physics/double-precision", "rustyjolt-testkit/double-precision"]
 
 [dependencies]
+rustyjolt-compute.workspace = true
 rustyjolt-core.workspace = true
 rustyjolt-geometry.workspace = true
 rustyjolt-math.workspace = true
