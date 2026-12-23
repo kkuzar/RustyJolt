@@ -77,7 +77,8 @@ void sCollision(In &i, Out &o)
 		v.ResetCollision();
 		v.mPosition = i.V3(-0.5f, 0.5f);
 		v.mPreviousPosition = i.Int(0, 7) == 0? v.mPosition : v.mPosition + i.V3(-0.05f, 0.05f);
-		v.mVelocity = i.V3(-3, 3);
+		float speed = n % 2 == 0? 3.0f : 0.2f; // Also near the threshold of the restitution
+		v.mVelocity = i.V3(-speed, speed);
 		v.mInvMass = i.Int(0, 7) == 0? 0.0f : i.Range(0.1f, 2);
 		Vec3 normal = i.Dir();
 		v.mCollisionPlane = Plane(normal, i.Range(-0.3f, 0.3f));
