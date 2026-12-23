@@ -5,8 +5,6 @@
 
 //! The positions and rod rotations of a soft body during an update.
 
-#![allow(dead_code)] // S7 makes the chunks
-
 use crate::soft_body::layout::CHUNK_SIZE;
 use rustyjolt_core::sync::MutexGuard;
 use rustyjolt_math::{Quat, Vec4};

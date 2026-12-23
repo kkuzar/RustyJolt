@@ -16,7 +16,6 @@ pub struct SoftBodyManifold<'a> {
 }
 
 impl<'a> SoftBodyManifold<'a> {
-    #[allow(dead_code)] // S7 uses it
     pub(crate) fn new(
         vertices: &'a [SoftBodyVertex],
         shapes: &'a [CollidingShape],
