@@ -7,7 +7,7 @@ use super::create_rig::add_ragdoll;
 use super::ragdoll_loader::{self, EConstraintOverride};
 use crate::{Error, Sample, SampleContext};
 use rustyjolt_physics::*;
-use rustyjolt_stream::{EStreamType, read_object, write_object};
+use rustyjolt_stream::{EStreamType, read_object_complete, write_object};
 use std::sync::Arc;
 
 /// A ragdoll that is written to an object stream and read again.
@@ -51,7 +51,7 @@ impl Sample for LoadSaveRigTest {
         write_object(&load_with_additional_constraint()?, EStreamType::Text, &mut data)?;
 
         // Read ragdoll back in
-        let mut settings = read_object::<RagdollSettings>(&data, &ragdoll_loader::factory())?;
+        let mut settings = read_object_complete::<RagdollSettings>(&data, &ragdoll_loader::factory())?;
 
         // Parent joint indices are not stored so need to be calculated again
         ragdoll_loader::calculate_parent_joint_indices(&mut Arc::make_mut(&mut settings).skeleton);

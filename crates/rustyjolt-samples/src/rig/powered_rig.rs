@@ -51,6 +51,7 @@ fn format_3g(value: f64) -> String {
 impl Rig {
     /// The average and maximum distance of the joints from the last target. We drove to it in the last frame, so that is
     /// what we should have reached now.
+    #[cfg_attr(feature = "double-precision", expect(clippy::useless_conversion))] // The length is `f64`
     fn measure_error(&mut self, context: &SampleContext) -> (f64, f64) {
         let (mut average, mut maximum) = (0.0, 0.0);
         let bodies = context.system.get_body_interface();
