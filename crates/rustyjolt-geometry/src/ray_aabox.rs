@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{AABox, AABox4, aabox4::splat};
-use rustyjolt_math::{UVec4, Vec3, Vec4};
+use rustyjolt_math::{UVec4, Vec3, Vec4, lanes};
 use std::array::from_fn;
 
 /// The inverse of the direction of a ray, for the tests with boxes.
@@ -107,17 +107,17 @@ fn intersect4<const PARALLEL: bool>(origin: Vec3, inv_direction: &RayInvDirectio
 
     let t1: [Vec4; 3] = from_fn(|i| (min[i] - origin[i]) * inv[i]);
     let t2: [Vec4; 3] = from_fn(|i| (max[i] - origin[i]) * inv[i]);
-    let [x, y, z] = from_fn(|i| select(Vec4::min(t1[i], t2[i]), -f32::MAX, i));
-    let t_min = Vec4::max(Vec4::max(x, y), z);
-    let [x, y, z] = from_fn(|i| select(Vec4::max(t1[i], t2[i]), f32::MAX, i));
-    let t_max = Vec4::min(Vec4::min(x, y), z);
+    let [x, y, z] = from_fn(|i| select(lanes::min(t1[i], t2[i]), -f32::MAX, i));
+    let t_min = lanes::max(lanes::max(x, y), z);
+    let [x, y, z] = from_fn(|i| select(lanes::max(t1[i], t2[i]), f32::MAX, i));
+    let t_max = lanes::min(lanes::min(x, y), z);
 
-    let mut no_hit = UVec4::or(Vec4::greater(t_min, t_max), Vec4::less(t_max, Vec4::zero()));
+    let mut no_hit = lanes::or(lanes::greater(t_min, t_max), lanes::less(t_max, Vec4::zero()));
     for i in 0..3 {
-        no_hit = UVec4::or(no_hit, Vec4::greater(min[i], max[i]));
+        no_hit = lanes::or(no_hit, lanes::greater(min[i], max[i]));
         if PARALLEL {
-            let outside = UVec4::or(Vec4::less(origin[i], min[i]), Vec4::greater(origin[i], max[i]));
-            no_hit = UVec4::or(no_hit, UVec4::and(parallel[i], outside));
+            let outside = lanes::or(lanes::less(origin[i], min[i]), lanes::greater(origin[i], max[i]));
+            no_hit = lanes::or(no_hit, UVec4::and(parallel[i], outside));
         }
     }
     Vec4::select(t_min, Vec4::replicate(f32::MAX), no_hit)
