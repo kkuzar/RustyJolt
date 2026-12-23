@@ -83,15 +83,15 @@ Ref<Settings> sSettings(uint32 inSeed)
 		for (int v = 0; v < num; ++v)
 			if (all || i.Int(0, 1) == 0)
 			{
-				int kind = i.Int(0, 3);
-				float max_distance = kind == 0? 0.0f : kind == 1? FLT_MAX : i.Range(0, 1);
+				int kind = i.Int(0, 4);
+				float max_distance = kind == 0? 0.0f : kind == 1? FLT_MAX : kind == 2? -i.Range(0, 1) : i.Range(0, 1);
 				Settings::Skinned k(uint32(v), max_distance, i.Range(0, 1), i.Range(0.1f, 2));
 				int num_weights = i.Int(0, 8) == 0? 0 : i.Int(1, 4);
 				for (int w = 0; w < 4; ++w)
 				{
 					k.mWeights[w].mInvBindIndex = uint32(i.Int(0, num_inv_bind - 1));
 					// A weight of 0 ends the list, so weights after it are not used
-					k.mWeights[w].mWeight = w < num_weights || (w > num_weights && i.Int(0, 1) == 0)? i.Range(0.05f, 1) : 0.0f;
+					k.mWeights[w].mWeight = w < num_weights || (w > num_weights && i.Int(0, 1) == 0)? i.Range(i.Int(0, 5) == 0? -1.0f : 0.05f, 1) : 0.0f;
 				}
 				s->mSkinnedConstraints.push_back(k);
 			}

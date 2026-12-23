@@ -9,7 +9,7 @@ use super::shared_settings::UpdateGroup;
 use crate::soft_body::{Edge, Face, SoftBodyCreationSettings, SoftBodySharedSettings, SoftBodySharedSettingsVertex};
 use crate::*;
 use rustyjolt_core::JobSystemSingleThreaded;
-use rustyjolt_math::{Float3, Quat, RVec3, Vec3};
+use rustyjolt_math::{Float3, Quat, RMat44, RVec3, Vec3};
 use std::sync::Arc;
 
 struct Layers;
@@ -144,4 +144,117 @@ fn layout_gives_each_parallel_group_a_chunk() {
     assert_eq!(layout.chunk_len[..], [2, 2, 256, 256, 84]);
     assert_eq!(layout.address[599], (4 << 8) | 83);
     assert_eq!(layout.rods[..], [0..0, 0..0, 0..0]);
+}
+
+/// New settings set every value of the body again, and the settings of the body give them back.
+#[test]
+fn reapplied_settings() {
+    let mut first = creation();
+    (first.linear_damping, first.max_linear_velocity) = (0.25, 7.0);
+    (first.restitution, first.friction, first.gravity_factor) = (0.5, 0.75, 2.0);
+    (first.pressure, first.vertex_radius, first.num_iterations) = (3.0, 0.125, 9);
+    (first.user_data, first.object_layer) = (42, ObjectLayer(3));
+    first.collision_group = CollisionGroup { group_filter: None, group_id: 4, sub_group_id: 5 };
+    (first.update_position, first.allow_sleeping, first.faces_double_sided) = (false, false, true);
+
+    let system = system();
+    let bodies = system.get_body_interface();
+    let id = bodies.create_soft_body(&creation()).unwrap();
+    // Other values, which the settings must replace
+    bodies.set_motion_quality(id, EMotionQuality::LinearCast);
+    let mut lock = system.get_body_lock_interface().write(id).unwrap();
+    let mut body_mut = lock.body();
+    body_mut.as_step().set_linear_velocity(Vec3::replicate(1.0));
+    body_mut.as_step().set_angular_velocity(Vec3::replicate(1.0));
+    body_mut.as_step().set_angular_damping(0.5);
+    body_mut.as_step().set_max_angular_velocity(1.0);
+    body_mut.apply_soft_body_creation_settings(&first, &Layers).unwrap();
+
+    let body = body_mut.as_ref();
+    assert_eq!((body.get_linear_velocity(), body.get_angular_velocity()), (Vec3::zero(), Vec3::zero()));
+    assert_eq!((body.get_angular_damping(), body.get_max_angular_velocity()), (0.0, f32::MAX));
+    assert_eq!(body.get_motion_quality(), EMotionQuality::Discrete);
+    assert!(!body.get_allow_sleeping());
+
+    let again = body.get_soft_body_creation_settings().unwrap();
+    assert_eq!((again.linear_damping, again.max_linear_velocity), (0.25, 7.0));
+    assert_eq!((again.restitution, again.friction, again.gravity_factor), (0.5, 0.75, 2.0));
+    assert_eq!((again.pressure, again.vertex_radius, again.num_iterations), (3.0, 0.125, 9));
+    assert_eq!((again.user_data, again.object_layer), (42, ObjectLayer(3)));
+    assert!(again.collision_group == first.collision_group);
+    assert_eq!((again.position, again.rotation), (first.position, Quat::identity()));
+    assert!(!again.update_position && !again.allow_sleeping && again.faces_double_sided);
+    assert!(Arc::ptr_eq(&again.settings.unwrap(), &first.settings.unwrap()));
+}
+
+/// After an error of a restore the body is as before, so that the bounding box belongs to the position.
+#[test]
+fn a_wrong_state_changes_nothing() {
+    let system = system();
+    let bodies = system.get_body_interface();
+    let id = bodies.create_and_add_soft_body(&creation(), EActivation::Activate).unwrap();
+    let state = || {
+        let mut state = StateRecorder::default();
+        system.get_body_lock_interface().read(id).unwrap().body().save_state(&mut state).unwrap();
+        state
+    };
+    let before = state();
+    let good = before.get_data().to_vec();
+    // The position is first. 4 vertices and the two bounds are last.
+    let mut moved = good.clone();
+    moved[..4].copy_from_slice(&f32::to_le_bytes(100.0));
+    let soft_body = good.len() - 4 * 24 - 48;
+    let wrong = |at: usize, value: f32| {
+        let mut bytes = moved.clone();
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        bytes
+    };
+    let mut states = vec![moved[..good.len() - 1].to_vec()];
+    for value in [f32::NAN, f32::INFINITY] {
+        // A position, a velocity, the local and the predicted bounds
+        let places = [soft_body, soft_body + 12 + 8, good.len() - 48, good.len() - 4];
+        states.extend(places.map(|at| wrong(at, value)));
+    }
+    for bytes in states {
+        let mut recorder = StateRecorder::default();
+        std::io::Write::write_all(&mut recorder, &bytes).unwrap();
+        let mut lock = system.get_body_lock_interface().write(id).unwrap();
+        assert!(lock.body().restore_state(&mut recorder).is_err());
+        drop(lock);
+        assert!(state().is_equal(&before));
+        system.get_body_lock_interface().read(id).unwrap().body().validate_cached_bounds();
+    }
+    assert_eq!(system.update(1.0 / 60.0, 1, &jobs()), EPhysicsUpdateError::NONE);
+}
+
+/// C++ does not change the shape of a soft body; it has the state of the body.
+#[test]
+fn a_soft_body_keeps_its_shape() {
+    let system = system();
+    let bodies = system.get_body_interface();
+    let id = bodies.create_soft_body(&creation()).unwrap();
+    let before = bodies.get_shape(id).unwrap();
+    let sphere = SphereShape::new(1.0, None).unwrap();
+    assert!(bodies.set_shape(id, sphere.into(), true, EActivation::Activate).is_ok());
+    assert!(bodies.get_shape(id).unwrap().ptr_eq(&before));
+
+    let mut body = Body::new_soft(&creation(), &Layers).unwrap();
+    let before = body.as_ref().get_shape().clone();
+    let sphere = SphereShape::new(1.0, None).unwrap();
+    assert!(body.as_mut().set_shape_internal(sphere.into(), true).is_ok());
+    assert!(body.as_ref().get_shape().ptr_eq(&before) && body.as_ref().get_inverse_mass() == 1.0 / 8.0);
+    body.as_mut().apply_soft_body_creation_settings(&creation(), &Layers).unwrap();
+}
+
+/// The update reads this flag: only after a skin step are the previous positions of the skinned vertices those of a
+/// step before.
+#[test]
+fn skin_vertices_makes_the_previous_positions_valid() {
+    let mut body = Body::new_soft(&creation(), &Layers).unwrap();
+    let mut body_mut = body.as_mut();
+    let mut motion = body_mut.get_soft_body_mut().unwrap();
+    assert!(!motion.skin_state_previous_position_valid);
+    motion.skin_vertices(RMat44::identity(), &[], true).unwrap();
+    assert!(motion.skin_state_previous_position_valid);
+    assert!(!motion.get_vertex(0).has_contact());
 }
