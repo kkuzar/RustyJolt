@@ -22,7 +22,7 @@ pub struct LogEntry {
     pub kind: EType,
     pub body1: BodyID,
     pub body2: BodyID,
-    /// Only for `Add` and `Persist`.
+    /// For `Remove` only the sub shape IDs are set.
     pub manifold: Option<ContactManifold>,
 }
 
@@ -106,6 +106,8 @@ impl ContactListener for LoggingContactListener {
         let mut existing = self.existing_contacts.lock().unwrap();
         let place = existing.iter().position(|p| p == pair).expect("the contact was added");
         existing.swap_remove(place);
-        self.add(EType::Remove, pair.body1_id, pair.body2_id, None);
+        let mut manifold = ContactManifold::default();
+        (manifold.sub_shape_id1, manifold.sub_shape_id2) = (pair.sub_shape_id1, pair.sub_shape_id2);
+        self.add(EType::Remove, pair.body1_id, pair.body2_id, Some(&manifold));
     }
 }

@@ -56,8 +56,8 @@ impl OffsetCenterOfMassShape {
     }
 
     fn validate(&self) -> std::result::Result<(), ShapeError> {
-        // C++ has no test
-        if is_finite(self.offset) { Ok(()) } else { Err(ShapeError("Invalid offset".into())) }
+        // C++ has no test. This is also false for an offset that is not finite
+        if is_finite(self.get_center_of_mass()) { Ok(()) } else { Err(ShapeError("Invalid offset".into())) }
     }
 
     fn validated(self) -> std::result::Result<Self, ShapeError> {

@@ -208,6 +208,7 @@ impl<'a> BodyRef<'a> {
         Vec3::from(point - self.get_center_of_mass_position())
     }
 
+    #[inline(always)]
     fn calculate_bounds(self) -> AABox {
         self.cold.shape.get_world_space_bounds_r(self.get_center_of_mass_transform(), Vec3::one())
     }
@@ -602,6 +603,7 @@ impl<'a> BodyRef<'a> {
     }
 
     /// Multiplies `v` with the inverse inertia in world space.
+    #[inline(always)]
     pub fn multiply_world_space_inverse_inertia_by_vector(self, body_rotation: Quat, v: Vec3) -> Vec3 {
         debug_assert!(self.is_dynamic());
         let inertia = &self.cold.inertia;
@@ -1163,6 +1165,7 @@ impl<'a> BodyStep<'a> {
     }
 
     /// For the simulation: force, torque, gravity and damping of one step.
+    #[inline(always)]
     pub fn apply_force_torque_and_drag_internal(self, body_rotation: Quat, gravity: Vec3, delta_time: f32) {
         debug_assert!(self.is_rigid_body() && self.is_dynamic());
         let (arrays, index) = (self.arrays, self.index);
@@ -1186,6 +1189,7 @@ impl<'a> BodyStep<'a> {
     }
 
     /// For the simulation: updates the bounding box after a change of the position.
+    #[inline(always)]
     pub fn calculate_world_space_bounds_internal(self) {
         self.assert_can_move();
         self.arrays.set_bounds(self.index, &self.calculate_bounds());
@@ -1201,7 +1205,10 @@ impl<'a> BodyStep<'a> {
         #[cfg(feature = "double-precision")]
         self.arrays.set_sleep_offset(index, offset);
         for (i, &point) in points.iter().enumerate() {
-            self.arrays.set_sleep_sphere(index, i, &Sphere::new(Vec3::from(point - offset), 0.0));
+            // `point - offset` is NaN when the first point is infinite
+            let is_offset = cfg!(feature = "double-precision") && i == 0;
+            let center = if is_offset { Vec3::zero() } else { Vec3::from(point - offset) };
+            self.arrays.set_sleep_sphere(index, i, &Sphere::new(center, 0.0));
         }
         self.arrays.set_sleep_timer(index, 0.0);
     }
@@ -1277,6 +1284,7 @@ impl<'a> BodyMut<'a> {
 
     /// See [`BodyRef::get_collision_group`].
     pub fn set_collision_group(&mut self, group: CollisionGroup) {
+        self.arrays.set_flag(self.index, HAS_GROUP_FILTER, group.group_filter.is_some());
         self.cold.collision_group = group;
     }
 
@@ -1303,7 +1311,7 @@ impl<'a> BodyMut<'a> {
 
         // From here there are no errors
         self.cold.shape = shape;
-        self.cold.collision_group = settings.collision_group.clone();
+        self.set_collision_group(settings.collision_group.clone());
         self.set_object_layer_internal(settings.object_layer, layer_interface);
         let (arrays, index) = (self.arrays, self.index);
         arrays.set_user_data(index, settings.user_data);
@@ -1519,6 +1527,39 @@ mod tests {
         let inertia = body.as_ref().get_inertia();
         let matrix = Mat44::rotation(inertia.get_rotation());
         assert_eq!(*inertia.get_axes(), [0, 1, 2].map(|i| matrix.get_column4(i)));
+    }
+
+    /// Also when a body has flown to infinity, C++ keeps the first sphere finite in double precision.
+    #[test]
+    fn first_sleep_sphere_is_the_origin_of_the_others() {
+        let mut body = create(&settings(EMotionType::Dynamic)).unwrap();
+        let points = [Real::INFINITY, 1.0, 2.0].map(RVec3::replicate);
+        body.as_mut().as_step().reset_sleep_test_spheres(&points);
+        let first = if cfg!(feature = "double-precision") { 0.0 } else { f32::INFINITY };
+        assert_eq!(body.as_ref().arrays.get_sleep_sphere(0, 0).get_center(), Vec3::replicate(first));
+    }
+
+    /// The broad phase only looks at the flag.
+    #[test]
+    fn flag_follows_the_group_filter() {
+        let has_filter = |body: &Body| body.as_ref().arrays.get_flag(0, HAS_GROUP_FILTER);
+        let filter: std::sync::Arc<dyn GroupFilter> = std::sync::Arc::new(GroupFilterTable::new(2));
+        let group = CollisionGroup { group_filter: Some(filter), ..CollisionGroup::INVALID };
+        let without = settings(EMotionType::Dynamic);
+        let mut with = without.clone();
+        with.collision_group = group.clone();
+
+        let mut body = create(&with).unwrap();
+        assert!(has_filter(&body));
+        body.as_mut().set_collision_group(CollisionGroup::INVALID);
+        assert!(!has_filter(&body));
+        body.as_mut().set_collision_group(group);
+        assert!(has_filter(&body));
+        body.as_mut().apply_body_creation_settings(&without, &Layers).unwrap();
+        assert!(!has_filter(&body));
+        body.as_mut().apply_body_creation_settings(&with, &Layers).unwrap();
+        assert!(has_filter(&body));
+        assert!(!has_filter(&create(&without).unwrap()));
     }
 
     #[test]

@@ -66,7 +66,7 @@ jobs:
       - name: Prove
         shell: bash
         run: |
-          cargo kani -p rustyjolt-physics | tee kani.log
+          cargo kani -p rustyjolt-physics -p rustyjolt-geometry | tee kani.log
           awk '/cover properties satisfied/ && $2 != $4 { bad = 1 } END { exit bad }' kani.log
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed
@@ -91,5 +91,5 @@ jobs:
         run: |
           oracle/golden.sh "$RUNNER_TEMP/golden" 5000 2
           export RUSTYJOLT_GOLDEN="$RUNNER_TEMP/golden"
-          cargo test --release --workspace --test golden --test 'trace*' --test pyramid
-          cargo test --release --workspace --test golden --test 'trace*' --test pyramid --features double-precision
+          cargo test --release --workspace --lib --test golden --test 'trace*' --test pyramid
+          cargo test --release --workspace --lib --test golden --test 'trace*' --test pyramid --features double-precision
