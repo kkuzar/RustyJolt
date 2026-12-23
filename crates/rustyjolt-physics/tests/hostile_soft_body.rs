@@ -232,7 +232,7 @@ fn a_number_that_the_solver_cannot_use_is_an_error() {
         &mut g.settings.rod_stretch_shear_constraints[0]
     }
     let mut bad: Vec<(&str, Box<Change>)> = Vec::new();
-    for v in [NAN, INF, -INF, 2.0e15, -2.0e15] {
+    for v in [NAN, INF, -INF] {
         bad.push(("Vertex", Box::new(move |g| vertex(g).position.x = v)));
         bad.push(("Vertex", Box::new(move |g| vertex(g).position.y = v)));
         bad.push(("Vertex", Box::new(move |g| vertex(g).position.z = v)));
@@ -241,16 +241,14 @@ fn a_number_that_the_solver_cannot_use_is_an_error() {
         bad.push(("Vertex", Box::new(move |g| vertex(g).velocity.z = v)));
     }
     // The last has an infinite mass
-    for v in [NAN, INF, -1.0, -1.0e-30, 1.0e-40] {
+    for v in [NAN, INF, -INF, 1.0e-40] {
         bad.push(("Vertex", Box::new(move |g| vertex(g).inv_mass = v)));
     }
-    for v in [NAN, -1.0, -INF] {
-        bad.push(("Edge", Box::new(move |g| g.settings.edge_constraints[0].compliance = v)));
-        bad.push(("Dihedral", Box::new(move |g| g.settings.dihedral_bend_constraints[0].compliance = v)));
-        bad.push(("Volume", Box::new(move |g| g.settings.volume_constraints[0].compliance = v)));
-        bad.push(("Rod stretch", Box::new(move |g| rod(g).compliance = v)));
-        bad.push(("Rod bend", Box::new(move |g| g.settings.rod_bend_twist_constraints[0].compliance = v)));
-    }
+    bad.push(("Edge", Box::new(|g| g.settings.edge_constraints[0].compliance = NAN)));
+    bad.push(("Dihedral", Box::new(|g| g.settings.dihedral_bend_constraints[0].compliance = NAN)));
+    bad.push(("Volume", Box::new(|g| g.settings.volume_constraints[0].compliance = NAN)));
+    bad.push(("Rod stretch", Box::new(|g| rod(g).compliance = NAN)));
+    bad.push(("Rod bend", Box::new(|g| g.settings.rod_bend_twist_constraints[0].compliance = NAN)));
     for v in [NAN, INF, -INF] {
         bad.push(("Edge", Box::new(move |g| g.settings.edge_constraints[0].rest_length = v)));
         bad.push(("Dihedral", Box::new(move |g| g.settings.dihedral_bend_constraints[0].initial_angle = v)));
@@ -260,17 +258,17 @@ fn a_number_that_the_solver_cannot_use_is_an_error() {
         bad.push(("Rod stretch", Box::new(move |g| rod(g).length = v)));
         bad.push(("Rod stretch", Box::new(move |g| rod(g).inv_mass = v)));
     }
-    bad.push(("Rod stretch", Box::new(|g| rod(g).inv_mass = -1.0)));
     bad.push(("Skinned", Box::new(|g| g.settings.skinned_constraints[0].max_distance = NAN)));
     bad.push(("Skinned", Box::new(|g| g.settings.skinned_constraints[0].back_stop_distance = NAN)));
     bad.push(("Skinned", Box::new(|g| g.settings.skinned_constraints[0].back_stop_distance = -INF)));
     bad.push(("LRA", Box::new(|g| g.settings.lra_constraints[0].max_distance = NAN)));
-    // Not set by `calculate_rod_properties`, of a rod without a length, and not normalized
-    for q in [Quat::zero(), Quat::new(NAN, NAN, NAN, NAN), Quat::new(0.0, 0.0, 0.0, 1.001)] {
+    // Not set by `calculate_rod_properties`, of a rod without a length, and too small or too large to normalize
+    let nan = Quat::new(NAN, NAN, NAN, NAN);
+    for q in [Quat::zero(), nan, Quat::new(0.0, 0.0, 0.0, 1.0e-20), Quat::new(0.0, 0.0, 0.0, 1.0e20)] {
         bad.push(("Rod stretch", Box::new(move |g| rod(g).bishop = q)));
     }
     for k in 0..4 {
-        for v in [NAN, 1.001, -1.001] {
+        for v in [NAN, INF, -INF] {
             bad.push((
                 "Rod bend",
                 Box::new(move |g| {
@@ -299,7 +297,7 @@ fn a_number_that_the_solver_cannot_use_is_an_error() {
     }
 }
 
-/// Values that C++ can make, and that the solver can use.
+/// Values with a defined result in C++.
 #[test]
 fn unusual_numbers_are_good() {
     let mut good = Good::new(200, 200);
@@ -318,6 +316,20 @@ fn unusual_numbers_are_good() {
     s.rod_bend_twist_constraints[1].omega0 = Quat::new(-1.0, 0.0, 0.0, 0.0);
     s.skinned_constraints[0] = Skinned::new(4, f32::MAX, f32::MAX, 40.0);
     s.skinned_constraints[1].max_distance = 0.0;
+    s.vertices[2].position = Float3::new(f32::MAX, -2.0e15, 1.0e20);
+    s.vertices[2].velocity = Float3::new(-f32::MAX, 2.0e15, 1.0e20);
+    s.vertices[2].inv_mass = -1.0;
+    s.vertices[3].inv_mass = -1.0e-40;
+    s.edge_constraints[2].compliance = -1.0;
+    s.edge_constraints[3].compliance = f32::NEG_INFINITY;
+    s.dihedral_bend_constraints[0].compliance = -1.0;
+    s.volume_constraints[0].compliance = -1.0;
+    s.rod_stretch_shear_constraints[1].compliance = -1.0;
+    s.rod_stretch_shear_constraints[1].inv_mass = -1.0;
+    s.rod_stretch_shear_constraints[1].bishop = Quat::new(0.0, 0.7071, 0.0, 0.7071);
+    s.rod_stretch_shear_constraints[2].bishop = Quat::new(2.0, 0.0, 0.0, 0.0);
+    s.rod_bend_twist_constraints[0].compliance = -1.0;
+    s.rod_bend_twist_constraints[1].omega0 = Quat::new(0.0, 0.0, 0.0, 1.001);
     assert_eq!(good.check(), Ok(()));
 }
 
@@ -391,19 +403,31 @@ fn a_parallel_group_has_at_most_256_vertices() {
 
 #[test]
 fn the_number_of_groups_has_a_limit() {
-    // 400 vertices: at most 3 parallel groups of more than 128
+    // One for each vertex, at most 1024, or what `optimize` can make
+    for (vertices, limit) in [(400, 400), (1024, 1024), (2000, 1024), (1025 * 129 - 1, 1024), (1025 * 129, 1025)] {
+        let mut good = Good::new(200, 200);
+        let vertex = SoftBodySharedSettingsVertex::default();
+        good.settings.vertices.resize(vertices, vertex);
+        // Empty groups before the two that are full
+        let parallel = |good: &mut Good, number: usize| {
+            good.groups.splice(0..0, vec![[0; 7]; number + 1 - good.groups.len()]);
+        };
+        parallel(&mut good, limit);
+        assert_eq!(good.check(), Ok(()), "{vertices}");
+        parallel(&mut good, limit + 1);
+        assert_eq!(good.check().unwrap_err(), "Too many groups", "{vertices}");
+    }
+}
+
+/// The start of the faces of a skinned vertex has 24 bits.
+#[test]
+fn normals_can_start_after_16_bits() {
     let mut good = Good::new(200, 200);
-    good.groups.insert(1, good.groups[0]);
+    good.settings.skinned_constraints[0].normal_info = 0x01_0000 | 2 << 24;
+    good.normals = vec![0; 0x01_0002];
     assert_eq!(good.check(), Ok(()));
-    good.groups.insert(1, good.groups[0]);
-    assert_eq!(good.check().unwrap_err(), "Too many groups");
-    // 387 = 3 * 129
-    let mut good = Good::new(200, 187);
-    good.groups.insert(1, good.groups[0]);
-    assert_eq!(good.check(), Ok(()));
-    let mut good = Good::new(200, 186);
-    good.groups.insert(1, good.groups[0]);
-    assert_eq!(good.check().unwrap_err(), "Too many groups");
+    good.normals.pop();
+    assert!(good.check().unwrap_err().starts_with("Skinned constraint 0"));
 }
 
 fn factory() -> Factory {
@@ -430,12 +454,14 @@ fn file() -> Vec<u8> {
     data
 }
 
-/// A damaged file is an error, or gives settings that pass the checks. The memory does not grow with a wrong length.
+/// A damaged file is an error, or gives settings that can be checked and optimized. The memory does not grow with a
+/// wrong length.
 fn try_restore(data: &[u8]) -> bool {
     let Ok(restored) = restore_creation(data) else { return false };
     if let Some(s) = restored.settings {
-        assert_eq!(s.validate(), Ok(()));
         assert!(s.vertices.capacity() + s.edge_constraints.capacity() + s.materials.capacity() <= data.len());
+        let _ = s.validate();
+        let _ = s.as_ref().clone().optimize();
     }
     true
 }
@@ -509,19 +535,30 @@ fn shared_settings_numbers_must_be_in_order() {
     assert_eq!(restore(0).err().unwrap().kind(), std::io::ErrorKind::UnexpectedEof);
 }
 
-/// `restore_with_materials` refuses what `validate` refuses.
-#[test]
-fn settings_that_are_not_valid_are_not_restored() {
-    let mut good = Good::new(200, 200);
-    good.groups.clear();
+fn restore_shared(good: &Good) -> Result<Option<Arc<SoftBodySharedSettings>>> {
     let settings = Arc::new(good.get());
     let mut data = Vec::new();
     settings.save_with_materials(&mut data, &mut Default::default(), &mut Default::default()).unwrap();
     let factory = factory();
     let mut reader = data.as_slice();
     let mut stream = StreamIn::new(&mut reader, &factory);
-    let error = SoftBodySharedSettings::restore_with_materials(&mut stream, &mut Vec::new(), &mut Vec::new());
-    assert_eq!(error.err().unwrap().to_string(), "`optimize` has not run");
+    SoftBodySharedSettings::restore_with_materials(&mut stream, &mut Vec::new(), &mut Vec::new())
+}
+
+/// Restoring checks the indices only: a body checks the rest when it is created.
+#[test]
+fn restoring_checks_the_indices_only() {
+    let mut good = Good::new(200, 200);
+    good.groups.clear();
+    good.settings.vertices[0].position.x = f32::NAN;
+    let restored = restore_shared(&good).unwrap().unwrap();
+    assert!(restored.validate().is_err());
+
+    good.settings.edge_constraints[0].vertex[1] = 400;
+    assert_eq!(restore_shared(&good).err().unwrap().to_string(), "Edge 0 is not valid");
+
+    let empty = Good { settings: SoftBodySharedSettings::default(), groups: Vec::new(), normals: Vec::new() };
+    assert!(restore_shared(&empty).unwrap().is_some());
 }
 
 /// Without settings or without maps there is a null reference. C++ cannot save the first.
