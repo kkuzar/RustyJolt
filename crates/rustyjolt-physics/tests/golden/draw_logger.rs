@@ -49,6 +49,14 @@ impl DrawLogger {
         self
     }
 
+    fn push(&self, words: impl IntoIterator<Item = u32>) {
+        self.extra.lock().unwrap().extend(words);
+    }
+
+    fn push_f32(&self, values: &[f32]) {
+        self.push(values.iter().map(|v| if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() }));
+    }
+
     pub fn result(&self, o: &mut Out) {
         self.recorder.end_frame();
         let bytes = self.recorder.take_bytes();
@@ -94,14 +102,23 @@ impl DebugRenderer for DrawLogger {
             })
             .clone();
         let world = no_negative_zero(&instance.world_space_bounds);
-        let values = [world.min.get_x(), world.min.get_y(), world.min.get_z(), world.max.get_x()];
-        let values = values.into_iter().chain([world.max.get_y(), world.max.get_z(), instance.lod_scale_sq]);
-        let words = values.map(|v| if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() });
-        self.extra.lock().unwrap().extend(words);
+        for v in [world.min, world.max] {
+            self.push_f32(&[v.get_x(), v.get_y(), v.get_z()]);
+        }
+        self.push_f32(&[instance.lod_scale_sq]);
         self.recorder.draw_geometry_with_bounds(instance, &normalized);
     }
 
     fn draw_text_3d(&self, position: RVec3, text: &str, color: Color, height: f32) {
-        self.recorder.draw_text_3d(position, text, color, height);
+        #[cfg(not(feature = "double-precision"))]
+        self.push_f32(&[position[0], position[1], position[2]]);
+        #[cfg(feature = "double-precision")]
+        for i in 0..3 {
+            let bits = position[i].to_bits();
+            self.push([bits as u32, (bits >> 32) as u32]);
+        }
+        self.push([color.get_u32()]);
+        self.push_f32(&[height]);
+        self.push(text.bytes().map(u32::from));
     }
 }
