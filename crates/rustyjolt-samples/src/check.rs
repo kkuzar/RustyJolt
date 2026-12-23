@@ -31,6 +31,12 @@ pub fn golden_folder() -> PathBuf {
     oracle_folder().join("golden").join(if cfg!(feature = "double-precision") { "d" } else { "f" })
 }
 
+fn keys() -> Result<KeyScript, String> {
+    let path = oracle_folder().join("keys.txt");
+    let keys = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    KeyScript::parse(&keys)
+}
+
 /// Runs a sample from its start and gives the state and the drawing of each frame to `frame`, until it fails.
 pub fn run(
     create: Create,
@@ -38,9 +44,7 @@ pub fn run(
     num_threads: usize,
     mut frame: impl FnMut(u32, &[u8], &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    let path = oracle_folder().join("keys.txt");
-    let keys = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let keys = KeyScript::parse(&keys)?;
+    let keys = keys()?;
     let pool = JobSystemThreadPool::new(Some(num_threads.saturating_sub(1))).map_err(|e| e.to_string())?;
     let renderer = Arc::new(DebugRendererRecorder::new());
     let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string())?;
@@ -134,5 +138,60 @@ pub fn check(entry: &Entry) -> Result<(), String> {
         compare("state", index, index, state)?;
         if with_drawing { compare("drawing", index, NUM_FRAMES + index, drawing) } else { Ok(()) }
     })?;
-    run(create, NUM_FRAMES_THREADS, 4, |index, state, _| compare("state with 4 threads", index, index, state))
+    run(create, NUM_FRAMES_THREADS, 4, |index, state, _| compare("state with 4 threads", index, index, state))?;
+    if NOT_REPEATABLE.contains(&entry.class) { Ok(()) } else { check_restore(create) }
+}
+
+/// Samples that C++ calls deterministic, but whose run after a restore differs from the run before it in C++ too. The
+/// states of both were compared byte for byte.
+const NOT_REPEATABLE: [&str; 5] = [
+    "CharacterGatheringTest",
+    "ConstraintVsCOMChangeTest",
+    "MutableCompoundShapeTest",
+    "SoftBodyCosseratRodConstraintTest",
+    "TankTest",
+];
+
+/// Saves the state, runs on, restores it and runs the same frames again, which must give the same states. No golden file
+/// sees `restore_state` of a sample. C++ has this as "Check Determinism", and skips the same samples.
+fn check_restore(create: Create) -> Result<(), String> {
+    /// The frames at which the state is saved, and how many run before it is restored.
+    const SAVES: [u32; 3] = [100, 250, 400];
+    const FRAMES: u32 = 70;
+
+    let keys = keys()?;
+    let pool = JobSystemThreadPool::new(Some(0)).map_err(|e| e.to_string())?;
+    let renderer = Arc::new(DebugRendererRecorder::new());
+    let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string())?;
+    if !runner.sample().is_deterministic() {
+        return Ok(());
+    }
+    let step = |runner: &mut Runner, index| {
+        runner.step(keys.at(index), |_| ());
+        renderer.end_frame();
+        (&*renderer as &dyn DebugRenderer).next_frame();
+        renderer.take_bytes();
+        let mut state = StateRecorder::default();
+        runner.save_state(&mut state).map_err(|e| format!("Cannot save the state: {e}"))?;
+        Ok::<_, String>(state)
+    };
+    let mut index = 0;
+    for save in SAVES {
+        while index < save {
+            step(&mut runner, index)?;
+            index += 1;
+        }
+        let mut saved = StateRecorder::default();
+        runner.save_state(&mut saved).map_err(|e| format!("Cannot save the state: {e}"))?;
+        let frames = save..save + FRAMES;
+        let first = frames.clone().map(|i| step(&mut runner, i)).collect::<Result<Vec<_>, _>>()?;
+        runner.restore_state(&mut saved).map_err(|e| format!("Cannot restore the state of frame {save}: {e}"))?;
+        for (i, first) in frames.zip(first) {
+            if !step(&mut runner, i)?.is_equal(&first) {
+                return Err(format!("frame {i} differs after the state of frame {save} is restored"));
+            }
+        }
+        index = save + FRAMES;
+    }
+    Ok(())
 }
