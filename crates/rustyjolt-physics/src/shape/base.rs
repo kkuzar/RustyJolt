@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::shape::compound_shape::Restored;
 use crate::shape::scale_helpers::{is_zero_scale, make_non_zero_scale};
 use crate::*;
 use rustyjolt_core::sync::{AtomicU64, Ordering};
@@ -423,6 +424,12 @@ pub trait CustomShape: Any + Send + Sync {
         if materials.is_empty() { Ok(()) } else { Err(invalid("The shape has no materials")) }
     }
 
+    /// The children of a compound, with their transforms. In C++ `CompoundShape::GetSubShapes`.
+    #[doc(hidden)]
+    fn compound_sub_shapes(&self) -> Cow<'_, [SubShape]> {
+        Cow::Borrowed(&[])
+    }
+
     /// The children, for the application to save.
     fn save_sub_shape_state(&self) -> Vec<Option<Shape>> {
         Vec::new()
@@ -567,6 +574,9 @@ macro_rules! forward {
     };
 }
 
+/// The shapes that [`Shape::save_with_children`] has visited. `None` while their children are visited.
+type FoundShapes = BTreeMap<*const (), (Shape, Option<Restored>)>;
+
 impl Shape {
     /// The smallest number of triangles for [`GetTrianglesContext::get_triangles_next`]. C++ calls it
     /// `cGetTrianglesMinTrianglesRequested`.
@@ -625,6 +635,7 @@ impl Shape {
         save_binary_state(stream: &mut dyn Write) -> Result<()>;
         save_material_state() -> Vec<Option<PhysicsMaterialRef>>;
         save_sub_shape_state() -> Vec<Option<Shape>>;
+        compound_sub_shapes() -> Cow<'_, [SubShape]>;
     }
 
     forward! {
@@ -759,28 +770,75 @@ impl Shape {
 
     /// Saves the shape, its children and materials. With the same maps, more shapes can go into the same stream without
     /// duplicates.
+    ///
+    /// It is an error when a restore would refuse the shape, for example more than 100 shapes in shapes. A part of the
+    /// shape is in the stream then, and in the maps.
     pub fn save_with_children(
         &self,
         stream: &mut dyn Write,
         shapes: &mut ShapeToIDMap,
         materials: &mut MaterialToIDMap,
     ) -> Result<()> {
+        self.save_nested(stream, shapes, materials, 0, &mut BTreeMap::new()).map(|_| ())
+    }
+
+    /// [`Self::save_with_children`] for a shape in `level` others.
+    fn save_nested(
+        &self,
+        stream: &mut dyn Write,
+        shapes: &mut ShapeToIDMap,
+        materials: &mut MaterialToIDMap,
+        level: u32,
+        found: &mut FoundShapes,
+    ) -> Result<Restored> {
         let new_id = shapes.len() as u32;
         let id = shapes.entry(self.as_ptr()).or_insert_with(|| (new_id, self.clone())).0;
         id.save_binary_state(stream)?;
         if id != new_id {
-            return Ok(());
+            return self.restored(level, found);
         }
-        self.save_binary_state(stream)?;
-        let sub_shapes = self.save_sub_shape_state();
+        // As `StreamIn::nested` for the children
+        if level >= StreamIn::MAX_DEPTH {
+            return Err(invalid(TOO_DEEP));
+        }
+        found.insert(self.as_ptr(), (self.clone(), None));
+        // Its bytes and children must be of one state, also when another thread edits it
+        let snapshot = self.as_mutable_compound().map(|compound| Self::from(compound.clone_shape()));
+        let shape = snapshot.as_ref().unwrap_or(self);
+        shape.save_binary_state(stream)?;
+        let sub_shapes = shape.save_sub_shape_state();
         (sub_shapes.len() as u32).save_binary_state(stream)?;
+        let mut children = Vec::new();
         for shape in sub_shapes {
             match shape {
-                Some(shape) => shape.save_with_children(stream, shapes, materials)?,
+                Some(shape) => children.push(shape.save_nested(stream, shapes, materials, level + 1, found)?),
                 None => NULL.save_binary_state(stream)?,
             }
         }
-        save_object_array(&self.save_material_state(), Some(materials), stream)
+        save_object_array(&shape.save_material_state(), Some(materials), stream)?;
+        let restored = Restored::new(shape, &children).map_err(invalid)?;
+        found.insert(self.as_ptr(), (self.clone(), Some(restored)));
+        Ok(restored)
+    }
+
+    /// What a restore computes for a shape that is already in the stream.
+    fn restored(&self, level: u32, found: &mut FoundShapes) -> Result<Restored> {
+        match found.get(&self.as_ptr()) {
+            Some((_, Some(restored))) => return Ok(*restored),
+            // Only edits during the save can do this
+            Some((_, None)) => return Err(invalid("A shape contains itself")),
+            None => {}
+        }
+        // It is from an earlier save
+        if level > StreamIn::MAX_DEPTH {
+            return Err(invalid(TOO_DEEP));
+        }
+        found.insert(self.as_ptr(), (self.clone(), None));
+        let children = self.save_sub_shape_state().into_iter().flatten();
+        let children = children.map(|child| child.restored(level + 1, found)).collect::<Result<Vec<_>>>()?;
+        let restored = Restored::new(self, &children).map_err(invalid)?;
+        found.insert(self.as_ptr(), (self.clone(), Some(restored)));
+        Ok(restored)
     }
 
     /// Restores a shape of [`Self::save_with_children`]. `None` is a null reference. C++ calls it
