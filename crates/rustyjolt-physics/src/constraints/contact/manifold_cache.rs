@@ -47,6 +47,13 @@ pub struct ContactAllocator<'a> {
     pub errors: EPhysicsUpdateError,
 }
 
+#[inline(always)]
+fn copy<const N: usize>(from: &[AtomicU32], to: &[AtomicU32]) {
+    for (from, to) in from[..N].iter().zip(&to[..N]) {
+        to.store(from.load(Relaxed), Relaxed);
+    }
+}
+
 impl<'a> ContactAllocator<'a> {
     /// Adds a manifold with a new key, or returns `None` when the cache is full. C++ `ManifoldCache::Create`.
     #[inline]
@@ -70,9 +77,26 @@ impl<'a> ContactAllocator<'a> {
     ) -> Option<MKeyValue<'a>> {
         let old_words = old.value();
         self.create(&old.key(), key_hash, old_words.len() as u32, |words| {
-            words.iter().zip(old_words).for_each(|(word, old)| word.store(old.load(Relaxed), Relaxed));
+            // With a constant length for 1 to 4 points the compiler unrolls the loop
+            match old_words.len() {
+                15 => copy::<15>(old_words, words),
+                22 => copy::<22>(old_words, words),
+                29 => copy::<29>(old_words, words),
+                _ => copy::<36>(old_words, words),
+            }
             words[0].store(next_with_same_body_pair, Relaxed);
         })
+    }
+
+    /// As [`create_manifold`](Self::create_manifold).
+    #[inline]
+    pub(crate) fn create_new_manifold(
+        &mut self,
+        key: &SubShapeIDPair,
+        key_hash: u64,
+        manifold: &NewManifold,
+    ) -> Option<MKeyValue<'a>> {
+        self.create(key, key_hash, manifold.words(), |words| manifold.store(words))
     }
 
     #[inline]

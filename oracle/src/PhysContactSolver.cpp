@@ -452,12 +452,15 @@ static void sOverflow(In &i, Out &o)
 	for (uint32 w = 0; w < 8; ++w)
 		run(seed + w * 0x9e3779b9, scale);
 
-	// Friction with mass in one direction only: the impulse of the other direction is 0 * infinity. This is rare
-	uint32 rare_seed = 0xf9b66cfb;
-	float rare_scale = BitCast<float>(uint32(1561512153));
-	sPush(i.mWords, rare_seed);
-	sPush(i.mWords, rare_scale);
-	run(rare_seed, rare_scale);
+	// Friction with mass only in direction 2, then only in direction 1: the impulse of the other direction is
+	// 0 * infinity. This is rare
+	for (auto [rare_seed, scale_bits] : { std::pair<uint32, uint32>(0xf9b66cfb, 0x5d12c8d9), std::pair<uint32, uint32>(0x34c7ef95, 0x5d036cb0) })
+	{
+		float rare_scale = BitCast<float>(scale_bits);
+		sPush(i.mWords, rare_seed);
+		sPush(i.mWords, rare_scale);
+		run(rare_seed, rare_scale);
+	}
 }
 
 static Register sContactSolver("physics.contact_solver", {
