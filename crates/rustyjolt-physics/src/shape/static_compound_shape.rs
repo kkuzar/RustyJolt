@@ -521,6 +521,8 @@ impl CustomShape for StaticCompoundShape {
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.base.restore_binary_state(stream)?;
         self.data.restore_binary_state(stream)?;
+        // Not so for a mutable compound, whose edits can make bounds that are not finite, as in C++
+        self.data.validate().map_err(invalid)?;
         self.nodes.restore_binary_state(stream)?;
         if self.data.sub_shapes.len() < 2 || !is_valid_tree(&self.nodes, self.data.sub_shapes.len()) {
             return Err(invalid("The tree of the compound is damaged"));

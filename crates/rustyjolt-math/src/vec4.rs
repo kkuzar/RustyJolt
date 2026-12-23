@@ -6,6 +6,7 @@
 use crate::{Float4, JPH_PI, UVec4, Vec3, sse_max, sse_min, std_max};
 use std::array::from_fn;
 use std::fmt;
+use std::hint::select_unpredictable;
 use std::ops::{Index, IndexMut};
 
 /// The sign bit of a float.
@@ -728,6 +729,6 @@ impl fmt::Display for Vec4 {
 /// slower with that.
 fn compare_exchange(v: &mut [f32; 4], idx: &mut [u32; 4], a: usize, b: usize, compare: &impl Fn(&f32, &f32) -> bool) {
     let c = compare(&v[b], &v[a]);
-    (v[a], v[b]) = if c { (v[b], v[a]) } else { (v[a], v[b]) };
-    (idx[a], idx[b]) = if c { (idx[b], idx[a]) } else { (idx[a], idx[b]) };
+    (v[a], v[b]) = (select_unpredictable(c, v[b], v[a]), select_unpredictable(c, v[a], v[b]));
+    (idx[a], idx[b]) = (select_unpredictable(c, idx[b], idx[a]), select_unpredictable(c, idx[a], idx[b]));
 }
