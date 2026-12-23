@@ -4,6 +4,7 @@
 // The shaders of the hair solver, run by the ComputeSystemCPU of Jolt: one dispatch of one group per record.
 
 #include "Oracle.h"
+#include <atomic> // HLSLToCPP.h does not include it
 #include <Jolt/Compute/CPU/ComputeSystemCPU.h>
 #include <Jolt/Shaders/HairStructs.h>
 #include <Jolt/Shaders/HairWrapper.h>
