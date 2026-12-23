@@ -135,6 +135,8 @@ template <class T, class F> static void sHashList(Out &o, const T &inList, F inF
 	o(uint32(inList.size()), hash);
 }
 
+static void sPut(const Settings &inSettings, const Settings::OptimizationResults &inResults, Out &o);
+
 static void sOptimize(Settings &ioSettings, Random &ioRandom, Out &o)
 {
 	if (ioRandom(8) == 0)
@@ -152,22 +154,26 @@ static void sOptimize(Settings &ioSettings, Random &ioRandom, Out &o)
 		results = Settings::OptimizationResults();
 		ioSettings.Optimize(results);
 	}
+	sPut(ioSettings, results, o);
+}
 
+static void sPut(const Settings &inSettings, const Settings::OptimizationResults &inResults, Out &o)
+{
 	auto index = [](uint32 inV) { return std::array<uint32, 1> { inV }; };
-	for (const Array<uint> *remap : { &results.mEdgeRemap, &results.mLRARemap, &results.mRodStretchShearConstraintRemap, &results.mRodBendTwistConstraintRemap, &results.mDihedralBendRemap, &results.mVolumeRemap, &results.mSkinnedRemap })
+	for (const Array<uint> *remap : { &inResults.mEdgeRemap, &inResults.mLRARemap, &inResults.mRodStretchShearConstraintRemap, &inResults.mRodBendTwistConstraintRemap, &inResults.mDihedralBendRemap, &inResults.mVolumeRemap, &inResults.mSkinnedRemap })
 		sHashList(o, *remap, index);
 
 	auto bits = [](float inV) { return BitCast<uint32>(inV); };
-	sHashList(o, ioSettings.mEdgeConstraints, [&](const Settings::Edge &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mRestLength) }; });
-	sHashList(o, ioSettings.mLRAConstraints, [&](const Settings::LRA &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mMaxDistance) }; });
-	sHashList(o, ioSettings.mRodStretchShearConstraints, [&](const Settings::RodStretchShear &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mCompliance) }; });
-	sHashList(o, ioSettings.mRodBendTwistConstraints, [&](const Settings::RodBendTwist &c) { return std::array<uint32, 3> { c.mRod[0], c.mRod[1], bits(c.mCompliance) }; });
-	sHashList(o, ioSettings.mDihedralBendConstraints, [&](const Settings::DihedralBend &c) { return std::array<uint32, 5> { c.mVertex[0], c.mVertex[1], c.mVertex[2], c.mVertex[3], bits(c.mCompliance) }; });
-	sHashList(o, ioSettings.mVolumeConstraints, [&](const Settings::Volume &c) { return std::array<uint32, 5> { c.mVertex[0], c.mVertex[1], c.mVertex[2], c.mVertex[3], bits(c.mCompliance) }; });
-	sHashList(o, ioSettings.mSkinnedConstraints, [&](const Settings::Skinned &c) { return std::array<uint32, 2> { c.mVertex, bits(c.mMaxDistance) }; });
+	sHashList(o, inSettings.mEdgeConstraints, [&](const Settings::Edge &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mRestLength) }; });
+	sHashList(o, inSettings.mLRAConstraints, [&](const Settings::LRA &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mMaxDistance) }; });
+	sHashList(o, inSettings.mRodStretchShearConstraints, [&](const Settings::RodStretchShear &c) { return std::array<uint32, 3> { c.mVertex[0], c.mVertex[1], bits(c.mCompliance) }; });
+	sHashList(o, inSettings.mRodBendTwistConstraints, [&](const Settings::RodBendTwist &c) { return std::array<uint32, 3> { c.mRod[0], c.mRod[1], bits(c.mCompliance) }; });
+	sHashList(o, inSettings.mDihedralBendConstraints, [&](const Settings::DihedralBend &c) { return std::array<uint32, 5> { c.mVertex[0], c.mVertex[1], c.mVertex[2], c.mVertex[3], bits(c.mCompliance) }; });
+	sHashList(o, inSettings.mVolumeConstraints, [&](const Settings::Volume &c) { return std::array<uint32, 5> { c.mVertex[0], c.mVertex[1], c.mVertex[2], c.mVertex[3], bits(c.mCompliance) }; });
+	sHashList(o, inSettings.mSkinnedConstraints, [&](const Settings::Skinned &c) { return std::array<uint32, 2> { c.mVertex, bits(c.mMaxDistance) }; });
 
-	o(uint32(ioSettings.mUpdateGroups.size()));
-	for (const Settings::UpdateGroup &g : ioSettings.mUpdateGroups)
+	o(uint32(inSettings.mUpdateGroups.size()));
+	for (const Settings::UpdateGroup &g : inSettings.mUpdateGroups)
 		o(g.mEdgeEndIndex, g.mLRAEndIndex, g.mRodStretchShearEndIndex, g.mRodBendTwistEndIndex, g.mDihedralBendEndIndex, g.mVolumeEndIndex, g.mSkinnedEndIndex);
 }
 
@@ -187,4 +193,21 @@ static void sManyGroups(In &i, Out &o)
 	sOptimize(*settings, random, o);
 }
 
-static Register sRegister("phys.soft_body_optimize", { { "random", sRandom }, { "many_groups", sManyGroups } });
+/// sCreateCube, which optimizes, and then a second Optimize
+static void sCube(In &i, Out &o)
+{
+	Random random { std::mt19937(i.Bits()) };
+	uint32 size = 2 + random(5);
+	float spacing = 0.25f * float(1 + random(8));
+	Ref<Settings> settings = Settings::sCreateCube(size, spacing);
+	for (const Settings::Vertex &v : settings->mVertices)
+		o(v.mPosition.x, v.mPosition.y, v.mPosition.z);
+	sHashList(o, settings->mFaces, [](const Settings::Face &f) { return std::array<uint32, 3> { f.mVertex[0], f.mVertex[1], f.mVertex[2] }; });
+	sHashList(o, settings->mVolumeConstraints, [](const Settings::Volume &c) { return std::array<uint32, 1> { BitCast<uint32>(c.mSixRestVolume) }; });
+	Settings::OptimizationResults results;
+	sPut(*settings, results, o);
+	settings->Optimize(results);
+	sPut(*settings, results, o);
+}
+
+static Register sRegister("phys.soft_body_optimize", { { "random", sRandom }, { "many_groups", sManyGroups }, { "cube", sCube } });
