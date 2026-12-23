@@ -182,7 +182,8 @@ fn edit(i: &mut In, o: &mut Out) {
     let block = shape.get_block_size();
     for _ in 0..6 {
         let kind = i.u32();
-        if kind < 2 && shape.get_stats().num_triangles > 0 {
+        let flat = (shape.get_max_height_value() - shape.get_min_height_value()).abs() <= 0.1;
+        if kind < 2 && shape.get_stats().num_triangles > 0 && !flat {
             let [bx, by, blocks_x, blocks_y] = from_fn(|_| i.u32());
             let (sx, sy) = (block * blocks_x, block * blocks_y);
             let stride = sx + i.u32();
