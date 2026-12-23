@@ -6,7 +6,7 @@
 //! Runs the scenes of `oracle/scenes` as `oracle/src/SceneFile.h` and `oracle/src/Trace.cpp` do.
 
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
-use rustyjolt_core::{JobSystem, JobSystemThreadPool, quick_sort};
+use rustyjolt_core::{HASH_SEED, JobSystem, JobSystemThreadPool, quick_sort};
 use rustyjolt_geometry::{IndexedTriangle, Plane};
 use rustyjolt_math::{Float3, Quat, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
@@ -14,6 +14,37 @@ use rustyjolt_stream::BinaryState;
 use rustyjolt_testkit::Trace;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+
+mod scene_character;
+mod scene_character_virtual;
+mod scene_ragdoll;
+mod scene_vehicle;
+mod scene_vehicle_motorcycle;
+mod scene_vehicle_tracked;
+mod scene_vehicle_wheeled;
+
+/// The commands and objects of one kind, in a file of their own.
+trait SceneGroup {
+    /// Executes a command of this group. `false` for a command of another one, then the line must not be read.
+    fn execute(
+        &mut self,
+        _command: &str,
+        _system: &PhysicsSystem,
+        _bodies: &mut Vec<BodyID>,
+        _line: &mut Line,
+    ) -> bool {
+        false
+    }
+
+    fn before_update(&mut self, _system: &PhysicsSystem, _delta_time: f32) {}
+
+    fn after_update(&mut self, _system: &PhysicsSystem) {}
+
+    /// Adds the state that is not in `save_state` to the hash.
+    fn hash(&self, hash: u64) -> u64 {
+        hash
+    }
+}
 
 const NON_MOVING: ObjectLayer = ObjectLayer(0);
 const MOVING: ObjectLayer = ObjectLayer(1);
@@ -281,6 +312,7 @@ pub struct SceneFile {
     commands: Vec<(Option<usize>, Vec<String>)>,
     bodies: Vec<BodyID>,
     soft: scene_soft_body::SoftScene,
+    groups: Vec<Box<dyn SceneGroup>>,
 }
 
 impl SceneFile {
@@ -314,6 +346,12 @@ impl SceneFile {
             commands,
             bodies: Vec::new(),
             soft: Default::default(),
+            groups: vec![
+                Box::<scene_character::Group>::default(),
+                Box::<scene_character_virtual::Group>::default(),
+                Box::<scene_ragdoll::Group>::default(),
+                Box::<scene_vehicle::Group>::default(),
+            ],
         }
     }
 
@@ -333,7 +371,15 @@ impl SceneFile {
                 }
                 "soft_attributes" | "soft_body" | "soft_listener" | "custom_update" | "skin" | "vertex_velocity"
                 | "vertex_inv_mass" => self.soft.execute(&self.system, &mut self.bodies, &mut line),
-                _ => execute(self.system.get_body_interface(), &mut self.bodies, &mut line),
+                command => {
+                    let mut rest = Line(words[1..].iter());
+                    let (system, bodies) = (&self.system, &mut self.bodies);
+                    if self.groups.iter_mut().any(|group| group.execute(command, system, bodies, &mut rest)) {
+                        line = rest;
+                    } else {
+                        execute(system.get_body_interface(), bodies, &mut line);
+                    }
+                }
             }
             assert_eq!(line.0.len(), 0, "{words:?} is too long");
         }
@@ -364,14 +410,18 @@ pub fn trace(name: &str, num_threads: usize, golden: &Trace) -> Trace {
     let mut trace = Trace::default();
     for step in 0..golden.num_steps() {
         scene.execute(Some(step));
+        scene.groups.iter_mut().for_each(|group| group.before_update(&scene.system, scene.delta_time));
         let error = scene.system.update(scene.delta_time, scene.collision_steps, &jobs);
-        trace.push(&record(&scene.system, error, std::mem::take(&mut *log.entries.lock().unwrap())));
+        scene.groups.iter_mut().for_each(|group| group.after_update(&scene.system));
+        let callbacks = std::mem::take(&mut *log.entries.lock().unwrap());
+        let hash = scene.groups.iter().fold(HASH_SEED, |hash, group| group.hash(hash));
+        trace.push(&record(&scene.system, error, callbacks, hash));
     }
     trace
 }
 
 /// The bytes of a step, see `Trace.cpp`.
-fn record(system: &PhysicsSystem, error: EPhysicsUpdateError, mut callbacks: Vec<Vec<u32>>) -> Vec<u8> {
+fn record(system: &PhysicsSystem, error: EPhysicsUpdateError, mut callbacks: Vec<Vec<u32>>, hash: u64) -> Vec<u8> {
     let (mut num_bodies, mut o) = (0, Vec::new());
     for id in system.get_bodies() {
         let lock = system.get_body_lock_interface().read(id).unwrap();
@@ -394,8 +444,7 @@ fn record(system: &PhysicsSystem, error: EPhysicsUpdateError, mut callbacks: Vec
     error.0.save_binary_state(&mut stream).unwrap();
     u32::save_binary_state(&num_bodies, &mut stream).unwrap();
     o.iter().for_each(|word| word.save_binary_state(&mut stream).unwrap());
-    // The hash of nothing: the scene has no own state
-    0xcbf2_9ce4_8422_2325_u64.save_binary_state(&mut stream).unwrap();
+    hash.save_binary_state(&mut stream).unwrap();
     system.save_state(&mut stream, EStateRecorderState::ALL, None).unwrap();
     stream.get_data().to_vec()
 }

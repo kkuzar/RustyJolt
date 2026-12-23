@@ -7,10 +7,10 @@
 
 use crate::contact_constraint::{AngularPart, Contact, ContactPart, DYNAMIC};
 use crate::contact_setup::{effective_mass, quad};
-use crate::contact_solver::{Velocities, columns, inverse_inertia, v4};
+use crate::contact_solver::{Velocities, inverse_inertia};
 use crate::*;
 use rustyjolt_core::StaticArray;
-use rustyjolt_math::{Mat44, Vec3, Vec4, clamp, mul_rsqrt_approximate, square};
+use rustyjolt_math::{Vec3, clamp, mul_rsqrt_approximate, square};
 
 /// The result of [`estimate_collision_response`].
 #[derive(Clone, Debug, Default)]
@@ -44,14 +44,13 @@ struct Point {
 /// The mass and the inertia of both bodies with the scale of the settings, 0 for a body that is not dynamic.
 struct Masses {
     inv_mass: [f32; 2],
-    inv_inertia: [[Vec4; 3]; 2],
+    inv_inertia: [Columns; 2],
 }
 
 impl Masses {
     /// `Mat44::multiply_3x3` with the inverse inertia of a body.
     fn multiply(&self, body: usize, v: Vec3) -> Vec3 {
-        let m = &self.inv_inertia[body];
-        Vec3::from(v.get_x() * m[0] + v.get_y() * m[1] + v.get_z() * m[2])
+        self.inv_inertia[body].multiply_3x3(v.into()).into()
     }
 
     /// C++ `ContactConstraintPart::CalculateConstraintProperties`. The step calculates 4 axes at once instead.
@@ -107,9 +106,9 @@ pub fn estimate_collision_response(
     // As in C++ both bodies count as dynamic, but here without mass when they are not
     let mass = |body: BodyRef, mass_scale: f32, inertia_scale: f32| {
         if !body.is_dynamic() {
-            return (0.0, [Vec4::zero(); 3]);
+            return (0.0, Columns::default());
         }
-        let rotation = columns(Mat44::rotation(body.get_rotation()));
+        let rotation = Columns::rotation(body.get_rotation());
         let inertia = inverse_inertia(body, &rotation, inertia_scale, body.get_allowed_dofs().0);
         (mass_scale * body.get_inverse_mass(), inertia)
     };
@@ -165,14 +164,13 @@ pub fn estimate_collision_response(
         }
     }
 
-    let xyz0 = |v: Vec3| v4(&quad(v, 0.0));
     let mut v = Velocities {
-        linear1: xyz0(result.linear_velocity1),
-        angular1: xyz0(result.angular_velocity1),
-        linear2: xyz0(result.linear_velocity2),
-        angular2: xyz0(result.angular_velocity2),
+        linear1: Lanes::from(result.linear_velocity1),
+        angular1: Lanes::from(result.angular_velocity1),
+        linear2: Lanes::from(result.linear_velocity2),
+        angular2: Lanes::from(result.angular_velocity2),
     };
-    let (normal_axis, axis1, axis2) = (xyz0(normal), xyz0(tangent1), xyz0(tangent2));
+    let (normal_axis, axis1, axis2) = (Lanes::from(normal), Lanes::from(tangent1), Lanes::from(tangent2));
     let (mut friction_lambda1, mut friction_lambda2, mut angular_lambda) = (0.0, 0.0, 0.0);
     // One point without friction is exact after one iteration
     let num_iterations = if settings.combined_friction <= 0.0 && num_points == 1 { 1 } else { num_iterations };

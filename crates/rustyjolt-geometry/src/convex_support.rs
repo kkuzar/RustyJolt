@@ -107,14 +107,11 @@ impl Support for TriangleConvexSupport {
         let d2 = v2.dot(direction);
         let d3 = v3.dot(direction);
 
-        // Return vertex with biggest projection
-        if d1 > d2 {
-            if d1 > d3 { v1 } else { v3 }
-        } else if d2 > d3 {
-            v2
-        } else {
-            v3
-        }
+        // Return vertex with biggest projection. The index instead of the vertex, so that the compiler does not make a
+        // branch that is hard to predict.
+        let best13 = if d1 > d3 { 0 } else { 2 };
+        let best23 = if d2 > d3 { 1 } else { 2 };
+        self.0[if d1 > d2 { best13 } else { best23 }]
     }
 }
 
