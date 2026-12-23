@@ -29,8 +29,22 @@ struct Draw
 	float		Range(float inMin, float inMax)			{ return mRandom.Range(inMin, inMax); }
 	bool		OneIn(int inN)							{ return Int(1, inN) == 1; }
 
-	float		InvMass()								{ return F(mAllFixed || OneIn(4)? 0.0f : OneIn(3)? 1.0f : Range(0.01f, 10.0f)); }
-	float		Compliance()							{ int k = Int(0, 7); if (mBounded) return F(k < 4? Range(1.0e-4f, 0.01f) : k == 4? FLT_MAX : Range(0.01f, 1.0f)); return F(k < 3? 0.0f : k == 3? 1.0e-7f : k == 4? FLT_MAX : Range(0.0f, 0.01f)); }
+	/// The settings also accept negative values, so a few of them are
+	float		InvMass()
+	{
+		float v = mAllFixed || OneIn(4)? 0.0f : OneIn(3)? 1.0f : Range(0.01f, 10.0f);
+		return F(OneIn(24)? -v : v);
+	}
+	float		Compliance()
+	{
+		int k = Int(0, 7);
+		float v;
+		if (mBounded)
+			v = k < 4? Range(1.0e-4f, 0.01f) : k == 4? FLT_MAX : Range(0.01f, 1.0f);
+		else
+			v = k < 3? 0.0f : k == 3? 1.0e-7f : k == 4? FLT_MAX : Range(0.0f, 0.01f);
+		return F(OneIn(24)? -v : v);
+	}
 	Vec3		Small(float inRange)					{ float x = Range(-inRange, inRange), y = Range(-inRange, inRange), z = Range(-inRange, inRange); return Vec3(x, y, z); }
 	Quat		Rotation()								{ return Q(mRandom.Rot()); }
 
