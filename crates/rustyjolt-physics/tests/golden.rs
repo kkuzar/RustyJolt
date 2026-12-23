@@ -61,6 +61,9 @@ mod draw_constraints;
 #[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_shapes.rs"]
 mod draw_shapes;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_step.rs"]
+mod draw_step;
 #[path = "golden/height_field.rs"]
 mod height_field;
 #[path = "golden/height_field_query.rs"]

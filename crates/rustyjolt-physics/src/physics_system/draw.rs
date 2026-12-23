@@ -5,10 +5,20 @@
 
 //! C++: `PhysicsSystem::DrawBodies`, `DrawConstraints`, `DrawConstraintLimits` and `DrawConstraintReferenceFrame`.
 
+use crate::draw::StepDraw;
 use crate::*;
-use rustyjolt_debug::DebugRenderer;
+use rustyjolt_debug::{DebugRenderer, DrawSwitches};
+use std::sync::Arc;
 
 impl PhysicsSystem {
+    /// The renderer for what the steps draw, as the static members of C++ switch it on. A step uses what is set when it
+    /// starts. The renderer runs inside the step, from several threads: it must not use this system.
+    pub fn set_debug_renderer(&self, renderer: Option<Arc<dyn DebugRenderer>>, switches: DrawSwitches) {
+        let draw = renderer.map(|renderer| Arc::new(StepDraw { renderer, switches }));
+        // Without the lock of the options, because it drops the old renderer
+        let _old = self.change_options(|options| std::mem::replace(&mut options.debug_draw, draw));
+    }
+
     /// Draws the bodies. All bodies are locked while the renderer and the filter run.
     pub fn draw_bodies(
         &self,

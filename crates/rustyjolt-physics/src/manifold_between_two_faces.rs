@@ -62,6 +62,22 @@ fn add_contact_point(p1: Vec3, p2: Vec3, points_on1: &mut ContactPoints, points_
 ///
 /// `penetration_axis` is normalized. The points are relative to the center of mass of body 1.
 pub fn prune_contact_points(penetration_axis: Vec3, points_on1: &mut ContactPoints, points_on2: &mut ContactPoints) {
+    prune_contact_points_drawn(
+        penetration_axis,
+        points_on1,
+        points_on2,
+        #[cfg(feature = "debug-renderer")]
+        None,
+    );
+}
+
+/// [`prune_contact_points`] that draws what it does, at the center of mass of body 1.
+pub(crate) fn prune_contact_points_drawn(
+    penetration_axis: Vec3,
+    points_on1: &mut ContactPoints,
+    points_on2: &mut ContactPoints,
+    #[cfg(feature = "debug-renderer")] draw: Option<(&crate::draw::StepDraw, rustyjolt_math::RVec3)>,
+) {
     debug_assert!(points_on1.len() > 4);
     debug_assert!(points_on1.len() == points_on2.len());
     debug_assert!(penetration_axis.is_normalized(1.0e-6));
@@ -124,6 +140,10 @@ pub fn prune_contact_points(penetration_axis: Vec3, points_on1: &mut ContactPoin
         // In this order they form a polygon
         [Some(point1), point3, Some(point2), point4]
     });
+    #[cfg(feature = "debug-renderer")]
+    if let Some((draw, center_of_mass)) = draw {
+        draw.contact_point_reduction(center_of_mass, points_on1, keep);
+    }
     for points in [points_on1, points_on2] {
         let kept = keep.map(|i| i.map(|i| points[i]));
         points.clear();
@@ -145,7 +165,38 @@ pub fn manifold_between_two_faces(
     points_on1: &mut ContactPoints,
     points_on2: &mut ContactPoints,
 ) {
+    manifold_between_two_faces_drawn(
+        contact_point1,
+        contact_point2,
+        penetration_axis,
+        max_contact_distance,
+        shape1_face,
+        shape2_face,
+        points_on1,
+        points_on2,
+        #[cfg(feature = "debug-renderer")]
+        None,
+    );
+}
+
+/// [`manifold_between_two_faces`] that draws what it does, at the center of mass of body 1.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn manifold_between_two_faces_drawn(
+    contact_point1: Vec3,
+    contact_point2: Vec3,
+    penetration_axis: Vec3,
+    max_contact_distance: f32,
+    shape1_face: &Face,
+    shape2_face: &Face,
+    points_on1: &mut ContactPoints,
+    points_on2: &mut ContactPoints,
+    #[cfg(feature = "debug-renderer")] draw: Option<(&crate::draw::StepDraw, rustyjolt_math::RVec3)>,
+) {
     debug_assert!(max_contact_distance > 0.0);
+    #[cfg(feature = "debug-renderer")]
+    if let Some((draw, center_of_mass)) = draw {
+        draw.contact_point(center_of_mass, contact_point1, contact_point2, penetration_axis);
+    }
 
     let (shape1_face, shape2_face): (&[Vec3], &[Vec3]) = (shape1_face, shape2_face);
     let old_size = points_on1.len();
@@ -191,6 +242,13 @@ pub fn manifold_between_two_faces(
                         add_contact_point(p1, p2, points_on1, points_on2);
                     }
                 }
+            }
+
+            #[cfg(feature = "debug-renderer")]
+            if let Some((draw, center_of_mass)) = draw {
+                let new_points = (&points_on1[old_size..], &points_on2[old_size..]);
+                let faces = [shape1_face, shape2_face];
+                draw.supporting_faces(center_of_mass, clipped_face, faces, (plane_origin, plane_normal), new_points);
             }
         });
     }

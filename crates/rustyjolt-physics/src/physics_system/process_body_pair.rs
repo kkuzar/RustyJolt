@@ -202,7 +202,13 @@ impl ContactCollector<'_, '_> {
         let m = &mut self.manifolds.manifolds[i].0;
         if m.relative_contact_points_on1.len() > 4 {
             let (on1, on2) = (&mut m.relative_contact_points_on1, &mut m.relative_contact_points_on2);
-            prune_contact_points(m.world_space_normal, on1, on2);
+            prune_contact_points_drawn(
+                m.world_space_normal,
+                on1,
+                on2,
+                #[cfg(feature = "debug-renderer")]
+                self.world.options.debug_draw.as_deref().map(|draw| (draw, m.base_offset)),
+            );
         }
         self.writer.add_contact_constraint(&mut self.link_and_activate_bodies, self.body1, self.body2, m);
     }
@@ -256,7 +262,7 @@ impl CollisionCollector<CollideShapeResult, CollisionCollectorTraitsCollideShape
 
         let (m, first_normal) = &mut self.manifolds.manifolds[i];
         let (on1, on2) = (&mut m.relative_contact_points_on1, &mut m.relative_contact_points_on2);
-        manifold_between_two_faces(
+        manifold_between_two_faces_drawn(
             result.contact_point_on1,
             result.contact_point_on2,
             result.penetration_axis,
@@ -265,12 +271,20 @@ impl CollisionCollector<CollideShapeResult, CollisionCollectorTraitsCollideShape
             &result.shape2_face,
             on1,
             on2,
+            #[cfg(feature = "debug-renderer")]
+            self.world.options.debug_draw.as_deref().map(|draw| (draw, m.base_offset)),
         );
         if !self.reduce {
             self.add_contact(i);
         } else if on1.len() > 32 {
             // The next hit can add 32 points
-            prune_contact_points(*first_normal, on1, on2);
+            prune_contact_points_drawn(
+                *first_normal,
+                on1,
+                on2,
+                #[cfg(feature = "debug-renderer")]
+                self.world.options.debug_draw.as_deref().map(|draw| (draw, m.base_offset)),
+            );
         }
     }
 }
