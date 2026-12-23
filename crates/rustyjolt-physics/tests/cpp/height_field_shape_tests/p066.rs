@@ -36,7 +36,6 @@ fn random_heights(count: u32, min: f32, max: f32, random: &mut Random) -> Vec<f3
 /// Smooth height field with a hole, used to test queries against triangles where the expected result can be calculated
 /// analytically.
 pub(super) struct SinCosHeightField {
-    #[allow(dead_code, reason = "p067.rs reads it")]
     pub(super) settings: HeightFieldShapeSettings,
     pub(super) shape: Arc<HeightFieldShape>,
 }
