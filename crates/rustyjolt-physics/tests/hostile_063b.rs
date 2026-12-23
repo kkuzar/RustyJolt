@@ -138,20 +138,196 @@ fn shapes_in_shapes_have_a_limit() {
     assert!(restore(&save(&shape)).is_ok());
 }
 
-/// A child that was edited after it was added can need more bits of a path than there are.
+/// A child that was edited after it was added can need more bits of a path than there are. It can still be removed, as
+/// in C++, but nothing can be added.
 #[test]
-fn an_edit_that_leaves_too_many_bits_changes_nothing() {
-    let [outer, inner] = [row(0), row(1)];
-    for child in [&inner, &cube(), &cube()] {
+fn a_removal_cannot_fail_because_of_the_bits() {
+    let [outer, a, b] = [row(0), row(1), row(1)];
+    for child in [&a, &b, &cube()] {
         add(&outer, child).unwrap();
     }
-    add(&inner, &row(0)).unwrap_err();
-    mutable(&inner).remove_shape(0).unwrap();
-    add(&inner, &row(0)).unwrap();
+    mutable(&a).remove_shape(0).unwrap();
+    mutable(&b).remove_shape(0).unwrap();
+    add(&a, &row(0)).unwrap();
+    add(&b, &row(0)).unwrap();
     let before = save(&outer);
-    assert!(mutable(&outer).remove_shape(1).is_err());
     assert!(add(&outer, &cube()).is_err());
     assert_eq!(save(&outer), before);
+    for left in [2, 1, 0] {
+        mutable(&outer).remove_shape(0).unwrap();
+        assert_eq!(mutable(&outer).get_sub_shapes().len(), left);
+    }
+}
+
+/// Adds mutable compounds one in another, from the outside in. Returns the innermost one and how many were added.
+fn fill(mut inner: Shape) -> (Shape, usize) {
+    for count in 0..20_000 {
+        let next = row(0);
+        if add(&inner, &next).is_err() {
+            return (inner, count);
+        }
+        inner = next;
+    }
+    (inner, 20_000)
+}
+
+fn innermost(mut shape: Shape) -> Shape {
+    while let Some(child) = shape.as_mutable_compound().and_then(|c| c.get_sub_shape(0)) {
+        shape = child.get_shape().clone();
+    }
+    shape
+}
+
+#[test]
+fn shapes_added_from_the_outside_in_have_the_same_limit() {
+    let root = row(0);
+    let (last, count) = fill(root.clone());
+    assert_eq!(count, 99);
+    assert!(add(&last, &cube()).is_err());
+    // A restore knows it again
+    let restored = restore(&save(&root)).unwrap().unwrap();
+    assert!(add(&innermost(restored), &cube()).is_err());
+
+    // Also through other shapes, settings and a replacement
+    let decorated = |shape: &Shape| {
+        Shape::from(RotatedTranslatedShape::new(Vec3::zero(), Quat::identity(), shape.clone()).unwrap())
+    };
+    let [outer, inner] = [row(0), row(0)];
+    add(&outer, &decorated(&inner)).unwrap();
+    assert_eq!(fill(inner).1, 97);
+    let inner = row(0);
+    let mut settings = MutableCompoundShapeSettings::default();
+    settings.base.add_shape(Vec3::zero(), Quat::identity(), inner.clone(), 0);
+    settings.create().unwrap();
+    assert_eq!(fill(inner).1, 98);
+    let (last, _) = {
+        let mut inner = row(0);
+        for _ in 0..98 {
+            let next = row(0);
+            add(&inner, &next).unwrap();
+            inner = next;
+        }
+        (inner, ())
+    };
+    add(&last, &cube()).unwrap();
+    let compound = mutable(&last);
+    assert!(compound.modify_shape(0, Vec3::zero(), Quat::identity(), Some(row(1))).is_err());
+}
+
+/// The bytes of a mutable compound and its children are of one moment.
+#[test]
+fn a_save_during_edits_can_be_restored() {
+    let (shape, outer) = (row(2), row(0));
+    add(&outer, &shape).unwrap();
+    let sphere: Shape = SphereShape::new(1.0, None).unwrap().into();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let (compound, one) = (mutable(&shape), Quat::identity());
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                compound.modify_shape(0, 10.0 * Vec3::axis_x(), one, Some(sphere.clone())).unwrap();
+                add(&shape, &cube()).unwrap();
+                compound.remove_shape(2).unwrap();
+                compound.modify_shape(0, Vec3::zero(), one, Some(cube())).unwrap();
+            }
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for _ in 0..3000 {
+                let restored = restore(&save(&outer)).unwrap().unwrap();
+                let children = mutable(&innermost_of(&restored)).get_sub_shapes();
+                let is_sphere = children[0].get_shape().get_sub_type() == EShapeSubType::Sphere;
+                assert_eq!(children[0].get_position_com().get_x() > 0.0, is_sphere);
+            }
+        }));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        result.unwrap();
+    });
+}
+
+/// The only child.
+fn innermost_of(outer: &Shape) -> Shape {
+    mutable(outer).get_sub_shape(0).unwrap().get_shape().clone()
+}
+
+/// C++ asserts in a debug build. The last child of each block of 4 that has a hit wins, as in its release build.
+#[test]
+fn any_hit_can_get_more_than_one_hit() {
+    let shape = row(0);
+    for _ in 0..5 {
+        add(&shape, &cube()).unwrap();
+    }
+    let mut any = AnyHitCollisionCollector::default();
+    shape.collide_point(Vec3::zero(), SubShapeIDCreator::default(), &mut any, ShapeFilterArg::default());
+    let last = mutable(&shape).get_sub_shape_id_from_index(4, SubShapeIDCreator::default()).get_id();
+    assert_eq!(any.hit.unwrap().sub_shape_id2, last);
+}
+
+#[test]
+fn children_without_mass_keep_the_center_of_mass() {
+    let shape = row(0);
+    mutable(&shape).adjust_center_of_mass().unwrap();
+    add(&shape, &row(0)).unwrap();
+    mutable(&shape).adjust_center_of_mass().unwrap();
+    assert_eq!(shape.get_center_of_mass(), Vec3::zero());
+}
+
+#[test]
+fn modify_shapes_checks_each_position_around_the_center_of_mass() {
+    let shape = row(0);
+    let compound = mutable(&shape);
+    let far = 1.5e19 * Vec3::axis_x();
+    compound.add_shape(far, Quat::identity(), cube(), 0, 0).unwrap();
+    compound.add_shape(far, Quat::identity(), cube(), 0, 0).unwrap();
+    compound.adjust_center_of_mass().unwrap();
+    let before = save(&shape);
+    // The position is fine, its distance to the center of mass is not
+    for wrong in [-far, Vec3::replicate(f32::NAN)] {
+        assert!(compound.modify_shapes(0, &[(far, Quat::identity()), (wrong, Quat::identity())], None).is_err());
+        assert_eq!(save(&shape), before);
+    }
+}
+
+#[test]
+fn settings_with_bounds_that_are_not_finite_are_an_error() {
+    let plane = PlaneShape::new(Plane::new(Vec3::axis_y(), 0.0), None, 2.0e38).unwrap();
+    let mut settings = MutableCompoundShapeSettings::default();
+    settings.base.add_shape(Vec3::zero(), Quat::identity(), Shape::from(plane), 0);
+    assert_eq!(settings.create().unwrap_err().to_string(), "The compound is not finite");
+}
+
+/// Shared shapes without a volume count too.
+#[test]
+fn there_can_be_too_many_empty_leaves() {
+    let mut shape = row(0);
+    let empty = EmptyShapeSettings::default().create().unwrap();
+    for _ in 0..100 {
+        add(&shape, &empty).unwrap();
+    }
+    for _ in 0..2 {
+        let outer = row(0);
+        for _ in 0..100 {
+            add(&outer, &shape).unwrap();
+        }
+        shape = outer;
+    }
+    let outer = row(0);
+    assert_eq!((0..100).take_while(|_| add(&outer, &shape).is_ok()).count(), (1 << 24) / 1_000_000);
+}
+
+/// 2^22 paths in 23 shapes: a restore adds the children again, and visits each shape once for that.
+#[test]
+fn shared_children_take_no_extra_time_when_added() {
+    let mut shape = row(1);
+    for _ in 0..22 {
+        let outer = row(0);
+        add(&outer, &shape).unwrap();
+        add(&outer, &shape).unwrap();
+        shape = outer;
+    }
+    let data = save(&shape);
+    for _ in 0..200 {
+        restore(&data).unwrap().unwrap();
+    }
 }
 
 /// Shared children count as many times as they are used.
