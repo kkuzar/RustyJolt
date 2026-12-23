@@ -259,14 +259,26 @@ impl ConvexShape {
             let Some(support2) = shape2.get_support_function(mode, &mut buffer2, scale2) else { return };
 
             // Perform GJK step in the space of shape 1
-            pen_depth.get_penetration_depth_step_gjk(
-                &support1,
-                support1.get_convex_radius() + max_separation_distance,
-                &TransformedConvexObject { transform: transform_2_to_1, object: &support2 },
-                support2.get_convex_radius(),
-                settings.base.collision_tolerance,
-                &mut penetration_axis,
-            )
+            if let (ConvexSupport::CapsuleNoConvex(a), ConvexSupport::CapsuleNoConvex(b)) = (&support1, &support2) {
+                // The same with the type of the supports: for two capsules GJK is so short that the match in it takes time
+                pen_depth.get_penetration_depth_step_gjk(
+                    a,
+                    support1.get_convex_radius() + max_separation_distance,
+                    &TransformedConvexObject { transform: transform_2_to_1, object: b },
+                    support2.get_convex_radius(),
+                    settings.base.collision_tolerance,
+                    &mut penetration_axis,
+                )
+            } else {
+                pen_depth.get_penetration_depth_step_gjk(
+                    &support1,
+                    support1.get_convex_radius() + max_separation_distance,
+                    &TransformedConvexObject { transform: transform_2_to_1, object: &support2 },
+                    support2.get_convex_radius(),
+                    settings.base.collision_tolerance,
+                    &mut penetration_axis,
+                )
+            }
         };
         let (mut point1, mut point2) = match status {
             PenetrationStatus::Colliding(point1, point2) => (point1, point2),
@@ -602,17 +614,41 @@ impl Support for ConvexSupport<'_> {
     }
 }
 
+impl Support for CapsuleNoConvex {
+    #[inline(always)]
+    fn get_support(&self, direction: Vec3) -> Vec3 {
+        self.get_support(direction)
+    }
+}
+
 /// The point that is furthest in `direction`.
 fn get_support_of_points(points: &[Vec3], direction: Vec3) -> Vec3 {
-    // The index instead of the point, so that the compiler does not make a branch that is hard to predict
-    let (mut best, mut best_dot) = (points.len(), -f32::MAX);
-    for (i, point) in points.iter().enumerate() {
-        let dot = point.dot(direction);
-        if dot > best_dot {
-            (best, best_dot) = (i, dot);
+    furthest(points, |point| point.dot(direction)).copied().unwrap_or(Vec3::zero())
+}
+
+/// The first point with the largest `distance`, none if no distance is larger than `-f32::MAX`.
+#[inline(always)]
+pub(super) fn furthest<T>(points: &[T], distance: impl Fn(&T) -> f32) -> Option<&T> {
+    // The index instead of the point, so that the compiler does not make a branch that is hard to predict. The points with
+    // an even and an odd index are separate, so that the processor does not wait for the comparison before.
+    let mut best = [(points.len(), -f32::MAX); 2];
+    let mut test = |lane: usize, i: usize, point: &T| {
+        let distance = distance(point);
+        if distance > best[lane].1 {
+            best[lane] = (i, distance);
         }
+    };
+    let (pairs, last) = points.as_chunks::<2>();
+    for (i, [even, odd]) in pairs.iter().enumerate() {
+        test(0, 2 * i, even);
+        test(1, 2 * i + 1, odd);
     }
-    points.get(best).copied().unwrap_or(Vec3::zero())
+    if let [last] = last {
+        test(0, points.len() - 1, last);
+    }
+    // The first one of those with the same distance
+    let [even, odd] = best;
+    points.get(if odd.1 > even.1 || (odd.1 == even.1 && odd.0 < even.0) { odd.0 } else { even.0 })
 }
 
 #[cfg(test)]

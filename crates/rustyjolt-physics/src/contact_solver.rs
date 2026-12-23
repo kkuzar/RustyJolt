@@ -6,9 +6,9 @@
 //! Solves contacts. See the functions with `VelocityConstraints` and `PositionConstraints` in
 //! `ContactConstraintManager.cpp`.
 //!
-//! The speed depends on small things: the machine code of [`sum`], four lanes everywhere (so that the compiler cannot
-//! split a vector), one function for each pair of motion types (LLVM splits the vectors when they are all in one), and
-//! functions out of line for what is rare. Measure after each change.
+//! The speed depends on small things: the machine code of [`Lanes::sum`], four lanes everywhere (so that the compiler
+//! cannot split a vector), one function for each pair of motion types (LLVM splits the vectors when they are all in one),
+//! and functions out of line for what is rare. Measure after each change.
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
@@ -22,14 +22,7 @@ use rustyjolt_math::{Quat, UVec4, Vec3, Vec4, clamp, mul_rsqrt_approximate, squa
 use std::hint::black_box;
 use wide::f32x4;
 
-/// `Vec3::reduce_sum`, for a vector whose W is +0 (not -0, or the result could be -0).
-#[inline(always)]
-fn sum(v: Lanes) -> f32 {
-    let [x, y, z, w] = v.to_array();
-    (x + y) + (z + w)
-}
-
-/// The velocities of both bodies. W is +0.
+/// The velocities of both bodies. W has no meaning.
 pub(crate) struct Velocities {
     pub linear1: Lanes,
     pub angular1: Lanes,
@@ -134,7 +127,7 @@ impl ContactPart {
         if B != STATIC {
             acc -= Lanes::from(self.r2) * v.angular2;
         }
-        lambda + self.r1.0[3] * (sum(acc) - self.r2.0[3])
+        lambda + self.r1.0[3] * (acc.sum() - self.r2.0[3])
     }
 
     /// C++ `SolveVelocityConstraintApplyLambda`.
@@ -179,11 +172,11 @@ impl AngularPart {
         max: f32,
     ) -> bool {
         let jv = if B == STATIC {
-            sum(axis * v.angular1)
+            axis.dot(v.angular1)
         } else if A == STATIC {
-            -sum(axis * v.angular2)
+            -axis.dot(v.angular2)
         } else {
-            sum(axis * (v.angular1 - v.angular2))
+            axis.dot(v.angular1 - v.angular2)
         };
         let total = clamp(*lambda + self.effective_mass * (jv - self.bias), -max, max);
         let delta = total - *lambda;
@@ -246,15 +239,9 @@ fn solve_velocity<const A: u8, const B: u8>(
     }
 
     if c.flags & 3 != 0 {
-        // Without mass the impulse is 0. The branches also stop LLVM from packing both sums in vectors of 2.
-        let mut lambda1 = 0.0;
-        if c.flags & 1 != 0 {
-            lambda1 = c.friction1.get_total_lambda::<A, B>(&v, tangent1, l[FRICTION1]);
-        }
-        let mut lambda2 = 0.0;
-        if c.flags & 2 != 0 {
-            lambda2 = c.friction2.get_total_lambda::<A, B>(&v, tangent2, l[FRICTION2]);
-        }
+        // Also for a direction without mass, as C++: an infinite velocity gives 0 * infinity = NaN
+        let mut lambda1 = c.friction1.get_total_lambda::<A, B>(&v, tangent1, l[FRICTION1]);
+        let mut lambda2 = c.friction2.get_total_lambda::<A, B>(&v, tangent2, l[FRICTION2]);
         let total_sq = square(lambda1) + square(lambda2);
         if total_sq > square(max_linear) + f32::MIN_POSITIVE {
             let scale = mul_rsqrt_approximate(max_linear, total_sq);
