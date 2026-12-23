@@ -12,6 +12,8 @@ mod convex_hull_shape;
 mod convex_shape;
 mod cylinder_shape;
 mod decorated_shape;
+#[cfg(feature = "debug-renderer")]
+mod draw;
 mod empty_shape;
 mod get_triangles_context;
 mod height_field_shape;
@@ -39,6 +41,8 @@ pub use convex_hull_shape::*;
 pub use convex_shape::*;
 pub use cylinder_shape::*;
 pub use decorated_shape::*;
+#[cfg(feature = "debug-renderer")]
+pub use draw::ShapeDrawSettings;
 pub use empty_shape::*;
 pub use get_triangles_context::GetTrianglesContext;
 pub use height_field_shape::*;
