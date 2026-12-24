@@ -51,7 +51,7 @@
 //!     }
 //! }
 //!
-//! let pool = JobSystemThreadPool::new(None).unwrap();
+//! let pool = JobSystemThreadPool::new(None)?;
 //! let jobs = pool.job_system();
 //! let system = PhysicsSystem::new(PhysicsSystemSettings {
 //!     max_bodies: 1024,
@@ -61,18 +61,19 @@
 //!     broad_phase_layer_interface: Arc::new(Layers),
 //!     object_vs_broad_phase_layer_filter: Arc::new(Layers),
 //!     object_layer_pair_filter: Arc::new(Layers),
-//! }).unwrap();
+//! })?;
 //! let bodies = system.get_body_interface();
 //!
-//! let shape = BoxShape::new(Vec3::new(100.0, 1.0, 100.0), DEFAULT_CONVEX_RADIUS, None).unwrap();
+//! let shape = BoxShape::new(Vec3::new(100.0, 1.0, 100.0), DEFAULT_CONVEX_RADIUS, None)?;
 //! let position = RVec3::new(0.0, -1.0, 0.0);
 //! let floor = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Static, NON_MOVING);
-//! bodies.create_and_add_body(&floor, EActivation::DontActivate).unwrap();
+//! bodies.create_and_add_body(&floor, EActivation::DontActivate)?;
 //!
-//! let shape = SphereShape::new(0.5, None).unwrap();
+//! let shape = SphereShape::new(0.5, None)?;
 //! let position = RVec3::new(0.0, 2.0, 0.0);
 //! let sphere = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Dynamic, MOVING);
-//! let sphere = bodies.create_and_add_body(&sphere, EActivation::Activate).unwrap();
+//! let sphere = bodies.create_and_add_body(&sphere, EActivation::Activate)?;
+//! system.optimize_broad_phase()?;
 //!
 //! for _ in 0..600 {
 //!     assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
@@ -80,7 +81,13 @@
 //! assert!(!bodies.is_active(sphere));
 //! let height = bodies.get_center_of_mass_position(sphere)[1];
 //! assert!((height - 0.5).abs() < 0.05);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+
+// Compiles the examples of the guide
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/migration.md")]
+struct MigrationGuide;
 
 mod active_bodies;
 pub mod active_edges;
