@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use crate::lanes::{Columns, Lanes};
 use crate::shape::scale_helpers::{is_inside_out, scale_convex_radius};
 use crate::*;
 use rustyjolt_geometry::{AABox, Plane, RayInvDirection, ray_aabox, ray_aabox_min_max};
@@ -291,10 +292,14 @@ impl CustomShape for BoxShape {
         colliding_shape_index: i32,
     ) {
         let inverse_transform = center_of_mass_transform.inversed_rotation_translation();
+        let (rotation, translation) = (Columns::from(inverse_transform), inverse_transform.get_translation().into());
         let half_extent = scale.abs() * self.half_extent;
+        let (min, max) = (Lanes::from(-half_extent), Lanes::from(half_extent));
         for v in vertices.iter_mut().filter(|v| v.inv_mass > 0.0) {
-            let local_pos = inverse_transform * v.position;
-            let clamped_point = Vec3::max(Vec3::min(local_pos, half_extent), -half_extent);
+            let local_lanes = rotation.multiply_3x3(v.position.into()) + translation;
+            let clamped_lanes = Lanes::select_less(local_lanes, max, local_lanes, max);
+            let clamped_lanes = Lanes::select_less(min, clamped_lanes, clamped_lanes, min);
+            let (local_pos, clamped_point) = (Vec3::from(local_lanes), Vec3::from(clamped_lanes));
             let (point, normal) = if clamped_point == local_pos {
                 // The point is inside: find the closest side
                 let delta = half_extent - local_pos.abs();
@@ -306,12 +311,12 @@ impl CustomShape for BoxShape {
                 (normal * half_extent, normal)
             } else {
                 // The penetration is negative, since we're not penetrating
-                let normal = local_pos - clamped_point;
-                let length = normal.length();
+                let normal = local_lanes - clamped_lanes;
+                let length = normal.length_sq().sqrt();
                 if !v.update_penetration(-length) {
                     continue;
                 }
-                (clamped_point, normal / length)
+                (clamped_point, (normal / Lanes::splat(length)).into())
             };
             let plane = Plane::from_point_and_normal(point, normal).get_transformed(center_of_mass_transform);
             v.set_collision(plane, colliding_shape_index);
