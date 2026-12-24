@@ -84,7 +84,7 @@ jobs:
           echo "CARGO_TARGET_WASM32_WASIP1_RUNNER=/tmp/$name/wasmtime run -W max-wasm-stack=8388608 --dir=$GITHUB_WORKSPACE --dir=." >> "$GITHUB_ENV"
       - run: cargo test --target wasm32-wasip1 -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
 
-  # The libraries build for systems that no other job builds for.
+  # The type check of the libraries for systems that no other job builds for. `rustyjolt` depends on all of them.
   targets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -95,8 +95,7 @@ jobs:
       - name: Check
         run: |
           for target in aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown; do
-            cargo check --target $target -p rustyjolt-core -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-stream \
-              -p rustyjolt-compute -p rustyjolt-physics -p rustyjolt-debug
+            cargo check --target $target -p rustyjolt --features debug-renderer
           done
 
   # Proves the `#[kani::proof]` functions for all inputs. A `kani::cover!` that cannot happen shows a proof about nothing.

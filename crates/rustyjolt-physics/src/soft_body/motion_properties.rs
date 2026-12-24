@@ -305,18 +305,19 @@ impl SoftBodyMotionProperties {
     }
 
     /// The skinned position of a vertex before the last [`skin_vertices`](Self::skin_vertices).
+    /// Panics if the body has no skinned constraints.
     /// C++: `SoftBodyMotionProperties::GetSkinnedVertexPreviousPositions`.
     pub fn get_skinned_vertex_previous_position(&self, vertex: u32) -> Vec3 {
         self.skin_state[vertex as usize].previous_position
     }
 
-    /// The skinned position of a vertex.
+    /// The skinned position of a vertex. Panics if the body has no skinned constraints.
     /// C++: `SoftBodyMotionProperties::GetSkinnedVertexPositions`.
     pub fn get_skinned_vertex_position(&self, vertex: u32) -> Vec3 {
         self.skin_state[vertex as usize].position
     }
 
-    /// The skinned normal of a vertex.
+    /// The skinned normal of a vertex. Panics if the body has no skinned constraints.
     /// C++: `SoftBodyMotionProperties::GetSkinnedVertexNormals`.
     pub fn get_skinned_vertex_normal(&self, vertex: u32) -> Vec3 {
         self.skin_state[vertex as usize].normal
