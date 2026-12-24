@@ -352,6 +352,8 @@ fn queries_during_updates() {
     thread::scope(|s| {
         for _ in 0..3 {
             s.spawn(|| {
+                // When all queries panic, the wait below must not go on
+                let _stop = Stop(&done);
                 while !done.load(Relaxed) {
                     let mut hits = Nested { broad_phase: &tree, num_hits: 0 };
                     tree.collide_aabox(&ALL, &mut hits, &(), &());
