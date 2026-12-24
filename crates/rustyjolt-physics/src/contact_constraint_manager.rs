@@ -60,15 +60,30 @@ impl ContactCallbacks {
     }
 }
 
+/// Calls a method with the motion types of both bodies as parameters, as the dispatch tables of C++.
+macro_rules! with_motion_types {
+    ($this:ident.$method:ident($body1:ident, $body2:ident, $($arg:expr),*)) => {
+        match $body1.get_motion_type() as u8 * 3 + $body2.get_motion_type() as u8 {
+            2 => $this.$method::<STATIC, DYNAMIC>($body1, $body2, $($arg),*),
+            5 => $this.$method::<KINEMATIC, DYNAMIC>($body1, $body2, $($arg),*),
+            6 => $this.$method::<DYNAMIC, STATIC>($body1, $body2, $($arg),*),
+            7 => $this.$method::<DYNAMIC, KINEMATIC>($body1, $body2, $($arg),*),
+            8 => $this.$method::<DYNAMIC, DYNAMIC>($body1, $body2, $($arg),*),
+            // Without a dynamic body there is no constraint
+            _ => $this.$method::<KINEMATIC, KINEMATIC>($body1, $body2, $($arg),*),
+        }
+    };
+}
+
 /// If there is a contact to solve. One of the bodies must have a mass.
-fn has_constraint(settings: &ContactSettings, body1: BodyRef, body2: BodyRef) -> bool {
+#[inline(always)]
+fn has_constraint<const A: u8, const B: u8>(settings: &ContactSettings, body1: BodyRef, body2: BodyRef) -> bool {
     debug_assert!(
         settings.is_sensor || !(body1.is_sensor() || body2.is_sensor()),
         "Sensors cannot be converted into regular bodies by a contact callback!"
     );
     !settings.is_sensor
-        && (body1.is_dynamic() && settings.inv_mass_scale1 != 0.0
-            || body2.is_dynamic() && settings.inv_mass_scale2 != 0.0)
+        && (A == DYNAMIC && settings.inv_mass_scale1 != 0.0 || B == DYNAMIC && settings.inv_mass_scale2 != 0.0)
 }
 
 /// What the functions of a [`ContactWriter`] need from the step.
@@ -420,14 +435,15 @@ impl ContactWriter<'_> {
         if let Some(new_pair) = self.allocator.create_body_pair(&key, key_hash, &old_pair)
             && old_pair.first_cached_manifold != INVALID_MANIFOLD_HANDLE
         {
-            new_pair.set_first_cached_manifold(self.copy_manifolds(body1, body2, old_pair.first_cached_manifold));
+            let first = old_pair.first_cached_manifold;
+            new_pair.set_first_cached_manifold(with_motion_types!(self.copy_manifolds(body1, body2, first)));
         }
         true
     }
 
     /// Adds the manifolds of the last step again and returns the first one. C++ calls it
     /// `TemplatedGetContactsFromCache`.
-    fn copy_manifolds(&mut self, body1: BodyRef, body2: BodyRef, first: u32) -> u32 {
+    fn copy_manifolds<const A: u8, const B: u8>(&mut self, body1: BodyRef, body2: BodyRef, first: u32) -> u32 {
         let rotations = [Columns::rotation(body1.get_rotation()), Columns::rotation(body2.get_rotation())];
         let delta_com = Vec3::from(body1.get_center_of_mass_position() - body2.get_center_of_mass_position());
         let delta = normals(delta_com);
@@ -467,14 +483,22 @@ impl ContactWriter<'_> {
                 listener.on_contact_persisted(self.context.step, body1, body2, m, &mut settings);
             }
 
-            if has_constraint(&settings, body1, body2) {
+            if has_constraint::<A, B>(&settings, body1, body2) {
                 let setup = self.context.setup();
                 let Some(contact) =
-                    self.create_constraint(&mut activate_and_link_bodies, body1, body2, key_hash, new_handle)
+                    self.create_constraint::<A, B>(&mut activate_and_link_bodies, body1, body2, key_hash, new_handle)
                 else {
                     break;
                 };
-                setup.create(contact, [body1, body2], &rotations, normal, &points, old.friction_lambdas(), &settings);
+                setup.create::<A, B>(
+                    contact,
+                    [body1, body2],
+                    &rotations,
+                    normal,
+                    &points,
+                    old.friction_lambdas(),
+                    &settings,
+                );
                 #[cfg(feature = "debug-renderer")]
                 if let Some(draw) = self.draw {
                     let drawn = crate::draw::DrawnContact {
@@ -512,7 +536,8 @@ impl ContactWriter<'_> {
     }
 
     /// Makes space for a contact, activates and links the bodies. `None` when there are too many contacts.
-    fn create_constraint(
+    #[inline(always)]
+    fn create_constraint<const A: u8, const B: u8>(
         &mut self,
         activate_and_link_bodies: &mut bool,
         body1: BodyRef,
@@ -527,7 +552,7 @@ impl ContactWriter<'_> {
         }
 
         let context = &self.context;
-        let (dynamic1, dynamic2) = (body1.is_dynamic(), body2.is_dynamic());
+        let (dynamic1, dynamic2) = (A == DYNAMIC, B == DYNAMIC);
         if std::mem::take(activate_and_link_bodies) {
             let wake_up = [(body1, dynamic1), (body2, dynamic2)].into_iter();
             let wake_up = wake_up.filter(|(body, dynamic)| *dynamic && !body.is_active());
@@ -578,6 +603,18 @@ impl ContactWriter<'_> {
         debug_assert!(manifold.world_space_normal.is_normalized(1.0e-6));
         let is_swapped = body2.get_id() < body1.get_id();
         let (body1, body2, _) = sort_bodies(body1, body2);
+        with_motion_types!(self.add_sorted(body1, body2, activate_and_link_bodies, manifold, is_swapped));
+    }
+
+    /// C++ calls it `TemplatedAddContactConstraint`.
+    fn add_sorted<const A: u8, const B: u8>(
+        &mut self,
+        body1: BodyRef,
+        body2: BodyRef,
+        activate_and_link_bodies: &mut bool,
+        manifold: &ContactManifold,
+        is_swapped: bool,
+    ) {
         let m = ManifoldRef::new(manifold, is_swapped);
         let key = m.key(body1, body2);
         let key_hash = key.get_hash();
@@ -627,9 +664,10 @@ impl ContactWriter<'_> {
             }
         }
 
-        if has_constraint(&settings, body1, body2) {
+        if has_constraint::<A, B>(&settings, body1, body2) {
             let setup = self.context.setup();
-            let Some(contact) = self.create_constraint(activate_and_link_bodies, body1, body2, key_hash, new.handle())
+            let Some(contact) =
+                self.create_constraint::<A, B>(activate_and_link_bodies, body1, body2, key_hash, new.handle())
             else {
                 // The next step does not find this contact in the pair. C++ also clears its points, but their impulses
                 // are 0, so nobody sees them.
@@ -652,7 +690,7 @@ impl ContactWriter<'_> {
                 Columns([x, y, z])
             };
             let rotations = [transposed(&inverse1), transposed(&inverse2)];
-            setup.create(contact, [body1, body2], &rotations, m.normal, &points, friction_lambdas, &settings);
+            setup.create::<A, B>(contact, [body1, body2], &rotations, m.normal, &points, friction_lambdas, &settings);
             #[cfg(feature = "debug-renderer")]
             if let Some(draw) = self.draw {
                 let drawn = crate::draw::DrawnContact {
