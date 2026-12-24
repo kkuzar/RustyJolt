@@ -221,7 +221,7 @@ fn convex_hull_shape_get_triangles() {
                 }
                 assert!(count <= MAX_TRIANGLES);
 
-                for (triangle, material) in vertices.chunks_exact(3).zip(&materials).take(count) {
+                for (triangle, material) in vertices.as_chunks::<3>().0.iter().zip(&materials).take(count) {
                     assert!(Arc::ptr_eq(material, default_physics_material()));
 
                     // Check that the triangle is facing outwards

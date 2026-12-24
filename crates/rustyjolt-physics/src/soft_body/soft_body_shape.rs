@@ -323,7 +323,7 @@ impl SoftBodyTriangles {
     ) -> usize {
         let faces = &self.motion.get_faces()[self.triangle_index..];
         let num_triangles = max_triangles.min(faces.len());
-        for (i, (f, out)) in faces[..num_triangles].iter().zip(vertices.chunks_exact_mut(3)).enumerate() {
+        for (i, (f, out)) in faces[..num_triangles].iter().zip(vertices.as_chunks_mut::<3>().0.iter_mut()).enumerate() {
             for (out, v) in out.iter_mut().zip(f.vertex) {
                 *out = (self.center_of_mass_transform * self.motion.get_vertex(v).position).store_float3();
             }
