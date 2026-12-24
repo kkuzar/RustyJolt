@@ -60,8 +60,8 @@ fn find_active_edges(settings: &MeshShapeSettings) -> Vec<IndexedTriangle> {
     }
 
     // For each edge 1 + the number of triangles, and the first two of them, each as `triangle * 4 + edge`, which fits
-    // because the map has fewer than 2^31 buckets. Small entries: the map has 4 to 8 per triangle. It is never 0, so that
-    // an empty bucket needs no extra word.
+    // because `from_settings` limits the triangles. Small entries: the map has 3 to 7 buckets per triangle. The number is
+    // never 0, so that an empty bucket needs no extra word.
     let mut edges = UnorderedMap::<u64, (NonZeroU32, [u32; 2])>::default();
     edges.reserve(triangles.len() * 3);
     for (t, triangle) in triangles.iter_mut().enumerate() {
@@ -124,6 +124,11 @@ impl MeshShape {
         let (vertices, triangles) = (&settings.triangle_vertices, &settings.indexed_triangles);
         if triangles.is_empty() {
             return error("Need triangles to create a mesh shape!");
+        }
+
+        // `find_active_edges` puts the index of a triangle and of its edge in a `u32`
+        if triangles.len() > u32::MAX as usize / 4 {
+            return error("Too many triangles"); // C++ has no test
         }
 
         let context = ValidationContext::new(triangles, vertices);
