@@ -17,6 +17,7 @@ rustyjolt-debug = { path = "crates/rustyjolt-debug" }
 rustyjolt-geometry = { path = "crates/rustyjolt-geometry" }
 rustyjolt-math = { path = "crates/rustyjolt-math" }
 rustyjolt-physics = { path = "crates/rustyjolt-physics" }
+rustyjolt-samples = { path = "crates/rustyjolt-samples" }
 rustyjolt-stream = { path = "crates/rustyjolt-stream" }
 rustyjolt-testkit = { path = "crates/rustyjolt-testkit" }
 # The only external crate of the engine
