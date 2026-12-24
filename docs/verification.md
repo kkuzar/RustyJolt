@@ -50,5 +50,5 @@ Whole simulations are compared too: the state after each step of the scenes in `
 - Lean: [`proofs/coverage.toml`](../proofs/coverage.toml) lists each theorem with its assumptions and what it leaves out.
 - Kani: the functions with `#[kani::proof]` beside the code. Their comments and `kani::assume` give the limits, `kani::stub` the replaced functions.
 - loom: the files `tests/loom*.rs` of `rustyjolt-core`, `rustyjolt-compute` and `rustyjolt-physics`.
-- Damaged input: the tests `hostile*.rs`.
+- Damaged input: the tests `hostile*.rs` and `damaged.rs`.
 - The oldest supported compiler is only checked for errors; the tests use the version in `rust-toolchain.toml`.
