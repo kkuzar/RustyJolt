@@ -392,6 +392,7 @@ struct Large {
     bend_compliance: f32,
     lra: ELRAType,
     bend: EBendType,
+    has_rods: bool,
     pressure: f32,
     sphere_offset: Vec3,
 }
@@ -410,6 +411,7 @@ impl Large {
             bend_compliance: i.f32(),
             lra: [ELRAType::None, ELRAType::EuclideanDistance, ELRAType::GeodesicDistance][i.u32() as usize],
             bend: [EBendType::None, EBendType::Distance, EBendType::Dihedral][i.u32() as usize],
+            has_rods: i.u32() != 0,
             pressure: i.f32(),
             sphere_offset: vec3(i),
         }
@@ -447,7 +449,7 @@ fn large_settings(large: &Large) -> SoftBodySharedSettings {
         }
     }
     s.calculate_volume_constraint_volumes().unwrap();
-    for z in (0..nz).step_by(3) {
+    for z in (0..if large.has_rods { nz } else { 0 }).step_by(3) {
         for x in 0..nx - 1 {
             if x > 0 {
                 let rod = s.rod_stretch_shear_constraints.len() as u32;
@@ -558,6 +560,7 @@ fn the_number_of_threads_does_not_matter() {
         bend_compliance: 1.0e-4,
         lra: ELRAType::EuclideanDistance,
         bend: EBendType::Dihedral,
+        has_rods: true,
         pressure: 0.5,
         sphere_offset: Vec3::zero(),
     };
@@ -588,6 +591,7 @@ fn a_panic_in_the_listener() {
         bend_compliance: 0.0,
         lra: ELRAType::None,
         bend: EBendType::None,
+        has_rods: true,
         pressure: 0.0,
         sphere_offset: Vec3::zero(),
     };
@@ -677,6 +681,7 @@ fn rod_states_without_rods() {
         bend_compliance: 0.0,
         lra: ELRAType::None,
         bend: EBendType::None,
+        has_rods: true,
         pressure: 0.0,
         sphere_offset: Vec3::zero(),
     };

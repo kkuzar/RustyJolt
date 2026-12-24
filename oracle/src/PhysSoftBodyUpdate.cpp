@@ -416,7 +416,8 @@ void sLarge(In &i, Out &o)
 		for (uint x = 0; x < nx - 1; x += 3)
 			s->mVolumeConstraints.push_back(Settings::Volume(x + z * nx, x + 1 + z * nx, x + (z + 1) * nx, x + 1 + (z + 1) * nx, 1.0e-4f));
 	s->CalculateVolumeConstraintVolumes();
-	for (uint z = 0; z < nz; z += 3)
+	uint rods_end = i.Int(0, 1) != 0? nz : 0; // Rods and pressure each need all vertices before the first iteration
+	for (uint z = 0; z < rods_end; z += 3)
 		for (uint x = 0; x < nx - 1; ++x)
 		{
 			if (x > 0)
