@@ -82,20 +82,16 @@ impl Ragdoll {
     /// If one of the bodies is awake.
     pub fn is_active(&self, system: &impl BodySystem) -> bool {
         let mut is_active = false;
-        system.body_interface().read_multi(&self.body_ids, |_, body| is_active |= body.is_some_and(BodyRef::is_active));
+        system.body_interface().read_multi("Ragdoll::is_active", &self.body_ids, |_, body| {
+            is_active |= body.is_some_and(BodyRef::is_active)
+        });
         is_active
     }
 
     /// Sets the group of the collision group of all bodies.
-    pub fn set_group_id(&self, system: &PhysicsSystem, group_id: u32) {
-        let mut bodies = system.get_body_lock_interface().write_multi(&self.body_ids);
-        for i in 0..self.body_ids.len() {
-            if let Some(mut body) = bodies.body(i) {
-                let mut group = body.as_ref().get_collision_group().clone();
-                group.group_id = group_id;
-                body.set_collision_group(group);
-            }
-        }
+    pub fn set_group_id(&self, system: &impl BodySystem, group_id: u32) {
+        let set = |group: &CollisionGroup| CollisionGroup { group_id, ..group.clone() };
+        system.body_interface().set_collision_groups("Ragdoll::set_group_id", &self.body_ids, set);
     }
 
     /// Moves the bodies to a pose at once, without activating them.
@@ -126,7 +122,7 @@ impl Ragdoll {
     /// When there are fewer matrices than bodies.
     pub fn get_pose_matrices(&self, system: &impl BodySystem, root_offset: &mut RVec3, joint_matrices: &mut [Mat44]) {
         let joint_matrices = &mut joint_matrices[..self.body_ids.len()];
-        system.body_interface().read_multi(&self.body_ids, |i, body| {
+        system.body_interface().read_multi("Ragdoll::get_pose_matrices", &self.body_ids, |i, body| {
             let Some(body) = body else { return };
             let transform = body.get_world_transform();
             if i == 0 {
@@ -315,7 +311,7 @@ impl Ragdoll {
     /// The box around all bodies.
     pub fn get_world_space_bounds(&self, system: &impl BodySystem) -> AABox {
         let mut bounds = AABox::default();
-        system.body_interface().read_multi(&self.body_ids, |_, body| {
+        system.body_interface().read_multi("Ragdoll::get_world_space_bounds", &self.body_ids, |_, body| {
             if let Some(body) = body {
                 bounds.encapsulate_box(&body.get_world_space_bounds());
             }

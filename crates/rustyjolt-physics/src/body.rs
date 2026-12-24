@@ -342,7 +342,7 @@ impl<'a> BodyRef<'a> {
 
     /// The collision group.
     pub fn get_collision_group(self) -> &'a CollisionGroup {
-        &self.cold.collision_group
+        self.cold.collision_group.get()
     }
 
     /// If the body can go to sleep.
@@ -589,7 +589,7 @@ impl<'a> BodyRef<'a> {
             angular_velocity: arrays.get_angular_velocity(index),
             user_data: self.get_user_data(),
             object_layer: self.get_object_layer(),
-            collision_group: self.cold.collision_group.clone(),
+            collision_group: self.cold.collision_group.get().clone(),
             motion_type: self.get_motion_type(),
             allowed_dofs: self.cold.allowed_dofs,
             allow_dynamic_or_kinematic: has_motion,
@@ -765,7 +765,7 @@ impl<'a> BodyRef<'a> {
         }
         debug_assert!(self.get_id() != body2.get_id());
 
-        self.cold.collision_group.can_collide(&body2.cold.collision_group)
+        self.cold.collision_group.get().can_collide(body2.cold.collision_group.get())
     }
 
     /// The place in the list of active bodies, or [`Body::INACTIVE_INDEX`].
@@ -843,6 +843,12 @@ impl<'a> BodyStep<'a> {
             #[cfg(debug_assertions)]
             can_move: true,
         }
+    }
+
+    /// As [`BodyMut::set_collision_group`] in a step, without `&mut`. See [`GroupCell::push`].
+    pub(crate) fn push_collision_group(self, group: CollisionGroup) -> bool {
+        self.body.arrays.set_flag(self.body.index, HAS_GROUP_FILTER, group.group_filter.is_some());
+        self.body.cold.collision_group.push(group)
     }
 
     /// See [`BodyMut::set_motion_type`].
@@ -1424,7 +1430,7 @@ impl<'a> BodyMut<'a> {
     /// See [`BodyRef::get_collision_group`].
     pub fn set_collision_group(&mut self, group: CollisionGroup) {
         self.arrays.set_flag(self.index, HAS_GROUP_FILTER, group.group_filter.is_some());
-        self.cold.collision_group = group;
+        self.cold.collision_group.set(group);
     }
 
     /// Changes everything. The body must not be in the broad phase. After an error the body did not change.
