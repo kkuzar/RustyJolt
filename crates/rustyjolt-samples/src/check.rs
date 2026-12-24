@@ -209,10 +209,13 @@ const NOT_REPEATABLE: [&str; 5] = [
 ];
 
 /// Samples whose states repeat after a restore, but whose drawing does not, in C++ too: they draw what they do not save.
-const DRAWING_NOT_REPEATABLE: [&str; 11] = [
+const DRAWING_NOT_REPEATABLE: [&str; 14] = [
     "BroadPhaseInsertionTest",
     "ConvexHullShrinkTest",
     "ConvexHullTest",
+    "HairCollisionTest",
+    "HairGravityPreloadTest",
+    "HairTest",
     "InteractivePairsTest",
     "ModifyMassTest",
     "MotorcycleTest",
