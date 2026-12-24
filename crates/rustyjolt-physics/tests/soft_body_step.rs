@@ -59,7 +59,11 @@ impl World {
             object_vs_broad_phase_layer_filter: Arc::new(Layers),
             object_layer_pair_filter: Arc::new(Layers),
         });
-        let world = Self { system: system.unwrap(), pool: JobSystemThreadPool::new(Some(3)).unwrap(), is_custom };
+        let world = Self {
+            system: system.unwrap(),
+            pool: JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(3))).unwrap(),
+            is_custom,
+        };
         world.add_box(Vec3::new(20.0, 1.0, 20.0), Vec3::new(0.0, -1.0, 0.0), false);
         world
     }

@@ -614,6 +614,7 @@ fn constraints_gear() {
 
 /// Debug builds assert that no body is kinematic, and release builds use its mass as C++ does.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn gear_kinematic() {
     let part = |c: &mut Case, n: u32| independent_axis_part(c, [K, D][n as usize % 2], [D, K][n as usize % 2]);
     let constraint = |c: &mut Case, n: u32| pulley(c, Some([K, D][n as usize % 2]), Some([D, K][n as usize % 2]));

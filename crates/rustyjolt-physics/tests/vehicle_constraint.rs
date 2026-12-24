@@ -316,6 +316,7 @@ fn a_callback_cannot_change_the_lists_of_the_system() {
 
 /// Removes and destroys in a callback: a panic with a message, not a deadlock.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn removing_in_a_callback_panics() {
     let removals: [fn(&PhysicsSystem, ConstraintId, BodyID); 3] = [
         |system, id, _| _ = system.remove_constraint(id),

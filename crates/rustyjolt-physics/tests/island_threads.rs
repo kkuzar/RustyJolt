@@ -120,6 +120,7 @@ fn solve(
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn threads_give_the_islands_of_one_thread() {
     let mut random = Random::default();
     for round in 0..200 {
@@ -142,6 +143,7 @@ fn threads_give_the_islands_of_one_thread() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn each_item_is_solved_once_per_iteration() {
     let mut random = Random::default();
     for round in 0..150 {

@@ -725,6 +725,7 @@ mod tests {
 
     /// Threads that change different flags of one body do not undo each other.
     #[test]
+    #[cfg_attr(target_family = "wasm", ignore = "needs threads")]
     fn flags_from_several_threads() {
         let a = BodyArrays::new(1);
         std::thread::scope(|scope| {

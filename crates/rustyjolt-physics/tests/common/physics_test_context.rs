@@ -101,7 +101,7 @@ impl PhysicsTestContext {
             object_vs_broad_phase_layer_filter: layers.clone(),
             object_layer_pair_filter: layers,
         };
-        let pool = JobSystemThreadPool::new(Some(worker_threads)).unwrap();
+        let pool = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(worker_threads))).unwrap();
         Self {
             system: PhysicsSystem::new(settings).unwrap(),
             jobs: pool.job_system(),

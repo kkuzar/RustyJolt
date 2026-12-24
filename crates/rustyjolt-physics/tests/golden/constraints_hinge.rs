@@ -358,7 +358,8 @@ fn same_body_twice() {
     HingeConstraint::new(body, body, &Default::default()).setup_velocity_constraint(lock.bodies(), 0.1);
 }
 
-/// Below 2^27 the result is that of the loop of C++. From there C++ never returns: 2π is too small to change the angle.
+/// Below 2^27 the result is that of the loop of C++. Above it C++ never returns: 2π is too small to change the angle,
+/// and here the angle then counts as 0.
 #[test]
 fn huge_target_angle() {
     let solve = |target_angle| {
@@ -372,13 +373,16 @@ fn huge_target_angle() {
             c.solve_velocity_constraint(all, 1.0 / 60.0);
             velocity = body.get_angular_velocity();
         });
-        assert!(velocity.length() > 0.0);
-        velocity.get_y().to_bits()
+        velocity
     };
     for angle in [1.0e6, 134217728.0_f32.next_down()] {
         for angle in [angle, -angle] {
-            assert_eq!(solve(angle), solve(center_angle_around_zero(angle)), "{angle}");
+            let velocity = solve(angle);
+            assert!(velocity.length() > 0.0, "{angle}");
+            let expected = solve(center_angle_around_zero(angle));
+            assert_eq!(velocity.get_y().to_bits(), expected.get_y().to_bits(), "{angle}");
         }
     }
-    solve(1.0e9);
+    // The body is at angle 0, so it is already there
+    assert_eq!(solve(1.0e9).length(), 0.0);
 }

@@ -241,7 +241,7 @@ impl TriangleTree {
     /// C++: `sGetTriangleBlockStart`.
     #[inline(always)]
     pub fn get_triangle_block(&self, block_id: u32) -> Option<TriangleBlock<'_>> {
-        TriangleBlock::new(&self.decoder, &self.bytes, block_id as usize * 4)
+        TriangleBlock::new(&self.decoder, &self.bytes, (block_id as usize).saturating_mul(4))
     }
 
     /// Starts a walk for [`TriangleTree::continue_walk`].
@@ -293,6 +293,15 @@ impl TriangleTree {
     }
 }
 
+/// The end of the last vertex of a leaf, or `None` when a part of the leaf is not in the bytes.
+fn check_leaf(bytes: &[u8], offset: usize, num_triangles: usize) -> Option<usize> {
+    let (to_vertices, to_user_data) = unpack_block_header(read_u32(bytes, offset)?);
+    let (groups, _) = bytes.get(offset + 4..)?.as_chunks::<GROUP_SIZE>();
+    let highest_vertex = groups.get(..num_triangles.div_ceil(4))?.iter().flat_map(|g| &g[..12]).max()?;
+    let size = if to_user_data == 0 { 0 } else { 4 + GROUP_SIZE * to_user_data + 4 * num_triangles };
+    (offset + size <= bytes.len()).then_some(offset + to_vertices + (usize::from(*highest_vertex) + 1) * VERTEX_SIZE)
+}
+
 /// Decodes the nodes. Returns the properties of the root and the nodes, or `None` when a walk would not end or not find each
 /// node and leaf.
 fn decode_nodes(bytes: &[u8]) -> Option<(u32, Vec<DecodedNode>)> {
@@ -327,17 +336,32 @@ fn decode_nodes(bytes: &[u8]) -> Option<(u32, Vec<DecodedNode>)> {
             let num_triangles = num_triangles as usize;
             valid(num_triangles <= MAX_TRIANGLES_PER_LEAF)?;
             highest_block = highest_block.max(offset / 4);
-            let (to_vertices, to_user_data) = unpack_block_header(read_u32(bytes, offset)?);
-            let (groups, _) = bytes.get(offset + 4..)?.as_chunks::<GROUP_SIZE>();
-            let highest_vertex = groups.get(..num_triangles.div_ceil(4))?.iter().flat_map(|g| &g[..12]).max()?;
-            end = end.max(offset + to_vertices + (usize::from(*highest_vertex) + 1) * VERTEX_SIZE);
-            if to_user_data != 0 {
-                valid(offset + 4 + GROUP_SIZE * to_user_data + 4 * num_triangles <= bytes.len())?;
-            }
+            end = end.max(check_leaf(bytes, offset, num_triangles)?);
         }
     }
     // The last vertex is at the end
     valid(end == bytes.len())?;
     valid(u32::from(bytes[BLOCK_ID_BITS]) == usize::BITS - highest_block.leading_zeros())?;
     Some((root, nodes))
+}
+
+/// Run by `cargo kani -Z stubbing -p rustyjolt-geometry`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// A leaf in damaged bytes gives an error or an end, never a panic. The walk over the nodes needs too much memory for
+    /// Kani: `tests/hostile_triangle_tree.rs` damages whole trees.
+    #[kani::proof]
+    #[kani::unwind(26)]
+    fn triangle_tree_leaf_of_any_bytes() {
+        let bytes: [u8; 4 + 2 * GROUP_SIZE + 4] = kani::any();
+        let (len, offset): (usize, usize) = (kani::any(), kani::any());
+        let num_triangles = kani::any_where(|n| (1..=MAX_TRIANGLES_PER_LEAF).contains(n));
+        // As `unpack_properties` gives it
+        kani::assume(len <= bytes.len() && offset <= OFFSET_MASK as usize * 4 && offset % 4 == 0);
+        let end = check_leaf(&bytes[..len], offset, num_triangles);
+        assert!(end.is_none_or(|end| end >= offset + VERTEX_SIZE && offset + 4 + GROUP_SIZE <= len));
+        kani::cover!(end.is_some() && num_triangles == 8);
+    }
 }

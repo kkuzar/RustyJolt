@@ -382,7 +382,7 @@ mod tests {
         };
         assert!(character.handle_contact(&system, Vec3::zero(), &mut contact, 1.0 / 60.0));
         assert!(bodies.get_angular_velocity(body).get_x().is_nan());
-        let pool = rustyjolt_core::JobSystemThreadPool::new(Some(1)).unwrap();
+        let pool = rustyjolt_core::JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(1))).unwrap();
         let jobs = pool.job_system();
         for _ in 0..30 {
             assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);

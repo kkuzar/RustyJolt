@@ -362,8 +362,8 @@ fn triangles_in_box(shape: &Shape, bounds: &AABox, batch_size: usize, limit: usi
         if count == 0 {
             return triangles;
         }
-        let to_vec3 = |v: &[Float3]| std::array::from_fn(|i| Vec3::new(v[i].x, v[i].y, v[i].z));
-        triangles.extend(vertices[..3 * count].chunks_exact(3).map(to_vec3));
+        let to_vec3 = |v: &[Float3; 3]| std::array::from_fn(|i| Vec3::new(v[i].x, v[i].y, v[i].z));
+        triangles.extend(vertices[..3 * count].as_chunks::<3>().0.iter().map(to_vec3));
         // Guard against get_triangles_next never finishing
         assert!(triangles.len() <= limit);
     }
@@ -708,7 +708,7 @@ fn test_height_field_get_triangles() {
 
             // Check that all returned triangles are in this quad
             let mut found = [false; 2];
-            for v in vertices[..3 * num_triangles].chunks_exact(3) {
+            for v in vertices[..3 * num_triangles].as_chunks::<3>().0.iter() {
                 let matches = (0..2).find(|&t| {
                     let (expected, has_collision) = quad[t];
                     has_collision && (0..3).all(|i| Vec3::new(v[i].x, v[i].y, v[i].z).is_close(expected[i], 1.0e-8))

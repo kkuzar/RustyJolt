@@ -376,6 +376,7 @@ fn active_constraints_and_islands() {
 
 /// A disabled constraint can have a body that does not exist. An enabled one never uses another body with the same index.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn destroyed_bodies() {
     let (manager, ids) = world([EMotionType::Dynamic; 2].into_iter());
     let constraints = constraints();
@@ -393,6 +394,7 @@ fn destroyed_bodies() {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn islands_do_not_wake_a_kinematic_body() {
     let (manager, ids) = world([EMotionType::Kinematic, EMotionType::Dynamic].into_iter());
     let lock = manager.lock_all_bodies();
@@ -641,6 +643,7 @@ fn panics<R>(f: impl FnOnce() -> R) -> bool {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_constraint_twice_in_one_thread_panics() {
     let context = PhysicsLockContext::unique();
     let manager = ConstraintManager::new(context);
@@ -674,6 +677,7 @@ fn a_constraint_twice_in_one_thread_panics() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn another_thread_waits_for_the_constraint() {
     let manager = constraints();
     let id = manager.add(vec![Pull::boxed(0, 0, [WORLD; 2])])[0];
@@ -767,6 +771,7 @@ fn solve(batch_size: u32, num_threads: u32) -> (Vec<[f32; 3]>, StateRecorder) {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn batch_size_and_threads_do_not_change_the_result() {
     let (velocities, state) = solve(16, 1);
     for (batch_size, num_threads) in [(16, 8), (32, 1), (32, 2), (32, 8), (32, 8), (1, 4), (100, 3)] {

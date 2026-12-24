@@ -117,6 +117,8 @@ impl GJKClosestPoint {
         // Previous length^2 of v
         let mut prev_v_len_sq = f32::MAX;
 
+        // Each step makes the squared length smaller by more than the factor `f32::EPSILON`, and a length that is NaN or
+        // infinite ends the loop. So there is an end, as in C++ without a limit: in theory after about 1.5e9 steps.
         loop {
             // Get support point of the minkowski sum A - B in the direction of v
             let w = a.get_support(*v) - b.get_support(-*v);
@@ -579,5 +581,143 @@ impl GJKClosestPoint {
         for i in 0..self.num_points {
             self.y[i] = x - (self.q[i] - self.p[i]);
         }
+    }
+}
+
+/// Run by `cargo kani --no-overflow-checks -Z stubbing -p rustyjolt-geometry`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+    use crate::closest_point::proofs::{
+        any_dot, any_equal_length_sq, any_line_coordinates, any_on_line, any_on_tetrahedron, any_on_triangle,
+        any_triangle_coordinates, any_vec3,
+    };
+    use std::cell::Cell;
+
+    /// Gives any point. The proof looks at the paths with at most `calls` calls.
+    struct Any {
+        calls: Cell<u32>,
+    }
+
+    impl Any {
+        fn other(&self) -> Self {
+            Self { calls: self.calls.clone() }
+        }
+    }
+
+    impl Support for Any {
+        fn get_support(&self, _: Vec3) -> Vec3 {
+            kani::assume(self.calls.get() > 0);
+            self.calls.set(self.calls.get() - 1);
+            any_vec3()
+        }
+    }
+
+    /// One step of `intersects` and `get_closest_points` from any simplex that a step can leave. It ends the loop, or
+    /// leaves 1 to 3 points and a squared length that is a number and smaller. A NaN or infinite length ends the loop.
+    ///
+    /// For the two casts there is no such proof, only this argument: `get_closest::<false>` gives the same kinds of sets, so
+    /// 1 to 3 points stay too, and a restart leaves 1. Their length can grow again when `x` moves or after a restart, so
+    /// only `MAX_CAST_STEPS` ends them.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    #[kani::stub(get_closest_point_on_line, any_on_line)]
+    #[kani::stub(get_closest_point_on_triangle, any_on_triangle)]
+    #[kani::stub(get_closest_point_on_tetrahedron, any_on_tetrahedron)]
+    #[kani::stub(Vec3::dot, any_dot)]
+    #[kani::stub(Vec3::length_sq, any_equal_length_sq)]
+    fn gjk_step() {
+        let mut gjk = GJKClosestPoint::default();
+        gjk.y = [any_vec3(), any_vec3(), any_vec3(), any_vec3()];
+        gjk.num_points = kani::any_where(|n| (1..=4).contains(n)); // With the new point
+        let before = gjk.num_points;
+        let prev_v_len_sq: f32 = kani::any_where(|v: &f32| v.is_finite());
+        let step = gjk.get_closest::<true>(prev_v_len_sq);
+        if let Some((_, v_len_sq, set)) = step {
+            assert!(v_len_sq.is_finite() && v_len_sq < prev_v_len_sq);
+            if set != 0xf {
+                update_point_set([&mut gjk.y], &mut gjk.num_points, set);
+                assert!((1..=3).contains(&gjk.num_points) && gjk.num_points <= before);
+                kani::cover!(before == 4 && gjk.num_points == 3);
+            }
+        }
+        kani::cover!(step.is_none());
+    }
+
+    /// The first 5 steps of the whole function reach every number of points. That later steps are safe too is not proved
+    /// here: it rests on `gjk_step`, and for the casts on the argument there.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    #[kani::stub(get_closest_point_on_line, any_on_line)]
+    #[kani::stub(get_closest_point_on_triangle, any_on_triangle)]
+    #[kani::stub(get_closest_point_on_tetrahedron, any_on_tetrahedron)]
+    #[kani::stub(Vec3::dot, any_dot)]
+    #[kani::stub(Vec3::length_sq, any_equal_length_sq)]
+    fn gjk_intersects_first_steps() {
+        let mut gjk = GJKClosestPoint::default();
+        let a = Any { calls: Cell::new(5) };
+        gjk.intersects(&a, &a.other(), kani::any(), &mut any_vec3());
+        kani::cover!(a.calls.get() == 0 && gjk.num_points == 4);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    #[kani::stub(get_closest_point_on_line, any_on_line)]
+    #[kani::stub(get_closest_point_on_triangle, any_on_triangle)]
+    #[kani::stub(get_closest_point_on_tetrahedron, any_on_tetrahedron)]
+    #[kani::stub(get_bary_centric_coordinates_line, any_line_coordinates)]
+    #[kani::stub(get_bary_centric_coordinates_triangle, any_triangle_coordinates)]
+    #[kani::stub(Vec3::dot, any_dot)]
+    #[kani::stub(Vec3::length_sq, any_equal_length_sq)]
+    fn gjk_closest_points_first_steps() {
+        let mut gjk = GJKClosestPoint::default();
+        let a = Any { calls: Cell::new(5) };
+        gjk.get_closest_points(&a, &a.other(), kani::any(), kani::any(), &mut any_vec3());
+        assert!(gjk.get_closest_points_simplex().0.len() <= 4);
+        kani::cover!(a.calls.get() == 0 && gjk.num_points == 4);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(7)]
+    #[kani::stub(get_closest_point_on_line, any_on_line)]
+    #[kani::stub(get_closest_point_on_triangle, any_on_triangle)]
+    #[kani::stub(get_closest_point_on_tetrahedron, any_on_tetrahedron)]
+    #[kani::stub(get_bary_centric_coordinates_line, any_line_coordinates)]
+    #[kani::stub(get_bary_centric_coordinates_triangle, any_triangle_coordinates)]
+    #[kani::stub(Vec3::dot, any_dot)]
+    #[kani::stub(Vec3::length_sq, any_equal_length_sq)]
+    fn gjk_cast_ray_first_steps() {
+        let mut gjk = GJKClosestPoint::default();
+        let a = Any { calls: Cell::new(6) };
+        gjk.cast_ray(any_vec3(), any_vec3(), kani::any(), &a, kani::any());
+        kani::cover!(a.calls.get() == 0 && gjk.num_points == 4);
+    }
+
+    fn any_length(_: Vec3) -> f32 {
+        kani::any()
+    }
+
+    fn any_normalized(_: Vec3, _: Vec3) -> Vec3 {
+        any_vec3()
+    }
+
+    /// `start` changes only the values of the points, and those are already any.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    #[kani::stub(get_closest_point_on_line, any_on_line)]
+    #[kani::stub(get_closest_point_on_triangle, any_on_triangle)]
+    #[kani::stub(get_closest_point_on_tetrahedron, any_on_tetrahedron)]
+    #[kani::stub(get_bary_centric_coordinates_line, any_line_coordinates)]
+    #[kani::stub(get_bary_centric_coordinates_triangle, any_triangle_coordinates)]
+    #[kani::stub(Vec3::dot, any_dot)]
+    #[kani::stub(Vec3::length_sq, any_equal_length_sq)]
+    #[kani::stub(Vec3::length, any_length)]
+    #[kani::stub(Vec3::normalized_or, any_normalized)]
+    fn gjk_cast_shape_first_steps() {
+        let mut gjk = GJKClosestPoint::default();
+        let a = Any { calls: Cell::new(6) };
+        let (start, tolerance, radius, max_lambda) = (Mat44::identity(), kani::any(), kani::any(), kani::any());
+        gjk.cast_shape_with_radius(start, any_vec3(), tolerance, &a, &a.other(), radius, kani::any(), max_lambda);
+        kani::cover!(a.calls.get() == 0 && gjk.num_points == 4);
     }
 }

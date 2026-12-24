@@ -98,7 +98,7 @@ pub fn system([max_bodies, max_body_pairs, max_contact_constraints]: [u32; 3]) -
 
 /// Jobs for this number of threads, the calling one included.
 pub fn jobs(num_threads: usize) -> Jobs {
-    let pool = JobSystemThreadPool::new(Some(num_threads - 1)).unwrap();
+    let pool = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(num_threads - 1))).unwrap();
     Jobs { jobs: pool.job_system(), _pool: pool }
 }
 
