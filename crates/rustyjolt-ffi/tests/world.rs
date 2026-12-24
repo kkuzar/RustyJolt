@@ -277,3 +277,35 @@ fn many_threads() {
         }
     });
 }
+
+/// Sizes at and over the edge of what `f32` can calculate give a body or an error, not a panic.
+#[test]
+fn extreme_shapes() {
+    let sizes = [1.0e-40, 1.0e-30, 1.0e-20, 1.0e-12, 1.0e-6, 1.0e-3, 1.0e3, 1.0e6, 1.0e9, 1.0e12];
+    let world = world(2, 1.0e6);
+    let mut num_bodies = 0;
+    for a in sizes {
+        for b in sizes {
+            let shapes = [
+                Shape::sphere(a),
+                Shape::new_box(vec3(a, b, a), 0.05),
+                Shape::new_box(vec3(a, a, b), 0.0),
+                Shape::capsule(a, b),
+            ];
+            for shape in shapes.into_iter().flatten().map(Arc::new) {
+                for motion_type in [MotionType::Static, MotionType::Kinematic, MotionType::Dynamic] {
+                    let Ok(id) = world.create_body(body(&shape, motion_type, [0.0, 1.0, 0.0])) else { continue };
+                    world.add_body(id, true).unwrap();
+                    _ = world.add_impulse(id, vec3(1.0, 1.0, 1.0));
+                    _ = world.add_force(id, vec3(1.0, 1.0, 1.0));
+                    world.step(1.0 / 60.0, 1).unwrap();
+                    world.body_state(id).unwrap();
+                    world.remove_body(id).unwrap();
+                    world.destroy_body(id).unwrap();
+                    num_bodies += 1;
+                }
+            }
+        }
+    }
+    assert!(num_bodies > 100);
+}
