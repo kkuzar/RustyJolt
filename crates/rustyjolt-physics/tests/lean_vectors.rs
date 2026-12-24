@@ -7,7 +7,7 @@
 
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_geometry::AABox;
-use rustyjolt_math::{LARGE_FLOAT, Vec3};
+use rustyjolt_math::{LARGE_FLOAT, Mat44, Quat, RVec3, Vec3};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -176,4 +176,125 @@ fn quad_trees_are_equal_to_the_model() {
         num_cases += 1;
     }
     assert_eq!((num_cases, num_trees), (5, 34));
+}
+
+struct Layers;
+
+impl BroadPhaseLayerInterface for Layers {
+    fn get_num_broad_phase_layers(&self) -> u32 {
+        1
+    }
+
+    fn get_broad_phase_layer(&self, _: ObjectLayer) -> BroadPhaseLayer {
+        BroadPhaseLayer(0)
+    }
+}
+
+fn is_solver_steps_of_the_model(line: &str) -> bool {
+    let (input, expected) = line.split_once(" = ").unwrap();
+    let (default, overrides) = input.split_once(" |").unwrap();
+    let default = default.parse().unwrap();
+    let settings = PhysicsSettings { num_velocity_steps: default, num_position_steps: default, ..Default::default() };
+    let mut steps = CalculateSolverSteps::new(&settings);
+    for n in numbers(overrides) {
+        let mut base = ConstraintBase::new(&ConstraintSettingsBase::default());
+        (base.num_velocity_steps_override, base.num_position_steps_override) = (n as u8, n as u8);
+        steps.add_constraint(&base);
+    }
+    steps.finalize();
+    [steps.get_num_velocity_steps(), steps.get_num_position_steps()] == [expected.parse().unwrap(); 2]
+}
+
+/// The model has no rounding, so the numbers are not equal.
+#[test]
+fn constraint_parts_are_near_the_model() {
+    enum Part {
+        Axis(AxisConstraintPart, Vec3),
+        Point(PointConstraintPart),
+    }
+    let vector = |v: &[f64]| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32);
+    let billionths =
+        |text: &str| text.split_whitespace().map(|n| n.parse::<f64>().unwrap() / 1.0e9).collect::<Vec<_>>();
+    let (mut num_steps, mut num_parts, mut max_error) = (0, 0, 0.0);
+    let mut lines = include_str!("../../../proofs/vectors/constraints.txt").lines().peekable();
+    while let Some(line) = lines.next() {
+        let (name, input) = line.split_once(' ').unwrap();
+        if name == "steps" {
+            assert!(is_solver_steps_of_the_model(input), "{line}");
+            num_steps += 1;
+            continue;
+        }
+        let input = billionths(input);
+        let rotations = [Quat::new(0.6, 0.0, 0.0, 0.8), Quat::new(0.0, 0.0, 5.0 / 13.0, 12.0 / 13.0)];
+        let mut bodies = [0, 1].map(|i| {
+            let motion_type = if input[i] == 0.0 { EMotionType::Static } else { EMotionType::Dynamic };
+            let shape = SphereShape::new(1.0, None).unwrap();
+            let settings =
+                BodyCreationSettings::new(shape, RVec3::zero(), rotations[i], motion_type, ObjectLayer::default());
+            let mut body = Body::new(&settings, &Layers).unwrap();
+            if input[i] != 0.0 {
+                let mut body = body.as_mut();
+                body.set_inverse_mass(input[i] as f32);
+                body.set_inverse_inertia(vector(&input[2 + 3 * i..]), Quat::identity());
+            }
+            body
+        });
+        let [body1, body2] = &mut bodies;
+        let (body1, body2) = (body1.as_mut(), body2.as_mut());
+        let bodies = [body1.as_step(), body2.as_step()];
+        for (i, body) in bodies.iter().enumerate().filter(|(_, body)| body.is_dynamic()) {
+            body.set_linear_velocity(vector(&input[8 + 6 * i..]));
+            body.set_angular_velocity(vector(&input[11 + 6 * i..]));
+        }
+        let (r1, r2) = (vector(&input[20..]), vector(&input[23..]));
+        let mut part = if name == "axis" {
+            let (mut part, axis) = (AxisConstraintPart::default(), vector(&input[26..]));
+            let [dt, bias, c, stiffness, damping] = [29, 30, 31, 32, 33].map(|i| input[i] as f32);
+            part.calculate_constraint_properties_with_stiffness_and_damping(
+                dt, &bodies, r1, r2, axis, bias, c, stiffness, damping,
+            );
+            Part::Axis(part, axis)
+        } else {
+            let mut part = PointConstraintPart::default();
+            let [rotation1, rotation2] = rotations.map(Mat44::rotation);
+            part.calculate_constraint_properties(&bodies, rotation1, r1, rotation2, r2);
+            Part::Point(part)
+        };
+        let mut velocities = VelocityPair::load(&bodies);
+        while let Some(line) = lines.next_if(|line| line.starts_with("warm") || line.starts_with("solve")) {
+            let (action, expected) = line.split_once(" =").unwrap();
+            let (action, input) = action.split_once(' ').unwrap_or((action, ""));
+            let input = billionths(input);
+            match (&mut part, action) {
+                (Part::Axis(part, axis), "warm") => part.warm_start(&mut velocities, *axis, input[0] as f32),
+                (Part::Axis(part, axis), _) => {
+                    part.solve_velocity_constraint(&mut velocities, *axis, input[0] as f32, input[1] as f32);
+                }
+                (Part::Point(part), "warm") => part.warm_start(&mut velocities, input[0] as f32),
+                (Part::Point(part), _) => {
+                    part.solve_velocity_constraint(&mut velocities);
+                }
+            }
+            velocities.store(&bodies);
+            let mut result = match &part {
+                Part::Axis(part, _) => vec![part.get_total_lambda()],
+                Part::Point(part) => (0..3).map(|i| part.get_total_lambda()[i]).collect(),
+            };
+            for body in &bodies {
+                for v in [body.get_linear_velocity(), body.get_angular_velocity()] {
+                    result.extend((0..3).map(|i| v[i]));
+                }
+            }
+            let expected = billionths(expected);
+            assert_eq!(result.len(), expected.len());
+            for (result, expected) in result.into_iter().zip(expected) {
+                let error = (f64::from(result) - expected).abs();
+                assert!(error < 1.0e-5, "{name} {num_parts}: {result} is not {expected}, {line}");
+                max_error = if error > max_error { error } else { max_error };
+            }
+        }
+        num_parts += 1;
+    }
+    println!("largest error: {max_error:e}");
+    assert_eq!((num_steps, num_parts), (12, 48));
 }
