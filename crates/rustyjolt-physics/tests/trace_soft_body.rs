@@ -123,3 +123,8 @@ fn soft_listener() {
 fn soft_sensor() {
     check("SoftSensor");
 }
+
+#[test]
+fn cloth() {
+    check("Cloth");
+}

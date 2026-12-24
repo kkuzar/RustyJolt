@@ -8,7 +8,7 @@ writes target/speed/raw.csv. Needs cmake, ninja, clang++ and cargo (and lld if t
 
 Programs: cpp-lto (Jolt as it ships), cpp (without LTO), rust, and on x86-64 rust-v3 (-C target-cpu=x86-64-v3).
 A time is the mean step time, where each step is the smallest of the rounds. A ratio above 1 means: slower."""
-import argparse, csv, json, os, platform, re, shutil, socket, statistics, subprocess, sys
+import argparse, csv, json, os, platform, re, shutil, statistics, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -95,7 +95,7 @@ def main():
     parser.add_argument("--threads", default="1,8")
     parser.add_argument("--scenes", default=",".join(SCENES))
     parser.add_argument("--programs", default=",".join(PROGRAMS))
-    parser.add_argument("--runner", default=socket.gethostname(), help="the name of this machine in the CSV")
+    parser.add_argument("--runner", default="local", help="the name of this machine in the CSV")
     options = parser.parse_args()
     programs, scenes = options.programs.split(","), options.scenes.split(",")
     threads = [int(t) for t in options.threads.split(",")]
