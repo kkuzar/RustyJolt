@@ -239,7 +239,9 @@ link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares 42 position step
 assumptions = [
     "Numbers are exact fractions. Nothing is proved about the rounding of f32. The square root is a parameter: no theorem says that W of a clamped swing is right.",
     "For the position step: the error changes linearly with the moves and turns of the bodies. For a real rotation this is only the first order.",
-    "For the position step: the axes have length 1, no spring is active (then the axis and the angle part do nothing), no axis is locked, and the inverse of the effective mass (for a point and a rotation: its determinant) is not 0.",
+    "For the position step: the axes have length 1, no spring is active (then the axis and the angle part do nothing), no axis is locked, and the inverse of the effective mass (for a point and a rotation: its determinant) is not 0. Each body is dynamic, or has an inverse mass and inertia of 0.",
+    "The effective mass of the model is defined as the response to an impulse of 1. Only the vectors show that the formulas of the code give the same.",
+    "For the cone: its limits are the two maxima, which must be above 0. The code does not use the minima there, so the theorems do not either.",
     "For the clamp: the rotation is a unit quaternion and W is not negative. signed_neg covers the others, except W = 0.",
     "The minimum of an axis is not above the maximum, also as sines. set_limits checks this with a debug_assert, for the twist only as angles.",
     "The limits are those that set_limits stores: when both are nearer to 0 than 0.5 degrees, the axis is locked at 0, also if 0 is not between them.",
@@ -267,7 +269,7 @@ claim = "The same for the rotation error of the rotation Euler part, which also 
 
 [[model.theorem]]
 name = "Limits.clamped_to_a_limit"
-claim = "A sine outside of the limits becomes the minimum or the maximum: the minimum only if its distance, a difference of sines, is smaller."
+claim = "By the definition of the clamp, a sine outside of the limits becomes the minimum or the maximum: the minimum only if its distance, a difference of sines, is smaller."
 
 [[model.theorem]]
 name = "Limits.twist_unchanged"
