@@ -3,8 +3,6 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![allow(dead_code)] // Step 0: remove it when the callers exist
-
 use crate::{BodyID, CollisionGroup, EAllowedDOFs, Shape};
 use rustyjolt_math::{Mat44, Quat, Vec3, Vec4};
 use std::sync::OnceLock;

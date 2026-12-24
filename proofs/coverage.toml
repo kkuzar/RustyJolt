@@ -178,7 +178,7 @@ assumptions = [
 ]
 not_proved = [
     "What more than one constraint does together, and whether the iterations converge.",
-    "solve_position_constraint, the other parts, the contact solver, and the limits of swing and twist.",
+    "The other parts and the contact solver. Limits.lean has the position step and the limits of swing and twist.",
     "Locked axes, and the conversion of a frequency or a mass-normalized stiffness to a stiffness.",
     "The case without mass, in which the code deactivates the part.",
 ]
@@ -226,6 +226,86 @@ claim = "After a warm start and any iterations of the axis part, the velocities 
 [[model.theorem]]
 name = "Constraints.point_total_is_applied"
 claim = "The same for the point part."
+
+[[model]]
+file = "proofs/lean/Limits.lean"
+of = "crates/rustyjolt-physics/src/constraints/part and crates/rustyjolt-geometry/src/ellipse.rs"
+functions = [
+    "solve_position_constraint of the axis, angle, independent axis, gear, rack and pinion, point and rotation Euler part",
+    "SwingTwistConstraintPart::clamp_swing_twist, without the pyramid",
+    "Ellipse::is_inside and get_closest_point",
+]
+link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares 42 position steps and 70 clamped rotations with an error of at most 0.00001 with proofs/vectors/limits.txt"
+assumptions = [
+    "Numbers are exact fractions. Nothing is proved about the rounding of f32. The square root is a parameter: no theorem says that W of a clamped swing is right.",
+    "For the position step: the error changes linearly with the moves and turns of the bodies. For a real rotation this is only the first order.",
+    "For the position step: the axes have length 1, no spring is active (then the axis and the angle part do nothing), no axis is locked, and the inverse of the effective mass (for a point and a rotation: its determinant) is not 0. Each body is dynamic, or has an inverse mass and inertia of 0.",
+    "The effective mass of the model is defined as the response to an impulse of 1. Only the vectors show that the formulas of the code give the same.",
+    "For the cone: its limits are the two maxima, which must be above 0. The code does not use the minima there, so the theorems do not either.",
+    "For the clamp: the rotation is a unit quaternion and W is not negative. signed_neg covers the others, except W = 0.",
+    "The minimum of an axis is not above the maximum, also as sines. set_limits checks this with a debug_assert, for the twist only as angles.",
+    "The limits are those that set_limits stores: when both are nearer to 0 than 0.5 degrees, the axis is locked at 0, also if 0 is not between them.",
+]
+not_proved = [
+    "The pyramid, because it needs atan2, and set_limits.",
+    "That a clamped swing is inside the cone: this is false, see cone_can_stay_outside. That Newton's method needs fewer than 100 steps.",
+    "That the clamp goes to the nearest limit: this is false, see can_go_to_the_farther_limit.",
+    "The position step of the dual axis and the hinge rotation part, and how the constraints calculate the error that they give to a part.",
+    "The error after a step with real rotations, and what more than one constraint does together.",
+    "The velocity step of the swing and twist part, and which axes it uses.",
+]
+
+[[model.theorem]]
+name = "Limits.row_corrected"
+claim = "A position step of a part with one number as its error (axis, angle, independent axis, gear, rack and pinion) changes the error c to (1 - baumgarte) * c, in the linear model."
+
+[[model.theorem]]
+name = "Limits.point_corrected"
+claim = "The same for the vector between the points of the point part."
+
+[[model.theorem]]
+name = "Limits.rotation_corrected"
+claim = "The same for the rotation error of the rotation Euler part, which also corrects the swing and the twist."
+
+[[model.theorem]]
+name = "Limits.clamped_to_a_limit"
+claim = "By the definition of the clamp, a sine outside of the limits becomes the minimum or the maximum: the minimum only if its distance, a difference of sines, is smaller."
+
+[[model.theorem]]
+name = "Limits.twist_unchanged"
+claim = "A twist inside the limits does not change, and no bit is set."
+
+[[model.theorem]]
+name = "Limits.twist_inside"
+claim = "A clamped twist is inside the limits."
+
+[[model.theorem]]
+name = "Limits.swing_unchanged"
+claim = "A swing inside the limits, also of the cone, does not change, and no bit is set."
+
+[[model.theorem]]
+name = "Limits.swing_inside"
+claim = "When an axis of the swing is locked, a clamped swing is inside the limits of both axes."
+
+[[model.theorem]]
+name = "Limits.cone_near_the_edge"
+claim = "A swing outside of the cone comes to the edge of the ellipse, with a difference below 0.000001, when Newton's method ends before 100 steps."
+
+[[model.theorem]]
+name = "Limits.cone_can_stay_outside"
+claim = "A counterexample: a clamped swing that is still outside of the cone, by less than 0.000001."
+
+[[model.theorem]]
+name = "Limits.can_go_to_the_farther_limit"
+claim = "A counterexample: with limits of 0 and 180 degrees, a twist of about -74 degrees goes to 180 and not to 0."
+
+[[model.theorem]]
+name = "Limits.signed_neg"
+claim = "For q and -q, which are the same rotation, the results are the same rotation with the same bits, except at W = 0."
+
+[[model.theorem]]
+name = "Limits.half_turn_has_two_results"
+claim = "A counterexample for W = 0: a swing of half a turn goes to one side of the cone as q and to the other side as -q."
 
 [[model]]
 file = "proofs/lean/Sorting.lean"
