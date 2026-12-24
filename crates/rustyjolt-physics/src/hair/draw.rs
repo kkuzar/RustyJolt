@@ -104,11 +104,16 @@ fn cells(settings: &HairSettings) -> impl Iterator<Item = (u32, u32, u32, usize)
 }
 
 impl Hair {
-    /// Draws the hair as [`read_back_gpu_state`](Self::read_back_gpu_state) left it. Draws nothing before that.
+    /// Draws the hair as [`read_back_gpu_state`](Self::read_back_gpu_state) left it. Draws nothing before that, and
+    /// nothing of a state that was read back before the first update.
     pub fn draw(&self, settings: &HairDrawSettings, renderer: &(dyn DebugRenderer + 'static)) {
         let hair = &*self.groom.settings;
         let positions = self.get_positions();
-        if positions.len() != hair.sim_vertices.len() {
+        // The copies are empty before the first read-back. Before the first update the rotations are zero, on which C++
+        // asserts
+        if self.get_grid_velocity_and_density().len() != hair.neutral_density.len()
+            || self.get_rotations().contains(&Quat::zero())
+        {
             return;
         }
         let com = self.get_world_transform();
@@ -230,10 +235,11 @@ impl Hair {
 
                 let w = 1.0 - sp.u - sp.v;
                 let point: RVec3 = v0 * Real::from(sp.u) + v1 * Real::from(sp.v) + v2 * Real::from(w);
-                #[allow(clippy::useless_conversion)] // Only in single precision
-                let tangent = Vec3::from(v1 - v0).normalized();
+                // To floats, which only double precision needs
                 #[allow(clippy::useless_conversion)]
-                let normal = tangent.cross(Vec3::from(v2 - v0)).normalized();
+                let (a, b) = (Vec3::from(v1 - v0), Vec3::from(v2 - v0));
+                let tangent = a.normalized();
+                let normal = tangent.cross(b).normalized();
                 let binormal = tangent.cross(normal);
                 let rotation = Mat44::new(
                     Vec4::from_vec3(normal, 0.0),

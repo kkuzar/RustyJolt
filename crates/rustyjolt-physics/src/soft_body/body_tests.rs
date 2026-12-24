@@ -285,3 +285,38 @@ fn draw_shape() {
     assert_eq!(frame.triangles[0].vertices, expected);
     assert_eq!(frame.triangles[0].color, Color::RED);
 }
+
+/// The skinned positions are where the last skin step put them, also when the body is now somewhere else.
+#[cfg(feature = "debug-renderer")]
+#[test]
+fn draw_skin_constraints_where_the_skin_was() {
+    use super::ESoftBodyConstraintColor;
+    use crate::soft_body::{InvBind, SkinWeight, Skinned};
+    use rustyjolt_debug::{Command, DebugRendererRecorder};
+    use rustyjolt_math::{Color, Mat44};
+
+    let mut settings = settings(3, &[1]);
+    let parts = Arc::get_mut(&mut settings).unwrap();
+    let mut skinned = Skinned::new(1, 1.0, 1.0, 1.0);
+    skinned.weights[0] = SkinWeight::new(0, 1.0);
+    parts.skinned_constraints.push(skinned);
+    parts.inv_bind_matrices.push(InvBind::new(0, Mat44::identity()));
+    parts.update_groups[0].skinned_end_index = 1;
+    let creation = SoftBodyCreationSettings::new(settings, RVec3::zero(), Quat::identity(), ObjectLayer(0));
+    let mut body = Body::new_soft(&creation, &Layers).unwrap();
+    let mut body_mut = body.as_mut();
+    let mut motion = body_mut.get_soft_body_mut().unwrap();
+    let skin = RMat44::translation(RVec3::new(10.0, 0.0, 0.0));
+    motion.skin_vertices(skin, &[Mat44::identity()], true).unwrap();
+
+    let recorder = DebugRendererRecorder::default();
+    motion.draw_skin_constraints(&recorder, RMat44::identity(), ESoftBodyConstraintColor::ConstraintType);
+    recorder.end_frame();
+    let bytes = recorder.take_bytes();
+    let Some(Command::EndFrame(frame)) = Command::read(&mut bytes.as_slice()).unwrap() else { panic!("one frame") };
+    let position = motion.get_vertex(1).position;
+    // The arrow, and the line to the vertex
+    let line = frame.lines.iter().find(|line| line.color == Color::BLUE).unwrap();
+    assert_eq!((line.from, line.to), (skin * position, RMat44::identity() * position));
+    assert_eq!((frame.lines[0].from, frame.lines[0].color), (skin * position, Color::ORANGE));
+}
