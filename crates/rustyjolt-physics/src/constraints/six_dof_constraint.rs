@@ -5,6 +5,10 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+#[cfg(feature = "debug-renderer")]
+#[path = "draw/six_dof.rs"]
+mod draw;
+
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{JPH_PI, Mat44, Quat, Vec3, Vec4, clamp, std_max};

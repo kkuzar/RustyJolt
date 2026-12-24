@@ -44,6 +44,12 @@ impl CharacterVirtual {
             let mut constraints = Vec::new();
             self.determine_constraints(&contacts, delta_time, &mut constraints);
 
+            #[cfg(feature = "debug-renderer")]
+            {
+                let is_first_of_update = iteration == 1 && matches!(target, MoveTarget::Own);
+                self.drawing.solver = is_first_of_update && self.draw_constraints(&contacts, &constraints);
+            }
+
             let (mut time_simulated, mut displacement) = self.solve_constraints(
                 system,
                 velocity,
@@ -53,6 +59,10 @@ impl CharacterVirtual {
                 &mut constraints,
                 &mut ignored_contacts,
             );
+            #[cfg(feature = "debug-renderer")]
+            {
+                self.drawing.solver = false; // `update_supporting_contact` uses the solver too
+            }
 
             // Now that the colliding ones are marked, and before the listener sees the sweep
             if let MoveTarget::Own = target {

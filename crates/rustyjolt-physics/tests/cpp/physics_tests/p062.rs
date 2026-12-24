@@ -45,3 +45,30 @@ fn physics_position() {
     let inverse = com_transform.inversed_rotation_translation();
     assert!(is_close(body.get_inverse_center_of_mass_transform(), inverse, 1.0e-5));
 }
+
+// CPP: PhysicsTests::TestPhysicsConstraintUserData
+#[test]
+fn physics_constraint_user_data() {
+    let c = PhysicsTestContext::new(1.0 / 60.0, 1);
+
+    // Create a body
+    let (position, rotation) = (RVec3::zero(), Quat::identity());
+    let (motion_type, quality) = (EMotionType::Dynamic, EMotionQuality::Discrete);
+    let body =
+        c.create_box(position, rotation, motion_type, quality, layers::MOVING, Vec3::one(), EActivation::Activate);
+
+    // Create constraint with user data
+    let mut constraint_settings = PointConstraintSettings::default();
+    constraint_settings.base.base.user_data = 0x1234567887654321;
+    let lock = c.system.get_body_lock_interface().read(body).unwrap();
+    let mut constraint = constraint_settings.create(lock.body(), Body::fixed_to_world());
+    assert_eq!(constraint.base().user_data, 0x1234567887654321);
+
+    // Change the user data
+    constraint.base_mut().user_data = 0x5678123443218765;
+    assert_eq!(constraint.base().user_data, 0x5678123443218765);
+
+    // Convert back to constraint settings
+    let constraint_settings2 = constraint.get_constraint_settings().unwrap();
+    assert_eq!(constraint_settings2.base().user_data, 0x5678123443218765);
+}

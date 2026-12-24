@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+#[cfg(feature = "debug-renderer")]
+mod draw;
+
 use super::base::invalid;
 use super::get_triangles_context::{GetTrianglesContext, Triangles};
 use crate::scale_helpers::is_inside_out;
@@ -36,6 +39,9 @@ pub struct MeshShape {
     materials: Vec<Option<PhysicsMaterialRef>>,
     /// `None` only before the shape is restored.
     tree: Option<TriangleTree>,
+    /// What was drawn: not part of a clone or of the saved data.
+    #[cfg(feature = "debug-renderer")]
+    draw_cache: super::draw::DrawCache<(bool, bool), rustyjolt_debug::GeometryRef>,
 }
 
 fn error<T>(text: impl Into<std::borrow::Cow<'static, str>>) -> std::result::Result<T, ShapeError> {
@@ -95,7 +101,13 @@ fn find_active_edges(settings: &MeshShapeSettings) -> Vec<IndexedTriangle> {
 impl MeshShape {
     /// The value before it is restored. Not public and not `Default`, because such a shape collides with nothing.
     pub(super) fn empty() -> Self {
-        Self { base: ShapeBase::default(), materials: Vec::new(), tree: None }
+        Self {
+            base: ShapeBase::default(),
+            materials: Vec::new(),
+            tree: None,
+            #[cfg(feature = "debug-renderer")]
+            draw_cache: Default::default(),
+        }
     }
 
     /// The mesh of the settings.
@@ -159,6 +171,8 @@ impl MeshShape {
             base: ShapeBase::new(settings.base.user_data),
             materials: settings.materials.clone(),
             tree: Some(tree.map_err(|e| ShapeError(e.to_string().into()))?),
+            #[cfg(feature = "debug-renderer")]
+            draw_cache: Default::default(),
         })
     }
 

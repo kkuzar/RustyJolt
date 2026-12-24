@@ -158,10 +158,10 @@ pub struct Step {
     /// By batch of the splitter: the memory of the batch between two iterations.
     batches: OnceLock<Box<[Mutex<BatchMemory>]>>,
 
-    /// The bodies for continuous collision detection, found by the jobs that integrate.
-    pub found_ccd_bodies: Mutex<Vec<CCDBody>>,
-    /// The same, set after these jobs.
-    pub ccd_bodies: OnceLock<Vec<Mutex<CCDBody>>>,
+    /// The bodies for continuous collision detection, found by the jobs that integrate. Their order depends on the threads.
+    pub ccd_bodies: RwLock<Vec<CCDBody>>,
+    /// The bodies with a hit and their places in [`Self::ccd_bodies`], from the jobs that cast.
+    pub ccd_hits: Mutex<Vec<(u32, CCDBody)>>,
     /// By place in the list of active bodies: the place in [`Self::ccd_bodies`], or [`Self::NO_CCD_BODY`]. Not set when no
     /// active body has [`EMotionQuality::LinearCast`].
     pub active_body_to_ccd_body: OnceLock<Box<[AtomicU32]>>,

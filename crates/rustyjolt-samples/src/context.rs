@@ -5,6 +5,7 @@
 
 use crate::large_triangle_floor::TRIANGLES;
 use crate::{Error, layers, perlin_noise3};
+use rustyjolt_core::sync::{Mutex, lock};
 use rustyjolt_core::{JobSystem, UnorderedMap};
 use rustyjolt_debug::DebugRenderer;
 use rustyjolt_geometry::Triangle;
@@ -23,12 +24,13 @@ pub struct SampleContext {
     pub renderer: Arc<dyn DebugRenderer>,
     /// [`Sample::get_world_scale`](crate::Sample::get_world_scale).
     pub world_scale: f32,
-    body_labels: UnorderedMap<BodyID, String>,
+    /// A lock, because `restore_state` of a sample sets labels too.
+    body_labels: Mutex<UnorderedMap<BodyID, String>>,
 }
 
 impl SampleContext {
     pub(crate) fn new(system: PhysicsSystem, jobs: Arc<dyn JobSystem>, renderer: Arc<dyn DebugRenderer>) -> Self {
-        Self { system: Arc::new(system), jobs, renderer, world_scale: 1.0, body_labels: UnorderedMap::default() }
+        Self { system: Arc::new(system), jobs, renderer, world_scale: 1.0, body_labels: Mutex::default() }
     }
 
     /// Creates, moves and destroys bodies. C++: `mBodyInterface`.
@@ -111,17 +113,18 @@ impl SampleContext {
     }
 
     /// Shows a text at a body.
-    pub fn set_body_label(&mut self, body: BodyID, label: impl Into<String>) {
+    pub fn set_body_label(&self, body: BodyID, label: impl Into<String>) {
         let label = label.into();
-        if let Some(old) = self.body_labels.find_mut(&body) {
+        let mut labels = lock(&self.body_labels);
+        if let Some(old) = labels.find_mut(&body) {
             *old = label;
         } else {
-            self.body_labels.try_emplace(body, label);
+            labels.try_emplace(body, label);
         }
     }
 
     pub(crate) fn draw_body_labels(&self) {
-        for (id, label) in self.body_labels.iter() {
+        for (id, label) in lock(&self.body_labels).iter() {
             let position = self.system.get_body_lock_interface().read(*id).map(|lock| lock.body().get_position());
             if let Some(position) = position {
                 self.renderer.draw_text_3d(position, label, Color::WHITE, self.world_scale * 0.5);

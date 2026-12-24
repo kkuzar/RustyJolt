@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "samples list
 samples check <class>
-samples dump <class> <frames> <threads> <state.jgt> [<drawing.jor>]
+samples dump <class> <frames> <threads> <state.jgt> [<drawing.jor> [world]]
 
 `check` compares a sample with C++. `dump` writes what `jolt-samples dump` writes, for `cargo xtask diff`.";
 
@@ -30,11 +30,18 @@ fn list() {
     }
 }
 
-fn dump(class: &str, frames: &str, threads: &str, state_path: &str, drawing_path: Option<&str>) -> Result<(), String> {
+fn dump(
+    class: &str,
+    frames: &str,
+    threads: &str,
+    state_path: &str,
+    drawing_path: Option<&str>,
+    world: bool,
+) -> Result<(), String> {
     let number = |text: &str| text.parse::<u16>().map_err(|e| format!("{text}: {e}"));
     let create = find(class).ok_or("unknown sample")?.create().ok_or("not ported")?;
     let (mut states, mut drawings) = (Trace::default(), Vec::new());
-    check::run(create, number(frames)?.into(), number(threads)?.into(), |_, state, drawing| {
+    check::run(create, number(frames)?.into(), number(threads)?.into(), world, |_, state, drawing| {
         states.push(state);
         if drawing_path.is_some() {
             drawings.extend_from_slice(drawing);
@@ -49,16 +56,23 @@ fn dump(class: &str, frames: &str, threads: &str, state_path: &str, drawing_path
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let result = match arguments[..] {
+    let prepared = match arguments[..] {
+        ["check" | "dump", class, ..] => check::prepare(class),
+        _ => Ok(()),
+    };
+    let result = prepared.and_then(|()| match arguments[..] {
         ["list"] => {
             list();
             Ok(())
         }
         ["check", class] => find(class).ok_or("unknown sample".into()).and_then(check::check),
-        ["dump", class, frames, threads, state] => dump(class, frames, threads, state, None),
-        ["dump", class, frames, threads, state, drawing] => dump(class, frames, threads, state, Some(drawing)),
+        ["dump", class, frames, threads, state] => dump(class, frames, threads, state, None, false),
+        ["dump", class, frames, threads, state, drawing] => dump(class, frames, threads, state, Some(drawing), false),
+        ["dump", class, frames, threads, state, drawing, "world"] => {
+            dump(class, frames, threads, state, Some(drawing), true)
+        }
         _ => Err(USAGE.into()),
-    };
+    });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

@@ -5,6 +5,10 @@
 
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+#[cfg(feature = "debug-renderer")]
+#[path = "draw/path.rs"]
+mod draw;
+
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{Mat44, Quat, Vec3, Vec4, Vector};
@@ -29,7 +33,11 @@ pub struct PathConstraint {
     target_velocity: f32,
     target_path_fraction: f32,
     path_fraction: f32,
+    /// C++: `mR1`. To draw.
+    #[cfg(feature = "debug-renderer")]
+    r1: Vec3,
     /// From the center of mass of body 2 to the point where the constraint acts, in world space.
+    /// Only `r1_plus_u` is needed to solve.
     r2: Vec3,
     /// The same for body 1, plus the distance from the path to body 2 (C++ `mR1 + mU`).
     r1_plus_u: Vec3,
@@ -72,6 +80,8 @@ impl PathConstraint {
             target_velocity: 0.0,
             target_path_fraction: 0.0,
             path_fraction: 0.0,
+            #[cfg(feature = "debug-renderer")]
+            r1: Vec3::zero(),
             r2: Vec3::zero(),
             r1_plus_u: Vec3::zero(),
             u: Vec3::zero(),
@@ -237,6 +247,10 @@ impl PathConstraint {
         self.r2 = Vec3::from(position2 - bodies[1].get_center_of_mass_position());
         self.u = Vec3::from(position2 - path_point_ws);
         self.r1_plus_u = r1 + self.u;
+        #[cfg(feature = "debug-renderer")]
+        {
+            self.r1 = r1;
+        }
         self.normal = path_to_world_1.multiply_3x3(point.normal);
         self.binormal = path_to_world_1.multiply_3x3(point.binormal);
         self.tangent = path_to_world_1.multiply_3x3(point.tangent);

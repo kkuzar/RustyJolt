@@ -59,4 +59,8 @@ pub trait VehicleController: Any + Send {
 
     /// Restores what [`save_state`](Self::save_state) saved.
     fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<()>;
+
+    /// Draws the vehicle. `size` is [`ConstraintBase::draw_constraint_size`].
+    #[cfg(feature = "debug-renderer")]
+    fn draw(&self, _renderer: &dyn rustyjolt_debug::DebugRenderer, _vehicle: &Vehicle, _body: BodyRef, _size: f32) {}
 }

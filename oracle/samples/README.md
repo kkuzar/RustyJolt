@@ -43,13 +43,14 @@ As `SamplesApp`: keys, drawing of the world, labels, `PrePhysicsUpdate`, `Update
 | `uniform_real_distribution` | `Random::range` |
 | `uniform_int_distribution`, `shuffle` | the remainder of the next 32 bits, see the file |
 | `exp`, `pow` | a series with `f64` |
+| `shuffle` of `HairSettings` | that of libc++, see `LibcxxShuffle.h` |
 
 ## Samples without a golden file
 
 | Sample | Reason |
 |---|---|
 | MultithreadedTest | Three threads of its own that sleep in real time: C++ does not give the same result twice. It gets its own test in Rust |
-| HairTest | Its hair model is not in the repository, and its use is not decided |
-| HairCollisionTest, HairGravityPreloadTest | They wait for the decision about HairTest. They need no model |
 
-The other 141 come from the list in `SamplesApp.cpp`. For BroadPhaseCastRay, BroadPhaseInsertion, CapsuleVsBox, ClosestPoint, ConvexHull, ConvexHullShrink, EPA, InteractivePairs, RandomRay, ShapeFilter and SoftBodyCustomUpdate the state never changes. Only the hash of the drawing shows that a port is right. LoadSnapshotTest reads `snapshot.bin`, which the program makes from SimpleTest after 600 frames.
+`HairTest` reads a hair model of cemyuksel.com, which is for personal and research use: it is never in the repository and never downloaded here. Its golden file is for the small grooms that the program writes into its current folder (`TestGroom`; `hair/groom_file.rs` of rustyjolt-samples makes the same bytes). The program reads no `.hair` file of the assets. The three samples of the menu "Hair" simulate on the CPU backend, and their state also has the positions, rotations and velocities of the strands, the render positions, the scalp and, when a material needs it, the grid (`HairState`).
+
+The other 144 come from the list in `SamplesApp.cpp`. For BroadPhaseCastRay, BroadPhaseInsertion, CapsuleVsBox, ClosestPoint, ConvexHull, ConvexHullShrink, EPA, InteractivePairs, RandomRay, ShapeFilter and SoftBodyCustomUpdate the state never changes. Only the hash of the drawing shows that a port is right. LoadSnapshotTest reads `snapshot.bin`, which the program makes from SimpleTest after 600 frames.

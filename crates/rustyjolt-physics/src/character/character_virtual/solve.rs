@@ -173,7 +173,7 @@ impl CharacterVirtual {
         // The constraints that were hit without a significant movement
         let mut previous = Vec::new();
 
-        for _ in 0..self.max_constraint_iterations {
+        for _iteration in 0..self.max_constraint_iterations {
             for c in constraints.iter_mut() {
                 c.projected_velocity = c.plane.get_normal().dot(c.linear_velocity - velocity);
                 c.toi = if c.projected_velocity < 1.0e-6 {
@@ -314,6 +314,12 @@ impl CharacterVirtual {
                         &mut new_velocity,
                     ),
                 }
+            }
+
+            #[cfg(feature = "debug-renderer")]
+            {
+                let other = other.map(|other| &constraints[other]);
+                self.draw_solver(_iteration, &constraints[index], other, velocity, new_velocity);
             }
 
             velocity = new_velocity;

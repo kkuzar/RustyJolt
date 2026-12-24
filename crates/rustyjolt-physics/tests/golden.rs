@@ -55,6 +55,33 @@ mod transformed_shape;
 mod collision_response;
 #[path = "golden/decorators.rs"]
 mod decorators;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_character.rs"]
+mod draw_character;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_constraints.rs"]
+mod draw_constraints;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_hair.rs"]
+mod draw_hair;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_logger.rs"]
+mod draw_logger;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_shapes.rs"]
+mod draw_shapes;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_skeleton.rs"]
+mod draw_skeleton;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_soft_body.rs"]
+mod draw_soft_body;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_step.rs"]
+mod draw_step;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_vehicles.rs"]
+mod draw_vehicles;
 #[path = "golden/height_field.rs"]
 mod height_field;
 #[path = "golden/height_field_query.rs"]

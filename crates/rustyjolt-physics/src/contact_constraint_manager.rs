@@ -355,6 +355,8 @@ impl ContactJob<'_> {
             read_cache: &self.read_cache,
             body_pair: None,
             manifold: ContactManifold::default(),
+            #[cfg(feature = "debug-renderer")]
+            draw: None,
         }
     }
 }
@@ -370,6 +372,9 @@ pub struct ContactWriter<'a> {
     body_pair: Option<BPKeyValue<'a>>,
     /// Memory for a manifold for the listener, because it is large.
     manifold: ContactManifold,
+    /// What the step draws.
+    #[cfg(feature = "debug-renderer")]
+    pub(crate) draw: Option<&'a crate::draw::StepDraw>,
 }
 
 /// The body with the lower ID is the first one.
@@ -470,6 +475,18 @@ impl ContactWriter<'_> {
                     break;
                 };
                 setup.create(contact, [body1, body2], &rotations, normal, &points, old.friction_lambdas(), &settings);
+                #[cfg(feature = "debug-renderer")]
+                if let Some(draw) = self.draw {
+                    let drawn = crate::draw::DrawnContact {
+                        local: &points.local,
+                        num_points,
+                        lambdas: points.lambdas.to_array(),
+                        friction_lambdas: old.friction_lambdas(),
+                        combined_friction: settings.combined_friction,
+                        normal,
+                    };
+                    draw.contact(body1, body2, &drawn, rustyjolt_math::Color::YELLOW);
+                }
             }
             old.add_flags(CachedManifold::CONTACT_PERSISTED);
             next = old.next_with_same_body_pair();
@@ -636,6 +653,18 @@ impl ContactWriter<'_> {
             };
             let rotations = [transposed(&inverse1), transposed(&inverse2)];
             setup.create(contact, [body1, body2], &rotations, m.normal, &points, friction_lambdas, &settings);
+            #[cfg(feature = "debug-renderer")]
+            if let Some(draw) = self.draw {
+                let drawn = crate::draw::DrawnContact {
+                    local: &points.local,
+                    num_points: m.on1.len(),
+                    lambdas,
+                    friction_lambdas,
+                    combined_friction: settings.combined_friction,
+                    normal: m.normal,
+                };
+                draw.contact(body1, body2, &drawn, rustyjolt_math::Color::ORANGE);
+            }
         }
         if let Some(pair) = self.body_pair {
             pair.set_first_cached_manifold(new.handle());

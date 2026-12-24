@@ -31,13 +31,13 @@ impl BroadPhaseLayerInterface for Layers {
 
 impl ObjectVsBroadPhaseLayerFilter for Layers {
     fn should_collide(&self, layer: ObjectLayer, broad_phase: BroadPhaseLayer) -> bool {
-        (self.vs_broad_phase >> (2 * layer.0 as u32 + u32::from(broad_phase.0))) & 1 != 0
+        (self.vs_broad_phase >> (2 * layer.0 as usize + usize::from(broad_phase.0))) & 1 != 0
     }
 }
 
 impl ObjectLayerPairFilter for Layers {
     fn should_collide(&self, a: ObjectLayer, b: ObjectLayer) -> bool {
-        (self.pairs >> (3 * a.0 as u32 + b.0 as u32)) & 1 != 0
+        (self.pairs >> (3 * a.0 as usize + b.0 as usize)) & 1 != 0
     }
 }
 

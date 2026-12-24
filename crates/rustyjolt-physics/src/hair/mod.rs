@@ -36,6 +36,8 @@
 mod buffers;
 mod collision_buffers;
 mod context;
+#[cfg(feature = "debug-renderer")]
+mod draw;
 #[allow(clippy::module_inception)] // The names of Jolt
 mod hair;
 mod init;
@@ -49,6 +51,8 @@ mod structs;
 mod validate;
 
 pub use buffers::HairBuffers;
+#[cfg(feature = "debug-renderer")]
+pub use draw::{ERenderStrandColor, HairDrawSettings};
 pub use hair::{Hair, RenderPositionsToFloat3};
 pub use settings::*;
 pub use shaders::{HairShaders, hair_register_shaders};
