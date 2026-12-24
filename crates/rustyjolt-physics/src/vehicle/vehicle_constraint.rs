@@ -48,7 +48,7 @@ impl std::fmt::Display for VehicleError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Self::NoWheels => f.write_str("there is no wheel"),
-            Self::Wheel(i) => write!(f, "the settings of wheel {i} do not fit the controller"),
+            Self::Wheel(i) => write!(f, "wheel {i} does not fit the controller"),
             Self::NoController => f.write_str("there is no controller"),
             Self::AntiRollBar(i) => write!(f, "anti-roll bar {i} has a wheel that does not exist"),
             Self::Differential(i) => write!(f, "differential {i} has a wheel that does not exist"),
