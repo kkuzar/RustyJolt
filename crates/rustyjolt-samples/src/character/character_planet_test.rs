@@ -48,7 +48,7 @@ impl PhysicsStepListener for Planet {
                 let position = body.get_position();
                 let mass = 1.0 / body.get_inverse_mass();
                 let force = -gravity * mass * Vec3::from(position).normalized();
-                context.add_force(id, force, EActivation::DontActivate);
+                context.body_interface().add_force(id, force, EActivation::DontActivate);
             }
         }
     }
