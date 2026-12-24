@@ -24,8 +24,8 @@ use std::sync::TryLockError;
 use std::sync::{Arc, PoisonError};
 
 /// How often a thread without work looks again before it sleeps. Most phases of a step end within some microseconds,
-/// and to sleep and wake up takes longer. Loom does not need it: the search is the same.
-pub(crate) const NUM_TRIES: u32 = if cfg!(loom) { 0 } else { 3 };
+/// and to sleep and wake up takes longer. For loom one more look is enough: each further one starts in the same state.
+pub(crate) const NUM_TRIES: u32 = if cfg!(loom) { 1 } else { 3 };
 
 /// The time between two tries: about a microsecond.
 pub(crate) fn pause() {
