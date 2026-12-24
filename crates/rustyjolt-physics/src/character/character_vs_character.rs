@@ -3,9 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use super::shared_reach::{SharedReach, no_box};
 use crate::*;
 use rustyjolt_core::sync::RwLock;
-use rustyjolt_geometry::ray_aabox_hits_direction;
+use rustyjolt_geometry::{AABox, ray_aabox_hits_direction};
 use rustyjolt_math::{Quat, RMat44, RVec3, Vec3};
 use std::sync::Arc;
 
@@ -45,16 +46,60 @@ impl CharacterState {
     }
 }
 
+/// If the bounds of the shape move with its position. A shape of the application can return anything.
+fn has_movable_bounds(shape: &Shape) -> bool {
+    match shape {
+        Shape::Sphere(_)
+        | Shape::Box(_)
+        | Shape::Capsule(_)
+        | Shape::TaperedCapsule(_)
+        | Shape::Cylinder(_)
+        | Shape::TaperedCylinder(_)
+        | Shape::ConvexHull(_) => true,
+        Shape::RotatedTranslated(shape) => has_movable_bounds(shape.get_inner_shape()),
+        _ => false,
+    }
+}
+
+/// The center of mass of a character and the box of its bounds around it, with the padding. [`no_box`] where only the
+/// state tells.
+fn reach_of(state: &CharacterState) -> (RVec3, AABox) {
+    // A negative padding or a rotation that is not of unit length is an error: the query handles it as before
+    if has_movable_bounds(&state.shape) && state.rotation.is_normalized(1.0e-5) && state.character_padding >= 0.0 {
+        let transform = state.get_center_of_mass_transform();
+        let rotation = transform.post_translated(-transform.get_translation()).to_mat44();
+        let mut bounds = state.shape.get_world_space_bounds(rotation, Vec3::one());
+        bounds.expand_by(Vec3::replicate(state.character_padding));
+        (transform.get_translation(), bounds)
+    } else {
+        (state.position, no_box())
+    }
+}
+
+/// A box that holds the bounds of a character relative to `base_offset`. It is a bit larger than them, for the rounding
+/// of the sum of the position and the bounds, also against a query that starts at `origin`.
+#[inline(always)]
+fn outer_bounds(center_of_mass: RVec3, bounds: &AABox, base_offset: RVec3, origin: Vec3) -> AABox {
+    #[cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` is `Vec3`
+    let position = Vec3::from(center_of_mass + (-base_offset));
+    let size = position.abs() + bounds.min.abs() + bounds.max.abs() + origin.abs() + Vec3::one();
+    let margin = 1.0e-4 * size;
+    AABox { min: position + bounds.min - margin, max: position + bounds.max + margin }
+}
+
 /// A character as others see it, where C++ has a pointer to it. The character writes a copy of its state here after
 /// each change, so no character ever borrows another one.
 pub struct CharacterHandle {
     id: CharacterID,
     state: RwLock<CharacterState>,
+    /// Written under the write lock of `state`.
+    reach: SharedReach,
 }
 
 impl CharacterHandle {
     pub(crate) fn new(id: CharacterID, state: CharacterState) -> Self {
-        Self { id, state: RwLock::new(state) }
+        let (center_of_mass, bounds) = reach_of(&state);
+        Self { id, reach: SharedReach::new(center_of_mass, &bounds), state: RwLock::new(state) }
     }
 
     /// The ID of the character.
@@ -73,11 +118,16 @@ impl CharacterHandle {
     }
 
     pub(crate) fn set_state(&self, state: CharacterState) {
-        *self.state.write().unwrap() = state;
+        let (center_of_mass, bounds) = reach_of(&state);
+        let mut current = self.state.write().unwrap();
+        *current = state;
+        self.reach.write(center_of_mass, &bounds);
     }
 
     pub(crate) fn set_dead(&self) {
-        self.state.write().unwrap().is_alive = false;
+        let mut current = self.state.write().unwrap();
+        current.is_alive = false;
+        self.reach.write(RVec3::zero(), &no_box());
     }
 }
 
@@ -166,6 +216,13 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple {
             if collector.should_early_out() {
                 break;
             }
+            // Most characters are far away, and this test is much cheaper than the one below
+            let (center_of_mass, bounds) = other.reach.read();
+            let mut outer = outer_bounds(center_of_mass, &bounds, base_offset, Vec3::zero());
+            outer.expand_by(Vec3::replicate(settings.max_separation_distance));
+            if !bounds1.overlaps(&outer) {
+                continue;
+            }
             // Only a character that passes the bounds test is copied
             let passed = other.read(|state| {
                 if !state.is_alive {
@@ -220,6 +277,12 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple {
             if collector.should_early_out() {
                 break;
             }
+            let (center_of_mass, bounds) = other.reach.read();
+            let mut outer = outer_bounds(center_of_mass, &bounds, base_offset, origin);
+            outer.expand_by(extents);
+            if !ray_aabox_hits_direction(origin, direction, &outer) {
+                continue;
+            }
             let passed = other.read(|state| {
                 if !state.is_alive {
                     return None;
@@ -247,5 +310,62 @@ impl CharacterVsCharacterCollision for CharacterVsCharacterCollisionSimple {
             );
         }
         collector.set_other_character(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustyjolt_math::Real;
+
+    fn state(position: RVec3, rotation: Quat) -> CharacterState {
+        let capsule: Shape = CapsuleShape::new(0.7, 0.3, None).unwrap().into();
+        CharacterState {
+            position,
+            rotation,
+            shape: capsule,
+            shape_offset: Vec3::new(0.0, 1.0, 0.0),
+            up: Vec3::axis_y(),
+            character_padding: 0.02,
+            linear_velocity: Vec3::zero(),
+            user_data: 0,
+            is_alive: true,
+        }
+    }
+
+    #[test]
+    fn what_is_written_is_read() {
+        let state = state(RVec3::new(1.0, -2.0, 3.0), Quat::rotation(Vec3::axis_x(), 0.5));
+        let (center_of_mass, bounds) = reach_of(&state);
+        let shared = SharedReach::new(center_of_mass, &bounds);
+        assert_eq!(shared.read(), (center_of_mass, bounds));
+        assert_eq!(center_of_mass, state.get_center_of_mass_transform().get_translation());
+        assert!(bounds.max.get_y() > 0.0 && bounds.min.get_y() < 0.0);
+        shared.write(RVec3::zero(), &no_box());
+        assert!(shared.read().1.min.is_nan());
+    }
+
+    #[test]
+    fn no_box_is_never_skipped() {
+        let (position, origin) = (RVec3::new(1.0e6, 0.0, 0.0), Vec3::zero());
+        let outer = outer_bounds(position, &no_box(), RVec3::zero(), origin);
+        assert!(AABox { min: origin, max: origin }.overlaps(&outer));
+        assert!(ray_aabox_hits_direction(origin, Vec3::axis_y(), &outer));
+    }
+
+    #[test]
+    fn outer_bounds_hold_the_bounds_of_the_shape() {
+        for i in 0..2000 {
+            let t = i as f32;
+            let position = RVec3::new((t * 17.3) as Real, (t * -0.37) as Real, (t * t * 0.011) as Real);
+            let base_offset = RVec3::new((t * 13.1) as Real, (t * 0.21) as Real, (t * t * 0.007) as Real);
+            let rotation = Quat::rotation(Vec3::new(0.6, 0.0, 0.8), t * 0.01);
+            let state = state(position, rotation);
+            let (center_of_mass, bounds) = reach_of(&state);
+            let transform = state.get_center_of_mass_transform().post_translated(-base_offset).to_mat44();
+            let mut exact = state.shape.get_world_space_bounds(transform, Vec3::one());
+            exact.expand_by(Vec3::replicate(state.character_padding));
+            assert!(outer_bounds(center_of_mass, &bounds, base_offset, Vec3::zero()).contains_box(&exact), "{i}");
+        }
     }
 }

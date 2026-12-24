@@ -94,6 +94,20 @@ int TraceScene(const std::string &inScene, int inSteps, int inThreads, const cha
 
 int main(int inArgc, char **inArgv)
 {
+	if (inArgc == 2 && std::string(inArgv[1]) == "modules")
+	{
+		for (const auto &[module, functions] : GetModules())
+			printf("%s\n", module.c_str());
+		return 0;
+	}
+	// The one module to write, so that golden.sh can run a process for each. A record does not depend on the other modules
+	const char *only = getenv("ORACLE_MODULE");
+	if (only != nullptr && GetModules().count(only) == 0)
+	{
+		fprintf(stderr, "no module %s\n", only);
+		return 1;
+	}
+
 	bool trace = inArgc > 1 && std::string(inArgv[1]) == "trace";
 	int count = inArgc > 2? atoi(inArgv[2]) : 32;
 	if (trace? inArgc < 6 || inArgc > 7 || atoi(inArgv[3]) < 0 || atoi(inArgv[4]) < 1 : inArgc < 2 || inArgc > 5 || count < 1)
@@ -123,7 +137,7 @@ int main(int inArgc, char **inArgv)
 	uint32 seed = inArgc > 3? uint32(atoi(inArgv[3])) : 1;
 	std::filesystem::create_directories(inArgv[1]);
 	for (const auto &[module, functions] : GetModules())
-		if (!sWriteModule(std::string(inArgv[1]) + "/" + module + ".jgv", functions, seed, uint32(count)))
+		if ((only == nullptr || module == only) && !sWriteModule(std::string(inArgv[1]) + "/" + module + ".jgv", functions, seed, uint32(count)))
 		{
 			fprintf(stderr, "cannot write %s\n", module.c_str());
 			return 1;

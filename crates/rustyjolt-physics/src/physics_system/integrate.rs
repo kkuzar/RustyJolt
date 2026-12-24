@@ -5,8 +5,9 @@
 
 use super::step_world::{CCDBody, Step, StepWorld};
 use crate::{EBodyType, EMotionQuality};
-use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed, lock};
+use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_math::{square, std_min};
+use std::sync::PoisonError;
 
 /// The number of bodies that a job takes at once.
 pub const BATCH_SIZE: u32 = 64;
@@ -28,6 +29,8 @@ pub fn integrate_velocity(world: &StepWorld, step: &Step) {
     let (bodies, settings, delta_time) = (world.bodies(), &world.options.settings, world.step_delta_time);
     // The list does not change now
     let num_active_bodies = world.active_bodies().len(EBodyType::RigidBody);
+    // Those of a batch, with their places in the list of active bodies
+    let mut found = Vec::with_capacity(BATCH_SIZE as usize);
     while let Some(batch) = step.integrate_velocity_read.take(BATCH_SIZE, num_active_bodies) {
         for i in batch {
             // Symplectic Euler: x1' = x1 + h * v1' uses the new velocity
@@ -53,14 +56,21 @@ pub fn integrate_velocity(world: &StepWorld, step: &Step) {
                         std_min(settings.penetration_slop, settings.linear_cast_max_penetration * inner_radius);
                     let ccd_body =
                         CCDBody::new(body.get_id(), delta_position, linear_cast_threshold_sq, max_penetration);
-                    let mut ccd_bodies = lock(&step.found_ccd_bodies);
-                    let map = step.active_body_to_ccd_body.get().expect("the body is in the number of these bodies");
-                    map[i as usize].store(ccd_bodies.len() as u32, Relaxed);
-                    ccd_bodies.push(ccd_body);
+                    found.push((i, ccd_body));
                     continue;
                 }
             }
             body.add_position_step(delta_position);
+        }
+
+        if !found.is_empty() {
+            // One lock for the batch: with one for each body, the threads mostly wait for each other
+            let mut ccd_bodies = step.ccd_bodies.write().unwrap_or_else(PoisonError::into_inner);
+            let map = step.active_body_to_ccd_body.get().expect("the bodies are in the number of these bodies");
+            for (i, ccd_body) in found.drain(..) {
+                map[i as usize].store(ccd_bodies.len() as u32, Relaxed);
+                ccd_bodies.push(ccd_body);
+            }
         }
     }
 }

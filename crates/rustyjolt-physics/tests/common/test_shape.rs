@@ -23,6 +23,8 @@ pub struct TestShape {
     /// The number of hits of a ray.
     pub num_hits: u32,
     pub log: Mutex<Vec<f32>>,
+    /// The bounds in world space, which then do not move with the shape.
+    pub world_bounds: Option<AABox>,
 }
 
 impl Default for TestShape {
@@ -35,6 +37,7 @@ impl Default for TestShape {
             children: Vec::new(),
             num_hits: 1,
             log: Mutex::default(),
+            world_bounds: None,
         }
     }
 }
@@ -96,6 +99,11 @@ impl CustomShape for TestShape {
 
     fn get_local_bounds(&self) -> AABox {
         AABox::new(Vec3::replicate(-1.0), Vec3::one())
+    }
+
+    fn get_world_space_bounds(&self, center_of_mass_transform: Mat44, scale: Vec3) -> AABox {
+        let moved = || self.get_local_bounds().scaled(scale).transformed(center_of_mass_transform);
+        self.world_bounds.unwrap_or_else(moved)
     }
 
     fn get_sub_shape_id_bits_recursive(&self) -> u32 {

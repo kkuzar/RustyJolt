@@ -11,6 +11,7 @@ mod character_base;
 mod character_id;
 mod character_virtual;
 mod character_vs_character;
+mod shared_reach;
 
 pub use character::*;
 pub use character_base::*;
