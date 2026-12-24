@@ -38,7 +38,9 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
     cargo test --workspace
     cargo test --workspace --features double-precision
 
-A window shows a scene: `HelloWorld`, `Pyramid`, or the class of a sample (`RigPileTest` is too large for it). It draws the bodies, but not the lines and texts of a sample, and a sample gets no keys. Drag to turn the camera, and scroll to change the distance. P is pause, O one step, R a new start and Esc the end:
+The tests of `rustyjolt-testbed` draw pictures, so they need a graphics adapter. On Linux without a GPU, install `mesa-vulkan-drivers`, or add `--exclude rustyjolt-testbed`.
+
+A window shows a scene: `HelloWorld`, `Pyramid`, or the class of a sample (`RigPileTest` is too large for it). It draws the bodies, but not the lines and texts of a sample, and a sample gets no keys. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. Drag to turn the camera, and scroll to change the distance. P is pause, O one step, R a new start and Esc the end:
 
     cargo run --release -p rustyjolt-testbed -- Pyramid
 

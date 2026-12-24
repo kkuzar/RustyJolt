@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Draws scenes without a window. A ray of the physics engine says which body each pixel must show.
+//! Draws scenes without a window, with a GPU or with lavapipe on Linux. A ray of the physics engine says
+//! which body each pixel must show.
 
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::{Color, tan};
@@ -50,48 +51,56 @@ fn is_lit(pixel: &[u8], Color { r, g, b, .. }: Color) -> bool {
     light > 0.1 && color.iter().zip(pixel).all(|(c, p)| (light * c - f32::from(*p)).abs() <= 2.0)
 }
 
-/// Compares some pixels with rays, of which `max_wrong` can be different: round shapes are drawn with flat faces, so their
-/// edge is a little to one side. Returns the number of pixels of each body.
-fn check(runner: &Runner, pixels: &[u8], max_wrong: usize) -> Vec<usize> {
+/// Compares some pixels with rays. Round shapes are drawn with flat faces, so `max_edge` pixels can show what is at
+/// most `EDGE` pixels beside them. Returns the number of pixels of each body.
+fn check(runner: &Runner, pixels: &[u8], max_edge: usize) -> Vec<usize> {
+    const EDGE: i32 = 6;
     let (system, camera) = (&runner.context().system, runner.world_camera());
     let bodies = system.get_body_interface();
     let right = camera.forward.cross(camera.up).normalized();
     let up = right.cross(camera.forward);
-    let (width, height) = (SIZE.width as usize, SIZE.height as usize);
+    let (width, height) = (SIZE.width as i32, SIZE.height as i32);
     let half = tan(0.5 * camera.fov_y);
+    let body_at = |x: i32, y: i32| {
+        // The center of the picture is 0, its upper side 1
+        let place = |i: i32, size: i32| (2 * i + 1 - size) as f32 / height as f32;
+        let direction = camera.forward + half * (place(x, width) * right - place(y, height) * up);
+        let ray = RRayCast { origin: camera.pos, direction: 999.0 * direction };
+        system.get_narrow_phase_query().cast_ray(&ray, 1.0, &(), &(), &()).map(|hit| hit.body_id)
+    };
     let mut counts = vec![0; system.get_bodies().len()];
-    let (mut wrong, mut total) = (0, 0);
+    let (mut edge, mut wrong) = (0, 0);
     for y in (0..height).step_by(4) {
         for x in (0..width).step_by(4) {
-            // The center of the picture is 0, its upper side 1
-            let place = |i: usize, size: usize| (2.0 * i as f32 + 1.0 - size as f32) / height as f32;
-            let direction = camera.forward + half * (place(x, width) * right - place(y, height) * up);
-            let ray = RRayCast { origin: camera.pos, direction: 999.0 * direction };
-            let pixel = &pixels[4 * (y * width + x)..][..4];
-            total += 1;
-            wrong += usize::from(!match system.get_narrow_phase_query().cast_ray(&ray, 1.0, &(), &(), &()) {
-                Some(hit) => {
-                    counts[hit.body_id.get_index() as usize] += 1;
-                    is_lit(pixel, body_color(&bodies, hit.body_id))
-                }
+            let pixel = &pixels[4 * (y * width + x) as usize..][..4];
+            let shows = |body: Option<BodyID>| match body {
+                Some(id) => is_lit(pixel, body_color(&bodies, id)),
                 None => pixel.iter().zip(BACKGROUND).all(|(p, b)| (f64::from(*p) - 255.0 * b).abs() < 1.0),
-            });
+            };
+            let body = body_at(x, y);
+            if let Some(id) = body {
+                counts[id.get_index() as usize] += 1;
+            }
+            if !shows(body) {
+                let is_edge = (y - EDGE..=y + EDGE).any(|y| (x - EDGE..=x + EDGE).any(|x| shows(body_at(x, y))));
+                *if is_edge { &mut edge } else { &mut wrong } += 1;
+            }
         }
     }
-    println!("{wrong} of {total} pixels are different, {} bodies", counts.iter().filter(|n| **n > 0).count());
-    assert!(wrong <= max_wrong);
+    println!("{edge} at an edge, {wrong} wrong, {} bodies", counts.iter().filter(|n| **n > 0).count());
+    assert!(wrong == 0 && edge <= max_edge);
     counts
 }
 
 /// Draws a scene for a second, and compares its state with that of a world that nobody draws.
-fn run(name: &str, max_wrong: usize) -> [Vec<usize>; 3] {
+fn run(name: &str, max_edge: usize) -> [Vec<usize>; 3] {
     let adapter = pollster::block_on(Instance::default().request_adapter(&RequestAdapterOptions::default())).unwrap();
     println!("{name}: {:?}", adapter.get_info());
     let mut picture = Picture::new(&adapter, TextureFormat::Rgba8Unorm).unwrap();
     let pool = JobSystemThreadPool::new(Some(2)).unwrap();
     let open = || start(find_scene(name).unwrap(), pool.job_system()).unwrap_or_else(|error| panic!("{error}"));
     let (mut drawn, mut other) = (open(), open());
-    let first = check(&drawn, &draw(&mut picture, &drawn), max_wrong);
+    let first = check(&drawn, &draw(&mut picture, &drawn), max_edge);
 
     let mut pixels = Vec::new();
     for _ in 0..60 {
@@ -106,31 +115,23 @@ fn run(name: &str, max_wrong: usize) -> [Vec<usize>; 3] {
         state.get_data().to_vec()
     });
     assert!(states[0] == states[1]);
-    let last = check(&drawn, &pixels, max_wrong);
-
-    let mut file = format!("P6 {} {} 255\n", SIZE.width, SIZE.height).into_bytes();
-    file.extend(pixels.chunks(4).flat_map(|pixel| &pixel[..3]));
-    let path = format!("{}/{name}.ppm", env!("CARGO_TARGET_TMPDIR"));
-    std::fs::write(&path, file).unwrap();
-    println!("{path}");
+    let last = check(&drawn, &pixels, max_edge);
 
     turn(&mut drawn.camera, 1.0, -0.3, 0.7);
-    let turned = check(&drawn, &draw(&mut picture, &drawn), max_wrong);
+    let turned = check(&drawn, &draw(&mut picture, &drawn), max_edge);
     [first, last, turned]
 }
 
 #[test]
-#[ignore = "needs a graphics adapter: a GPU, or lavapipe on Linux"]
 fn hello_world() {
-    for [_floor, sphere] in run("HelloWorld", 50).map(|counts| <[usize; 2]>::try_from(counts).unwrap()) {
+    for [_floor, sphere] in run("HelloWorld", 30).map(|counts| <[usize; 2]>::try_from(counts).unwrap()) {
         assert!(sphere > 100, "{sphere}");
     }
 }
 
 #[test]
-#[ignore = "needs a graphics adapter: a GPU, or lavapipe on Linux"]
 fn pyramid() {
-    for counts in run("Pyramid", 10) {
+    for counts in run("Pyramid", 5) {
         assert_eq!(counts.len(), 1241);
         // 2 sides
         assert!(counts.iter().filter(|n| **n > 0).count() > 100);
@@ -138,15 +139,13 @@ fn pyramid() {
 }
 
 #[test]
-#[ignore = "needs a graphics adapter: a GPU, or lavapipe on Linux"]
 fn scene_without_bodies() {
     assert!(run("EPATest", 0).iter().all(Vec::is_empty));
 }
 
 #[test]
-#[ignore = "needs a graphics adapter: a GPU, or lavapipe on Linux"]
 fn compound_shapes() {
-    for counts in run("StaticCompoundShapeTest", 300) {
+    for counts in run("StaticCompoundShapeTest", 220) {
         assert!(counts.iter().filter(|n| **n > 0).count() > 8);
     }
 }
