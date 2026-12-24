@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+use super::independent_axis::{inertia_rotation, multiply_inverse_inertia_with};
 use crate::*;
 use rustyjolt_math::{Vec3, clamp};
 use rustyjolt_stream::{BinaryState, StreamIn};
@@ -34,6 +35,24 @@ impl AxisConstraintPart {
         c: f32,
         spring_settings: Option<&SpringSettings>,
     ) {
+        let rotations = bodies.map(|body| if body.is_dynamic() { inertia_rotation(body) } else { Columns::default() });
+        self.calculate_with(delta_time, bodies, &rotations, r, axis, bias, c, spring_settings);
+    }
+
+    /// The function behind all those below. `rotations` has the [`inertia_rotation`] of the dynamic bodies: the wheels of a
+    /// vehicle share that of the chassis.
+    #[inline]
+    pub(crate) fn calculate_with(
+        &mut self,
+        delta_time: f32,
+        bodies: &[BodyStep; 2],
+        rotations: &[Columns; 2],
+        r: [Vec3; 2],
+        axis: Vec3,
+        bias: f32,
+        c: f32,
+        spring_settings: Option<&SpringSettings>,
+    ) {
         debug_assert!(axis.is_normalized(1.0e-5));
         // K = J M^-1 J^T
         let mut inv_effective_mass = 0.0;
@@ -43,9 +62,7 @@ impl AxisConstraintPart {
             }
             if body.is_dynamic() {
                 let r_x_axis = self.r_x_axis[i];
-                let inv_i_r_x_axis = Lanes::from(
-                    body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), r_x_axis.into()),
-                );
+                let inv_i_r_x_axis = multiply_inverse_inertia_with(*body, &rotations[i], r_x_axis);
                 self.inv_i_r_x_axis[i] = inv_i_r_x_axis;
                 inv_effective_mass += body.get_inverse_mass() + inv_i_r_x_axis.dot(r_x_axis);
             }

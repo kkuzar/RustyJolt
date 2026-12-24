@@ -8,6 +8,8 @@ Goals:
 - Bit-equal results to Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`, in single and double precision.
 - All Jolt unit tests and samples pass.
 
+[BENCHMARKS.md](BENCHMARKS.md) compares the results and the speed with C++.
+
 `legacy/` holds the original C++ source, unchanged. It is the reference that every Rust module is compared with.
 
 ## License
