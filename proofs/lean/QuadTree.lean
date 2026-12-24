@@ -783,22 +783,4 @@ theorem box_query_finds {w : World} (r : Reachable w) (q : Box) {id : Nat} {box 
   simp only [Box.contains, Box.overlaps] at *
   omega
 
-/-- The point at `n / m` of the ray, a number from 0 to 1, is in the box. -/
-def Crosses (origin direction : Int × Int × Int) (b : Box) : Prop :=
-  ∃ n m : Int, 0 ≤ n ∧ n ≤ m ∧ 0 < m ∧
-    (m * b.x0 ≤ m * origin.1 + n * direction.1 ∧ m * origin.1 + n * direction.1 ≤ m * b.x1) ∧
-    (m * b.y0 ≤ m * origin.2.1 + n * direction.2.1 ∧ m * origin.2.1 + n * direction.2.1 ≤ m * b.y1) ∧
-    (m * b.z0 ≤ m * origin.2.2 + n * direction.2.2 ∧ m * origin.2.2 + n * direction.2.2 ≤ m * b.z1)
-
-/-- A ray finds each body whose box it crosses, if its test misses no box. -/
-theorem ray_finds {w : World} (r : Reachable w) (origin direction : Int × Int × Int) {test : Box → Bool}
-    (never_misses : ∀ b, Crosses origin direction b → test b = true) {id : Nat} {box : Box}
-    (added : w.boxOf id = some box) (hit : Crosses origin direction box) : id ∈ query test w.root := by
-  refine query_finds r (fun a b h => ?_) never_misses added hit
-  rintro ⟨n, m, h0, h1, hm, hx, hy, hz⟩
-  have le : ∀ {u v : Int}, u ≤ v → m * u ≤ m * v := fun h => Int.mul_le_mul_of_nonneg_left h (Int.le_of_lt hm)
-  obtain ⟨x0, y0, z0, x1, y1, z1⟩ := h
-  exact ⟨n, m, h0, h1, hm, ⟨Int.le_trans (le x0) hx.1, Int.le_trans hx.2 (le x1)⟩,
-    ⟨Int.le_trans (le y0) hy.1, Int.le_trans hy.2 (le y1)⟩, ⟨Int.le_trans (le z0) hz.1, Int.le_trans hz.2 (le z1)⟩⟩
-
 end QuadTree
