@@ -1,0 +1,26 @@
+[package]
+name = "rustyjolt"
+description = "A pure Rust port of Jolt Physics, bit-equal to C++"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+double-precision = ["rustyjolt-physics/double-precision"]
+object-layer-32 = ["rustyjolt-physics/object-layer-32"]
+debug-renderer = ["dep:rustyjolt-debug", "rustyjolt-physics/debug-renderer"]
+
+[dependencies]
+rustyjolt-compute.workspace = true
+rustyjolt-core.workspace = true
+rustyjolt-debug = { workspace = true, optional = true }
+rustyjolt-geometry.workspace = true
+rustyjolt-math.workspace = true
+rustyjolt-physics.workspace = true
+rustyjolt-stream.workspace = true
+
+[lints]
+workspace = true
