@@ -25,6 +25,7 @@ pub(crate) use body_frame::*;
 pub use dual_axis::*;
 pub use gear::*;
 pub use hinge_rotation::*;
+pub(crate) use independent_axis::inertia_rotation;
 pub use independent_axis::*;
 pub use point::*;
 pub use rack_and_pinion::*;

@@ -581,6 +581,7 @@ impl Constraint for VehicleConstraint {
         let body_transform = body.get_world_transform();
         let center_of_mass = body.get_shape().get_center_of_mass();
         let up = vehicle.up;
+        let rotation = if body.is_dynamic() { inertia_rotation(body) } else { Columns::default() };
 
         for wheel in &mut vehicle.wheels {
             let contact = contact_body(bodies.try_get(wheel.contact_body)).filter(|_| wheel.is_contact_body_valid);
@@ -594,6 +595,8 @@ impl Constraint for VehicleConstraint {
             };
             let pair = [body, two_bodies([wheel.contact_body, BodyID::INVALID], bodies)[0]];
             wheel.solver_bodies = SolverBodies::of_wheel(&pair);
+            let rotations =
+                [rotation, if pair[1].is_dynamic() { inertia_rotation(pair[1]) } else { Columns::default() }];
 
             let neg_contact_normal = -wheel.contact_normal;
             let [r1_plus_u, r2] = Self::suspension_force_point(wheel, *body, contact);
@@ -633,37 +636,34 @@ impl Constraint for VehicleConstraint {
                 damping /= cos_angle;
 
                 let c = wheel.suspension_length - settings.suspension_max_length - settings.suspension_preload_length;
-                wheel.suspension_part.calculate_constraint_properties_with_stiffness_and_damping(
+                let spring = SpringSettings::new(ESpringMode::StiffnessAndDamping, stiffness, damping);
+                wheel.suspension_part.calculate_with(
                     delta_time,
                     &pair,
-                    r1_plus_u,
-                    r2,
+                    &rotations,
+                    [r1_plus_u, r2],
                     neg_contact_normal,
                     wheel.anti_roll_bar_impulse,
                     c,
-                    stiffness,
-                    damping,
+                    Some(&spring).filter(|s| s.has_stiffness_or_damping()),
                 );
             } else {
                 wheel.suspension_part.deactivate();
             }
 
+            let hard = |part: &mut AxisConstraintPart, axis: Vec3| {
+                part.calculate_with(0.0, &pair, &rotations, [r1_plus_u, r2], axis, 0.0, 0.0, None);
+            };
             // A hard constraint at the minimum length
             if wheel.suspension_length < settings.suspension_min_length {
-                wheel.suspension_max_up_part.calculate_constraint_properties(
-                    &pair,
-                    r1_plus_u,
-                    r2,
-                    neg_contact_normal,
-                    0.0,
-                );
+                hard(&mut wheel.suspension_max_up_part, neg_contact_normal);
             } else {
                 wheel.suspension_max_up_part.deactivate();
             }
 
             let (longitudinal, lateral) = (-wheel.contact_longitudinal, -wheel.contact_lateral);
-            wheel.longitudinal_part.calculate_constraint_properties(&pair, r1_plus_u, r2, longitudinal, 0.0);
-            wheel.lateral_part.calculate_constraint_properties(&pair, r1_plus_u, r2, lateral, 0.0);
+            hard(&mut wheel.longitudinal_part, longitudinal);
+            hard(&mut wheel.lateral_part, lateral);
         }
 
         vehicle.pitch_roll_bodies = SolverBodies::new(&pitch_roll_bodies);
