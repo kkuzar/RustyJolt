@@ -7,7 +7,6 @@
 
 use crate::soft_body::SoftBodyVertex;
 use crate::soft_body::layout::CHUNK_SIZE;
-use rustyjolt_core::sync::MutexGuard;
 use rustyjolt_math::{Quat, Vec3, Vec4};
 
 /// What one lock protects.
@@ -120,12 +119,12 @@ impl Positions for OneChunk<'_> {
     }
 }
 
-/// For the last group and the serial part: all chunks, locked.
+/// For the last group and the serial part: all chunks.
 ///
 /// The chunk of the last group has the rod states from the start of its range to the last state: new settings without
 /// rods keep the old states, which `rods` does not have. C++ integrates those too.
 pub(crate) struct AllChunks<'a> {
-    pub chunks: Vec<MutexGuard<'a, Chunk>>,
+    pub chunks: Vec<&'a mut Chunk>,
     pub rods: &'a [std::ops::Range<u32>],
 }
 

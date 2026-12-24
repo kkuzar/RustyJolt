@@ -65,8 +65,9 @@ struct Solver {
 /// The positions and the rotations of the rods.
 enum Storage {
     Flat(Mutex<FlatStorage>),
-    /// See [`Layout::chunk_len`](super::layout::Layout::chunk_len).
-    Chunks(Box<[Mutex<Chunk>]>),
+    /// See [`Layout::chunks`](super::layout::Layout::chunks). The first thread that needs a chunk makes it, so that the
+    /// parallel groups share this work.
+    Chunks(Box<[Mutex<Option<Box<Chunk>>>]>),
 }
 
 struct Output {
@@ -183,23 +184,7 @@ impl SoftBodyUpdate {
         let storage = if self.is_flat {
             Storage::Flat(Mutex::new(FlatStorage::new(&motion.vertices, rods.collect())))
         } else {
-            let layout = &*motion.layout;
-            let last = layout.rods.len() - 1;
-            let chunks: Box<[_]> = (0..layout.chunk_len.len())
-                .map(|i| {
-                    let mut range = layout.rods.get(i).map_or(0..0, |r| r.start as usize..r.end as usize);
-                    if i == last {
-                        range.end = motion.rod_states.len(); // See `AllChunks`
-                    }
-                    Mutex::new(Chunk::new(rods.clone().skip(range.start).take(range.len()).collect()))
-                })
-                .collect();
-            let mut locked: Vec<_> = chunks.iter().map(lock).collect();
-            for (v, &address) in motion.vertices.iter().zip(&layout.address) {
-                locked[(address >> 8) as usize].set_vertex(address, v);
-            }
-            drop(locked);
-            Storage::Chunks(chunks)
+            Storage::Chunks(motion.layout.chunks.iter().map(|_| Mutex::default()).collect())
         };
 
         let mut serial = Serial {
@@ -214,6 +199,21 @@ impl SoftBodyUpdate {
             serial.need_contact_callback = true;
         }
         Solver { storage, serial: Mutex::new(serial) }
+    }
+
+    /// A chunk with the state from the start of the update.
+    fn make_chunk(&self, index: usize) -> Box<Chunk> {
+        let motion = &*self.motion;
+        let layout = &*motion.layout;
+        let mut rods = layout.rods.get(index).map_or(0..0, |r| r.start as usize..r.end as usize);
+        if index + 1 == layout.rods.len() {
+            rods.end = motion.rod_states.len(); // See `AllChunks`
+        }
+        let mut chunk = Box::new(Chunk::new(motion.rod_states[rods].iter().map(|r| r.rotation).collect()));
+        for (&v, slot) in layout.chunks[index].iter().zip(0..) {
+            chunk.set_vertex(slot, &motion.vertices[v as usize]);
+        }
+        chunk
     }
 
     /// The end of iteration `next_iteration - 1`, if there is one, and then the start of the next one. After the last
@@ -232,7 +232,22 @@ impl SoftBodyUpdate {
                 result
             }
             Storage::Chunks(chunks) => {
-                let chunks = chunks.iter().map(lock).collect();
+                // The threads of the parallel groups do the others
+                let num_parallel = self.motion.layout.rods.len() - 1;
+                let integrate = |chunk: &mut Chunk| {
+                    integrate_vertices(&self.context(next_iteration), &self.forces, chunk.as_flat());
+                };
+                let has_pressure = self.motion.pressure > 0.0;
+                if next_iteration == 0 && self.motion.rod_states.is_empty() && !has_pressure {
+                    // Nothing else to do before the first iteration
+                    for (chunk, i) in chunks.iter().zip(0..).skip(num_parallel) {
+                        integrate(lock(chunk).get_or_insert_with(|| self.make_chunk(i)));
+                    }
+                    return None;
+                }
+                let mut chunks: Vec<_> = chunks.iter().map(lock).collect();
+                let chunks = chunks.iter_mut().zip(0..);
+                let chunks = chunks.map(|(chunk, i)| &mut **chunk.get_or_insert_with(|| self.make_chunk(i))).collect();
                 let positions = &mut AllChunks { chunks, rods: &self.motion.layout.rods };
                 let result = self.run_alone_with(positions, serial, next_iteration, is_last, |positions| {
                     for chunk in &mut positions.chunks {
@@ -240,11 +255,7 @@ impl SoftBodyUpdate {
                     }
                 });
                 if !is_last {
-                    // The threads of the parallel groups do the others
-                    let num_parallel = self.motion.layout.rods.len() - 1;
-                    for chunk in &mut positions.chunks[num_parallel..] {
-                        integrate_vertices(&self.context(next_iteration), &self.forces, chunk.as_flat());
-                    }
+                    positions.chunks[num_parallel..].iter_mut().for_each(|chunk| integrate(chunk));
                 }
                 result
             }
@@ -394,7 +405,8 @@ impl<F: Fn(SoftBodyMotionProperties, CollidingBodies)> Work for UpdateWork<'_, F
             }
             Storage::Chunks(chunks) => {
                 let first_rod = update.motion.layout.rods[group as usize].start;
-                let chunk = &mut *lock(&chunks[group as usize]);
+                let chunk = &mut lock(&chunks[group as usize]);
+                let chunk = &mut **chunk.get_or_insert_with(|| update.make_chunk(group as usize));
                 integrate_vertices(context, &update.forces, chunk.as_flat());
                 process_group(context, group, &mut OneChunk { chunk, first_rod });
             }
