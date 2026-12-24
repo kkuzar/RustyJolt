@@ -615,6 +615,10 @@ mod proofs {
 
     /// One step of `intersects` and `get_closest_points` from any simplex that a step can leave. It ends the loop, or
     /// leaves 1 to 3 points and a squared length that is a number and smaller. A NaN or infinite length ends the loop.
+    ///
+    /// For the two casts there is no such proof, only this argument: `get_closest::<false>` gives the same kinds of sets, so
+    /// 1 to 3 points stay too, and a restart leaves 1. Their length can grow again when `x` moves or after a restart, so
+    /// only `MAX_CAST_STEPS` ends them.
     #[kani::proof]
     #[kani::unwind(7)]
     #[kani::stub(get_closest_point_on_line, any_on_line)]
@@ -640,14 +644,13 @@ mod proofs {
         kani::cover!(step.is_none());
     }
 
-    /// 5 steps of the whole function reach every number of points, and look at what the last of them leaves.
+    /// The first 5 steps of the whole function reach every number of points. That later steps are safe too is not proved
+    /// here: it rests on `gjk_step`, and for the casts on the argument there.
     #[kani::proof]
     #[kani::unwind(7)]
     #[kani::stub(get_closest_point_on_line, any_on_line)]
     #[kani::stub(get_closest_point_on_triangle, any_on_triangle)]
     #[kani::stub(get_closest_point_on_tetrahedron, any_on_tetrahedron)]
-    #[kani::stub(get_bary_centric_coordinates_line, any_line_coordinates)]
-    #[kani::stub(get_bary_centric_coordinates_triangle, any_triangle_coordinates)]
     #[kani::stub(Vec3::dot, any_dot)]
     #[kani::stub(Vec3::length_sq, any_equal_length_sq)]
     fn gjk_intersects_first_steps() {
