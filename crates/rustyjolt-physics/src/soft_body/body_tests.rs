@@ -141,7 +141,7 @@ fn layout_gives_each_parallel_group_a_chunk() {
     // Two parallel groups of one edge and the last group with the rest
     let layout = Layout::new(&settings(600, &[1, 2, 300]));
     assert_eq!(layout.address[..5], [0, 1, 1 << 8, (1 << 8) | 1, 2 << 8]);
-    assert_eq!(layout.chunk_len[..], [2, 2, 256, 256, 84]);
+    assert!(layout.chunks.iter().map(|vertices| vertices.len()).eq([2, 2, 256, 256, 84]));
     assert_eq!(layout.address[599], (4 << 8) | 83);
     assert_eq!(layout.rods[..], [0..0, 0..0, 0..0]);
 }
