@@ -104,6 +104,7 @@ impl CollisionDispatch {
     ///
     /// The scales are in the local space of the shapes, and the transforms bring their centers of mass to world space.
     /// The paths lead to these shapes, when they are parts of others.
+    #[inline]
     pub fn collide_shape_vs_shape(
         shape1: &Shape,
         shape2: &Shape,
@@ -138,6 +139,7 @@ impl CollisionDispatch {
     ///
     /// The cast is relative to the center of mass of `shape`, whose scale is `scale`. `center_of_mass_transform2`, without
     /// scale, brings the results to world space.
+    #[inline]
     pub fn cast_shape_vs_shape_local_space(
         shape_cast_local: &ShapeCast,
         settings: &ShapeCastSettings,
