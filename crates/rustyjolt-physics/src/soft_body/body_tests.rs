@@ -318,5 +318,7 @@ fn draw_skin_constraints_where_the_skin_was() {
     // The arrow, and the line to the vertex
     let line = frame.lines.iter().find(|line| line.color == Color::BLUE).unwrap();
     assert_eq!((line.from, line.to), (skin * position, RMat44::identity() * position));
-    assert_eq!((frame.lines[0].from, frame.lines[0].color), (skin * position, Color::ORANGE));
+    let tip = skin * (position + 0.1 * motion.skin_state[1].normal);
+    let arrow = &frame.lines[0];
+    assert_eq!((arrow.from, arrow.to, arrow.color), (skin * position, tip, Color::ORANGE));
 }
