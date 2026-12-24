@@ -5,9 +5,9 @@
 
 //! `HelloWorld` of Jolt: a sphere falls on a floor until it sleeps. A start for your own application.
 
-use rustyjolt_core::JobSystemThreadPool;
-use rustyjolt_math::{Quat, RVec3, Vec3};
-use rustyjolt_physics::*;
+use rustyjolt::core::JobSystemThreadPool;
+use rustyjolt::math::{Quat, RVec3, Vec3};
+use rustyjolt::physics::*;
 use std::sync::Arc;
 
 // Layer that objects can be in. You want at least one for moving and one for static bodies, but you can have more, for

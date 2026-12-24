@@ -253,7 +253,7 @@ impl<'a> ObjectStreamIn<'a> {
         instance: Option<&mut dyn SerializableObject>,
     ) -> Result<()> {
         if self.complete && class.rtti.is_none() {
-            let message = format!("Class {} is not ported yet", String::from_utf8_lossy(class.name));
+            let message = format!("Class {} is not in the factory", String::from_utf8_lossy(class.name));
             return Err(Error::new(ErrorKind::InvalidData, message));
         }
         let mut attributes = instance.map_or_else(Vec::new, |instance| instance.attributes_mut());
