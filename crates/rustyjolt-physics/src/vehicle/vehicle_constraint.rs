@@ -689,8 +689,9 @@ impl Constraint for VehicleConstraint {
 
     fn solve_velocity_constraint(&mut self, bodies: Bodies, delta_time: f32) -> bool {
         let mut impulse = false;
+        let mut chassis = self.vehicle.pitch_roll_bodies.load_body(bodies.arrays(), 0);
         for wheel in self.vehicle.wheels.iter_mut().filter(|wheel| wheel.is_contact_body_valid) {
-            let velocities = &mut wheel.solver_bodies.load(bodies);
+            let velocities = &mut wheel.solver_bodies.load_with(bodies, chassis);
             let neg_contact_normal = -wheel.contact_normal;
             // The suspension can only push
             for part in [&mut wheel.suspension_part, &mut wheel.suspension_max_up_part] {
@@ -699,6 +700,7 @@ impl Constraint for VehicleConstraint {
                 }
             }
             velocities.store_all(bodies);
+            chassis = velocities.body_0();
         }
 
         // The horizontal movement
