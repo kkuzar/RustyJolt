@@ -8,10 +8,44 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 - The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
 - Not there yet: bindings for other languages, a window with graphics, a GPU backend for compute shaders.
 - Rust 1.93 or newer.
+- On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
-Start with the example in the documentation of `rustyjolt-physics` (`cargo doc --open`) or run `cargo run -p rustyjolt-physics --example hello_world`. If you know Jolt, read [docs/migration.md](docs/migration.md).
+## Use it
 
-Goals:
+    cargo add rustyjolt --git https://github.com/kkuzar/RustyJolt
+
+The documentation of the crate (`cargo doc --open`) starts with an example. More are in [crates/rustyjolt/examples](crates/rustyjolt/examples): `hello_world`, `character`, `vehicle`, `ragdoll` and `save_restore`. If you know Jolt, read [docs/migration.md](docs/migration.md).
+
+    cargo run --release -p rustyjolt --example vehicle
+
+## Crates
+
+| Crate | What it has |
+|---|---|
+| `rustyjolt` | All crates that you need, as modules |
+| `rustyjolt-physics` | Shapes, bodies, constraints, characters, vehicles, soft bodies, hair |
+| `rustyjolt-geometry` | GJK, EPA, convex hulls, triangle trees |
+| `rustyjolt-math` | Vectors, matrices, trigonometry |
+| `rustyjolt-core` | Job systems, containers, sorts |
+| `rustyjolt-stream` | Saving and loading |
+| `rustyjolt-debug` | The debug renderer interface |
+| `rustyjolt-compute` | Compute shaders on the CPU, for hair |
+| `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
+
+## Tests and samples
+
+    cargo test --workspace
+    cargo test --workspace --features double-precision
+
+The samples have no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
+
+    cargo run --release -p rustyjolt-samples -- list
+    cargo run --release -p rustyjolt-samples -- check StackTest
+    cargo run --release -p rustyjolt-samples -- dump StackTest 60 1 stack.jgt
+
+[docs/verification.md](docs/verification.md) says what is proved, what is only tested and what is not covered.
+
+## Goals
 
 - No `unsafe` in our code. The physics core depends only on `std` and the crate `wide`.
 - Bit-equal results to Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`, in single and double precision.

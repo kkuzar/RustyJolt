@@ -110,7 +110,7 @@ fn put_bytes(o: &mut Out, bytes: &[u8]) {
     o.u32(bytes.len() as u32);
     let mut bytes = bytes.to_vec();
     bytes.resize(bytes.len().next_multiple_of(4), 0);
-    bytes.chunks_exact(4).for_each(|c| o.u32(u32::from_le_bytes([c[0], c[1], c[2], c[3]])));
+    bytes.as_chunks::<4>().0.iter().for_each(|c| o.u32(u32::from_le_bytes([c[0], c[1], c[2], c[3]])));
 }
 
 fn put_state(o: &mut Out, body: &Body) {

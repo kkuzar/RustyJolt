@@ -307,7 +307,7 @@ mod tests {
         let identity = quat_compress_identity();
         let omega0s = [identity; 3];
         let mut positions = vec![0; 3 * HairPosition::WORDS];
-        for (i, words) in positions.chunks_exact_mut(HairPosition::WORDS).enumerate() {
+        for (i, words) in positions.as_chunks_mut::<{ HairPosition::WORDS }>().0.iter_mut().enumerate() {
             let rotation = Float4::new(0.5 * i as f32, 0.25, 0.0, 1.0).normalize();
             HairPosition { position: Float3::new(0.0, 0.0, i as f32), rotation }.write(words);
         }

@@ -8,7 +8,10 @@
 
 use rustyjolt_math::{Mat44, Vec3};
 use rustyjolt_physics::*;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc;
+use std::time::Duration;
 
 #[test]
 #[cfg_attr(target_family = "wasm", ignore = "needs threads")]
@@ -62,4 +65,38 @@ fn queries_during_edits() {
         }
         done.store(true, Relaxed);
     });
+}
+
+/// Changes the materials on another thread in each write, and waits for it.
+struct SetsMaterials(Shape);
+
+impl Write for SetsMaterials {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let (shape, (done, wait)) = (self.0.clone(), mpsc::channel());
+        std::thread::spawn(move || {
+            let field = shape.as_height_field().unwrap();
+            field.set_materials(0, 0, 1, 1, &[0], 1, Some(&[None])).unwrap();
+            let _ = done.send(());
+        });
+        wait.recv_timeout(Duration::from_secs(20)).expect("the save holds the lock of the materials");
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A save calls the writer without a lock of the shape.
+#[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
+fn a_writer_can_wait_for_an_edit() {
+    let settings = HeightFieldShapeSettings {
+        block_size: 2,
+        sample_count: 4,
+        height_samples: vec![0.0; 16],
+        ..Default::default()
+    };
+    let shape: Shape = settings.create().unwrap();
+    shape.save_binary_state(&mut SetsMaterials(shape.clone())).unwrap();
 }

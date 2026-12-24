@@ -72,8 +72,9 @@ impl<T: SimpleOutput> DebugRenderer for DebugRendererSimple<T> {
 
     /// Panics when an index is not a vertex.
     fn create_indexed_batch(&self, vertices: &[Vertex], indices: &[u32]) -> Batch {
-        let corners = |t: &[u32]| Triangle { v: [0, 1, 2].map(|i| vertices[t[i] as usize]) };
-        let triangles = if vertices.is_empty() { Vec::new() } else { indices.chunks_exact(3).map(corners).collect() };
+        let corners = |t: &[u32; 3]| Triangle { v: [0, 1, 2].map(|i| vertices[t[i] as usize]) };
+        let triangles =
+            if vertices.is_empty() { Vec::new() } else { indices.as_chunks::<3>().0.iter().map(corners).collect() };
         Batch::new(Triangles(triangles))
     }
 
