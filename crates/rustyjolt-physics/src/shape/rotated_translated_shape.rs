@@ -131,11 +131,13 @@ impl RotatedTranslatedShape {
     }
 
     /// Brings a scale to the space of the inner shape.
+    #[inline(always)]
     pub fn transform_scale(&self, scale: Vec3) -> Vec3 {
         // A uniform scale stays the same
         if self.is_rotation_identity || is_uniform_scale(scale) { scale } else { rotate_scale(self.rotation, scale) }
     }
 
+    #[inline(always)]
     fn to_inner(&self, scale: Vec3, center_of_mass_transform: Mat44) -> (Vec3, Mat44) {
         (self.transform_scale(scale), center_of_mass_transform * Mat44::rotation(self.rotation))
     }
