@@ -70,6 +70,14 @@ impl std::fmt::Debug for JobPanic {
     }
 }
 
+impl std::fmt::Display for JobPanic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
+    }
+}
+
+impl std::error::Error for JobPanic {}
+
 /// An `RwLock` wants values that are `Sync`, which closures and panics often are not. This `Mutex` makes them so.
 /// It is never locked, so it costs nothing.
 type NeverLocked<T> = Mutex<T>;

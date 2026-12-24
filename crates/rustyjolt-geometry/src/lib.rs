@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Geometric shapes, closest points, collision detection of convex shapes and convex hulls.
+//! Geometric shapes, closest points, collision detection of convex shapes and convex hulls: the `Jolt/Geometry` of C++.
+//! `rustyjolt-physics` uses it. You need it only for your own geometry code.
+//!
+//! Feature `double-precision`: the positions that are [`RVec3`](rustyjolt_math::RVec3) in Jolt have `f64`.
 
 mod aabb_tree;
 mod aabox;

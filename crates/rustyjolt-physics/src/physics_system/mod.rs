@@ -65,6 +65,17 @@ pub enum InitError {
     NumBodyMutexes,
 }
 
+impl std::fmt::Display for InitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::MaxBodies => "the maximum number of bodies is too high or 0",
+            Self::NumBodyMutexes => "the number of body mutexes is not valid",
+        })
+    }
+}
+
+impl std::error::Error for InitError {}
+
 /// The world: bodies, constraints and their simulation.
 pub struct PhysicsSystem {
     shared: Arc<SystemShared>,

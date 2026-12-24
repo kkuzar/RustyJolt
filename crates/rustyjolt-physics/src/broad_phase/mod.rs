@@ -32,6 +32,14 @@ pub struct AABoxCast {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutOfNodes;
 
+impl std::fmt::Display for OutOfNodes {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("all nodes of the broad phase tree are in use")
+    }
+}
+
+impl std::error::Error for OutOfNodes {}
+
 /// The new tree of [`BroadPhase::update_prepare`].
 #[derive(Default)]
 pub struct UpdateState {
