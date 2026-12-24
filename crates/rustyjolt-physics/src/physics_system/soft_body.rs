@@ -28,8 +28,10 @@ pub fn prepare(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
 
     // Their order changes the result
     quick_sort(&mut ids, |a, b| a < b);
+    let one_thread = world.max_concurrency == 1;
     let update = |id: &BodyID| {
-        SoftBodyUpdate::new(world.bodies().get(id.get_index()), world.options.gravity, world.step_delta_time)
+        let body = world.bodies().get(id.get_index());
+        SoftBodyUpdate::new(body, world.options.gravity, world.step_delta_time, one_thread)
     };
     assert!(step.soft_bodies.set(ids.iter().map(update).collect()).is_ok());
 

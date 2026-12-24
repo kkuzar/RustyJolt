@@ -23,6 +23,10 @@ const MAX_MANIFOLD_SIZE: u32 = 80 + 3 * 28;
 /// The bytes that a thread takes from the storage at once.
 const ALLOCATOR_BLOCK_SIZE: u32 = 4096;
 
+/// C++ has 1. With more, `find` seldom meets another pair first, which the processor cannot predict. Only the buckets of
+/// the manifolds must be as in C++: they give the order of the calls of `on_contact_removed`.
+const BUCKETS_PER_BODY_PAIR: u32 = 2;
+
 /// The body pairs and the contacts of one step.
 ///
 /// Its storage is full at the same contact as in C++, because the entries have the same sizes. A body pair and its
@@ -152,10 +156,13 @@ impl ManifoldCache {
         // The hash map needs 4 buckets
         let max_body_pairs = max_body_pairs.max(4);
         let size = u64::from(max_body_pairs) * 40 + u64::from(max_contact_constraints * MAX_MANIFOLD_SIZE);
+        let body_pair_buckets = max_body_pairs.next_power_of_two();
+        // At most 2 MB more, because a system can have the largest number of pairs
+        let body_pair_buckets = body_pair_buckets.max((BUCKETS_PER_BODY_PAIR * body_pair_buckets).min(1 << 20));
         Self {
             allocator: LFHMAllocator::new(size.min(u32::MAX.into()) as u32),
             cached_manifolds: LockFreeHashMap::new(max_contact_constraints.next_power_of_two()),
-            cached_body_pairs: LockFreeHashMap::new(max_body_pairs.next_power_of_two()),
+            cached_body_pairs: LockFreeHashMap::new(body_pair_buckets),
             is_finalized: AtomicBool::new(false),
         }
     }
@@ -174,7 +181,7 @@ impl ManifoldCache {
         let max = self.cached_manifolds.max_buckets();
         self.cached_manifolds.set_num_buckets(num_buckets(expected_num_manifolds, max));
         let max = self.cached_body_pairs.max_buckets();
-        self.cached_body_pairs.set_num_buckets(num_buckets(expected_num_body_pairs, max));
+        self.cached_body_pairs.set_num_buckets(num_buckets(BUCKETS_PER_BODY_PAIR * expected_num_body_pairs, max));
     }
 
     /// Makes an allocator. Use it for many contacts, because it takes a large block of the storage.

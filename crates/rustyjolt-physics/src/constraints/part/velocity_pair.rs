@@ -60,7 +60,7 @@ impl SolverBodies {
     pub(crate) fn load_with(self, bodies: Bodies, chassis: [Lanes; 2]) -> VelocityPair {
         debug_assert_eq!(chassis.map(<[u64; 2]>::from), self.load_body(bodies.arrays(), 0).map(<[u64; 2]>::from));
         let [v1, w1] = chassis;
-        let [v2, w2] = if self.one_body { chassis } else { self.load_body(bodies.arrays(), 1) };
+        let [v2, w2] = self.load_body(bodies.arrays(), 1);
         VelocityPair { linear: [v1, v2], angular: [w1, w2], bodies: self }
     }
 
