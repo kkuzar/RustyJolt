@@ -6,7 +6,6 @@
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use crate::*;
-use contact_constraint::*;
 use contact_setup::ContactSetupPoints;
 use contact_solver::{Points, dot, multiply, normals, point};
 use rustyjolt_core::{

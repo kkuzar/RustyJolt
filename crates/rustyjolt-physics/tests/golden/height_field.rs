@@ -246,7 +246,7 @@ fn asset(i: &mut In, o: &mut Out) {
     }
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../legacy/Assets/heightfield1.bin");
     let bytes = std::fs::read(path).unwrap();
-    let samples = bytes.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+    let samples = bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
     let (offset, scale) = (Vec3::new(-256.0, 0.0, -256.0), Vec3::new(0.5, 1.0, 0.5));
     let mut settings = HeightFieldShapeSettings::new(samples, offset, scale, 1024, Vec::new(), Vec::new());
     settings.block_size = i.u32();

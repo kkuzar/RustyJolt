@@ -7,7 +7,6 @@
 //! `ContactConstraintManager.cpp` and `ContactConstraintPart.h`.
 
 use crate::*;
-use contact_constraint::*;
 use contact_solver::{Points, cross, dot, effective_masses, inverse_inertia, multiply, normals};
 use rustyjolt_math::{Vec3, std_min};
 
