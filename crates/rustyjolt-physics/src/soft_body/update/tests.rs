@@ -123,7 +123,7 @@ fn collision(i: &mut In, o: &mut Out) {
         });
     }
 
-    let mut positions = Vec::new();
+    let mut previous_positions = Vec::new();
     for n in 0..i.u32() {
         let position = vec3(i);
         let previous = if i.u32() == 0 { position } else { position + vec3(i) };
@@ -141,23 +141,21 @@ fn collision(i: &mut In, o: &mut Out) {
             _ => v.colliding_shape_index = i.i32(),
         }
         serial.vertices.push(v);
-        serial.previous_positions.push(previous);
-        positions.push(Vec4::from(position));
+        previous_positions.push(previous);
     }
     let rods: Vec<_> = (0..i.u32()).map(|_| (quat(i), quat(i))).collect();
-    let (mut rods, previous): (Vec<_>, _) = rods.into_iter().unzip();
+    let (rods, previous): (Vec<_>, _) = rods.into_iter().unzip();
     serial.previous_rotations = previous;
     serial.angular_velocities = vec![Vec3::zero(); rods.len()];
 
     motion.vertices = serial.vertices.clone();
-    let inv_masses: Vec<f32> = motion.vertices.iter().map(|v| v.inv_mass).collect();
     let context = ConstraintContext { motion: &motion, sub_step_delta_time, next_iteration: 1 };
-    let flat = &mut Flat { positions: &mut positions, inv_masses: &inv_masses, rods: &mut rods };
-    apply_collision_constraints_and_update_velocities(&context, gravity, flat, &mut serial);
+    let mut flat = FlatStorage { previous_positions, ..FlatStorage::new(&motion.vertices, rods) };
+    apply_collision_constraints_and_update_velocities(&context, gravity, &mut flat.as_flat(), &mut serial);
 
-    for (v, &position) in serial.vertices.iter().zip(&positions) {
+    for ((v, &position), &velocity) in serial.vertices.iter().zip(&flat.positions).zip(&flat.velocities) {
         put(o, position.into());
-        put(o, v.velocity);
+        put(o, velocity);
         o.u32(v.has_contact.into());
     }
     for s in &serial.bodies.shapes {
@@ -394,6 +392,7 @@ struct Large {
     bend_compliance: f32,
     lra: ELRAType,
     bend: EBendType,
+    has_rods: bool,
     pressure: f32,
     sphere_offset: Vec3,
 }
@@ -412,6 +411,7 @@ impl Large {
             bend_compliance: i.f32(),
             lra: [ELRAType::None, ELRAType::EuclideanDistance, ELRAType::GeodesicDistance][i.u32() as usize],
             bend: [EBendType::None, EBendType::Distance, EBendType::Dihedral][i.u32() as usize],
+            has_rods: i.u32() != 0,
             pressure: i.f32(),
             sphere_offset: vec3(i),
         }
@@ -449,7 +449,7 @@ fn large_settings(large: &Large) -> SoftBodySharedSettings {
         }
     }
     s.calculate_volume_constraint_volumes().unwrap();
-    for z in (0..nz).step_by(3) {
+    for z in (0..if large.has_rods { nz } else { 0 }).step_by(3) {
         for x in 0..nx - 1 {
             if x > 0 {
                 let rod = s.rod_stretch_shear_constraints.len() as u32;
@@ -479,7 +479,7 @@ fn update_on_threads(system: &PhysicsSystem, id: BodyID, other: BodyID, delta_ti
             assert_eq!(body, other);
             f(lock.body(0).unwrap(), lock.body(1).unwrap());
         };
-        let update = SoftBodyUpdate::new(lock.body(0).unwrap(), system.get_gravity(), delta_time);
+        let update = SoftBodyUpdate::new(lock.body(0).unwrap(), system.get_gravity(), delta_time, false);
         let search = CollisionSearch {
             context: None,
             center_of_mass_transform: update.center_of_mass_transform,
@@ -560,6 +560,7 @@ fn the_number_of_threads_does_not_matter() {
         bend_compliance: 1.0e-4,
         lra: ELRAType::EuclideanDistance,
         bend: EBendType::Dihedral,
+        has_rods: true,
         pressure: 0.5,
         sphere_offset: Vec3::zero(),
     };
@@ -590,6 +591,7 @@ fn a_panic_in_the_listener() {
         bend_compliance: 0.0,
         lra: ELRAType::None,
         bend: EBendType::None,
+        has_rods: true,
         pressure: 0.0,
         sphere_offset: Vec3::zero(),
     };
@@ -604,7 +606,7 @@ fn a_panic_in_the_listener() {
     });
 
     let lock = system.get_body_lock_interface().read(id).unwrap();
-    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02);
+    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02, false);
     let num_panics = Mutex::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -663,7 +665,7 @@ fn a_body_without_vertices_and_groups() {
     system.custom_update_soft_body(id, 0.02).unwrap();
     assert_eq!(system.get_body_interface().get_position(id), RVec3::zero());
     let lock = system.get_body_lock_interface().read(id).unwrap();
-    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02);
+    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02, false);
     let status = update.parallel_update(BodyStep::new(lock.body()), None, None, &PhysicsSettings::default());
     assert_eq!((status, update.get_velocity_changes()), (EStatus::Done, &[][..]));
 }
@@ -679,6 +681,7 @@ fn rod_states_without_rods() {
         bend_compliance: 0.0,
         lra: ELRAType::None,
         bend: EBendType::None,
+        has_rods: true,
         pressure: 0.0,
         sphere_offset: Vec3::zero(),
     };
@@ -754,7 +757,7 @@ fn collisions_that_would_divide_zero_by_zero() {
         let mut v = SoftBodyVertex::new(down, Vec3::zero(), 1.0);
         v.collision_plane = Plane::new(-down, 0.0);
         v.colliding_shape_index = 0;
-        let mut serial = Serial { vertices: vec![v], previous_positions: vec![Vec3::zero()], ..Default::default() };
+        let mut serial = Serial { vertices: vec![v], ..Default::default() };
         serial.bodies.shapes.push(CollidingShape {
             center_of_mass_transform: Mat44::identity(),
             shapes: Vec::new(),
@@ -774,8 +777,8 @@ fn collisions_that_would_divide_zero_by_zero() {
         let mut motion = SoftBodyMotionProperties::default();
         motion.vertices = serial.vertices.clone();
         let context = ConstraintContext { motion: &motion, sub_step_delta_time: 1.0, next_iteration: 1 };
-        let flat = &mut Flat { positions: &mut [Vec4::from(down)], inv_masses: &[1.0], rods: &mut [] };
-        apply_collision_constraints_and_update_velocities(&context, Vec3::zero(), flat, &mut serial);
-        assert_eq!(serial.vertices[0].velocity, expected, "{motion_type:?} {scale}");
+        let mut flat = FlatStorage::new(&motion.vertices, Vec::new());
+        apply_collision_constraints_and_update_velocities(&context, Vec3::zero(), &mut flat.as_flat(), &mut serial);
+        assert_eq!(flat.velocities[0], expected, "{motion_type:?} {scale}");
     }
 }

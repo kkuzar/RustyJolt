@@ -23,6 +23,15 @@ use std::sync::TryLockError;
 // `Arc` only counts references. The one of loom cannot hold a `dyn JobSystem`.
 use std::sync::{Arc, PoisonError};
 
+/// How often a thread without work looks again before it sleeps. Most phases of a step end within some microseconds,
+/// and to sleep and wake up takes longer. For loom one more look is enough: each further one starts in the same state.
+pub(crate) const NUM_TRIES: u32 = if cfg!(loom) { 1 } else { 3 };
+
+/// The time between two tries: about a microsecond.
+pub(crate) fn pause() {
+    (0..64).for_each(|_| std::hint::spin_loop());
+}
+
 /// Runs jobs. Implement this to run them on the threads of another job system.
 pub trait JobSystem: Send + Sync {
     /// The number of jobs that can run at the same time, the thread that waits on the barrier included.
@@ -253,10 +262,18 @@ impl JobScope {
     /// Executes jobs until all are done. Returns the first panic.
     fn wait(&self) -> Option<JobPanic> {
         let mut state = lock(&self.0.state);
+        let mut tries = 0;
         while state.num_open > 0 {
             if let Some(index) = state.find_ready() {
                 state = self.execute(index, state);
+                tries = 0;
+            } else if tries != NUM_TRIES {
+                tries += 1;
+                drop(state);
+                pause();
+                state = lock(&self.0.state);
             } else {
+                tries = 0;
                 state.sleeper = Some(thread::current());
                 drop(state);
                 thread::park();
