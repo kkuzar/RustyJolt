@@ -317,6 +317,18 @@ fn no_strands() {
         test.read_back().unwrap();
         assert_eq!(test.hair.get_positions_cb().unwrap().get_size(), 0);
         assert_eq!(test.hair.get_grid_velocity_and_density(), [Float4::new(0.0, 0.0, 0.0, 0.0); 8]);
+
+        // The application may give a scalp, with and without triangles: no root uses it
+        let vertices = [hlsl::Float3::new(1.0, 2.0, 3.0); 3];
+        test.hair.set_scalp_vertices_cb(create_buffer(&*test.compute, EBufferType::Buffer, &vertices).unwrap());
+        test.update();
+        test.hair.set_scalp_triangles_cb(create_buffer(&*test.compute, EBufferType::Buffer, &[0_u32, 1, 2]).unwrap());
+        test.update();
+        test.hair.on_teleported();
+        test.update();
+        test.queue.execute().unwrap();
+        test.read_back().unwrap();
+        assert_eq!(test.hair.get_grid_velocity_and_density(), [Float4::new(0.0, 0.0, 0.0, 0.0); 8]);
     }
 }
 

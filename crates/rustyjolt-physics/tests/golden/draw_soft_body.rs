@@ -4,7 +4,7 @@
 
 //! What soft bodies draw. See `oracle/src/PhysDrawSoftBody.cpp`.
 
-use super::draw_shapes::Logger;
+use super::draw_logger::DrawLogger;
 use rustyjolt_core::{JobSystem, JobSystemSingleThreaded};
 use rustyjolt_math::*;
 use rustyjolt_physics::soft_body::{
@@ -56,7 +56,7 @@ impl BroadPhaseLayerInterface for Layers {
 }
 
 fn draw(i: &mut In, o: &mut Out) {
-    let renderer = Logger::new();
+    let renderer = DrawLogger::new();
     let mut random = Random(i.i32() as u32);
     let large = i.i32() == 0;
     let bits = i.i32();

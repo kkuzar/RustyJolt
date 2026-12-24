@@ -108,12 +108,6 @@ impl Sample for BigWorldTest {
                 continue;
             }
             let color = Color::get_distinct_color(i - 1);
-            let settings = ShapeDrawSettings {
-                color,
-                use_material_colors: false,
-                wireframe: self.draw_wireframe,
-                switches: Default::default(),
-            };
             let mut first = true;
             for &id in ragdolls.iter().flat_map(|ragdoll| ragdoll.get_body_ids()) {
                 let Some(lock) = locks.read(id) else { continue };
@@ -121,9 +115,14 @@ impl Sample for BigWorldTest {
                 // Shift the transform back to the origin
                 let mut transform = body.get_center_of_mass_transform();
                 transform.set_translation(transform.get_translation() - origin(i));
-                if std::mem::take(&mut first) {
+                // Draw distance label for the first body
+                if first {
                     context.renderer.draw_text_3d(transform.get_translation(), LABELS[i], color, 0.2);
+                    first = false;
                 }
+                let wireframe = self.draw_wireframe;
+                let switches = Default::default();
+                let settings = ShapeDrawSettings { color, use_material_colors: false, wireframe, switches };
                 body.get_shape().draw(&*context.renderer, transform, Vec3::one(), &settings);
             }
         }
@@ -138,7 +137,11 @@ impl Sample for BigWorldTest {
     }
 
     fn get_status_string(&self) -> String {
-        "Use the feature double-precision for an accurate simulation!".into()
+        if cfg!(feature = "double-precision") {
+            String::new()
+        } else {
+            "Use the feature double-precision for an accurate simulation!".into()
+        }
     }
 
     fn settings(&mut self) -> Vec<Setting<'_>> {

@@ -46,25 +46,25 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "KinematicRigTest",
         "Kinematic Rig",
-        Port::State(|| Box::<animated_rig::KinematicRigTest>::default(), "SkeletonPose::Draw is not ported"),
+        Port::Equal(|| Box::<animated_rig::KinematicRigTest>::default()),
         "Tests a kinematic ragdoll moving towards a wall of boxes.\nAlso demonstrates that kinematic bodies don't get influenced by static bodies.",
     ),
     Entry::new(
         "SoftKeyframedRigTest",
         "Soft Keyframed Rig",
-        Port::State(|| Box::<animated_rig::SoftKeyframedRigTest>::default(), "SkeletonPose::Draw is not ported"),
+        Port::Equal(|| Box::<animated_rig::SoftKeyframedRigTest>::default()),
         "Tests a soft keyframed ragdoll moving towards a wall of boxes.\nThis applies velocities to dynamic bodies to force the ragdoll to follow an animation.\nSince the bodies are dynamic, they will collide with static objects.",
     ),
     Entry::new(
         "PoweredRigTest",
         "Powered Rig",
-        Port::State(|| Box::<powered_rig::PoweredRigTest>::default(), "SkeletonPose::Draw is not ported"),
+        Port::Equal(|| Box::<powered_rig::PoweredRigTest>::default()),
         "Demonstrates how to use motors to drive a ragdoll to a pose.",
     ),
     Entry::new(
         "SkeletonMapperTest",
         "Skeleton Mapper",
-        Port::State(|| Box::<skeleton_mapper::SkeletonMapperTest>::default(), "SkeletonPose::Draw is not ported"),
+        Port::Equal(|| Box::<skeleton_mapper::SkeletonMapperTest>::default()),
         "Shows how you can map a high detail animation skeleton on a low detail physics skeleton and back.",
     ),
     Entry::new(

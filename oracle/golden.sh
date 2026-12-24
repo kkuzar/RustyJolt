@@ -19,7 +19,7 @@ for P in f:OFF d:ON; do
 	# What is drawn needs a library with the debug renderer
 	cmake -S oracle -B "$DIR-draw" -G Ninja -DCMAKE_CXX_COMPILER="${CXX:-clang++}" -DDOUBLE_PRECISION=${P#*:} -DORACLE_DRAW=ON ${FLAGS[@]+"${FLAGS[@]}"} > /dev/null
 	cmake --build "$DIR-draw"
-	"$DIR-draw/jolt-oracle" "$OUT/${P%:*}" "${2:-32}" "${3:-1}"
+	"$DIR-draw/jolt-oracle" "$OUT/${P%:*}" "${2:-32}" "${3:-1}" ${4+"$4"}
 	for SCENE in oracle/scenes/*.scene; do
 		EXTENSION=jgt
 		grep -q '^hashes' "$SCENE" && EXTENSION=jgh

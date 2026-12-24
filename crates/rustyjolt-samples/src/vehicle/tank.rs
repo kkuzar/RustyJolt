@@ -163,7 +163,10 @@ impl Sample for TankTest {
         let tester = Arc::new(VehicleCollisionTesterRay::new(layers::MOVING, up, max_slope_angle));
         self.vehicle = Some(add_vehicle(context, self.tank_body, &vehicle, |vehicle| {
             vehicle.set_vehicle_collision_tester(tester);
+            let controller = vehicle.get_controller_as_mut::<TrackedVehicleController>();
+            controller.expect("it was made from its settings").set_rpm_meter(Vec3::new(0.0, 2.0, 0.0), 0.5);
         })?);
+        // C++ also places the RPM meter of the debug drawing, which the engine does not have
 
         // Create turret
         let turret_position = body_position + Vec3::new(0.0, HALF_VEHICLE_HEIGHT + HALF_TURRET_HEIGHT, 0.0);
@@ -288,7 +291,6 @@ impl Sample for TankTest {
                 .system
                 .with_constraint_as(hinge?, |hinge: &mut HingeConstraint| hinge.get_constraint_to_body1_matrix())?;
             let to_world = context.body_interface().get_center_of_mass_transform(body) * matrix;
-            #[allow(clippy::useless_conversion)]
             let hit_pos = Vec3::from(to_world.inversed_rotation_translation() * hit_pos);
             Some(atan2(hit_pos.get_z(), hit_pos.get_y()))
         };

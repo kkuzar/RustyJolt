@@ -7,6 +7,7 @@
 #include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/ObjectStream/ObjectStreamIn.h>
+#include <Jolt/ObjectStream/ObjectStreamOut.h>
 #include <Jolt/Physics/Collision/CollisionGroup.h>
 #include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
@@ -17,8 +18,22 @@
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Constraints/ConeConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/GearConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PathConstraint.h>
+#include <Jolt/Physics/Constraints/PathConstraintPathHermite.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/PulleyConstraint.h>
+#include <Jolt/Physics/Constraints/RackAndPinionConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsScene.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
 #include <PerformanceTest/Layers.h>
 #include <filesystem>
 #include <fstream>
@@ -276,6 +291,344 @@ void sTerrain(In &i, Out &o)
 		o(word);
 }
 
-Register sRegister("phys.scene", { { "bytes", sBytes }, { "create", sCreate }, { "simulate", sSimulate }, { "terrain", sTerrain } });
+/// A constraint of one of the classes with settings; the last one, a path, has none when it is read back from a system
+Ref<TwoBodyConstraintSettings> sConstraint(In &i, RVec3Arg inPosition1, RVec3Arg inPosition2, bool inDynamic, bool inPath)
+{
+	int kind = i.Int(0, inPath? 11 : 10);
+	// A gear and a rack need two dynamic bodies: C++ reads the motion properties of both
+	if (!inDynamic && (kind == 9 || kind == 10))
+		kind = 0;
+	uint32 priority = i.Int(0, 3), velocity_steps = i.Int(0, 4), position_steps = i.Int(0, 2);
+	float size = i.Range(0.5f, 2);
+	Quat q = i.Rot();
+	Vec3 offset1 = i.V3(-0.5f, 0.5f);
+	Vec3 offset2 = i.V3(-0.5f, 0.5f);
+	float lo = i.Range(-1, 0);
+	float hi = i.Range(0, 1);
+	float f = i.Range(0.1f, 1.5f);
+	float g = i.Range(0.1f, 1.5f);
+	float h = i.Range(0, 5);
+	uint32 flags = i.Bits();
+
+	RVec3 p1 = inPosition1 + offset1, p2 = inPosition2 + offset2;
+	Vec3 x = q * Vec3::sAxisX(), y = q * Vec3::sAxisY();
+	Ref<TwoBodyConstraintSettings> result;
+	switch (kind)
+	{
+	case 0:
+		{
+			PointConstraintSettings *s = new PointConstraintSettings;
+			s->mPoint1 = s->mPoint2 = p1;
+			result = s;
+			break;
+		}
+	case 1:
+		{
+			FixedConstraintSettings *s = new FixedConstraintSettings;
+			s->mAutoDetectPoint = (flags & 1) != 0;
+			s->mPoint1 = s->mPoint2 = p1;
+			s->mAxisX1 = s->mAxisX2 = x;
+			s->mAxisY1 = s->mAxisY2 = y;
+			result = s;
+			break;
+		}
+	case 2:
+		{
+			DistanceConstraintSettings *s = new DistanceConstraintSettings;
+			s->mPoint1 = p1;
+			s->mPoint2 = p2;
+			s->mMinDistance = h * 0.5f;
+			s->mMaxDistance = h * 0.5f + g;
+			s->mLimitsSpringSettings.mFrequency = (flags & 1) != 0? h : 0.0f;
+			result = s;
+			break;
+		}
+	case 3:
+		{
+			HingeConstraintSettings *s = new HingeConstraintSettings;
+			s->mPoint1 = s->mPoint2 = p1;
+			s->mHingeAxis1 = s->mHingeAxis2 = x;
+			s->mNormalAxis1 = s->mNormalAxis2 = y;
+			s->mLimitsMin = lo;
+			s->mLimitsMax = hi;
+			s->mMaxFrictionTorque = h;
+			result = s;
+			break;
+		}
+	case 4:
+		{
+			SliderConstraintSettings *s = new SliderConstraintSettings;
+			s->mAutoDetectPoint = (flags & 1) != 0;
+			s->mPoint1 = s->mPoint2 = p1;
+			s->mSliderAxis1 = s->mSliderAxis2 = x;
+			s->mNormalAxis1 = s->mNormalAxis2 = y;
+			s->mLimitsMin = lo;
+			s->mLimitsMax = hi;
+			s->mMaxFrictionForce = h;
+			result = s;
+			break;
+		}
+	case 5:
+		{
+			ConeConstraintSettings *s = new ConeConstraintSettings;
+			s->mPoint1 = s->mPoint2 = p1;
+			s->mTwistAxis1 = s->mTwistAxis2 = x;
+			s->mHalfConeAngle = f;
+			result = s;
+			break;
+		}
+	case 6:
+		{
+			SwingTwistConstraintSettings *s = new SwingTwistConstraintSettings;
+			s->mPosition1 = s->mPosition2 = p1;
+			s->mTwistAxis1 = s->mTwistAxis2 = x;
+			s->mPlaneAxis1 = s->mPlaneAxis2 = y;
+			s->mSwingType = (flags & 1) != 0? ESwingType::Pyramid : ESwingType::Cone;
+			s->mNormalHalfConeAngle = f;
+			s->mPlaneHalfConeAngle = g;
+			s->mTwistMinAngle = lo;
+			s->mTwistMaxAngle = hi;
+			s->mMaxFrictionTorque = h;
+			result = s;
+			break;
+		}
+	case 7:
+		{
+			SixDOFConstraintSettings *s = new SixDOFConstraintSettings;
+			s->mPosition1 = s->mPosition2 = p1;
+			s->mAxisX1 = s->mAxisX2 = x;
+			s->mAxisY1 = s->mAxisY2 = y;
+			s->mSwingType = (flags & 0x40) != 0? ESwingType::Pyramid : ESwingType::Cone;
+			for (int a = 0; a < SixDOFConstraintSettings::EAxis::Num; ++a)
+				if ((flags & (1 << a)) != 0)
+				{
+					s->mLimitMin[a] = lo;
+					s->mLimitMax[a] = hi;
+					s->mMaxFriction[a] = (flags & 0x80) != 0? h : 0.0f;
+				}
+			result = s;
+			break;
+		}
+	case 8:
+		{
+			PulleyConstraintSettings *s = new PulleyConstraintSettings;
+			s->mBodyPoint1 = p1;
+			s->mFixedPoint1 = p1 + Vec3(0, 3, 0);
+			s->mBodyPoint2 = p2;
+			s->mFixedPoint2 = p2 + Vec3(0, 3, 0);
+			s->mRatio = 0.5f + g;
+			result = s;
+			break;
+		}
+	case 9:
+		{
+			GearConstraintSettings *s = new GearConstraintSettings;
+			s->mHingeAxis1 = x;
+			s->mHingeAxis2 = y;
+			s->mRatio = g;
+			result = s;
+			break;
+		}
+	case 10:
+		{
+			RackAndPinionConstraintSettings *s = new RackAndPinionConstraintSettings;
+			s->mHingeAxis = x;
+			s->mSliderAxis = y;
+			s->mRatio = g;
+			result = s;
+			break;
+		}
+	default:
+		{
+			PathConstraintSettings *s = new PathConstraintSettings;
+			PathConstraintPathHermite *path = new PathConstraintPathHermite;
+			path->AddPoint(offset1, x, y);
+			path->AddPoint(offset2, x, y);
+			s->mPath = path;
+			s->mPathFraction = f * 0.5f;
+			s->mMaxFrictionForce = h;
+			result = s;
+			break;
+		}
+	}
+	result->mConstraintPriority = priority;
+	result->mNumVelocityStepsOverride = velocity_steps;
+	result->mNumPositionStepsOverride = position_steps;
+	// Only for the streams: without the debug renderer a constraint does not keep it
+	result->mDrawConstraintSize = inPath? size : 1.0f;
+	return result;
+}
+
+/// The rigid bodies of sScene with soft bodies, which share their settings and the group filters, and constraints
+Ref<PhysicsScene> sMixed(In &i, bool inPath)
+{
+	Ref<PhysicsScene> scene = sScene(i);
+	int num_bodies = int(scene->GetNumBodies());
+
+	Ref<SoftBodySharedSettings> shared[2];
+	for (Ref<SoftBodySharedSettings> &s : shared)
+	{
+		uint grid = i.Int(2, 3);
+		s = SoftBodySharedSettings::sCreateCube(grid, i.Range(0.2f, 0.5f));
+		uint32 color = i.Bits();
+		RefConst<PhysicsMaterial> material;
+		if (i.Int(0, 1) != 0)
+			material = new PhysicsMaterialSimple("soft", Color(uint8(color), uint8(color >> 8), uint8(color >> 16), uint8(color >> 24)));
+		s->mMaterials = { material };
+	}
+
+	for (int n = i.Int(0, 3); n > 0; --n)
+	{
+		int which = i.Int(0, 1);
+		Vec3 position = i.V3(-1, 1) + Vec3(float(n) * 1.5f - 3.0f, 4, 2);
+		Quat rotation = i.Rot();
+		SoftBodyCreationSettings s(shared[which], RVec3(position), rotation, Layers::MOVING);
+		int filter = i.Int(0, num_bodies);
+		if (filter < num_bodies)
+			s.mCollisionGroup = scene->GetBodies()[filter].mCollisionGroup;
+		s.mUserData = i.Bits();
+		s.mNumIterations = i.Int(1, 5);
+		s.mLinearDamping = i.Range(0, 0.2f);
+		s.mMaxLinearVelocity = i.Range(100, 500);
+		s.mRestitution = i.Range(0, 1);
+		s.mFriction = i.Range(0, 1);
+		s.mPressure = i.Range(0, 50);
+		s.mGravityFactor = i.Range(-0.5f, 2);
+		s.mVertexRadius = i.Range(0, 0.05f);
+		uint32 flags = i.Bits();
+		s.mUpdatePosition = (flags & 1) != 0;
+		s.mMakeRotationIdentity = (flags & 2) != 0;
+		s.mAllowSleeping = (flags & 4) != 0;
+		s.mFacesDoubleSided = (flags & 8) != 0;
+		scene->AddSoftBody(s);
+	}
+
+	for (int n = num_bodies > 0? i.Int(0, 6) : 0; n > 0; --n)
+	{
+		int a = i.Int(0, num_bodies - 1), b = i.Int(0, num_bodies - 1);
+		uint32 body1 = a, body2 = a == b? PhysicsScene::cFixedToWorld : uint32(b);
+		if (i.Int(0, 3) == 0)
+			std::swap(body1, body2);
+		auto position = [&scene](uint32 inBody) { return inBody == PhysicsScene::cFixedToWorld? RVec3(0, 1, 0) : scene->GetBodies()[inBody].mPosition; };
+		auto dynamic = [&scene](uint32 inBody) { return inBody != PhysicsScene::cFixedToWorld && scene->GetBodies()[inBody].mMotionType == EMotionType::Dynamic; };
+		Ref<TwoBodyConstraintSettings> settings = sConstraint(i, position(body1), position(body2), dynamic(body1) && dynamic(body2), inPath);
+		scene->AddConstraint(settings, body1, body2);
+	}
+	return scene;
+}
+
+/// The vertices of the soft bodies
+void sVertices(Out &o, const PhysicsSystem &inSystem)
+{
+	BodyIDVector ids;
+	inSystem.GetBodies(ids);
+	std::stringstream data;
+	StreamOutWrapper stream(data);
+	for (BodyID id : ids)
+	{
+		BodyLockRead lock(inSystem.GetBodyLockInterface(), id);
+		if (lock.Succeeded() && lock.GetBody().IsSoftBody())
+			for (const SoftBodyVertex &v : static_cast<const SoftBodyMotionProperties *>(lock.GetBody().GetMotionProperties())->GetVertices())
+			{
+				stream.Write(v.mPosition);
+				stream.Write(v.mVelocity);
+			}
+	}
+	sHash(o, data.str());
+}
+
+void sMixedBytes(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sMixed(i, true);
+	for (int flags = 0; flags < 4; ++flags)
+	{
+		bool shapes = (flags & 1) != 0, group_filter = (flags & 2) != 0;
+		std::string data = sSave(*scene, shapes, group_filter);
+		sHash(o, data);
+		sHash(o, sSave(*sRestore(data), shapes, group_filter));
+	}
+}
+
+/// The ObjectStream files of the same scenes
+void sMixedObjectStream(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sMixed(i, true);
+	for (ObjectStream::EStreamType type : { ObjectStream::EStreamType::Text, ObjectStream::EStreamType::Binary })
+	{
+		std::stringstream data;
+		if (!ObjectStreamOut::sWriteObject(data, type, *scene))
+			abort();
+		sHash(o, data.str());
+	}
+}
+
+void sMixedCreate(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sMixed(i, false);
+	o(scene->FixInvalidScales());
+	System system(uint(i.Int(1, 16)));
+	o(scene->CreateBodies(&system.mSystem));
+	o(uint32(system.mSystem.GetNumBodies()), uint32(system.mSystem.GetConstraints().size()));
+	Ref<PhysicsScene> copy = new PhysicsScene;
+	copy->FromPhysicsSystem(&system.mSystem);
+	o(uint32(copy->GetNumBodies()), uint32(copy->GetNumSoftBodies()), uint32(copy->GetNumConstraints()));
+	sHash(o, sSave(*copy));
+}
+
+/// A state that is not finite can come from random constraints. C++ creates such a body again, Rust refuses it
+bool sFinite(const PhysicsSystem &inSystem)
+{
+	BodyIDVector ids;
+	inSystem.GetBodies(ids);
+	bool finite = true;
+	auto check = [&finite](float inValue) { finite &= std::isfinite(inValue); };
+	for (BodyID id : ids)
+	{
+		BodyLockRead lock(inSystem.GetBodyLockInterface(), id);
+		const Body &body = lock.GetBody();
+		for (int a = 0; a < 3; ++a)
+		{
+			check(Vec3(body.GetPosition())[a]);
+			check(body.GetLinearVelocity()[a]);
+			check(body.GetAngularVelocity()[a]);
+		}
+		check(body.GetRotation().LengthSq());
+		if (body.IsSoftBody())
+			for (const SoftBodyVertex &v : static_cast<const SoftBodyMotionProperties *>(body.GetMotionProperties())->GetVertices())
+				for (int a = 0; a < 3; ++a)
+				{
+					check(v.mPosition[a]);
+					check(v.mVelocity[a]);
+				}
+	}
+	return finite;
+}
+
+/// As sSimulate
+void sMixedSimulate(In &i, Out &o)
+{
+	Ref<PhysicsScene> scene = sMixed(i, false);
+	BodyCreationSettings floor(new BoxShape(Vec3(50, 1, 50)), RVec3(0, -1, 0), Quat::sIdentity(), EMotionType::Static, Layers::NON_MOVING);
+	scene->AddBody(floor);
+	o(scene->FixInvalidScales());
+	for (int round = 0; round < 2; ++round)
+	{
+		System system(32);
+		if (!scene->CreateBodies(&system.mSystem))
+			abort();
+		system.Step(60);
+		bool finite = sFinite(system.mSystem);
+		o(finite);
+		if (!finite)
+			break;
+		sVertices(o, system.mSystem);
+		Ref<PhysicsScene> copy = new PhysicsScene;
+		copy->FromPhysicsSystem(&system.mSystem);
+		sState(o, *copy);
+		scene = sRestore(sSave(*copy));
+	}
+}
+
+Register sRegister("phys.scene", { { "bytes", sBytes }, { "create", sCreate }, { "simulate", sSimulate }, { "terrain", sTerrain }, { "mixed_bytes", sMixedBytes }, { "mixed_create", sMixedCreate }, { "mixed_simulate", sMixedSimulate }, { "mixed_object_stream", sMixedObjectStream } });
 
 }

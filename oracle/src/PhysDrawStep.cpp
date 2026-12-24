@@ -75,7 +75,7 @@ Ref<Shape> sPlate()
 
 void sStep(In &i, Out &o)
 {
-	Logger renderer;
+	DrawLogger renderer;
 	uint32 switches = uint32(i.Int(0, 31));
 	ContactConstraintManager::sDrawContactPoint = (switches & 1) != 0;
 	ContactConstraintManager::sDrawSupportingFaces = (switches & 2) != 0;
@@ -161,7 +161,7 @@ void sStep(In &i, Out &o)
 /// What the buoyancy draws of the submerged volumes
 void sSubmerged(In &i, Out &o)
 {
-	Logger renderer;
+	DrawLogger renderer;
 	Layers layers;
 	ObjectVsBroadPhaseLayerFilter object_vs_broad_phase;
 	ObjectLayerPairFilter pairs;

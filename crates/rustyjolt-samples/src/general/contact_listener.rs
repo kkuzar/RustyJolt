@@ -179,7 +179,7 @@ impl ContactListener for Listener {
         let first = self.body.get().unwrap()[0];
         if body1.get_id() == first || body2.get_id() == first {
             debug_assert!(settings.combined_restitution == 0.0);
-            settings.combined_restitution = std_max(1.0, settings.combined_restitution);
+            settings.combined_restitution = 1.0;
         }
 
         self.make_body5_partial_sensor(&body1, &body2, manifold, settings);

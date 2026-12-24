@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::character_base_test::{
-    HEIGHT_STANDING, RADIUS_STANDING, control_input, standing_capsule, supporting_volume,
+    HEIGHT_STANDING, RADIUS_STANDING, control_input, draw_character_shape, standing_capsule, supporting_volume,
 };
 use crate::random::Random;
 use crate::{CameraState, Error, InputParams, Key, PreUpdateParams, Sample, SampleContext, layers};
@@ -152,7 +152,8 @@ impl Sample for CharacterPlanetTest {
         // Rotate capsule so it points up relative to the planet surface
         character.set_rotation(system, (Quat::from_to(old_up, up) * character.get_rotation()).normalized());
 
-        // C++ draws the shape of the character here
+        // Draw character pre update (the sim is also drawn pre update)
+        draw_character_shape(context, character.get_shape(), character.get_center_of_mass_transform());
 
         // Determine new character velocity
         let current_vertical_velocity = character.get_linear_velocity().dot(up) * up;
@@ -191,6 +192,7 @@ impl Sample for CharacterPlanetTest {
             object_layer: &object_layer,
             ..Default::default()
         };
+        character.set_debug_renderer(Some(context.renderer.clone()), params.draw_switches);
         character.extended_update(system, params.delta_time, gravity, &ExtendedUpdateSettings::default(), &filters);
     }
 

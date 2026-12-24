@@ -4,7 +4,7 @@
 
 //! What hair draws. See `oracle/src/PhysDrawHair.cpp`.
 
-use super::draw_shapes::Logger;
+use super::draw_logger::DrawLogger;
 use super::hair_update::{GRID, HAIR_LAYER, Layers, MOVES, Random, SKIN, Scene};
 use rustyjolt_compute::cpu::ComputeSystemCPU;
 use rustyjolt_compute::{ComputeSystem, EBufferType, create_empty_buffer, hlsl, write_buffer};
@@ -15,7 +15,7 @@ use rustyjolt_testkit::{Golden, In, Out};
 use std::sync::Arc;
 
 fn draw(i: &mut In, o: &mut Out, compute_system: &ComputeSystemCPU, shaders: &HairShaders) {
-    let renderer = Logger::new();
+    let renderer = DrawLogger::new();
     let mut random = Random::new(i.i32() as u32);
     let bits = i.i32();
     let begin = i.i32() as u32;

@@ -5,7 +5,7 @@
 
 //! What a step draws, and the bodies with all settings. See `oracle/src/PhysDrawStep.cpp`.
 
-use super::draw_shapes::Logger;
+use super::draw_logger::{DrawLogger, quat};
 use super::vec3;
 use rustyjolt_core::JobSystemSingleThreaded;
 use rustyjolt_debug::{Command, DebugRendererRecorder, DrawSwitches};
@@ -25,11 +25,6 @@ impl BroadPhaseLayerInterface for Layers {
     fn get_broad_phase_layer(&self, layer: ObjectLayer) -> BroadPhaseLayer {
         BroadPhaseLayer(layer.0 as u8)
     }
-}
-
-fn quat(i: &mut In) -> Quat {
-    let [x, y, z, w] = i.f32s();
-    Quat::new(x, y, z, w)
 }
 
 fn box_shape(half_extent: Vec3) -> Shape {
@@ -102,7 +97,7 @@ fn plate() -> Shape {
 }
 
 fn step(i: &mut In, o: &mut Out) {
-    let renderer = Arc::new(Logger::new());
+    let renderer = Arc::new(DrawLogger::new());
     let bits = i.i32();
     let switches = DrawSwitches {
         contact_point: bits & 1 != 0,
@@ -198,7 +193,7 @@ fn step(i: &mut In, o: &mut Out) {
 }
 
 fn submerged(i: &mut In, o: &mut Out) {
-    let renderer = Arc::new(Logger::new());
+    let renderer = Arc::new(DrawLogger::new());
     let system = system(8);
     let mut shape = body_shape(i);
     if i.i32() == 0 {

@@ -97,7 +97,6 @@ impl Sample for WaterShapeTest {
 
         // Apply buoyancy to all bodies that intersect with the water
         let mut water_box = AABox::new(-Vec3::new(100.0, 100.0, 100.0), Vec3::new(100.0, 0.0, 100.0));
-        #[allow(clippy::useless_conversion)]
         water_box.translate(Vec3::from(surface_point));
         // Broadphase results, will apply buoyancy to any body that intersects with the water volume
         let mut collector = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
@@ -107,6 +106,7 @@ impl Sample for WaterShapeTest {
             &SpecifiedBroadPhaseLayerFilter(layers::broad_phase_layers::MOVING),
             &SpecifiedObjectLayerFilter(layers::MOVING),
         );
+        // C++ applies the impulse in the collector, during the query
         let gravity = context.system.get_gravity();
         for &id in &collector.hits {
             let Some(mut lock) = context.system.get_body_lock_interface().write(id) else { continue };

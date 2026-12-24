@@ -33,10 +33,11 @@ pub struct PathConstraint {
     target_velocity: f32,
     target_path_fraction: f32,
     path_fraction: f32,
-    /// From the center of mass of body 2 to the point where the constraint acts, in world space.
-    /// Only `r1_plus_u` is needed to solve.
+    /// C++: `mR1`. To draw.
     #[cfg(feature = "debug-renderer")]
     r1: Vec3,
+    /// From the center of mass of body 2 to the point where the constraint acts, in world space.
+    /// Only `r1_plus_u` is needed to solve.
     r2: Vec3,
     /// The same for body 1, plus the distance from the path to body 2 (C++ `mR1 + mU`).
     r1_plus_u: Vec3,
