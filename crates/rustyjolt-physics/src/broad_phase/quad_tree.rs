@@ -156,7 +156,9 @@ impl QuadTreeNode {
     #[inline(always)]
     fn load_child_bounds(&self) -> AABox4 {
         let load = |i: usize| {
-            let ([x, y], [z, w]) = (unpack(self.bounds[i][0].load(Relaxed)), unpack(self.bounds[i][1].load(Relaxed)));
+            // As one vector: the compiler makes slower vectors of 2 components from two pairs
+            let [x, y, z, w] =
+                Lanes::from([self.bounds[i][0].load(Relaxed), self.bounds[i][1].load(Relaxed)]).to_array();
             Vec4::new(x, y, z, w)
         };
         AABox4 { min: from_fn(load), max: from_fn(|i| load(i + 3)) }
@@ -195,7 +197,7 @@ impl QuadTreeNode {
 /// What a query still has to visit. When `local` is full, all of it moves to the heap. The caller has the number of
 /// elements in `local`: as a field the compiler would keep it in memory, and that is slow.
 struct Stack<T> {
-    local: [T; 64],
+    local: [T; 32],
     older: Vec<T>,
 }
 
@@ -203,7 +205,7 @@ impl<T: Copy> Stack<T> {
     /// With 1 element.
     #[inline(always)]
     fn new(first: T) -> Self {
-        Self { local: [first; 64], older: Vec::new() }
+        Self { local: [first; 32], older: Vec::new() }
     }
 
     /// Adds the first `n` of `values` and returns the new length.
@@ -868,14 +870,24 @@ impl QuadTree {
                 }
             } else if id != INVALID {
                 let node = self.allocator.get(id & !IS_NODE);
-                // `black_box` puts the boxes in memory. Without it, the compiler makes vectors of 2 components from the
-                // pairs, and that is slower.
-                let mut fractions = test(&black_box(node.load_child_bounds()));
-                // C++ `SortReverseAndStore`: from high to low, without those that are too far
-                let mut children = UVec4::load_int4(&node.load_children());
-                Vec4::sort4_reverse(&mut fractions, &mut children);
+                let mut fractions = test(&node.load_child_bounds());
                 let limit = Vec4::replicate(early_out_fraction);
-                let num_hits = Vec4::less(fractions, limit).count_trues() as usize;
+                let hits = Vec4::less(fractions, limit);
+                let num_hits = hits.count_trues() as usize;
+                if num_hits == 0 {
+                    continue;
+                }
+                let mut children = UVec4::load_int4(&node.load_children());
+                // Most nodes have 1 hit, which needs no sorting. With a NaN, C++ can take another child than the hit.
+                if num_hits == 1 && Vec4::greater_or_equal(fractions, limit).count_trues() == 3 {
+                    let i = hits.get_trues().trailing_zeros() as usize % 4;
+                    // Not from `store_float4`, whose index is a `match`
+                    let fraction = f32::from_bits(fractions.reinterpret_as_int().store_int4()[i]);
+                    len = stack.push(len, [(children.store_int4()[i], fraction); 4], 1);
+                    continue;
+                }
+                // C++ `SortReverseAndStore`: from high to low, without those that are too far
+                Vec4::sort4_reverse(&mut fractions, &mut children);
                 let children = children.shift_components4_minus(num_hits).store_int4();
                 let fractions = fractions.reinterpret_as_int().shift_components4_minus(num_hits).store_int4();
                 len = stack.push(len, from_fn(|i| (children[i], f32::from_bits(fractions[i]))), num_hits);
@@ -1071,6 +1083,7 @@ impl QuadTree {
 #[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
+    use crate::sort_reverse_and_store::sort_reverse_and_store;
     use rustyjolt_core::hash_combine;
     use rustyjolt_testkit::{Golden, In, Out, Random};
 
@@ -1257,6 +1270,32 @@ mod tests {
         world.check(0..300);
         world.finalize(world.update(true).unwrap());
         world.check(0..300);
+    }
+
+    /// A cast visits the children in the order of `sort_reverse_and_store`, also with equal fractions and NaN.
+    #[test]
+    fn order_of_cast() {
+        const FRACTIONS: [f32; 5] = [f32::NAN, 0.25, 0.5, 0.75, 2.0];
+        type Hits = AllHitCollisionCollector<BroadPhaseCastResult, CollisionCollectorTraitsCastRay>;
+        let world = World::new(4, 1);
+        world.add(0..4).unwrap();
+        world.finalize(world.update(true).unwrap()); // Puts them in one node
+        let root = world.tree.allocator.get(world.tree.get_root_node());
+        for i in 0..5_usize.pow(4) {
+            let fractions: [f32; 4] = from_fn(|child| FRACTIONS[i / 5_usize.pow(child as u32) % 5]);
+            let [x, y, z, w] = fractions;
+            let (mut children, mut sorted) = (UVec4::load_int4(&root.load_children()), [0.0; 4]);
+            let n = sort_reverse_and_store(Vec4::new(x, y, z, w), 1.0, &mut children, &mut sorted);
+            let children = children.store_int4();
+            // The walk skips NaN
+            let expected: Vec<_> = (0..n).rev().map(|i| (children[i], sorted[i])).filter(|hit| hit.1 < 1.0).collect();
+
+            let mut hits = Hits::default();
+            world.tree.cast(&mut hits, |_| 1.0, &(), &world.tracking, |_| Vec4::new(x, y, z, w));
+            let hits: Vec<_> =
+                hits.hits.iter().map(|hit| (hit.body_id.get_index_and_sequence_number(), hit.fraction)).collect();
+            assert_eq!(hits, expected, "{fractions:?}");
+        }
     }
 
     #[test]
