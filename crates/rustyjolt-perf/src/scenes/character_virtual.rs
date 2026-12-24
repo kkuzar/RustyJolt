@@ -5,7 +5,7 @@
 
 //! `CharacterVirtualScene`: 100 virtual characters that walk over a terrain with stairs, pillars and boxes.
 
-use super::{MOVING, NON_MOVING, Start, World, box_shape, grid_mesh, shape, system};
+use super::{MOVING, NON_MOVING, SceneFile, Start, World, box_shape, grid_mesh, shape, system};
 use rustyjolt_core::{HASH_SEED, Hash, hash_combine};
 use rustyjolt_geometry::Plane;
 use rustyjolt_math::{Quat, RVec3, Real, Vec3};
@@ -216,6 +216,9 @@ pub fn load() -> Start {
                 characters.push(character);
             }
         }
-        World { system, characters: Some(Characters { characters, listener: listener.clone(), time: 0.0 }) }
+        World {
+            scene: SceneFile::new(system),
+            characters: Some(Characters { characters, listener: listener.clone(), time: 0.0 }),
+        }
     })
 }
