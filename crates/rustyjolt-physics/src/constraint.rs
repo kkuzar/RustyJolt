@@ -261,4 +261,16 @@ pub trait Constraint: Any + Send {
     /// The settings that create this constraint again, relative to the centers of mass. `None` when the class does not
     /// support it, as a path constraint.
     fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>>;
+
+    /// Draws the constraint. C++: `DrawConstraint`.
+    #[cfg(feature = "debug-renderer")]
+    fn draw_constraint(&self, _renderer: &dyn rustyjolt_debug::DebugRenderer, _bodies: Bodies) {}
+
+    /// Draws the limits of the constraint.
+    #[cfg(feature = "debug-renderer")]
+    fn draw_constraint_limits(&self, _renderer: &dyn rustyjolt_debug::DebugRenderer, _bodies: Bodies) {}
+
+    /// Draws the spaces of the constraint on both bodies.
+    #[cfg(feature = "debug-renderer")]
+    fn draw_constraint_reference_frame(&self, _renderer: &dyn rustyjolt_debug::DebugRenderer, _bodies: Bodies) {}
 }

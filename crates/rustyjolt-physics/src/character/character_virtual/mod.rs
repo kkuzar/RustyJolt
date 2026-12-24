@@ -8,6 +8,8 @@
 mod check_collision;
 mod collectors;
 mod contact;
+#[cfg(feature = "debug-renderer")]
+mod draw;
 mod ground;
 mod move_shape;
 mod shape_and_body;
@@ -137,6 +139,8 @@ pub struct CharacterVirtual {
     max_hits_exceeded: bool,
     user_data: u64,
     inner_body_id: BodyID,
+    #[cfg(feature = "debug-renderer")]
+    drawing: draw::CharacterDrawing,
 }
 
 impl CharacterVirtual {
@@ -192,6 +196,8 @@ impl CharacterVirtual {
             max_hits_exceeded: false,
             user_data,
             inner_body_id: BodyID::INVALID,
+            #[cfg(feature = "debug-renderer")]
+            drawing: Default::default(),
         };
 
         if let Some(shape) = &settings.inner_body_shape {

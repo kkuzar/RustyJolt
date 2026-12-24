@@ -13,6 +13,9 @@ mod settings;
 mod triangles;
 mod walk;
 
+#[cfg(feature = "debug-renderer")]
+mod draw;
+
 use self::materials::{MAX_MATERIALS, Materials};
 use self::samples::*;
 use super::base::invalid;
@@ -52,6 +55,9 @@ pub struct HeightFieldShape {
     materials: RwLock<Materials>,
     /// Only one thread at a time changes the heights.
     edit: Mutex<()>,
+    /// What was drawn: not part of a clone or of the saved data.
+    #[cfg(feature = "debug-renderer")]
+    draw_cache: crate::shape::draw::DrawCache<bool, std::sync::Arc<[rustyjolt_debug::GeometryRef]>>,
 }
 
 /// The bits of a sample ID: X, Y and the triangle.
@@ -107,6 +113,8 @@ impl HeightFieldShape {
             data: Data::default(),
             materials: RwLock::new(Materials::default()),
             edit: Mutex::new(()),
+            #[cfg(feature = "debug-renderer")]
+            draw_cache: Default::default(),
         }
     }
 
@@ -426,6 +434,9 @@ impl HeightFieldShape {
             data: if self.data.is_empty() { Data::default() } else { Data::new(sizes, &bytes) },
             materials: RwLock::new(self.materials().clone()),
             edit: Mutex::new(()),
+            // As in C++ the clone has the batches
+            #[cfg(feature = "debug-renderer")]
+            draw_cache: self.draw_cache.copied(),
         }
     }
 

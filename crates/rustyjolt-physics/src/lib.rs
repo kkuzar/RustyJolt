@@ -41,6 +41,8 @@ mod contact_constraint_manager;
 mod contact_listener;
 mod contact_setup;
 mod contact_solver;
+#[cfg(feature = "debug-renderer")]
+mod draw;
 mod estimate_collision_response;
 pub mod hair;
 mod internal_edge_removing_collector;
@@ -133,6 +135,6 @@ pub use {
     estimate_collision_response::*, narrow_phase_query::*,
 };
 
-// Empty until its package is merged
-#[allow(unused_imports)]
+#[cfg(feature = "debug-renderer")]
+pub use draw::{BodyDrawFilter, BodyDrawSettings, EShapeColor, draw_submerged_volumes};
 pub use physics_scene::*;

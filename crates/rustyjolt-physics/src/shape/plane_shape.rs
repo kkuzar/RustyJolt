@@ -132,7 +132,7 @@ impl PlaneShape {
     }
 
     /// The corners of the square of the plane.
-    fn get_vertices(&self) -> [Vec3; 4] {
+    pub(super) fn get_vertices(&self) -> [Vec3; 4] {
         let normal = self.plane.get_normal();
         get_square(-normal * self.plane.get_constant(), normal, self.half_extent)
     }

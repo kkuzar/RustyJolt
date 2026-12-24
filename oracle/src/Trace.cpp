@@ -31,30 +31,6 @@ using namespace std;
 #include <PerformanceTest/CharacterVirtualScene.h>
 #include "SceneFile.h"
 
-static int sFill = -1;
-
-/// Fills all new memory with one byte, so that two runs with different bytes show which state bytes are garbage
-void InstallFillAllocator(int inFill)
-{
-	sFill = inFill;
-	Allocate = [](size_t inSize) { void *p = malloc(inSize); memset(p, sFill, inSize); return p; };
-	Reallocate = [](void *inBlock, size_t inOldSize, size_t inNewSize) {
-		void *p = realloc(inBlock, inNewSize);
-		if (inNewSize > inOldSize)
-			memset(static_cast<char *>(p) + inOldSize, sFill, inNewSize - inOldSize);
-		return p;
-	};
-	Free = [](void *inBlock) { free(inBlock); };
-	AlignedAllocate = [](size_t inSize, size_t inAlignment) {
-		void *p = nullptr;
-		if (posix_memalign(&p, inAlignment < sizeof(void *)? sizeof(void *) : inAlignment, inSize) != 0)
-			abort();
-		memset(p, sFill, inSize);
-		return p;
-	};
-	AlignedFree = [](void *inBlock) { free(inBlock); };
-}
-
 /// Logs the callbacks of one step. Threads call them in any order, so the log is sorted. The words of an entry:
 /// - contact validate (0): body 1, sub shape 1, body 2, sub shape 2, base offset, point on 1, point on 2, penetration
 ///   axis, depth, face of shape 1 and of shape 2 (each: number of points, points)
