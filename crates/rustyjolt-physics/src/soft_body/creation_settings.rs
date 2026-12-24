@@ -25,7 +25,7 @@ pub struct SoftBodyCreationSettings {
     pub object_layer: ObjectLayer,
     /// The group, which can also decide that.
     pub collision_group: CollisionGroup,
-    /// The number of solver iterations.
+    /// The number of solver iterations. A huge number makes a step slow: the values of saved data are not checked.
     pub num_iterations: u32,
     /// dv/dt = -linear_damping * v.
     pub linear_damping: f32,

@@ -12,7 +12,7 @@ mod scene;
 
 use rustyjolt_compute::cpu::ComputeSystemCPU;
 use rustyjolt_compute::*;
-use rustyjolt_geometry::IndexedTriangleNoMaterial;
+use rustyjolt_geometry::{IndexedTriangle, IndexedTriangleNoMaterial, Plane};
 use rustyjolt_math::{Float3, Mat44, Quat, RVec3, UVec4, Vec3};
 use rustyjolt_physics::hair::SkinWeight;
 use rustyjolt_physics::hair::*;
@@ -252,6 +252,78 @@ fn object_stream_physics_scene() {
                 }
             });
         }
+    }
+}
+
+/// A scene with the shapes that the scenes above do not have.
+fn shape_scene() -> PhysicsScene {
+    let vertices = vec![
+        Float3::new(-4.0, 0.0, -4.0),
+        Float3::new(-4.0, 0.0, 4.0),
+        Float3::new(4.0, 0.5, 4.0),
+        Float3::new(4.0, 0.0, -4.0),
+    ];
+    let triangles = vec![IndexedTriangle::new(0, 1, 2, 0, 0), IndexedTriangle::new(0, 2, 3, 0, 0)];
+    let samples = (0..16).map(|i| (i % 3) as f32 * 0.25).collect();
+    let offset = Vec3::new(-6.0, -1.0, -6.0);
+    let fixed: [Arc<dyn ShapeSettings>; 3] = [
+        Arc::new(MeshShapeSettings::from_indexed(vertices, triangles, Vec::new())),
+        Arc::new(HeightFieldShapeSettings::new(samples, offset, Vec3::replicate(4.0), 4, Vec::new(), Vec::new())),
+        Arc::new(PlaneShapeSettings::new(Plane::new(Vec3::axis_y(), 2.0), None, 10.0)),
+    ];
+    let [a, b, c] = [Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.5, 0.0, -0.5)];
+    let moving: [Arc<dyn ShapeSettings>; 5] = [
+        Arc::new(CapsuleShapeSettings::new(0.5, 0.25, None)),
+        Arc::new(TaperedCapsuleShapeSettings::new(0.5, 0.2, 0.3, None)),
+        Arc::new(CylinderShapeSettings::new(0.5, 0.3, 0.05, None)),
+        Arc::new(TaperedCylinderShapeSettings::new(0.5, 0.2, 0.4, 0.05, None)),
+        Arc::new(TriangleShapeSettings::new(a, b, c, 0.05, None)),
+    ];
+    let mut scene = PhysicsScene::default();
+    for (i, shape) in fixed.into_iter().enumerate() {
+        let settings = BodyCreationSettings::with_shape_settings(
+            shape,
+            RVec3::zero(),
+            Quat::identity(),
+            EMotionType::Static,
+            NON_MOVING,
+        );
+        assert!(settings.get_shape().is_ok(), "fixed shape {i}");
+        scene.bodies.push(settings);
+    }
+    for (i, shape) in moving.into_iter().enumerate() {
+        let settings = BodyCreationSettings::with_shape_settings(
+            shape,
+            RVec3::zero() + Vec3::new(i as f32 - 2.0, 1.0, 0.0),
+            Quat::identity(),
+            EMotionType::Dynamic,
+            MOVING,
+        );
+        assert!(settings.get_shape().is_ok(), "moving shape {i}");
+        scene.bodies.push(settings);
+    }
+    scene
+}
+
+#[test]
+fn scene_of_shapes() {
+    let factory = factory();
+    let mut good = Vec::new();
+    shape_scene().save_binary_state(&mut good, true, true).unwrap();
+    damaged("shapes_binary", &good, |mut data| {
+        if let Ok(scene) = PhysicsScene::restore_from_binary_state(&mut StreamIn::new(&mut data, &factory)) {
+            use_scene(&scene);
+        }
+    });
+    for (name, stream_type) in [("shapes_text", EStreamType::Text), ("shapes_object", EStreamType::Binary)] {
+        let mut good = Vec::new();
+        write_object(&shape_scene(), stream_type, &mut good).unwrap();
+        damaged(name, &good, |data| {
+            if let Ok(scene) = read_object_complete::<PhysicsScene>(data, &factory) {
+                use_scene(&scene);
+                let _ = write_object(&*scene, stream_type, &mut Vec::new());
+            }
+        });
     }
 }
 
