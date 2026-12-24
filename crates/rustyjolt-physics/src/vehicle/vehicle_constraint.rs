@@ -307,7 +307,7 @@ impl Vehicle {
         &self.anti_roll_bars
     }
 
-    /// The anti-roll bars. Their wheel indices must stay valid.
+    /// The anti-roll bars. Their wheel indices must stay valid. To add bars, use the settings.
     pub fn get_anti_roll_bars_mut(&mut self) -> &mut [VehicleAntiRollBar] {
         &mut self.anti_roll_bars
     }
