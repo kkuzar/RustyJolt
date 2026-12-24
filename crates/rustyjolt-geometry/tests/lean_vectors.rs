@@ -47,7 +47,7 @@ fn floats(text: &str) -> Vec<f32> {
 
 #[test]
 fn triangle_trees_are_equal_to_the_model() {
-    let (mut num_cases, mut num_nodes, mut num_queries) = (0, 0, 0);
+    let (mut num_cases, mut num_equal, mut num_nodes, mut num_queries) = (0, 0, 0, 0);
     for case in include_str!("../../../proofs/vectors/triangle_tree.txt").split("case ").skip(1) {
         let mut lines = case.lines();
         let (max_triangles_per_leaf, triangles) = lines.next().unwrap().split_once(' ').unwrap();
@@ -58,8 +58,13 @@ fn triangle_trees_are_equal_to_the_model() {
         let triangles: Vec<_> =
             (0..vertices.len() as u32 / 3).map(|i| IndexedTriangle::new(3 * i, 3 * i + 1, 3 * i + 2, 0, i)).collect();
         let max_triangles_per_leaf = max_triangles_per_leaf.parse().unwrap();
-        let tree =
-            TriangleTree::new(&vertices, &triangles, TriangleSplitter::Mean, max_triangles_per_leaf, true).unwrap();
+        let new = |splitter| TriangleTree::new(&vertices, &triangles, splitter, max_triangles_per_leaf, true).unwrap();
+        let tree = new(TriangleSplitter::Mean);
+        // Both splitters find no split when all triangles are equal
+        if vertices.len() > 3 && vertices.chunks(3).all(|v| v == &vertices[..3]) {
+            assert_eq!(new(TriangleSplitter::Binning).as_bytes(), tree.as_bytes());
+            num_equal += 1;
+        }
 
         let everything = AABox::new(Vec3::replicate(-1.0e30), Vec3::replicate(1.0e30));
         let visits = walk(&tree, everything);
@@ -74,6 +79,6 @@ fn triangle_trees_are_equal_to_the_model() {
         }
         num_cases += 1;
     }
-    assert_eq!((num_cases, num_queries), (8, 80));
+    assert_eq!((num_cases, num_equal, num_queries), (8, 1, 80));
     assert!(num_nodes > 60);
 }

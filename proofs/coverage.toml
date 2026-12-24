@@ -107,16 +107,18 @@ functions = [
     "TriangleTree::new: which nodes, boxes and leaves it writes",
     "TriangleTree::continue_walk, ChildrenToVisit::from_hits",
 ]
-link = "crates/rustyjolt-geometry/tests/lean_vectors.rs compares 8 trees of the Mean splitter, with the places on the stack, and 80 box queries with proofs/vectors/triangle_tree.txt"
+link = "crates/rustyjolt-geometry/tests/lean_vectors.rs compares 8 trees of the Mean splitter, one of them also with Binning, with the places on the stack, and 80 box queries with proofs/vectors/triangle_tree.txt"
 assumptions = [
-    "never_smaller: packing a box as half floats and reading it again never makes it smaller. Kani proves this for encode_node and decode_node and all finite floats (triangle_tree_node_bounds). The model proves it only for its own packing of whole numbers.",
-    "A coordinate is a whole number, so there is no NaN. The splitter can choose any split, also none, so the theorems are for Binning and Mean.",
+    "never_smaller, for boxes_contain and the queries: packing a box as half floats and reading it again never makes it smaller. Kani proves this for encode_node and decode_node and all finite floats (triangle_tree_node_bounds). The model proves it only for its own packing of whole numbers.",
+    "A coordinate is a whole number, so there is no NaN and no infinity. Rust packs a maximum above 65504 as infinity, and a minimum below -65504 as minus infinity.",
+    "The splitter can choose any split, also none, so the theorems are for Binning and Mean.",
     "The mesh has a triangle, and a leaf may have at least one: TriangleTree::new gives an error otherwise.",
     "For stack_fits and walk_ends: the tree has at most 42 levels of nodes. boxes_contain proves this for new; decode_nodes tests it for saved bytes, which is not in the model.",
-    "For the queries: the test misses no box that touches what the query looks for, and the walk does not stop early.",
+    "For the queries: the test misses no box that touches what the query looks for, and depends only on the box. The walk does not stop early, and should_visit_node is always true.",
+    "For walk_ends: which children to visit, and their order, depends only on the boxes of the node, by a rule that does not change during the walk. should_visit_node is always true.",
 ]
 not_proved = [
-    "How find_split_binning and find_split_mean choose. The vectors compare only Mean, and the golden file geom.triangle_tree compares both with C++.",
+    "How find_split_binning and find_split_mean choose. The vectors compare Mean, and Binning only where all triangles are equal; the golden file geom.triangle_tree compares both with C++.",
     "The bytes: offsets, properties, block IDs, and decode_nodes. A node in the model contains its children. Kani proves the packing of the properties.",
     "The triangles in a leaf: their vertices are rounded when they are packed, so a triangle can go a little out of its box. That a hit in a visited leaf is found is not proved.",
     "Rays and casts: that their float tests miss no box, from_distances, and that should_visit_node drops only what is too far. stack_fits holds for them too.",
@@ -142,15 +144,15 @@ claim = "In a tree of at most 42 levels, the 4 places that a node needs are alwa
 
 [[model.theorem]]
 name = "TriangleTree.walk_ends"
-claim = "In such a tree, a walk that does not stop early ends, and visits the same leaves in the same order as a recursion without a stack."
+claim = "In such a tree, a walk with a fixed rule for the children, that skips no node on the stack and does not stop early, ends and visits the same leaves in the same order as a recursion without a stack."
 
 [[model.theorem]]
 name = "TriangleTree.query_finds"
-claim = "A walk visits the leaf of each triangle whose box touches what the query looks for."
+claim = "In a tree that new makes, a walk with a fixed test of the boxes, that skips no node on the stack, visits the leaf of each triangle whose box touches what the query looks for."
 
 [[model.theorem]]
 name = "TriangleTree.box_query_finds"
-claim = "A walk with aabox4_vs_box visits the leaf of each triangle whose box overlaps."
+claim = "In a tree that new makes, a walk with aabox4_vs_box, that skips no node on the stack, visits the leaf of each triangle whose box overlaps."
 
 [[model.theorem]]
 name = "TriangleTree.packHalf_contains"
