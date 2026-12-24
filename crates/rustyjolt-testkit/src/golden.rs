@@ -42,7 +42,8 @@ impl Golden {
 
     fn parse(module: &str, bytes: &[u8]) -> Self {
         assert!(bytes.starts_with(b"JGV1") && bytes.len().is_multiple_of(4), "{module}: not a JGV1 file");
-        let words: Vec<u32> = bytes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let words: Vec<u32> =
+            bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let mut at = 1;
         let mut take = |n: usize| {
             at += n;

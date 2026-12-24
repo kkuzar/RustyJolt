@@ -20,7 +20,7 @@ fn assets() -> &'static [Vec<Vec3>] {
     ASSETS.get_or_init(|| {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../legacy/Assets/convex_hulls.bin");
         let bytes = std::fs::read(path).unwrap();
-        let mut words = bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let mut words = bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         let mut clouds = Vec::new();
         while let Some(length) = words.next() {
             let mut float = || f32::from_bits(words.next().unwrap());
