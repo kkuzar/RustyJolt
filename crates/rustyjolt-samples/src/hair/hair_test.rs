@@ -10,7 +10,9 @@ use crate::random::pow;
 use crate::{Error, PreUpdateParams, Sample, SampleContext, Setting, Value, layers};
 use rustyjolt_debug::{CastShadow, CullMode, DrawMode, Geometry, Vertex};
 use rustyjolt_math::{Color, Float2, Float3, Mat44, RMat44, RVec3, Vec3, std_max, std_min};
-use rustyjolt_physics::hair::{Gradient, HairSettings, Material, SStrand, SVertex};
+use rustyjolt_physics::hair::{
+    ERenderStrandColor, Gradient, HairDrawSettings, HairSettings, Material, SStrand, SVertex,
+};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -54,7 +56,7 @@ struct Options {
     skin_global_pose: Gradient,
     draw_simulation_strand_begin: i32,
     draw_simulation_strand_count: i32,
-    // What `Hair::Draw` gets: the menu has them, and nothing reads them until it is ported
+    // What `Hair::draw` gets
     draw: [bool; 10],
     render_strand_color: usize,
     draw_initial_gravity: bool,
@@ -73,6 +75,40 @@ const DRAW_NAMES: [&str; 10] = [
     "Draw Skin Points",
     "Draw Render Strands",
 ];
+
+impl Options {
+    /// The draw settings of `HairTest::PrePhysicsUpdate`.
+    fn draw_settings(&self) -> HairDrawSettings {
+        let [rods, unloaded, velocity, angular, orientations, neutral, density, grid_velocity, skin, render] =
+            self.draw;
+        let colors = [
+            ERenderStrandColor::PerRenderStrand,
+            ERenderStrandColor::PerSimulatedStrand,
+            ERenderStrandColor::GravityFactor,
+            ERenderStrandColor::WorldTransformInfluence,
+            ERenderStrandColor::GridVelocityFactor,
+            ERenderStrandColor::GlobalPose,
+            ERenderStrandColor::SkinGlobalPose,
+        ];
+        let begin = self.draw_simulation_strand_begin as u32;
+        HairDrawSettings {
+            simulation_strand_begin: begin,
+            simulation_strand_end: begin.wrapping_add(self.draw_simulation_strand_count as u32),
+            draw_rods: rods,
+            draw_unloaded_rods: unloaded,
+            draw_vertex_velocity: velocity,
+            draw_angular_velocity: angular,
+            draw_orientations: orientations,
+            draw_neutral_density: neutral,
+            draw_grid_density: density,
+            draw_grid_velocity: grid_velocity,
+            draw_skin_points: skin,
+            draw_render_strands: render,
+            draw_initial_gravity: self.draw_initial_gravity,
+            render_strand_color: colors.get(self.render_strand_color).copied().unwrap_or_default(),
+        }
+    }
+}
 
 impl Default for Options {
     fn default() -> Self {
@@ -320,6 +356,8 @@ impl Sample for HairTest {
     fn pre_physics_update(&mut self, context: &mut SampleContext, params: &PreUpdateParams) {
         let Some(simulation) = &self.simulation else { return };
 
+        simulation.draw(&self.options.draw_settings(), context);
+
         // Get skinned vertices
         let neck_transform = simulation.hair.get_world_transform();
         if self.options.draw_head_mesh {
@@ -419,9 +457,13 @@ impl Sample for HairTest {
         settings.push(float("Grid Density Force Factor", &mut o.grid_density_force_factor, 0.0, 10.0, 0.1));
         settings.extend(gradient("Global Pose", &mut o.global_pose, 1.0, 0.001));
         settings.extend(gradient("Skin Global Pose", &mut o.skin_global_pose, 1.0, 0.001));
-        if num_sim_strands > 1 {
+        // As C++, a restart keeps the first strand: the menu has it also before `initialize` knows the strands, so that
+        // it gets the old value
+        if num_sim_strands != 1 {
             let begin = &mut o.draw_simulation_strand_begin;
-            settings.push(int("Draw Simulation Strand Begin", begin, 0, num_sim_strands - 1));
+            settings.push(int("Draw Simulation Strand Begin", begin, 0, (num_sim_strands - 1).max(0)));
+        }
+        if num_sim_strands > 1 {
             let count = &mut o.draw_simulation_strand_count;
             settings.push(int("Draw Simulation Strand Count", count, 1, num_sim_strands));
         }

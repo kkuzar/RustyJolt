@@ -12,17 +12,17 @@ mod hair_collision_test;
 mod hair_gravity_preload_test;
 mod hair_test;
 
-use crate::Error;
 use crate::registry::{Entry, Port};
+use crate::{Error, SampleContext};
 pub(crate) use groom_file::use_test_grooms;
 use rustyjolt_compute::cpu::ComputeSystemCPU;
 use rustyjolt_compute::{ComputeQueue, ComputeSystem};
 use rustyjolt_math::{Mat44, Quat, RVec3};
-use rustyjolt_physics::hair::{Hair, HairError, HairSettings, HairShaders, Material, hair_register_shaders};
+use rustyjolt_physics::hair::{
+    Hair, HairDrawSettings, HairError, HairSettings, HairShaders, Material, hair_register_shaders,
+};
 use rustyjolt_physics::{ObjectLayer, PhysicsSystem, StateRecorder};
 use std::sync::Arc;
-
-const NO_DRAW: &str = "Hair::draw is not ported yet";
 
 /// One hair and what updates it. C++: `mHair`, `mHairShaders`, `mComputeSystem` and `mComputeQueue`.
 struct Simulation {
@@ -66,6 +66,11 @@ impl Simulation {
         self.error = self.update(delta_time, joint_to_hair, joints, world).err();
     }
 
+    /// `Hair::Draw` of the hair as the last update left it.
+    fn draw(&self, settings: &HairDrawSettings, context: &SampleContext) {
+        self.hair.draw(settings, &*context.renderer);
+    }
+
     fn status(&self) -> String {
         self.error.as_ref().map_or_else(String::new, ToString::to_string)
     }
@@ -99,17 +104,17 @@ impl Simulation {
 }
 
 pub(crate) const SAMPLES: &[Entry] = &[
-    Entry::new("HairTest", "Hair", Port::State(|| Box::<hair_test::HairTest>::default(), NO_DRAW), "Hair demo."),
+    Entry::new("HairTest", "Hair", Port::Equal(|| Box::<hair_test::HairTest>::default()), "Hair demo."),
     Entry::new(
         "HairCollisionTest",
         "Hair Collision",
-        Port::State(|| Box::<hair_collision_test::HairCollisionTest>::default(), NO_DRAW),
+        Port::Equal(|| Box::<hair_collision_test::HairCollisionTest>::default()),
         "Hair collision demo.",
     ),
     Entry::new(
         "HairGravityPreloadTest",
         "Hair Gravity Preload",
-        Port::State(|| Box::<hair_gravity_preload_test::HairGravityPreloadTest>::default(), NO_DRAW),
+        Port::Equal(|| Box::<hair_gravity_preload_test::HairGravityPreloadTest>::default()),
         "Hair gravity preloading demo. This prevents the hair from sagging at the start of the simulation.\nNote: Not fully functional!",
     ),
 ];
@@ -229,6 +234,11 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         missing_and_hostile_grooms(&folder);
         SAMPLES.iter().for_each(|entry| try_menu(entry.class));
+
+        // As C++, a restart keeps the first strand to draw
+        let runner = set(start("HairTest").ok().unwrap(), "Draw Simulation Strand Begin", 2.0).ok().unwrap();
+        let mut runner = runner.restart().ok().unwrap();
+        assert_eq!(value(&mut runner, "Draw Simulation Strand Begin"), 2.0);
 
         // A slider changes the running hair, and a scene starts it again
         let collide = |iterations| {

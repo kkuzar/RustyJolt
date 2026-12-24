@@ -6,7 +6,7 @@
 use crate::hair::Simulation;
 use crate::{Error, PreUpdateParams, Sample, SampleContext, Setting, Value, layers};
 use rustyjolt_math::{Float3, Float4, JPH_PI, Mat44, Quat, RVec3, Vec3, cos, sin};
-use rustyjolt_physics::hair::{Gradient, HairSettings, Material, SStrand, SVertex};
+use rustyjolt_physics::hair::{Gradient, HairDrawSettings, HairSettings, Material, SStrand, SVertex};
 
 /// C++: `sScenes`
 const SCENES: [&str; 3] = ["Zig Zag", "Helix", "Horizontal Bar"];
@@ -97,6 +97,11 @@ impl Sample for HairGravityPreloadTest {
     }
 
     fn pre_physics_update(&mut self, context: &mut SampleContext, params: &PreUpdateParams) {
+        if let Some(simulation) = &self.simulation {
+            let settings = HairDrawSettings { draw_unloaded_rods: true, ..Default::default() };
+            simulation.draw(&settings, context);
+        }
+
         // Update the hair
         if let Some(simulation) = &mut self.simulation {
             simulation.step(params.delta_time, Mat44::identity(), None, &context.system);
