@@ -8,11 +8,11 @@
 //! The picture of the world is in the golden files too. It is not compared yet, because the bodies and constraints cannot
 //! draw themselves yet.
 
-use crate::{Create, Entry, KeyScript, Port, Runner};
+use crate::{Create, Entry, KeyScript, Port, Runner, find};
 use rustyjolt_core::{HASH_SEED, JobSystemThreadPool, hash_bytes};
 use rustyjolt_debug::{Command, DebugRenderer, DebugRendererRecorder};
 use rustyjolt_math::Vec3;
-use rustyjolt_physics::{EPhysicsUpdateError, StateRecorder};
+use rustyjolt_physics::{EPhysicsUpdateError, PhysicsScene, StateRecorder};
 use rustyjolt_stream::BinaryState;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,6 +31,12 @@ pub fn golden_folder() -> PathBuf {
     oracle_folder().join("golden").join(if cfg!(feature = "double-precision") { "d" } else { "f" })
 }
 
+fn keys() -> Result<KeyScript, String> {
+    let path = oracle_folder().join("keys.txt");
+    let keys = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    KeyScript::parse(&keys)
+}
+
 /// Runs a sample from its start and gives the state and the drawing of each frame to `frame`, until it fails.
 pub fn run(
     create: Create,
@@ -38,9 +44,7 @@ pub fn run(
     num_threads: usize,
     mut frame: impl FnMut(u32, &[u8], &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    let path = oracle_folder().join("keys.txt");
-    let keys = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let keys = KeyScript::parse(&keys)?;
+    let keys = keys()?;
     let pool = JobSystemThreadPool::new(Some(num_threads.saturating_sub(1))).map_err(|e| e.to_string())?;
     let renderer = Arc::new(DebugRendererRecorder::new());
     let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string())?;
@@ -67,6 +71,34 @@ fn without_negative_zeros(mut drawing: &[u8]) -> std::io::Result<Vec<u8>> {
         command.write(&mut result);
     }
     Ok(result)
+}
+
+/// What a frame draws, without the meshes that are new in it.
+fn last_frame(mut drawing: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut result = Vec::new();
+    while let Some(command) = Command::read(&mut drawing)? {
+        if matches!(command, Command::EndFrame(_)) {
+            command.write(&mut result);
+        }
+    }
+    Ok(result)
+}
+
+/// Writes `snapshot.bin` in the current folder for `LoadSnapshotTest`: the world of `SimpleTest` after all frames, as the
+/// program of C++ does.
+pub fn write_snapshot() -> Result<(), String> {
+    let create = find("SimpleTest").and_then(Entry::create).ok_or("SimpleTest is not ported")?;
+    let pool = JobSystemThreadPool::new(Some(0)).map_err(|e| e.to_string())?;
+    let renderer = Arc::new(DebugRendererRecorder::new());
+    let mut runner = Runner::new(create, pool.job_system(), renderer).map_err(|e| e.to_string())?;
+    for _ in 0..NUM_FRAMES {
+        runner.step(Default::default(), |_| ());
+    }
+    let mut scene = PhysicsScene::default();
+    scene.from_physics_system(&runner.context().system).map_err(|e| format!("{e:?}"))?;
+    let mut data = Vec::new();
+    scene.save_binary_state(&mut data, true, true).map_err(|e| e.to_string())?;
+    std::fs::write("snapshot.bin", data).map_err(|e| format!("snapshot.bin: {e}"))
 }
 
 /// The bytes of a step of `jolt-oracle trace` without callbacks, then what the sample saves.
@@ -117,5 +149,93 @@ pub fn check(entry: &Entry) -> Result<(), String> {
         compare("state", index, index, state)?;
         if with_drawing { compare("drawing", index, NUM_FRAMES + index, drawing) } else { Ok(()) }
     })?;
-    run(create, NUM_FRAMES_THREADS, 4, |index, state, _| compare("state with 4 threads", index, index, state))
+    run(create, NUM_FRAMES_THREADS, 4, |index, state, _| compare("state with 4 threads", index, index, state))?;
+    if NOT_REPEATABLE.contains(&entry.class) || !create().is_deterministic() {
+        return Ok(());
+    }
+    check_restore(create, !DRAWING_NOT_REPEATABLE.contains(&entry.class))
+}
+
+/// Samples that C++ calls deterministic, but whose run after a restore differs from the run before it in C++ too. The
+/// states of both were compared byte for byte.
+const NOT_REPEATABLE: [&str; 5] = [
+    "CharacterGatheringTest",
+    "ConstraintVsCOMChangeTest",
+    "MutableCompoundShapeTest",
+    "SoftBodyCosseratRodConstraintTest",
+    "TankTest",
+];
+
+/// Samples whose states repeat after a restore, but whose drawing does not, in C++ too: they draw what they do not save.
+const DRAWING_NOT_REPEATABLE: [&str; 11] = [
+    "BroadPhaseInsertionTest",
+    "ConvexHullShrinkTest",
+    "ConvexHullTest",
+    "InteractivePairsTest",
+    "ModifyMassTest",
+    "MotorcycleTest",
+    "ShapeFilterTest",
+    "SimCollideBodyVsBodyTest",
+    "SoftBodyCustomUpdateTest",
+    "VehicleConstraintTest",
+    "VehicleStressTest",
+];
+
+/// Why [`check`] does not compare a restore of this sample, if it does not.
+pub fn restore_note(entry: &Entry) -> Option<&'static str> {
+    let create = entry.create()?;
+    if NOT_REPEATABLE.contains(&entry.class) {
+        Some("restore not compared: C++ differs too")
+    } else {
+        let drawing = DRAWING_NOT_REPEATABLE.contains(&entry.class);
+        let drawing = drawing.then_some("drawing after a restore not compared: C++ differs too");
+        if create().is_deterministic() { drawing } else { Some("restore not compared: not deterministic") }
+    }
+}
+
+/// Saves the state, runs on, restores it and runs the same frames again, which must give the same states and draw the same.
+/// No golden file sees `restore_state` of a sample. C++ has "Check Determinism" for the states, and skips the same samples.
+fn check_restore(create: Create, with_drawing: bool) -> Result<(), String> {
+    /// The frames at which the state is saved, and how many run before it is restored.
+    const SAVES: [u32; 3] = [100, 250, 400];
+    const FRAMES: u32 = 70;
+
+    let keys = keys()?;
+    let pool = JobSystemThreadPool::new(Some(0)).map_err(|e| e.to_string())?;
+    let renderer = Arc::new(DebugRendererRecorder::new());
+    let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string())?;
+    let step = |runner: &mut Runner, index| {
+        runner.step(keys.at(index), |_| ());
+        renderer.end_frame();
+        (&*renderer as &dyn DebugRenderer).next_frame();
+        let drawing = last_frame(&renderer.take_bytes()).map_err(|e| format!("Cannot read the drawing: {e}"))?;
+        let mut state = StateRecorder::default();
+        runner.save_state(&mut state).map_err(|e| format!("Cannot save the state: {e}"))?;
+        Ok::<_, String>((state, drawing))
+    };
+    let mut index = 0;
+    for save in SAVES {
+        while index < save {
+            step(&mut runner, index)?;
+            index += 1;
+        }
+        let mut saved = StateRecorder::default();
+        runner.save_state(&mut saved).map_err(|e| format!("Cannot save the state: {e}"))?;
+        let frames = save..save + FRAMES;
+        let first = frames.clone().map(|i| step(&mut runner, i)).collect::<Result<Vec<_>, _>>()?;
+        runner.restore_state(&mut saved).map_err(|e| format!("Cannot restore the state of frame {save}: {e}"))?;
+        for (i, first) in frames.zip(first) {
+            let (state, drawing) = step(&mut runner, i)?;
+            let what = if !state.is_equal(&first.0) {
+                "state"
+            } else if with_drawing && drawing != first.1 {
+                "drawing"
+            } else {
+                continue;
+            };
+            return Err(format!("the {what} of frame {i} differs after the state of frame {save} is restored"));
+        }
+        index = save + FRAMES;
+    }
+    Ok(())
 }

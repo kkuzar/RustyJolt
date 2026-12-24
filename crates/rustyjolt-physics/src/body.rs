@@ -733,9 +733,9 @@ impl<'a> BodyRef<'a> {
         let index = self.get_index_in_active_bodies_internal();
         debug_assert!(index != Body::INACTIVE_INDEX, "body 1 must be active");
 
-        // The pair (A, B) must collide and (B, A) not, or the collision is handled twice. A is active. An inactive or static
-        // B has the highest index, so A < B. When B becomes active now, it gets an index at the end of the list, so A < B
-        // stays true. If both are active, one of the two orders has A < B. If A is B, neither has.
+        // The pair (A, B) must collide and (B, A) not, or the collision is handled twice. A is active. An inactive B
+        // has the highest index, so A < B. When B becomes active now, it gets an index at the end of the list, so A < B
+        // stays true. If both are active, also when one is static, one of the two orders has A < B. If A is B, neither has.
         const { assert!(Body::INACTIVE_INDEX == u32::MAX) };
         if !body2.is_soft_body() && index >= body2.get_index_in_active_bodies_internal() {
             return false;
