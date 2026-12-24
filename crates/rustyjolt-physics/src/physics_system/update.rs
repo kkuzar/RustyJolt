@@ -233,7 +233,7 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
             1,
             num_find_collisions_jobs + 2,
             |world, step, _| {
-                debug_assert_eq!(step.active_find_collision_jobs.0.load(Relaxed), 0);
+                debug_assert_eq!(step.active_find_collision_jobs.count(), 0);
                 let state = lock(&step.broad_phase_update).take();
                 world.shared.broad_phase.update_finalize(state.expect("the update is prepared"));
                 step.jobs.pre_integrate_velocity.remove_dependency();
@@ -246,7 +246,7 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
         }));
 
         // Waits for: apply gravity, determine active constraints, end of build, build islands
-        step.active_find_collision_jobs.0.store(u32::MAX >> (32 - num_find_collisions_jobs), Relaxed);
+        step.active_find_collision_jobs.set_first(num_find_collisions_jobs);
         let find_collisions = |i| {
             let num_dependencies = num_apply_gravity_jobs + num_determine_active_constraints_jobs + 2;
             let job = world.job(step, "FindCollisions", move |world, step, scope| {
@@ -321,7 +321,7 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
 
         // Waits for: find collisions, build islands from constraints, end of build
         jobs.finalize_islands.set(create.jobs("FinalizeIslands", 1, num_find_collisions_jobs + 2, |world, step, _| {
-            debug_assert_eq!(step.active_find_collision_jobs.0.load(Relaxed), 0);
+            debug_assert_eq!(step.active_find_collision_jobs.count(), 0);
             finalize_islands(world, step);
             step.jobs.solve_velocity_constraints.remove_dependency();
             step.jobs.body_set_island_index.remove_dependency();
