@@ -44,10 +44,13 @@ pub enum PhysicsSceneError {
 #[derive(Clone, Default)]
 pub struct PhysicsScene {
     /// The bodies.
+    /// C++: `PhysicsScene::GetNumBodies` is the length.
     pub bodies: Vec<BodyCreationSettings>,
     /// The constraints between them.
+    /// C++: `PhysicsScene::GetNumConstraints` is the length.
     pub constraints: Vec<ConnectedConstraint>,
     /// The soft bodies.
+    /// C++: `PhysicsScene::GetNumSoftBodies` is the length.
     pub soft_bodies: Vec<SoftBodyCreationSettings>,
 }
 

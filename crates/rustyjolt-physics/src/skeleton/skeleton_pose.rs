@@ -15,10 +15,13 @@ pub struct SkeletonPose {
     /// The skeleton, see [`set_skeleton`](Self::set_skeleton).
     pub skeleton: Option<Arc<Skeleton>>,
     /// An offset of the root, and so of all joints.
+    /// C++: `SkeletonPose::SetRootOffset`.
     pub root_offset: RVec3,
     /// The local space state of each joint.
+    /// C++: `SkeletonPose::GetJoint` is one element.
     pub joints: Vec<JointState>,
     /// The matrix of each joint, from joint space to model space.
+    /// C++: `SkeletonPose::GetJointMatrix` is one element.
     pub joint_matrices: Vec<Mat44>,
 }
 
