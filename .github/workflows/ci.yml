@@ -27,6 +27,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --features double-precision -- -D warnings
       - run: cargo clippy -p rustyjolt-physics --all-targets --features object-layer-32 -- -D warnings
+      - run: cargo clippy -p rustyjolt --all-targets --features debug-renderer,object-layer-32 -- -D warnings
       - run: cargo xtask manifest --check
       - name: Minimum supported Rust version
         run: rustup toolchain install 1.93 --profile minimal && cargo +1.93 check --workspace

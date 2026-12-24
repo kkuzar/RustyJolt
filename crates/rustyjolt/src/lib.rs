@@ -17,7 +17,8 @@
 //!
 //! # Example
 //!
-//! A sphere falls on a floor until it sleeps. `examples/` has more: listeners, a character, a vehicle, a ragdoll, and how to save and restore a state.
+//! A sphere falls on a floor until it sleeps. `examples/` has more: listeners, a character, a vehicle, a ragdoll, and how
+//! to save and restore a state.
 //!
 //! ```
 //! use rustyjolt::core::JobSystemThreadPool;
