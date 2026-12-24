@@ -297,20 +297,20 @@ impl Vec4 {
         Vec3([self.0[3], self.0[3], self.0[3], self.0[3]])
     }
 
-    /// The index of the first component that has the lowest value. 0 when a NaN hides it; C++ then gives 32.
+    /// The index of the first component that has the lowest value, or 32 when a NaN hides it.
     #[inline(always)]
     pub fn get_lowest_component_index(self) -> usize {
         let v = Self::min(self, self.swizzle::<1, 0, 3, 2>());
         let v = Self::min(v, v.swizzle::<2, 3, 0, 1>());
-        Self::equals(self, v).get_trues().trailing_zeros() as usize % 4
+        Self::equals(self, v).get_trues().trailing_zeros() as usize
     }
 
-    /// The index of the first component that has the highest value. 0 when a NaN hides it; C++ then gives 32.
+    /// The index of the first component that has the highest value, or 32 when a NaN hides it.
     #[inline(always)]
     pub fn get_highest_component_index(self) -> usize {
         let v = Self::max(self, self.swizzle::<1, 0, 3, 2>());
         let v = Self::max(v, v.swizzle::<2, 3, 0, 1>());
-        Self::equals(self, v).get_trues().trailing_zeros() as usize % 4
+        Self::equals(self, v).get_trues().trailing_zeros() as usize
     }
 
     /// Absolute value of each component. As with SSE4.1, -0 stays -0.
@@ -623,9 +623,9 @@ impl Vec4 {
     pub fn compress_unit_vector(self) -> u32 {
         const SCALE: f32 = MAX_VALUE as f32 / (2.0 * ONE_OVER_SQRT2);
 
-        // Store the sign bit
+        // Store the sign bit. With NaN the index can be 32, where C++ reads outside of the vector
         let mut v = self;
-        let max_element = v.abs().get_highest_component_index();
+        let max_element = v.abs().get_highest_component_index() % 4;
         let mut value = 0;
         if v[max_element] < 0.0 {
             value = 0x8000_0000;
@@ -763,7 +763,7 @@ mod proofs {
     fn vec4_compress_any_vector() {
         let v = Vec4::new(kani::any(), kani::any(), kani::any(), kani::any());
         let (highest, lowest) = (v.get_highest_component_index(), v.get_lowest_component_index());
-        assert!(highest < 4 && lowest < 4);
+        assert!((highest < 4 || highest == 32) && (lowest < 4 || lowest == 32));
         if (0..4).all(|i| !v[i].is_nan()) {
             assert!((0..4).all(|i| v[lowest] <= v[i] && v[i] <= v[highest]));
         }
