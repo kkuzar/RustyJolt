@@ -7,29 +7,43 @@
 use crate::types::*;
 use rustyjolt::core::{JobSystem, JobSystemThreadPool, hash_bytes};
 use rustyjolt::physics::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The seed of FNV-1a.
 const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
-/// Bodies that collide. All threads can use it at the same time; a call waits while a step runs.
+/// The number of the next world. Not from `rustyjolt::core::sync`: a `static` cannot have an atomic of loom.
+static NEXT_WORLD: AtomicU32 = AtomicU32::new(1);
+
+/// Bodies that collide. All threads can use it at the same time. While a step runs, all calls wait, except `gravity` and
+/// `set_gravity`.
 ///
-/// An ID names another body only after 256 bodies had the same place.
+/// The ID of a body has the number of its world, so another world does not know it. An ID names another body only after 256
+/// bodies had the same place. Do not save IDs: the next run or world gives others.
 #[derive(uniffi::Object)]
 pub struct World {
     system: PhysicsSystem,
     jobs: Arc<dyn JobSystem>,
     /// It has the threads.
     _pool: JobSystemThreadPool,
+    /// The upper half of its IDs.
+    number: u32,
     num_object_layers: usize,
     /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
     changes: Mutex<()>,
 }
 
 impl World {
+    /// The ID in the engine, if a body of this world can have it: the highest bit is only for the broad phase.
+    fn body_id(&self, id: u64) -> Result<BodyID> {
+        let is_valid = (id >> 32) as u32 == self.number && id as u32 & BodyID::BROAD_PHASE_BIT == 0;
+        if is_valid { Ok(BodyID::new(id as u32)) } else { Err(JoltError::NoSuchBody) }
+    }
+
     /// Changes a body that exists.
     fn change<R>(&self, id: u64, f: impl FnOnce(BodyInterface, BodyID) -> Result<R>) -> Result<R> {
-        let id = body_id(id)?;
+        let id = self.body_id(id)?;
         let _changes = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
         if self.system.get_body_lock_interface().read(id).is_none() {
             return Err(JoltError::NoSuchBody);
@@ -37,14 +51,21 @@ impl World {
         f(self.system.get_body_interface(), id)
     }
 
-    /// For a force or an impulse. A very light body gets an error, because its velocity would be infinite.
-    fn push(&self, id: u64, push: Vec3, f: impl FnOnce(BodyInterface, BodyID, rustyjolt::math::Vec3)) -> Result<()> {
-        let push = push.checked("the force or impulse")?;
+    /// Adds a force or an impulse. `old` has the forces that the next step already has.
+    fn push(
+        &self,
+        id: u64,
+        push: Vec3,
+        old: impl FnOnce(BodyRef) -> rustyjolt::math::Vec3,
+        f: impl FnOnce(BodyInterface, BodyID, rustyjolt::math::Vec3),
+    ) -> Result<()> {
+        let push = push.checked(f32::MAX.into(), "the force or impulse")?;
         self.change(id, |bodies, id| {
             let lock = self.system.get_body_lock_interface().read(id).ok_or(JoltError::NoSuchBody)?;
             let body = lock.body();
             if body.is_dynamic() {
-                Vec3::from(push * body.get_inverse_mass()).checked("the force or impulse for this mass")?;
+                let change = (old(body) + push) * body.get_inverse_mass();
+                Vec3::from(change).checked(MAX_SPEED, "the sum of the forces or the impulse, divided by the mass")?;
             }
             drop(lock);
             f(bodies, id, push);
@@ -99,16 +120,20 @@ impl World {
             system,
             jobs: pool.job_system(),
             _pool: pool,
+            number: NEXT_WORLD.fetch_add(1, Ordering::Relaxed),
             num_object_layers: layers.len(),
             changes: Mutex::default(),
         })
     }
 
-    /// Simulates `delta_time` seconds, at most 1, in 1 to 64 equal steps. Use one for each 1/60 of a second.
+    /// Simulates `delta_time` seconds, at most 1, in 1 to 64 equal steps. Use one for each 1/60 of a second. A step has at
+    /// least 1e-6 seconds; a `delta_time` of 0 moves nothing.
     #[uniffi::method(default(collision_steps = 1))]
     pub fn step(&self, delta_time: f32, collision_steps: u32) -> Result<()> {
-        check((0.0..=1.0).contains(&delta_time), "delta_time is not from 0 to 1")?;
         check((1..=64).contains(&collision_steps), "collision_steps is not from 1 to 64")?;
+        if delta_time != 0.0 {
+            check_range(delta_time, 1.0e-6 * collision_steps as f32..=1.0, "delta_time")?;
+        }
         match self.system.update(delta_time, collision_steps, &self.jobs) {
             EPhysicsUpdateError::NONE => Ok(()),
             EPhysicsUpdateError(flags) => Err(JoltError::StepIncomplete { flags }),
@@ -125,9 +150,9 @@ impl World {
         Ok(self.system.get_gravity().into())
     }
 
-    /// In m/s². Bodies that sleep do not wake up.
+    /// In m/s², at most 1e5. Bodies that sleep do not wake up.
     pub fn set_gravity(&self, gravity: Vec3) -> Result<()> {
-        self.system.set_gravity(gravity.checked("gravity")?);
+        self.system.set_gravity(gravity.checked(MAX_SPEED, "gravity")?);
         Ok(())
     }
 
@@ -142,7 +167,6 @@ impl World {
     /// Creates a body and returns its ID. It is not in the world before [`Self::add_body`].
     pub fn create_body(&self, settings: BodySettings) -> Result<u64> {
         check(usize::from(settings.object_layer) < self.num_object_layers, "the object layer does not exist")?;
-        let gravity_factor = Vec3 { x: settings.gravity_factor, ..Vec3::default() };
         let mut body = BodyCreationSettings::new(
             settings.shape.0.clone(),
             settings.position.checked("position")?,
@@ -150,15 +174,19 @@ impl World {
             settings.motion_type.into(),
             ObjectLayer(settings.object_layer),
         );
-        body.linear_velocity = settings.linear_velocity.checked("linear_velocity")?;
-        body.angular_velocity = settings.angular_velocity.checked("angular_velocity")?;
-        body.friction = positive(settings.friction, "friction")?;
-        body.restitution = positive(settings.restitution, "restitution")?;
-        body.gravity_factor = gravity_factor.checked("gravity_factor")?.get_x();
+        body.linear_velocity = settings.linear_velocity.checked(MAX_SPEED, "linear_velocity")?;
+        body.angular_velocity = settings.angular_velocity.checked(MAX_SPEED, "angular_velocity")?;
+        body.friction = check_range(settings.friction, 0.0..=MAX_FACTOR, "friction")?;
+        body.restitution = check_range(settings.restitution, 0.0..=MAX_FACTOR, "restitution")?;
+        body.gravity_factor = check_range(settings.gravity_factor, -MAX_FACTOR..=MAX_FACTOR, "gravity_factor")?;
         body.is_sensor = settings.is_sensor;
         body.allow_sleeping = settings.allow_sleeping;
         body.user_data = settings.user_data;
-        Ok(self.system.get_body_interface().create_body(&body)?.get_index_and_sequence_number().into())
+        if settings.motion_type == MotionType::Dynamic {
+            check_range(body.get_mass_properties()?.mass, 0.0..=MAX_MASS, "the mass")?;
+        }
+        let id = self.system.get_body_interface().create_body(&body)?.get_index_and_sequence_number();
+        Ok(u64::from(self.number) << 32 | u64::from(id))
     }
 
     /// Puts a body into the world.
@@ -190,7 +218,7 @@ impl World {
 
     /// What the body is doing.
     pub fn body_state(&self, id: u64) -> Result<BodyState> {
-        let lock = self.system.get_body_lock_interface().read(body_id(id)?).ok_or(JoltError::NoSuchBody)?;
+        let lock = self.system.get_body_lock_interface().read(self.body_id(id)?).ok_or(JoltError::NoSuchBody)?;
         let body = lock.body();
         Ok(BodyState {
             position: body.get_position().into(),
@@ -213,10 +241,10 @@ impl World {
         })
     }
 
-    /// Changes the velocities (m/s and rad/s), at most to the maximum of the body. A static body ignores it. A velocity that
-    /// is not 0 wakes the body up.
+    /// Changes the velocities (m/s and rad/s, at most 1e5). The body gets at most 500 m/s and about 47 rad/s. A static body
+    /// ignores it. A velocity that is not 0 wakes the body up.
     pub fn set_velocity(&self, id: u64, linear: Vec3, angular: Vec3) -> Result<()> {
-        let (linear, angular) = (linear.checked("linear")?, angular.checked("angular")?);
+        let (linear, angular) = (linear.checked(MAX_SPEED, "linear")?, angular.checked(MAX_SPEED, "angular")?);
         self.change(id, |bodies, id| {
             bodies.set_linear_and_angular_velocity(id, linear, angular);
             Ok(())
@@ -224,14 +252,16 @@ impl World {
     }
 
     /// Adds a force (N) at the center of mass for the next step, and wakes the body up. Only dynamic bodies use it.
+    /// All forces of a step give at most 1e5 m/s².
     pub fn add_force(&self, id: u64, force: Vec3) -> Result<()> {
-        self.push(id, force, |bodies, id, force| bodies.add_force(id, force, EActivation::Activate))
+        let add = |bodies: BodyInterface, id, force| bodies.add_force(id, force, EActivation::Activate);
+        self.push(id, force, |body| body.get_accumulated_force(), add)
     }
 
     /// Changes the velocity at once by an impulse (N s) at the center of mass, and wakes the body up. Only dynamic bodies
-    /// use it.
+    /// use it. It gives at most 1e5 m/s.
     pub fn add_impulse(&self, id: u64, impulse: Vec3) -> Result<()> {
-        self.push(id, impulse, |bodies, id, impulse| bodies.add_impulse(id, impulse))
+        self.push(id, impulse, |_| rustyjolt::math::Vec3::zero(), |bodies, id, impulse| bodies.add_impulse(id, impulse))
     }
 
     /// Wakes a body up.

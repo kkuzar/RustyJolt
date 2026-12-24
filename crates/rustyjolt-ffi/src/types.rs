@@ -5,11 +5,25 @@
 //! What crosses the border, and the checks of it.
 
 use rustyjolt::math;
-use rustyjolt::physics::{BodyID, BoxShape, CapsuleShape, CreateBodyError, EMotionType, ShapeError, SphereShape};
+use rustyjolt::physics::{BoxShape, CapsuleShape, CreateBodyError, EMotionType, ShapeError, SphereShape};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-/// The greatest size of a number. Its square fits into `f32`, and more has no use in a simulation.
-const LIMIT: f64 = 1.0e12;
+// The simulation multiplies these numbers and squares the result, which must fit into an `f32` (3.4e38). The largest
+// product is the friction of a contact: 4 points * friction * mass * restitution * 2 bodies * speed. The speed is that of
+// the edge of a body (47 rad/s * size) or of the forces (acceleration * gravity factor * 1 s), so the product is below
+// 1e19. `tests/world.rs` has the corners.
+
+/// For positions (m).
+const MAX_POSITION: f64 = 1.0e12;
+/// For speeds and accelerations (m/s, rad/s, m/s²).
+pub(crate) const MAX_SPEED: f64 = 1.0e5;
+/// For friction, restitution and the gravity factor.
+pub(crate) const MAX_FACTOR: f32 = 10.0;
+/// For the mass of a dynamic body (kg).
+pub(crate) const MAX_MASS: f32 = 1.0e9;
+/// For radii and half extents (m).
+const SIZES: RangeInclusive<f32> = 1.0e-4..=1.0e5;
 
 /// What went wrong.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
@@ -21,14 +35,14 @@ pub enum JoltError {
         /// Which one.
         text: String,
     },
-    /// The world has the maximum number of bodies.
+    /// The world has the maximum number of bodies, or its broad phase is full.
     TooManyBodies,
     /// The step is done, but it ignored some collisions: the limits in [`WorldSettings`] are too low.
     StepIncomplete {
         /// The bits of `EPhysicsUpdateError`: 1 and 4 for the contacts, 2 for the pairs of bodies.
         flags: u32,
     },
-    /// The system gave no thread or no memory.
+    /// The system gave no thread.
     System {
         /// Its message.
         text: String,
@@ -74,16 +88,14 @@ pub(crate) fn check(is_valid: bool, text: &str) -> Result<()> {
     if is_valid { Ok(()) } else { Err(invalid(text)) }
 }
 
-/// Also false for NaN.
-fn check_size(values: &[f64], name: &str) -> Result<()> {
-    check(values.iter().all(|v| v.abs() <= LIMIT), &format!("{name}: a number is not finite or above 1e12"))
+/// NaN is not in a range.
+pub(crate) fn check_range(value: f32, range: RangeInclusive<f32>, name: &str) -> Result<f32> {
+    check(range.contains(&value), &format!("{name} is not from {:e} to {:e}", range.start(), range.end()))?;
+    Ok(value)
 }
 
-/// A number that must not be negative.
-pub(crate) fn positive(value: f32, name: &str) -> Result<f32> {
-    check_size(&[value.into()], name)?;
-    check(value >= 0.0, &format!("{name} is negative"))?;
-    Ok(value)
+fn check_max(values: &[f64], max: f64, name: &str) -> Result<()> {
+    check(values.iter().all(|v| v.abs() <= max), &format!("{name}: a number is not finite or above {max:e}"))
 }
 
 /// A vector.
@@ -99,8 +111,8 @@ pub struct Vec3 {
 }
 
 impl Vec3 {
-    pub(crate) fn checked(self, name: &str) -> Result<math::Vec3> {
-        check_size(&[self.x, self.y, self.z].map(f64::from), name)?;
+    pub(crate) fn checked(self, max: f64, name: &str) -> Result<math::Vec3> {
+        check_max(&[self.x, self.y, self.z].map(f64::from), max, name)?;
         Ok(math::Vec3::new(self.x, self.y, self.z))
     }
 }
@@ -125,7 +137,7 @@ pub struct RVec3 {
 
 impl RVec3 {
     pub(crate) fn checked(self, name: &str) -> Result<math::RVec3> {
-        check_size(&[self.x, self.y, self.z], name)?;
+        check_max(&[self.x, self.y, self.z], MAX_POSITION, name)?;
         Ok(math::RVec3::new(self.x as math::Real, self.y as math::Real, self.z as math::Real))
     }
 }
@@ -153,7 +165,7 @@ pub struct Quat {
 
 impl Quat {
     pub(crate) fn checked(self) -> Result<math::Quat> {
-        check_size(&[self.x, self.y, self.z, self.w].map(f64::from), "rotation")?;
+        check_max(&[self.x, self.y, self.z, self.w].map(f64::from), 2.0, "rotation")?;
         let q = math::Quat::new(self.x, self.y, self.z, self.w);
         check(q.is_normalized(1.0e-5), "the length of the rotation is not 1")?;
         Ok(q)
@@ -222,7 +234,7 @@ pub struct WorldSettings {
 pub struct BodySettings {
     /// Many bodies can have the same shape.
     pub shape: Arc<Shape>,
-    /// How it moves.
+    /// How it moves. A dynamic body has a mass of at most 1e9 kg; the density is 1000 kg/m³.
     pub motion_type: MotionType,
     /// The index in [`WorldSettings::broad_phase_layers`].
     pub object_layer: u16,
@@ -238,13 +250,13 @@ pub struct BodySettings {
     /// In rad/s.
     #[uniffi(default)]
     pub angular_velocity: Vec3,
-    /// Usually from 0 to 1.
+    /// Usually from 0 to 1, at most 10.
     #[uniffi(default = 0.2)]
     pub friction: f32,
-    /// 0 does not bounce, 1 keeps the speed.
+    /// 0 does not bounce, 1 keeps the speed. At most 10.
     #[uniffi(default = 0.0)]
     pub restitution: f32,
-    /// A factor for the gravity.
+    /// A factor for the gravity, from -10 to 10.
     #[uniffi(default = 1.0)]
     pub gravity_factor: f32,
     /// It finds contacts, but nothing pushes it.
@@ -277,7 +289,7 @@ pub struct BodyState {
     pub user_data: u64,
 }
 
-/// A shape. It never changes, so all worlds and threads can share it.
+/// A shape, with radii and half extents from 1e-4 to 1e5 m. It never changes, so all worlds and threads can share it.
 #[derive(uniffi::Object)]
 pub struct Shape(pub(crate) rustyjolt::physics::Shape);
 
@@ -286,24 +298,25 @@ impl Shape {
     /// A sphere around the origin.
     #[uniffi::constructor]
     pub fn sphere(radius: f32) -> Result<Self> {
-        Ok(Self(SphereShape::new(positive(radius, "radius")?, None)?.into()))
+        Ok(Self(SphereShape::new(check_range(radius, SIZES, "radius")?, None)?.into()))
     }
 
     /// A box around the origin. The convex radius rounds its edges for the collision, but the box does not grow.
     #[uniffi::constructor(name = "box", default(convex_radius = 0.05))]
     pub fn new_box(half_extent: Vec3, convex_radius: f32) -> Result<Self> {
-        let half_extent = half_extent.checked("half_extent")?;
-        Ok(Self(BoxShape::new(half_extent, positive(convex_radius, "convex_radius")?, None)?.into()))
+        let Vec3 { x, y, z } = half_extent;
+        for size in [x, y, z] {
+            check_range(size, SIZES, "half_extent")?;
+        }
+        let convex_radius = check_range(convex_radius, 0.0..=*SIZES.end(), "convex_radius")?;
+        Ok(Self(BoxShape::new(math::Vec3::new(x, y, z), convex_radius, None)?.into()))
     }
 
     /// A cylinder along Y with half spheres at its ends. `half_height` is without them.
     #[uniffi::constructor]
     pub fn capsule(half_height: f32, radius: f32) -> Result<Self> {
-        Ok(Self(CapsuleShape::new(positive(half_height, "half_height")?, positive(radius, "radius")?, None)?.into()))
+        check_range(half_height, SIZES, "half_height")?;
+        check_range(radius, SIZES, "radius")?;
+        Ok(Self(CapsuleShape::new(half_height, radius, None)?.into()))
     }
-}
-
-/// The ID in the engine, if a body can have it: the highest bit is only for the broad phase.
-pub(crate) fn body_id(id: u64) -> Result<BodyID> {
-    if id < BodyID::BROAD_PHASE_BIT.into() { Ok(BodyID::new(id as u32)) } else { Err(JoltError::NoSuchBody) }
 }

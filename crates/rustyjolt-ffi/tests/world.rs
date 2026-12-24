@@ -119,7 +119,17 @@ fn wrong_ids_and_order() {
     // Destroyed, never used, with the bit of the broad phase, invalid, too large
     let new = world.create_body(body(&sphere(), MotionType::Dynamic, [0.0; 3])).unwrap();
     assert_ne!(new, id);
-    for id in [id, 5, 0x0100_ffff, new | 1 << 31, u64::from(u32::MAX), new | 1 << 32, u64::MAX] {
+    for id in [
+        id,
+        0,
+        5,
+        new + 1,
+        new | 1 << 31,
+        new | u64::from(u32::MAX),
+        new ^ 1 << 32,
+        new & u64::from(u32::MAX),
+        u64::MAX,
+    ] {
         let rotation = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
         let zero = Vec3::default();
         let results = [
@@ -171,11 +181,14 @@ fn wrong_numbers() {
             BodySettings { friction: v, ..good() },
             BodySettings { restitution: v, ..good() },
             BodySettings { gravity_factor: v, ..good() },
+            BodySettings { shape: Arc::new(Shape::sphere(65.0).unwrap()), ..good() },
         ] {
             is_invalid(world.create_body(settings).map(|_| ()));
         }
     }
     is_invalid(world.step(-1.0, 1));
+    is_invalid(world.step(1.0e-7, 1));
+    is_invalid(world.step(1.0e-5, 64));
     is_invalid(world.step(0.01, 0));
     is_invalid(world.step(0.01, u32::MAX));
     is_invalid(world.set_position_and_rotation(id, RVec3::default(), Quat { w: 0.5, ..one }, true));
@@ -186,25 +199,122 @@ fn wrong_numbers() {
     is_invalid(world.create_body(no_layer).map(|_| ()));
     assert_eq!(world.state_hash(), Ok(hash), "an error changes nothing");
 
-    // A body of a millionth of a gram
-    let light = Arc::new(Shape::sphere(1.0e-5).unwrap());
+    // A very light body: a small impulse gives a high speed. Forces add up
+    let light = Arc::new(Shape::sphere(1.0e-4).unwrap());
     let light = world.create_body(body(&light, MotionType::Dynamic, [5.0, 5.0, 5.0])).unwrap();
     world.add_body(light, true).unwrap();
-    is_invalid(world.add_impulse(light, vec3(1.0e12, 0.0, 0.0)));
-    is_invalid(world.add_force(light, vec3(1.0e12, 0.0, 0.0)));
+    is_invalid(world.add_impulse(light, vec3(1.0, 0.0, 0.0)));
+    is_invalid(world.add_force(light, vec3(1.0, 0.0, 0.0)));
+    let force = vec3(3.0e-4, 0.0, 0.0);
+    world.add_force(light, force).unwrap();
+    is_invalid(world.add_force(light, force));
+}
 
-    // The greatest numbers that are allowed
-    let far = 1.0e12;
-    let state = RVec3 { x: far, y: -far, z: far };
-    world.set_position_and_rotation(id, state, one, true).unwrap();
-    world.set_velocity(id, vec3(far as f32, 0.0, 0.0), vec3(0.0, far as f32, 0.0)).unwrap();
-    world.set_gravity(vec3(0.0, -far as f32, 0.0)).unwrap();
-    world.add_impulse(id, vec3(far as f32, 0.0, 0.0)).unwrap();
-    world.add_force(id, vec3(far as f32, 0.0, 0.0)).unwrap();
-    for _ in 0..10 {
-        world.step(1.0, 64).unwrap();
+/// The limits of all numbers at the same time.
+#[test]
+fn corners_of_the_limits() {
+    let shapes = [
+        Shape::sphere(1.0e-4),
+        Shape::sphere(62.0),
+        Shape::sphere(1.0e5),
+        Shape::new_box(vec3(1.0e-4, 1.0e-4, 1.0e-4), 1.0e-4),
+        Shape::new_box(vec3(1.0e-4, 1.0e5, 1.0e-4), 0.0),
+        Shape::new_box(vec3(100.0, 1.0e-4, 1.0e5), 0.0),
+        Shape::new_box(vec3(49.0, 49.0, 49.0), 0.05),
+        Shape::new_box(vec3(1.0e5, 1.0e5, 1.0e5), 0.05),
+        Shape::capsule(1.0e5, 1.0e-4),
+        Shape::capsule(1.0e-4, 62.0),
+    ]
+    .map(|shape| Arc::new(shape.unwrap()));
+    let heights = [1.0e-4, 62.0, 1.0e5, 1.0e-4, 1.0e5, 1.0e-4, 49.0, 1.0e5, 1.0e5, 62.0];
+    let max = 1.0e5;
+    let mut num_dynamic = 0;
+    for case in 0..64 {
+        let is = |bit: u32| case >> bit & 1 != 0;
+        let sign = |bit| if is(bit) { 1.0 } else { -1.0 };
+        for (shape, height) in shapes.iter().zip(heights) {
+            let world = world(1, 1.0e5);
+            world.set_gravity(vec3(max * sign(0), -max, max)).unwrap();
+            let far = if is(5) { 1.0e12 } else { 0.0 };
+            let factor = if is(1) { 10.0 } else { 0.0 };
+            let create = |motion_type, y: f64| {
+                let settings = BodySettings {
+                    friction: factor,
+                    restitution: if is(2) { 10.0 } else { 0.0 },
+                    gravity_factor: 10.0 * sign(3),
+                    linear_velocity: vec3(max, -max, max),
+                    angular_velocity: vec3(max, max * sign(0), max),
+                    ..body(shape, motion_type, [far, y, -far])
+                };
+                let id = world.create_body(settings).ok()?;
+                world.add_body(id, true).unwrap();
+                Some(id)
+            };
+            // The lowest touches the floor, and each touches the next
+            let ids = [
+                create(MotionType::Dynamic, 0.99 * height),
+                create(MotionType::Dynamic, 2.9 * height),
+                create(MotionType::Kinematic, 4.8 * height),
+            ];
+            num_dynamic += usize::from(ids[0].is_some());
+            for (delta_time, collision_steps) in [(1.0, 1), (1.0e-6, 1), (1.0, 64), (1.0 / 60.0, 1)] {
+                for id in ids.into_iter().flatten() {
+                    // Powers of 2, from above the limit to the greatest force and impulse that are allowed
+                    let pushes =
+                        || (80..=157).rev().map(|i| f32::from_bits(i << 23) * sign(4)).map(|f| vec3(f, -f.abs(), f));
+                    assert!(pushes().any(|f| world.add_force(id, f).is_ok()));
+                    assert!(pushes().any(|f| world.add_impulse(id, f).is_ok()));
+                }
+                world.step(delta_time, collision_steps).unwrap();
+                for id in ids.into_iter().flatten() {
+                    let s = world.body_state(id).unwrap();
+                    let (p, q, v, w) = (s.position, s.rotation, s.linear_velocity, s.angular_velocity);
+                    let numbers = [q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z].map(f64::from);
+                    let is_finite = numbers.into_iter().chain([p.x, p.y, p.z]).all(f64::is_finite);
+                    assert!(is_finite, "case {case}, height {height}: {s:?}");
+                }
+            }
+        }
     }
-    assert!(world.body_state(id).unwrap().position.x.is_finite());
+    assert_eq!(num_dynamic, 64 * 8, "the others are too heavy");
+}
+
+/// An ID of one world is no body in another.
+#[test]
+fn ids_of_two_worlds() {
+    let worlds = [World::new(settings(1)).unwrap(), World::new(settings(1)).unwrap()];
+    let ids = [0, 1].map(|i| {
+        let id = worlds[i].create_body(body(&sphere(), MotionType::Dynamic, [0.0; 3])).unwrap();
+        worlds[i].add_body(id, true).unwrap();
+        id
+    });
+    assert_ne!(ids[0], ids[1]);
+    let hash = worlds[1].state_hash().unwrap();
+    assert_eq!(worlds[0].state_hash(), Ok(hash), "the hash does not have the number of the world");
+    assert_eq!(worlds[1].set_velocity(ids[0], vec3(1.0, 0.0, 0.0), Vec3::default()), Err(JoltError::NoSuchBody));
+    assert_eq!(worlds[1].body_state(ids[0]), Err(JoltError::NoSuchBody));
+    assert_eq!(worlds[1].remove_body(ids[0]), Err(JoltError::NoSuchBody));
+    assert_eq!(worlds[1].state_hash(), Ok(hash));
+    worlds[1].body_state(ids[1]).unwrap();
+}
+
+/// Changes of a body that is not in the world do not wake it up, and it can be destroyed.
+#[test]
+fn changes_before_the_body_is_added() {
+    let world = World::new(settings(1)).unwrap();
+    let hash = world.state_hash().unwrap();
+    let id = world.create_body(body(&sphere(), MotionType::Dynamic, [0.0; 3])).unwrap();
+    world.set_velocity(id, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0)).unwrap();
+    world.add_force(id, vec3(1.0, 0.0, 0.0)).unwrap();
+    world.add_impulse(id, vec3(1.0, 0.0, 0.0)).unwrap();
+    world.activate_body(id).unwrap();
+    let state = world.body_state(id).unwrap();
+    assert!(!state.is_active && !state.is_added && state.linear_velocity.x > 1.0);
+    world.step(1.0 / 60.0, 1).unwrap();
+    assert_eq!(world.body_state(id).unwrap().position, RVec3::default());
+    world.destroy_body(id).unwrap();
+    world.step(1.0 / 60.0, 1).unwrap();
+    assert_eq!(world.state_hash(), Ok(hash));
 }
 
 #[test]
@@ -278,11 +388,11 @@ fn many_threads() {
     });
 }
 
-/// Sizes at and over the edge of what `f32` can calculate give a body or an error, not a panic.
+/// Sizes at and over the limits give a body or an error, not a panic.
 #[test]
 fn extreme_shapes() {
-    let sizes = [1.0e-40, 1.0e-30, 1.0e-20, 1.0e-12, 1.0e-6, 1.0e-3, 1.0e3, 1.0e6, 1.0e9, 1.0e12];
-    let world = world(2, 1.0e6);
+    let sizes = [1.0e-40, 1.0e-20, 0.9e-4, 1.0e-4, 1.0e-3, 1.0, 100.0, 1.0e5, 1.1e5, 1.0e12];
+    let world = world(2, 1.0e5);
     let mut num_bodies = 0;
     for a in sizes {
         for b in sizes {

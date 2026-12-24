@@ -23,7 +23,7 @@ required-features = ["bindgen"]
 
 [dependencies]
 rustyjolt = { path = "../rustyjolt" }
-# Only this crate may use it: see the README. C# and Go need this version too
+# Only this crate may use it: see the README. The generator for C# needs exactly this version
 uniffi = { version = "=0.32.2", default-features = false }
 
 [lints]
