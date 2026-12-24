@@ -302,6 +302,9 @@ static Register sInternalEdges("phys.internal_edges", {
 		collector.SetContext(&context);
 		uint32 count = 0;
 		int num_bodies = sRecord(i, []() { return 16; });
+		// The face contact takes the point that the last hit of an earlier body in the first place had, as the unchanged
+		// memory of `hits` gave it. The first of all has none, so it has a defined start value
+		static Vec3 sLastPoint = Vec3::sZero();
 		for (int b = 0; b < num_bodies; ++b)
 		{
 			collector.OnBody(Body::sFixedToWorld);
@@ -335,6 +338,7 @@ static Register sInternalEdges("phys.internal_edges", {
 				// The angle is 0 or around 1 degree
 				float tangent = i.Int(0, 1) == 0? 0.0f : i.Range(0.0165f, 0.0205f);
 				r.mPenetrationAxis = -(normal + tangent * edge.Normalized());
+				r.mContactPointOn2 = sLastPoint;
 			}
 
 			// Then a hit near an edge of the square, or near its end
@@ -350,6 +354,8 @@ static Register sInternalEdges("phys.internal_edges", {
 				float fraction = cFraction[i.Int(0, 4)], height = cHeight[i.Int(0, 2)];
 				r.mContactPointOn2 = square[e] + fraction * (square[(e + 1) & 3] - square[e]) + Vec3(0, height, 0);
 				r.mPenetrationAxis = Vec3(1, 0, 0);
+				if (n == 1)
+					sLastPoint = r.mContactPointOn2;
 			}
 
 			i.mWords.resize(recorded);
