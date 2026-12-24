@@ -6,6 +6,7 @@
 //! The solver: pressure, integration and the constraints. C++: the `Apply*` functions, `IntegratePositions` and
 //! `ProcessGroup`.
 
+use crate::lanes::Lanes;
 use crate::soft_body::positions::Positions;
 use crate::soft_body::shared_settings::UpdateGroup;
 use crate::soft_body::{DihedralBend, Edge, LRA, RodBendTwist, SoftBodyMotionProperties, SoftBodyVertex, Volume};
@@ -34,16 +35,15 @@ pub(crate) struct Forces {
     pub linear_damping: f32,
 }
 
-/// The position of a vertex and its inverse mass.
+/// The position of a vertex and its inverse mass. The position is a [`Vec3`], or [`Lanes`] with a W that has no meaning.
 #[inline(always)]
-fn load<P: Positions>(positions: &P, address: u32) -> (Vec3, f32) {
-    let p = positions.get(address);
-    (p.into(), p.get_w())
+fn load<V: From<Vec4>>(positions: &impl Positions, address: u32) -> (V, f32) {
+    (positions.get(address).into(), positions.get_inv_mass(address))
 }
 
 #[inline(always)]
-fn store<P: Positions>(positions: &mut P, address: u32, position: Vec3, inv_mass: f32) {
-    positions.set(address, Vec4::from_vec3(position, inv_mass));
+fn store(positions: &mut impl Positions, address: u32, position: impl Into<Lanes>) {
+    positions.set(address, position.into().into());
 }
 
 /// Adds the pressure to the velocities.
@@ -100,9 +100,9 @@ pub(crate) fn integrate_positions<P: Positions>(
             v.velocity *= linear_damping;
         }
         let address = P::address(table, i);
-        let (position, inv_mass) = load(positions, address);
+        let position = Vec3::from(positions.get(address));
         *previous = position;
-        store(positions, address, position + v.velocity * dt, inv_mass);
+        store(positions, address, position + v.velocity * dt);
     }
 
     let half_dt = 0.5 * dt;
@@ -152,7 +152,7 @@ fn apply_dihedral_bend_constraints<P: Positions>(
     let table = &context.motion.layout.address[..];
     for b in constraints {
         let at = b.vertex.map(|v| P::address(table, v));
-        let [(x0, w0), (x1, w1), (x2, w2), (x3, w3)] = at.map(|a| load(positions, a));
+        let [(x0, w0), (x1, w1), (x2, w2), (x3, w3)] = at.map(|a| load::<Lanes>(positions, a));
 
         /*
            x2
@@ -164,7 +164,7 @@ fn apply_dihedral_bend_constraints<P: Positions>(
            x3
         */
         let e = x1 - x0;
-        let e_len = e.length();
+        let e_len = e.length_sq().sqrt();
         if e_len < 1.0e-6 {
             continue;
         }
@@ -172,8 +172,8 @@ fn apply_dihedral_bend_constraints<P: Positions>(
         // The normals of the triangles
         let x1x2 = x2 - x1;
         let x1x3 = x3 - x1;
-        let mut n1 = (x2 - x0).cross(x1x2);
-        let mut n2 = x1x3.cross(x3 - x0);
+        let mut n1 = (x2 - x0).cross_without_w(x1x2);
+        let mut n2 = x1x3.cross_without_w(x3 - x0);
         let n1_len_sq = n1.length_sq();
         let n2_len_sq = n2.length_sq();
         let n1_len_sq_n2_len_sq = n1_len_sq * n2_len_sq;
@@ -183,7 +183,7 @@ fn apply_dihedral_bend_constraints<P: Positions>(
 
         // As "Strain Based Dynamics" Appendix A the gradients would be negated when (n1 x n2) . e > 0, instead the sign
         // of the constraint equation is made correct
-        let sign = sign(n2.cross(n1).dot(e));
+        let sign = sign(n2.cross_without_w(n1).dot(e));
         let d = mul_rsqrt(n1.dot(n2), n1_len_sq_n2_len_sq);
         let mut c = sign * acos_approximate(d) - b.initial_angle;
         if c > PI {
@@ -193,9 +193,9 @@ fn apply_dihedral_bend_constraints<P: Positions>(
         }
 
         // The gradients, with p1 = x2, p2 = x3, p3 = x0 and p4 = x1. Their sum is zero.
-        n1 /= n1_len_sq;
-        n2 /= n2_len_sq;
-        let d0c = (x1x2.dot(e) * n1 + x1x3.dot(e) * n2) / e_len;
+        n1 = n1 / Lanes::splat(n1_len_sq);
+        n2 = n2 / Lanes::splat(n2_len_sq);
+        let d0c = (x1x2.dot(e) * n1 + x1x3.dot(e) * n2) / Lanes::splat(e_len);
         let d2c = e_len * n1;
         let d3c = e_len * n2;
         let d1c = -d0c - d2c - d3c;
@@ -210,10 +210,10 @@ fn apply_dihedral_bend_constraints<P: Positions>(
         }
         let minus_lambda = c / denom;
 
-        store(positions, at[0], x0 - minus_lambda * w0 * d0c, w0);
-        store(positions, at[1], x1 - minus_lambda * w1 * d1c, w1);
-        store(positions, at[2], x2 - minus_lambda * w2 * d2c, w2);
-        store(positions, at[3], x3 - minus_lambda * w3 * d3c, w3);
+        store(positions, at[0], x0 - minus_lambda * w0 * d0c);
+        store(positions, at[1], x1 - minus_lambda * w1 * d1c);
+        store(positions, at[2], x2 - minus_lambda * w2 * d2c);
+        store(positions, at[3], x3 - minus_lambda * w3 * d3c);
     }
 }
 
@@ -222,17 +222,16 @@ fn apply_volume_constraints<P: Positions>(context: &ConstraintContext, constrain
     let table = &context.motion.layout.address[..];
     for v in constraints {
         let at = v.vertex.map(|v| P::address(table, v));
-        let [(x1, w1), (x2, w2), (x3, w3), (x4, w4)] = at.map(|a| load(positions, a));
+        let [(x1, w1), (x2, w2), (x3, w3), (x4, w4)] = at.map(|a| load::<Lanes>(positions, a));
 
         let x1x2 = x2 - x1;
         let x1x3 = x3 - x1;
         let x1x4 = x4 - x1;
-        let c = x1x2.cross(x1x3).dot(x1x4).abs() - v.six_rest_volume;
-
-        let d1c = (x4 - x2).cross(x3 - x2);
-        let d2c = x1x3.cross(x1x4);
-        let d3c = x1x4.cross(x1x2);
-        let d4c = x1x2.cross(x1x3);
+        let d1c = (x4 - x2).cross_without_w(x3 - x2);
+        let d2c = x1x3.cross_without_w(x1x4);
+        let d3c = x1x4.cross_without_w(x1x2);
+        let d4c = x1x2.cross_without_w(x1x3);
+        let c = d4c.dot(x1x4).abs() - v.six_rest_volume;
 
         let denom = w1 * d1c.length_sq()
             + w2 * d2c.length_sq()
@@ -244,10 +243,10 @@ fn apply_volume_constraints<P: Positions>(context: &ConstraintContext, constrain
         }
         let minus_lambda = c / denom;
 
-        store(positions, at[0], x1 - minus_lambda * w1 * d1c, w1);
-        store(positions, at[1], x2 - minus_lambda * w2 * d2c, w2);
-        store(positions, at[2], x3 - minus_lambda * w3 * d3c, w3);
-        store(positions, at[3], x4 - minus_lambda * w4 * d4c, w4);
+        store(positions, at[0], x1 - minus_lambda * w1 * d1c);
+        store(positions, at[1], x2 - minus_lambda * w2 * d2c);
+        store(positions, at[2], x3 - minus_lambda * w3 * d3c);
+        store(positions, at[3], x4 - minus_lambda * w4 * d4c);
     }
 }
 
@@ -268,7 +267,7 @@ fn apply_skin_constraints<P: Positions>(context: &ConstraintContext, constraints
     let table = &motion.layout.address[..];
     for s in constraints {
         let address = P::address(table, s.vertex);
-        let (mut position, inv_mass) = load(positions, address);
+        let mut position = Vec3::from(positions.get(address));
         let skin_state = &motion.skin_state[s.vertex as usize];
         let max_distance = s.max_distance * motion.skinned_max_distance_multiplier;
         let skin_pos = prev_factor * skin_state.previous_position + factor * skin_state.position;
@@ -301,7 +300,7 @@ fn apply_skin_constraints<P: Positions>(context: &ConstraintContext, constraints
         } else {
             position = skin_pos; // Kinematic
         }
-        store(positions, address, position, inv_mass);
+        store(positions, address, position);
     }
 }
 
@@ -310,17 +309,17 @@ fn apply_edge_constraints<P: Positions>(context: &ConstraintContext, constraints
     let table = &context.motion.layout.address[..];
     for e in constraints {
         let at = e.vertex.map(|v| P::address(table, v));
-        let [(x0, w0), (x1, w1)] = at.map(|a| load(positions, a));
+        let [(x0, w0), (x1, w1)] = at.map(|a| load::<Lanes>(positions, a));
 
         let delta = x1 - x0;
-        let length = delta.length();
+        let length = delta.length_sq().sqrt();
         let denom = length * (w0 + w1 + e.compliance * inv_dt_sq);
         if denom < 1.0e-12 {
             continue;
         }
-        let correction = delta * (length - e.rest_length) / denom;
-        store(positions, at[0], x0 + w0 * correction, w0);
-        store(positions, at[1], x1 - w1 * correction, w1);
+        let correction = delta * (length - e.rest_length) / Lanes::splat(denom);
+        store(positions, at[0], x0 + w0 * correction);
+        store(positions, at[1], x1 - w1 * correction);
     }
 }
 
@@ -336,7 +335,7 @@ fn apply_rod_stretch_shear_constraints<P: Positions>(
     let constraints = &context.motion.settings.rod_stretch_shear_constraints[range.clone()];
     for (r, rod) in constraints.iter().zip(range.start as u32..) {
         let at = r.vertex.map(|v| P::address(table, v));
-        let [(x0, w0), (x1, w1)] = at.map(|a| load(positions, a));
+        let [(x0, w0), (x1, w1)] = at.map(|a| load::<Vec3>(positions, a));
 
         let denom = w0 + w1 + 4.0 * r.inv_mass * square(r.length) + r.compliance * inv_dt_sq;
         if denom < 1.0e-12 {
@@ -345,8 +344,8 @@ fn apply_rod_stretch_shear_constraints<P: Positions>(
         let mut rotation = positions.get_rod(rod);
         let d3 = rotation.rotate_axis_z();
         let delta = (x1 - x0 - d3 * r.length) / denom;
-        store(positions, at[0], x0 + w0 * delta, w0);
-        store(positions, at[1], x1 - w1 * delta, w1);
+        store(positions, at[0], x0 + w0 * delta);
+        store(positions, at[1], x1 - w1 * delta);
         // q * e3_bar = q * (0, 0, -1, 0) = [-qy, qx, -qw, qz]
         let q_e3_bar = Quat::from(rotation.get_xyzw().swizzle::<1, 0, 3, 2>().flip_sign::<-1, 1, -1, 1>());
         rotation += (2.0 * r.inv_mass * r.length) * Quat::multiply_imaginary(delta, q_e3_bar);
@@ -398,12 +397,12 @@ fn apply_lra_constraints<P: Positions>(context: &ConstraintContext, constraints:
     let table = &context.motion.layout.address[..];
     for lra in constraints {
         let [at0, at1] = lra.vertex.map(|v| P::address(table, v));
-        let x0 = Vec3::from(positions.get(at0));
-        let (x1, w1) = load(positions, at1);
+        let x0 = Lanes::from(positions.get(at0));
+        let x1 = Lanes::from(positions.get(at1));
         let delta = x1 - x0;
         let delta_len_sq = delta.length_sq();
         if delta_len_sq > square(lra.max_distance) {
-            store(positions, at1, x0 + delta * mul_rsqrt(lra.max_distance, delta_len_sq), w1);
+            store(positions, at1, x0 + delta * mul_rsqrt(lra.max_distance, delta_len_sq));
         }
     }
 }
@@ -626,7 +625,8 @@ mod tests {
     /// The bits of a run with the positions of the three kinds.
     fn run(which: Which, parts: u32, world: &mut World, out: &mut Out) {
         let n = world.motion.vertices.len();
-        let start: Vec<Vec4> = world.motion.vertices.iter().map(|v| Vec4::from_vec3(v.position, v.inv_mass)).collect();
+        let start: Vec<Vec4> = world.motion.vertices.iter().map(|v| Vec4::from(v.position)).collect();
+        let inv_masses: Vec<f32> = world.motion.vertices.iter().map(|v| v.inv_mass).collect();
         let rods: Vec<Quat> = world.motion.rod_states.iter().map(|r| r.rotation).collect();
         let fresh = |world: &World| State {
             vertices: world.motion.vertices.clone(),
@@ -639,16 +639,21 @@ mod tests {
         // In the order of the vertices
         let mut flat = fresh(world);
         let (mut positions, mut rod_rotations) = (std::mem::take(&mut flat.positions), std::mem::take(&mut flat.rods));
-        apply(which, world, &mut Flat { positions: &mut positions, rods: &mut rod_rotations }, &mut flat);
+        apply(
+            which,
+            world,
+            &mut Flat { positions: &mut positions, inv_masses: &inv_masses, rods: &mut rod_rotations },
+            &mut flat,
+        );
         (flat.positions, flat.rods) = (positions, rod_rotations);
 
         // One chunk, with the vertices in the opposite order
         let address: Box<[u32]> = (0..n as u32).rev().collect();
         world.motion.layout = Arc::new(Layout { address: address.clone(), ..Default::default() });
         let mut one = fresh(world);
-        let mut chunk = Chunk { positions: [Vec4::zero(); 256], rods: rods.clone() };
-        for (&a, &p) in address.iter().zip(&start) {
-            chunk.positions[a as usize] = p;
+        let mut chunk = Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods: rods.clone() };
+        for ((&a, &p), &inv_mass) in address.iter().zip(&start).zip(&inv_masses) {
+            (chunk.positions[a as usize], chunk.inv_masses[a as usize]) = (p, inv_mass);
         }
         apply(which, world, &mut OneChunk { chunk: &mut chunk, first_rod: 0 }, &mut one);
         one.positions = address.iter().map(|&a| chunk.positions[a as usize]).collect();
@@ -664,14 +669,15 @@ mod tests {
             .iter()
             .map(|range| {
                 let rods = rods[range.start as usize..range.end as usize].to_vec();
-                Mutex::new(Chunk { positions: [Vec4::zero(); 256], rods })
+                Mutex::new(Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods })
             })
             .collect();
         {
             let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
             let mut positions = AllChunks { chunks: guards, rods: &ranges };
-            for (&a, &p) in address.iter().zip(&start) {
+            for ((&a, &p), &inv_mass) in address.iter().zip(&start).zip(&inv_masses) {
                 positions.set(a, p);
+                positions.chunks[a as usize >> 8].inv_masses[a as usize % 256] = inv_mass;
             }
             apply(which, world, &mut positions, &mut all);
             all.positions = address.iter().map(|&a| positions.get(a)).collect();
@@ -685,7 +691,7 @@ mod tests {
             let mut push = |values: &[f32]| out.extend(values.iter().map(bits));
             for i in 0..n {
                 let p = state.positions[i];
-                push(&[p.get_x(), p.get_y(), p.get_z(), p.get_w()]);
+                push(&[p.get_x(), p.get_y(), p.get_z()]);
                 let v = state.vertices[i].velocity;
                 push(&[v.get_x(), v.get_y(), v.get_z()]);
             }
@@ -701,7 +707,6 @@ mod tests {
         let has = |part: u32| parts & part != 0;
         let vec3 = |out: &mut Out, v: Vec3| out.f32s(&[v.get_x(), v.get_y(), v.get_z()]);
         for i in 0..n {
-            assert_eq!(positions[i].get_w().to_bits(), vertices[i].inv_mass.to_bits());
             vec3(out, positions[i].into());
             if has(VELOCITY | FACE) {
                 vec3(out, vertices[i].velocity);
@@ -733,7 +738,7 @@ mod tests {
         motion.skin_state = skin_state;
         let forces = Forces { gravity: Vec3::zero(), force: Vec3::zero(), linear_damping: 0.0 };
         let world = World { motion, sub_step_delta_time: 0.01, next_iteration: 1, forces };
-        let mut positions: Vec<Vec4> = vertices.iter().map(|&p| Vec4::from_vec3(p, 1.0)).collect();
+        let mut positions: Vec<Vec4> = vertices.iter().map(|&p| Vec4::from(p)).collect();
         let mut rods = rods.to_vec();
         let mut state = State {
             vertices: Vec::new(),
@@ -742,7 +747,12 @@ mod tests {
             positions: Vec::new(),
             rods: Vec::new(),
         };
-        apply(which, &world, &mut Flat { positions: &mut positions, rods: &mut rods }, &mut state);
+        apply(
+            which,
+            &world,
+            &mut Flat { positions: &mut positions, inv_masses: &vec![1.0; vertices.len()], rods: &mut rods },
+            &mut state,
+        );
         (positions.into_iter().map(Vec3::from).collect(), rods)
     }
 
@@ -793,7 +803,7 @@ mod tests {
     #[test]
     fn rods_of_a_later_group() {
         let rods = vec![Quat::identity(), Quat::zero()];
-        let mut chunk = Chunk { positions: [Vec4::zero(); 256], rods };
+        let mut chunk = Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods };
         let mut positions = OneChunk { chunk: &mut chunk, first_rod: 5 };
         assert_eq!(positions.get_rod(6), Quat::zero());
         positions.set_rod(5, Quat::new(1.0, 2.0, 3.0, 4.0));
@@ -803,7 +813,7 @@ mod tests {
     /// States that the settings have no rods for, see [`AllChunks`].
     #[test]
     fn rods_beyond_the_layout() {
-        let chunk = |rods| Mutex::new(Chunk { positions: [Vec4::zero(); 256], rods });
+        let chunk = |rods| Mutex::new(Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods });
         let chunks = [chunk(vec![Quat::identity()]), chunk(vec![Quat::zero(), Quat::identity()])];
         let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
         let positions = AllChunks { chunks: guards, rods: &[0..1, 1..1] };
