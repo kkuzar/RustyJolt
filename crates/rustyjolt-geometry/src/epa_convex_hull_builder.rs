@@ -490,7 +490,9 @@ impl EPAConvexHullBuilder {
 }
 
 /// The float code only decides which triangles face a point, which go to the queue and which comes first. These tests
-/// choose the answers themselves, so they cover any shape and any NaN. Kani needs too long for a hull.
+/// choose the answers themselves, also those that only a NaN gives. They are not a proof: `all_small_hulls` tries all
+/// answers only for the first 3 points, larger hulls are random, and the queue gets all new triangles or those that the
+/// float code gives for the positions. Kani needs too long for a hull.
 #[cfg(test)]
 mod tests {
     use super::*;
