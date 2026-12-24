@@ -26,26 +26,28 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --features double-precision -- -D warnings
+      - run: cargo clippy -p rustyjolt-physics --all-targets --features object-layer-32 -- -D warnings
       - run: cargo xtask manifest --check
       - name: Minimum supported Rust version
         run: rustup toolchain install 1.93 --profile minimal && cargo +1.93 check --workspace
 
+  # One job for each run of each system, because one after the other they take long.
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025]
+        # Single precision, double precision, object layers of 32 bits
+        args:
+          - --workspace
+          - --workspace --features double-precision
+          - -p rustyjolt-physics --features object-layer-32
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Single precision
-        run: cargo test --workspace
-      - name: Double precision
-        run: cargo test --workspace --features double-precision
-      - name: Object layers of 32 bits
-        run: cargo test -p rustyjolt-physics --features object-layer-32
+      - run: cargo test ${{ matrix.args }}
 
   # Tries the orders of the threads for the lock-free code, with a limit on the preemptions: see the test files.
   loom:
@@ -77,6 +79,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
         features: ['', double-precision]
+        # Two parts that are all of the workspace. The samples turn `debug-renderer` of the physics on, so it stays on.
+        packages:
+          - -p rustyjolt-physics --features debug-renderer
+          - --workspace --exclude rustyjolt-physics
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -86,10 +92,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: The committed golden files are up to date
-        if: matrix.os == 'ubuntu-24.04-arm' && matrix.features == ''
+        if: matrix.os == 'ubuntu-24.04-arm' && matrix.features == '' && startsWith(matrix.packages, '--workspace')
         run: rm -r golden && oracle/golden.sh && git add -A golden && git diff --cached --exit-code --stat
       - name: Rust equals C++ on new inputs
         run: |
-          oracle/golden.sh "$RUNNER_TEMP/golden" 5000 2
+          PRECISION=${{ matrix.features == '' && 'f' || 'd' }} oracle/golden.sh "$RUNNER_TEMP/golden" 5000 2
           export RUSTYJOLT_GOLDEN="$RUNNER_TEMP/golden"
-          cargo test --release --workspace --tests --features "${{ matrix.features }}"
+          cargo test --release ${{ matrix.packages }} --tests --features "${{ matrix.features }}"
