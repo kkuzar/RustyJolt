@@ -845,6 +845,32 @@ impl<'a> BodyStep<'a> {
         }
     }
 
+    /// See [`BodyMut::set_motion_type`].
+    pub(crate) fn set_motion_type_internal(self, motion_type: EMotionType) {
+        let (arrays, index, body) = (self.body.arrays, self.body.index, self.body);
+        if body.get_motion_type() == motion_type {
+            return;
+        }
+        debug_assert!(motion_type == EMotionType::Static || body.can_be_kinematic_or_dynamic());
+        debug_assert!(motion_type != EMotionType::Static || !body.is_active(), "deactivate the body first");
+        debug_assert!(motion_type == EMotionType::Dynamic || !body.is_soft_body());
+        arrays.set_motion_type(index, motion_type);
+        if motion_type == EMotionType::Static {
+            arrays.set_linear_velocity(index, Vec3::zero());
+            arrays.set_angular_velocity(index, Vec3::zero());
+        }
+        if motion_type != EMotionType::Dynamic {
+            arrays.set_force(index, Vec3::zero());
+            arrays.set_torque(index, Vec3::zero());
+        }
+    }
+
+    /// See [`BodyMut::set_object_layer_internal`].
+    pub(crate) fn set_object_layer_internal(self, layer: ObjectLayer, layer_interface: &dyn BroadPhaseLayerInterface) {
+        let broad_phase_layer = layer_interface.get_broad_phase_layer(layer);
+        self.body.arrays.set_layers(self.body.index, layer, broad_phase_layer);
+    }
+
     /// For [`StepListenerContext::body_mut`]: position and rotation can only be read.
     pub(crate) fn for_listener(body: BodyRef<'a>) -> Self {
         Self {
@@ -1392,22 +1418,7 @@ impl<'a> BodyMut<'a> {
     /// See [`BodyRef::get_motion_type`]. The body must have [`BodyRef::can_be_kinematic_or_dynamic`], and an active body
     /// cannot become static.
     pub fn set_motion_type(&mut self, motion_type: EMotionType) {
-        let (arrays, index, body) = (self.arrays, self.index, self.as_ref());
-        if body.get_motion_type() == motion_type {
-            return;
-        }
-        debug_assert!(motion_type == EMotionType::Static || body.can_be_kinematic_or_dynamic());
-        debug_assert!(motion_type != EMotionType::Static || !body.is_active(), "deactivate the body first");
-        debug_assert!(motion_type == EMotionType::Dynamic || !body.is_soft_body());
-        arrays.set_motion_type(index, motion_type);
-        if motion_type == EMotionType::Static {
-            arrays.set_linear_velocity(index, Vec3::zero());
-            arrays.set_angular_velocity(index, Vec3::zero());
-        }
-        if motion_type != EMotionType::Dynamic {
-            arrays.set_force(index, Vec3::zero());
-            arrays.set_torque(index, Vec3::zero());
-        }
+        self.as_step().set_motion_type_internal(motion_type);
     }
 
     /// See [`BodyRef::get_collision_group`].
@@ -1652,7 +1663,7 @@ impl<'a> BodyMut<'a> {
     /// Changes the layer, but not the broad phase. Use
     /// [`BodyInterface::set_object_layer`](crate::BodyInterface::set_object_layer).
     pub fn set_object_layer_internal(&mut self, layer: ObjectLayer, layer_interface: &dyn BroadPhaseLayerInterface) {
-        self.arrays.set_layers(self.index, layer, layer_interface.get_broad_phase_layer(layer));
+        self.as_step().set_object_layer_internal(layer, layer_interface);
     }
 
     /// Restores what [`BodyRef::save_state`] saved. After an error the body did not change.

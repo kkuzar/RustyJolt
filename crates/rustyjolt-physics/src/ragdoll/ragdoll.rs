@@ -75,14 +75,15 @@ impl Ragdoll {
     }
 
     /// Wakes all bodies.
-    pub fn activate(&self, system: &PhysicsSystem) {
-        system.get_body_interface().activate_bodies(&self.body_ids);
+    pub fn activate(&self, system: &impl BodySystem) {
+        system.body_interface().activate_bodies(&self.body_ids);
     }
 
     /// If one of the bodies is awake.
-    pub fn is_active(&self, system: &PhysicsSystem) -> bool {
-        let bodies = system.get_body_lock_interface().read_multi(&self.body_ids);
-        (0..self.body_ids.len()).any(|i| bodies.body(i).is_some_and(|body| body.is_active()))
+    pub fn is_active(&self, system: &impl BodySystem) -> bool {
+        let mut is_active = false;
+        system.body_interface().read_multi(&self.body_ids, |_, body| is_active |= body.is_some_and(BodyRef::is_active));
+        is_active
     }
 
     /// Sets the group of the collision group of all bodies.
@@ -115,7 +116,7 @@ impl Ragdoll {
     }
 
     /// Writes the pose of the bodies: the root offset is the position of the first body.
-    pub fn get_pose(&self, system: &PhysicsSystem, pose: &mut SkeletonPose) {
+    pub fn get_pose(&self, system: &impl BodySystem, pose: &mut SkeletonPose) {
         self.get_pose_matrices(system, &mut pose.root_offset, &mut pose.joint_matrices);
     }
 
@@ -123,11 +124,10 @@ impl Ragdoll {
     ///
     /// # Panics
     /// When there are fewer matrices than bodies.
-    pub fn get_pose_matrices(&self, system: &PhysicsSystem, root_offset: &mut RVec3, joint_matrices: &mut [Mat44]) {
+    pub fn get_pose_matrices(&self, system: &impl BodySystem, root_offset: &mut RVec3, joint_matrices: &mut [Mat44]) {
         let joint_matrices = &mut joint_matrices[..self.body_ids.len()];
-        let bodies = system.get_body_lock_interface().read_multi(&self.body_ids);
-        for (i, matrix) in joint_matrices.iter_mut().enumerate() {
-            let Some(body) = bodies.body(i) else { continue };
+        system.body_interface().read_multi(&self.body_ids, |i, body| {
+            let Some(body) = body else { return };
             let transform = body.get_world_transform();
             if i == 0 {
                 *root_offset = transform.get_translation();
@@ -136,19 +136,19 @@ impl Ragdoll {
             if i != 0 {
                 joint.set_translation(Vec3::from(transform.get_translation() - *root_offset));
             }
-            *matrix = joint;
-        }
+            joint_matrices[i] = joint;
+        });
     }
 
     /// Forgets the impulses of the constraints, for example after [`set_pose`](Self::set_pose).
-    pub fn reset_warm_start(&mut self, system: &PhysicsSystem) {
+    pub fn reset_warm_start(&mut self, system: &impl BodySystem) {
         for i in 0..self.constraints.len() {
             self.with_constraint(system, i, |constraint| constraint.reset_warm_start());
         }
     }
 
     /// Gives the bodies the velocity to reach a pose after `delta_time`.
-    pub fn drive_to_pose_using_kinematics(&self, system: &PhysicsSystem, pose: &SkeletonPose, delta_time: f32) {
+    pub fn drive_to_pose_using_kinematics(&self, system: &impl BodySystem, pose: &SkeletonPose, delta_time: f32) {
         self.drive_to_pose_matrices_using_kinematics(system, pose.root_offset, &pose.joint_matrices, delta_time);
     }
 
@@ -159,12 +159,12 @@ impl Ragdoll {
     /// When there are fewer matrices than bodies.
     pub fn drive_to_pose_matrices_using_kinematics(
         &self,
-        system: &PhysicsSystem,
+        system: &impl BodySystem,
         root_offset: RVec3,
         joint_matrices: &[Mat44],
         delta_time: f32,
     ) {
-        let interface = system.get_body_interface();
+        let interface = system.body_interface();
         for (&id, joint) in self.body_ids.iter().zip(&joint_matrices[..self.body_ids.len()]) {
             let position = root_offset + joint.get_translation();
             interface.move_kinematic(id, position, joint.get_quaternion(), delta_time);
@@ -181,7 +181,7 @@ impl Ragdoll {
     ///
     /// # Panics
     /// When the pose has fewer joint states than matrices.
-    pub fn drive_to_pose_using_motors(&mut self, system: &PhysicsSystem, pose: &SkeletonPose) {
+    pub fn drive_to_pose_using_motors(&mut self, system: &impl BodySystem, pose: &SkeletonPose) {
         for i in 0..pose.joint_matrices.len() {
             let Some(index) = self.parent_constraint(i) else { continue };
             let target = pose.joints[i].rotation;
@@ -206,7 +206,7 @@ impl Ragdoll {
     /// When a pose has fewer joint states than `pose` has matrices.
     pub fn drive_to_pose_using_motors_with_velocity(
         &mut self,
-        system: &PhysicsSystem,
+        system: &impl BodySystem,
         previous: &SkeletonPose,
         pose: &SkeletonPose,
         delta_time: f32,
@@ -220,7 +220,7 @@ impl Ragdoll {
             // The bodies of the constraint. No lock of a body is taken while the constraint is locked
             let bodies = |c: &mut dyn Constraint| c.as_two_body_constraint().map(|c| [c.get_body1(), c.get_body2()]);
             let Some(Some(bodies)) = self.with_constraint(system, index, bodies) else { continue };
-            let interface = system.get_body_interface();
+            let interface = system.body_interface();
             let [rotation1, rotation2] = bodies.map(|id| interface.get_rotation(id));
             self.with_constraint(system, index, |constraint| {
                 let constraint = constraint as &mut dyn Any;
@@ -239,33 +239,33 @@ impl Ragdoll {
     }
 
     /// Sets the velocities of all bodies.
-    pub fn set_linear_and_angular_velocity(&self, system: &PhysicsSystem, linear: Vec3, angular: Vec3) {
-        let interface = system.get_body_interface();
+    pub fn set_linear_and_angular_velocity(&self, system: &impl BodySystem, linear: Vec3, angular: Vec3) {
+        let interface = system.body_interface();
         self.body_ids.iter().for_each(|&id| interface.set_linear_and_angular_velocity(id, linear, angular));
     }
 
     /// Sets the linear velocity of all bodies.
-    pub fn set_linear_velocity(&self, system: &PhysicsSystem, velocity: Vec3) {
-        let interface = system.get_body_interface();
+    pub fn set_linear_velocity(&self, system: &impl BodySystem, velocity: Vec3) {
+        let interface = system.body_interface();
         self.body_ids.iter().for_each(|&id| interface.set_linear_velocity(id, velocity));
     }
 
     /// Adds to the linear velocity of all bodies.
-    pub fn add_linear_velocity(&self, system: &PhysicsSystem, velocity: Vec3) {
-        let interface = system.get_body_interface();
+    pub fn add_linear_velocity(&self, system: &impl BodySystem, velocity: Vec3) {
+        let interface = system.body_interface();
         self.body_ids.iter().for_each(|&id| interface.add_linear_velocity(id, velocity));
     }
 
     /// Gives each body this impulse.
-    pub fn add_impulse(&self, system: &PhysicsSystem, impulse: Vec3) {
-        let interface = system.get_body_interface();
+    pub fn add_impulse(&self, system: &impl BodySystem, impulse: Vec3) {
+        let interface = system.body_interface();
         self.body_ids.iter().for_each(|&id| interface.add_impulse(id, impulse));
     }
 
     /// The position and rotation of the first body; zero and identity when there is none.
-    pub fn get_root_transform(&self, system: &PhysicsSystem) -> (RVec3, Quat) {
-        let lock = self.body_ids.first().and_then(|&id| system.get_body_lock_interface().read(id));
-        lock.map_or((RVec3::zero(), Quat::identity()), |lock| (lock.body().get_position(), lock.body().get_rotation()))
+    pub fn get_root_transform(&self, system: &impl BodySystem) -> (RVec3, Quat) {
+        let id = self.body_ids.first().copied().unwrap_or(BodyID::INVALID);
+        system.body_interface().get_position_and_rotation(id)
     }
 
     /// The number of bodies.
@@ -292,7 +292,7 @@ impl Ragdoll {
     /// and for a constraint that the application removed itself.
     pub fn with_constraint<R>(
         &mut self,
-        system: &PhysicsSystem,
+        system: &impl BodySystem,
         index: usize,
         f: impl FnOnce(&mut dyn Constraint) -> R,
     ) -> Option<R> {
@@ -305,7 +305,7 @@ impl Ragdoll {
     /// As [`with_constraint`](Self::with_constraint) for a constraint of the class `C`.
     pub fn with_constraint_as<C: Constraint, R>(
         &mut self,
-        system: &PhysicsSystem,
+        system: &impl BodySystem,
         index: usize,
         f: impl FnOnce(&mut C) -> R,
     ) -> Option<R> {
@@ -313,12 +313,13 @@ impl Ragdoll {
     }
 
     /// The box around all bodies.
-    pub fn get_world_space_bounds(&self, system: &PhysicsSystem) -> AABox {
-        let bodies = system.get_body_lock_interface().read_multi(&self.body_ids);
+    pub fn get_world_space_bounds(&self, system: &impl BodySystem) -> AABox {
         let mut bounds = AABox::default();
-        for body in (0..self.body_ids.len()).filter_map(|i| bodies.body(i)) {
-            bounds.encapsulate_box(&body.get_world_space_bounds());
-        }
+        system.body_interface().read_multi(&self.body_ids, |_, body| {
+            if let Some(body) = body {
+                bounds.encapsulate_box(&body.get_world_space_bounds());
+            }
+        });
         bounds
     }
 
