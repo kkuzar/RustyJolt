@@ -79,3 +79,20 @@ fn deactivate_against_readers() {
         assert_eq!(data.0.arrays().get_index_in_active_bodies(1), 0);
     });
 }
+
+/// One thread puts a body to sleep while another one wakes a second body. Both take the lock of the list.
+#[test]
+fn activate_against_deactivate() {
+    check(|data, [a, b]| {
+        data.activate(&[a]);
+        let writer = {
+            let data = data.clone();
+            thread::spawn(move || data.0.active_bodies().deactivate(data.0.arrays(), &[a]))
+        };
+        data.activate(&[b]);
+        writer.join().unwrap();
+        assert_eq!(ids(data.0.active_bodies()), [b]);
+        assert_eq!(data.0.arrays().get_index_in_active_bodies(b.get_index()), 0);
+        assert_eq!(data.0.arrays().get_index_in_active_bodies(a.get_index()), BodyArrays::INACTIVE_INDEX);
+    });
+}

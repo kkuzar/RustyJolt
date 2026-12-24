@@ -146,7 +146,7 @@ pub struct Step {
 
     pub body_pairs: super::body_pair_queue::BodyPairQueues,
     /// A bit for each [`JobFindCollisions`](super::find_collisions) that runs.
-    pub active_find_collision_jobs: Padded,
+    pub active_find_collision_jobs: super::body_pair_queue::JobNumbers,
     pub num_body_pairs: AtomicU32,
     pub num_manifolds: AtomicU32,
 

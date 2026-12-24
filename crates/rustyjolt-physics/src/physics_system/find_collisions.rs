@@ -8,7 +8,7 @@ use super::step_world::{Step, StepWorld};
 use crate::*;
 use rustyjolt_core::JobScope;
 use rustyjolt_core::StaticArray;
-use rustyjolt_core::sync::Ordering::{Acquire, Relaxed, Release};
+use rustyjolt_core::sync::Ordering::Relaxed;
 use std::sync::Arc;
 
 /// The number of active bodies that a job takes at once.
@@ -62,7 +62,7 @@ pub fn find_collisions(world: &Arc<StepWorld>, step: &Step, job: u32, scope: &Jo
     // Before another job can get this number
     drop(contacts);
 
-    step.active_find_collision_jobs.0.fetch_and(!(1 << job), Release);
+    step.active_find_collision_jobs.release(job);
     step.jobs.update_broad_phase_finalize.remove_dependency();
     step.jobs.finalize_islands.remove_dependency();
 }
@@ -90,8 +90,8 @@ fn take_active_bodies(
 /// Starts one more job when there is work for it.
 fn try_spawn_job(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
     let max_jobs = step.body_pairs.num_queues();
-    let active_jobs = &step.active_find_collision_jobs.0;
-    if active_jobs.load(Relaxed).count_ones() >= max_jobs {
+    let active_jobs = &step.active_find_collision_jobs;
+    if active_jobs.count() >= max_jobs {
         return;
     }
     let num_pairs: u32 = (0..max_jobs).map(|queue| step.body_pairs.len(queue)).sum();
@@ -99,19 +99,12 @@ fn try_spawn_job(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
     // `read` can be newer than the number of bodies that this thread sees
     let num_active_bodies = world.active_bodies().len(EBodyType::RigidBody).saturating_sub(read);
     let num_jobs = num_pairs.div_ceil(NARROW_PHASE_BATCH_SIZE) + num_active_bodies.div_ceil(ACTIVE_BODIES_BATCH_SIZE);
-    loop {
-        let job = active_jobs.load(Relaxed).trailing_ones();
-        if job >= num_jobs.min(max_jobs) {
-            return;
-        }
-        if active_jobs.fetch_or(1 << job, Acquire) & 1 << job == 0 {
-            step.jobs.update_broad_phase_finalize.add_dependency(1);
-            step.jobs.finalize_islands.add_dependency(1);
-            let function =
-                world.job(step, "FindCollisions", move |world, step, scope| find_collisions(world, step, job, scope));
-            scope.create_job("FindCollisions", 0, function);
-            return;
-        }
+    if let Some(job) = active_jobs.claim(num_jobs.min(max_jobs)) {
+        step.jobs.update_broad_phase_finalize.add_dependency(1);
+        step.jobs.finalize_islands.add_dependency(1);
+        let function =
+            world.job(step, "FindCollisions", move |world, step, scope| find_collisions(world, step, job, scope));
+        scope.create_job("FindCollisions", 0, function);
     }
 }
 

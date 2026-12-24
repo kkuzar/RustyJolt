@@ -82,3 +82,39 @@ impl BodyPairQueues {
         write.0.load(Relaxed).saturating_sub(read)
     }
 }
+
+/// The numbers of the jobs that find pairs: a bit for each number that a job has now. Only one job at a time pushes into
+/// the queue of a number. C++ calls it `mActiveFindCollisionJobs`.
+#[derive(Default)]
+pub struct JobNumbers(Padded);
+
+impl JobNumbers {
+    /// Gives the numbers below `count`, 1 to 32, to the jobs that a step starts with, before they are made.
+    pub fn set_first(&self, count: u32) {
+        self.0.0.store(u32::MAX >> (32 - count), Relaxed);
+    }
+
+    /// The number of jobs.
+    pub fn count(&self) -> u32 {
+        self.0.0.load(Relaxed).count_ones()
+    }
+
+    /// Takes the lowest free number below `end`.
+    pub fn claim(&self, end: u32) -> Option<u32> {
+        loop {
+            let job = self.0.0.load(Relaxed).trailing_ones();
+            if job >= end {
+                return None;
+            }
+            // Acquire: the new job sees what the last job with this number wrote, such as the end of its queue
+            if self.0.0.fetch_or(1 << job, Acquire) & 1 << job == 0 {
+                return Some(job);
+            }
+        }
+    }
+
+    /// The last thing that a job does with its number.
+    pub fn release(&self, job: u32) {
+        self.0.0.fetch_and(!(1 << job), Release);
+    }
+}
