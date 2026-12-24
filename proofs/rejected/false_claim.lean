@@ -1,3 +1,8 @@
+-- RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+-- SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+-- SPDX-FileCopyrightText: 2026 kuzar
+-- SPDX-License-Identifier: MIT
+
 -- expect: is false
 -- The last split is an exception: here its batch has body 0 twice. The same claim without the exception must fail.
 import LargeIslandSplitter

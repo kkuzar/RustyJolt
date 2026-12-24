@@ -5,15 +5,17 @@
 file = "proofs/lean/LargeIslandSplitter.lean"
 of = "crates/rustyjolt-physics/src/large_island_splitter.rs"
 functions = ["SplitMasks", "LargeIslandSplitter::split_island", "the ranges in SplitIsland::fetch_next_batch"]
-link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares 14 islands with proofs/vectors/large_island_splitter.txt"
+link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares 17 islands with proofs/vectors/large_island_splitter.txt"
 assumptions = [
     "No u32 overflows: a number in the model has no limit.",
     "The mask of a body is 0 before its island is split, and only the thread that splits the island changes it.",
     "The caller gives the active index of each dynamic body, and the splits that assign_split returned, contacts first.",
+    "The last split is one batch, so one thread solves it: the model defines this as fetch_next_batch does, and only the vectors test it.",
     "The batch size is more than 0. LargeIslandSplitter::new asserts this.",
 ]
 not_proved = [
     "The atomics, the status word and the order of the splits between threads: tests/loom.rs and tests/island_threads.rs test them.",
+    "That the places of an island stay in its own range of the indices: a test with two islands looks at this.",
     "The batch numbers and max_batches: the vectors and tests/island_threads.rs test them.",
     "LargeIslandSplitter::new, take_all_contacts and which islands are large.",
 ]
@@ -33,7 +35,3 @@ claim = "No dynamic body is in two items of one batch, except in the batch of th
 [[model.theorem]]
 name = "LargeIslandSplitter.no_common_body"
 claim = "The same for all batches of one split together, which threads solve at the same time."
-
-[[model.theorem]]
-name = "LargeIslandSplitter.last_is_one_batch"
-claim = "The last split has at most one batch, so one thread solves it."

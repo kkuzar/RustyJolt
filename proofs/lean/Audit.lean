@@ -6,7 +6,7 @@
 import Lean
 
 /-!
-`#audit` fails if something outside of Lean itself uses an axiom that is not one of the three of Lean. `sorry` and
+`#audit` fails if something in an imported module, except those of Lean itself, uses an axiom that is not one of the three of Lean. `sorry` and
 `native_decide` are such axioms too.
 -/
 

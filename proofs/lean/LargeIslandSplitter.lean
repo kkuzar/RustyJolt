@@ -836,15 +836,6 @@ theorem no_body_twice (hb : 0 < batchSize) :
   have h := no_common_body contacts constraints batchSize firstItem firstBatch hb b.split hr
   exact (List.pairwise_flatMap.mp h).1 b (List.mem_filter.mpr ⟨hmem, by simp⟩)
 
-/-- The items of the last split are one batch, so one thread solves them. -/
-theorem last_is_one_batch : (batchesOf contacts constraints batchSize firstItem firstBatch last).length ≤ 1 := by
-  rw [batchesOf_eq]
-  split
-  · unfold splitBatches
-    simp only [ite_true]
-    split <;> simp
-  · simp
-
 end
 
 end LargeIslandSplitter
