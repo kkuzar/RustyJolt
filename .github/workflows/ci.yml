@@ -38,10 +38,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025]
-        # Single precision, double precision, object layers of 32 bits
+        # Single precision, double precision, object layers of 32 bits. `golden-avx` tests the window.
         args:
-          - --workspace
-          - --workspace --features double-precision
+          - --workspace --exclude rustyjolt-testbed
+          - --workspace --exclude rustyjolt-testbed --features double-precision
           - -p rustyjolt-physics --features object-layer-32
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -126,6 +126,10 @@ jobs:
       - run: cargo test --release -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-physics --test golden
       - name: The examples, here because this job is the fastest
         run: for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
+      - name: The picture of the window, drawn by the CPU
+        run: |
+          sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --release -p rustyjolt-testbed -- --ignored --nocapture
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed
   # golden files are made again and must be the same.
@@ -138,7 +142,7 @@ jobs:
         # Two parts that are all of the workspace. The samples turn `debug-renderer` of the physics on, so it stays on.
         packages:
           - -p rustyjolt-physics --features debug-renderer
-          - --workspace --exclude rustyjolt-physics
+          - --workspace --exclude rustyjolt-physics --exclude rustyjolt-testbed
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
