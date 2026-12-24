@@ -10,7 +10,7 @@ assumptions = [
     "No u32 overflows: a number in the model has no limit.",
     "The mask of a body is 0 before its island is split, and only the thread that splits the island changes it.",
     "The caller gives the active index of each dynamic body, and the splits that assign_split returned, contacts first.",
-    "The last split is one batch, so one thread solves it: the model defines this as fetch_next_batch does, and only the vectors test it.",
+    "The last split is one batch, so one thread solves it: the model defines this as fetch_next_batch does, and the vectors and tests/island_threads.rs test it.",
     "The batch size is more than 0. LargeIslandSplitter::new asserts this.",
 ]
 not_proved = [

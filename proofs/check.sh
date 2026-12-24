@@ -3,14 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/lean"
 
-# All files, so that no model can be left out: lake fails when one is not in lakefile.toml
+# All files directly in this folder (models do not go into subfolders), so that none can be left out: lake fails when one is not in lakefile.toml
 modules=$(ls ./*.lean | sed 's/^..//; s/\.lean$//; /^Vectors$/d')
 # shellcheck disable=SC2086 # a list of words
 lake build $modules
 { sed 's/^/import /' <<< "$modules"; printf '#audit\n#coverage "../coverage.toml"\n'; } | lake env lean --stdin
 # The kernel checks all again, so `debug.skipKernelTC` does not help
 # shellcheck disable=SC2086
-lake env leanchecker $modules && echo "the kernel accepts all modules"
+lake env leanchecker $modules
+echo "the kernel accepts all modules"
 
 # Each of these files must be rejected, for the reason in its line `-- expect:`
 tmp=$(mktemp -d)
@@ -32,5 +33,6 @@ vectors=../vectors/large_island_splitter.txt
 if [[ ${1:-} == --bless ]]; then
     lake env lean --run Vectors.lean > "$vectors"
 else
-    lake env lean --run Vectors.lean | diff "$vectors" - && echo "the vectors are equal"
+    lake env lean --run Vectors.lean | diff "$vectors" -
+    echo "the vectors are equal"
 fi
