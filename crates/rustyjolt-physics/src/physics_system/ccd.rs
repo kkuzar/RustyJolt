@@ -69,8 +69,8 @@ fn get_ccd_body(body: BodyRef, step: &Step) -> Option<usize> {
 struct NarrowPhaseCollector<'a> {
     world: &'a StepWorld,
     ccd_body: CCDBody,
-    /// The hit of `ccd_body`.
-    result: ShapeCastResult,
+    /// The hit of `ccd_body`. All bodies of a job use the same memory.
+    result: &'a mut ShapeCastResult,
     /// If the listener must still accept the pair of bodies.
     validate_body_pair: bool,
     /// If the listener rejected all other hits of the pair.
@@ -298,6 +298,7 @@ fn find_ccd_contacts(world: &StepWorld, step: &Step) {
 
     let ccd_bodies = step.ccd_bodies.read().unwrap_or_else(PoisonError::into_inner);
     let mut hits = Vec::new();
+    let mut result = ShapeCastResult::default();
     while let Some(i) = step.next_ccd_body.take(1, ccd_bodies.len() as u32) {
         let start = ccd_bodies[i.start as usize];
         let body = world.bodies().get(start.body_id1.get_index());
@@ -317,7 +318,7 @@ fn find_ccd_contacts(world: &StepWorld, step: &Step) {
             collector: NarrowPhaseCollector {
                 world,
                 ccd_body: start,
-                result: ShapeCastResult::default(),
+                result: &mut result,
                 validate_body_pair: true,
                 reject_all: false,
                 early_out_fraction: CollisionCollectorTraitsCastShape::INITIAL_EARLY_OUT_FRACTION,
@@ -335,7 +336,7 @@ fn find_ccd_contacts(world: &StepWorld, step: &Step) {
             &DefaultObjectLayerFilter { object_layer_pair_filter: &*shared.object_layer_pair_filter, layer },
         );
 
-        let NarrowPhaseCollector { ccd_body: mut found, result, .. } = collector.collector;
+        let mut found = collector.collector.ccd_body;
         if found.fraction_plus_slop < 1.0 {
             add_contact(world, &mut contacts, body, &com, &mut found, &result.base);
             hits.push((i.start, found));
