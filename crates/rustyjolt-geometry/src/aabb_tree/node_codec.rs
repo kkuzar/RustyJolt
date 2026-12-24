@@ -198,7 +198,7 @@ impl TreeWalk {
     }
 }
 
-/// Run by `cargo kani -p rustyjolt-geometry`.
+/// Run by `cargo kani -Z stubbing -p rustyjolt-geometry`.
 #[cfg(kani)]
 mod proofs {
     use super::*;
@@ -247,13 +247,16 @@ mod proofs {
         assert!(num <= 4 && children.as_slice().len() == num && (num == 0 || children.last == children.order[num - 1]));
         let (i, j): (usize, usize) = (kani::any(), kani::any());
         kani::assume(i < j && j < 4);
-        assert!(j >= num || order[i] < 4 && order[j] < 4 && order[i] != order[j]);
+        assert!(j >= num || order[i] != order[j]);
+        let k = kani::any_where(|&k: &usize| k < 4);
+        assert!(k >= num || order[k] < 4);
         if (0..4).all(|i| !distances[i].is_nan()) {
             assert!(num == (0..4).filter(|&i| distances[i] < max_distance).count());
             assert!(j >= num || distances[order[j]] <= distances[order[i]]);
-            assert!(j >= num || (stack.get(i), stack.get(j)) == (distances[order[i]], distances[order[j]]));
+            assert!(k >= num || distances[order[k]] < max_distance && stack.get(k) == distances[order[k]]);
         }
         kani::cover!(num == 4 && order == [2, 3, 0, 1]);
+        kani::cover!(num == 1 && k == 0);
     }
 
     /// Any place on the stack is safe, and a place that exists gets the distances.
