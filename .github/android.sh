@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 # The tests of the libraries on x86-64 Android, with bionic, in an emulator, on an x86-64 Linux runner of GitHub.
 # This is not arm64 Android: the emulator of the SDK for Linux exists only for x86-64 and does not run arm64 images there,
-# so arm64 is only compiled (job `targets` of ci.yml).
+# so arm64 is only type-checked (job `targets` of ci.yml).
 set -euo pipefail
 
 # As the runner of cargo: `android.sh run <program> <arguments>`. The device prints the exit code.
