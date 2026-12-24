@@ -6,7 +6,10 @@
 //! Compares the code with the results of the Lean models in `proofs/`. The format is described in `Vectors.lean`.
 
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
-use rustyjolt_physics::{Fetch, IslandBuilder, LargeIslandSplitter};
+use rustyjolt_geometry::AABox;
+use rustyjolt_math::{LARGE_FLOAT, Mat44, Quat, RVec3, Vec3};
+use rustyjolt_physics::*;
+use std::sync::Arc;
 
 fn numbers(text: &str) -> Vec<u32> {
     text.split_whitespace().map(|n| n.parse().unwrap()).collect()
@@ -99,4 +102,215 @@ fn islands_are_equal_to_the_model() {
         num_cases += 1;
     }
     assert_eq!(num_cases, 7);
+}
+
+fn aabox(text: &str) -> AABox {
+    let v: Vec<f32> = text.split(',').map(|v| v.parse().unwrap()).collect();
+    AABox::new(Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5]))
+}
+
+/// The same text as `treeText` in `Vectors.lean`.
+fn tree_text(nodes: &[[u32; 31]], id: u32) -> String {
+    if id & BodyID::BROAD_PHASE_BIT == 0 {
+        return BodyID::new(id).get_index().to_string();
+    }
+    let node = nodes.iter().find(|node| node[0] | BodyID::BROAD_PHASE_BIT == id).unwrap();
+    let children = (0..4).map(|i| {
+        let bounds = [0, 1, 2, 3, 4, 5].map(|corner| f32::from_bits(node[7 + 4 * corner + i]));
+        let empty = bounds == [LARGE_FLOAT, LARGE_FLOAT, LARGE_FLOAT, -LARGE_FLOAT, -LARGE_FLOAT, -LARGE_FLOAT];
+        let child = if node[3 + i] == !0 { "-".to_string() } else { tree_text(nodes, node[3 + i]) };
+        let bounds = bounds.map(|v| (v as i64).to_string()).join(",");
+        if empty && child == "-" { child } else { format!("{bounds}:{child}") }
+    });
+    format!("({}{})", if node[2] != 0 { "*" } else { "" }, children.collect::<Vec<_>>().join(" "))
+}
+
+#[test]
+fn quad_trees_are_equal_to_the_model() {
+    let (mut num_cases, mut num_trees) = (0, 0);
+    for case in include_str!("../../../proofs/vectors/quad_tree.txt").split("case ").skip(1) {
+        let mut lines = case.lines();
+        let num_bodies: u32 = lines.next().unwrap().parse().unwrap();
+        let arrays = BodyArrays::new(num_bodies);
+        let tracking: Vec<_> = (0..num_bodies).map(|_| Tracking::default()).collect();
+        for (body, tracking) in (0..).zip(&tracking) {
+            arrays.set_layers(body, ObjectLayer(0), BroadPhaseLayer(0));
+            tracking.set_layers(BroadPhaseLayer(0), ObjectLayer(0));
+        }
+        let tree = QuadTree::new(Arc::new(QuadTree::new_allocator(4 * num_bodies)));
+        let id = |body: &str| BodyID::with_sequence_number(body.parse().unwrap(), 0);
+        for line in lines {
+            let (action, rest) = line.split_once(' ').unwrap();
+            let set_bounds = |body: &str| {
+                let (body, bounds) = body.split_once(':').unwrap();
+                arrays.set_bounds(body.parse().unwrap(), &aabox(bounds));
+                id(body)
+            };
+            match action {
+                "+" => {
+                    let mut ids: Vec<_> = rest.split(' ').map(set_bounds).collect();
+                    let state = tree.add_bodies_prepare(&arrays, &tracking, &mut ids).unwrap();
+                    tree.add_bodies_finalize(&tracking, ids.len() as u32, state).unwrap();
+                }
+                ">" => tree.notify_bodies_aabb_changed(&arrays, &tracking, &[set_bounds(rest)]),
+                "-" => tree.remove_bodies(&tracking, &[id(rest)]),
+                "u" => {
+                    tree.discard_old_tree();
+                    let state = tree.update_prepare(&arrays, &tracking, rest == "0").unwrap();
+                    tree.update_finalize(&arrays, &tracking, state);
+                }
+                "?" => {
+                    let mut found = rest.split(' ');
+                    let mut hits = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
+                    tree.collide_aabox(&aabox(found.next().unwrap()), &mut hits, &(), &tracking);
+                    assert_eq!(hits.hits, found.map(id).collect::<Vec<_>>());
+                }
+                _ => {
+                    let nodes = tree.dump();
+                    let root = nodes[0][0] | BodyID::BROAD_PHASE_BIT;
+                    assert_eq!((action, tree_text(&nodes, root).as_str()), ("=", rest));
+                    num_trees += 1;
+                }
+            }
+        }
+        num_cases += 1;
+    }
+    assert_eq!((num_cases, num_trees), (6, 37));
+}
+
+struct Layers;
+
+impl BroadPhaseLayerInterface for Layers {
+    fn get_num_broad_phase_layers(&self) -> u32 {
+        1
+    }
+
+    fn get_broad_phase_layer(&self, _: ObjectLayer) -> BroadPhaseLayer {
+        BroadPhaseLayer(0)
+    }
+}
+
+fn body(motion_type: EMotionType, rotation: Quat) -> Body {
+    let shape = SphereShape::new(1.0, None).unwrap();
+    let settings = BodyCreationSettings::new(shape, RVec3::zero(), rotation, motion_type, ObjectLayer::default());
+    Body::new(&settings, &Layers).unwrap()
+}
+
+/// The objects are a body, a constraint, a body and so on.
+fn solver_steps(defaults: &[u32], overrides: &[u32]) -> [u32; 2] {
+    let settings =
+        PhysicsSettings { num_velocity_steps: defaults[0], num_position_steps: defaults[1], ..Default::default() };
+    let mut steps = CalculateSolverSteps::new(&settings);
+    for (i, n) in overrides.chunks(2).enumerate() {
+        if i % 2 == 0 {
+            let mut body = body(EMotionType::Dynamic, Quat::identity());
+            body.as_mut().set_num_velocity_steps_override(n[0]);
+            body.as_mut().set_num_position_steps_override(n[1]);
+            steps.add_body(body.as_ref());
+        } else {
+            let mut base = ConstraintBase::new(&ConstraintSettingsBase::default());
+            (base.num_velocity_steps_override, base.num_position_steps_override) = (n[0] as u8, n[1] as u8);
+            steps.add_constraint(&base);
+        }
+    }
+    steps.finalize();
+    [steps.get_num_velocity_steps(), steps.get_num_position_steps()]
+}
+
+/// The model has no rounding, so the numbers are not equal.
+#[test]
+fn constraint_parts_are_near_the_model() {
+    enum Part {
+        Axis(AxisConstraintPart, Vec3),
+        Point(PointConstraintPart),
+    }
+    let vector = |v: &[f64]| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32);
+    let billionths =
+        |text: &str| text.split_whitespace().map(|n| n.parse::<f64>().unwrap() / 1.0e9).collect::<Vec<_>>();
+    let (mut num_steps, mut num_parts, mut max_error) = (0, 0, 0.0);
+    let mut lines = include_str!("../../../proofs/vectors/constraints.txt").lines().peekable();
+    while let Some(line) = lines.next() {
+        let (name, input) = line.split_once(' ').unwrap();
+        if name == "steps" {
+            let (input, expected) = input.split_once(" = ").unwrap();
+            let (defaults, overrides) = input.split_once(" |").unwrap();
+            assert_eq!(solver_steps(&numbers(defaults), &numbers(overrides)).to_vec(), numbers(expected), "{line}");
+            num_steps += 1;
+            continue;
+        }
+        let input = billionths(input);
+        let rotations = [Quat::new(0.6, 0.0, 0.0, 0.8), Quat::new(0.0, 0.0, 5.0 / 13.0, 12.0 / 13.0)];
+        let mut bodies = [0, 1].map(|i| {
+            let moves = input[8 + 6 * i..14 + 6 * i].iter().any(|&v| v != 0.0);
+            let motion_type = match (input[i] != 0.0, moves) {
+                (true, _) => EMotionType::Dynamic,
+                (false, true) => EMotionType::Kinematic,
+                (false, false) => EMotionType::Static,
+            };
+            let mut body = body(motion_type, rotations[i]);
+            if input[i] != 0.0 {
+                let mut body = body.as_mut();
+                body.set_inverse_mass(input[i] as f32);
+                body.set_inverse_inertia(vector(&input[2 + 3 * i..]), Quat::identity());
+            }
+            body
+        });
+        let [body1, body2] = &mut bodies;
+        let (body1, body2) = (body1.as_mut(), body2.as_mut());
+        let bodies = [body1.as_step(), body2.as_step()];
+        for (i, body) in bodies.iter().enumerate().filter(|(_, body)| !body.is_static()) {
+            body.set_linear_velocity(vector(&input[8 + 6 * i..]));
+            body.set_angular_velocity(vector(&input[11 + 6 * i..]));
+        }
+        let (r1, r2) = (vector(&input[20..]), vector(&input[23..]));
+        let mut part = if name == "axis" {
+            let (mut part, axis) = (AxisConstraintPart::default(), vector(&input[26..]));
+            let [dt, bias, c, stiffness, damping] = [29, 30, 31, 32, 33].map(|i| input[i] as f32);
+            part.calculate_constraint_properties_with_stiffness_and_damping(
+                dt, &bodies, r1, r2, axis, bias, c, stiffness, damping,
+            );
+            Part::Axis(part, axis)
+        } else {
+            let mut part = PointConstraintPart::default();
+            let [rotation1, rotation2] = rotations.map(Mat44::rotation);
+            part.calculate_constraint_properties(&bodies, rotation1, r1, rotation2, r2);
+            Part::Point(part)
+        };
+        let mut velocities = VelocityPair::load(&bodies);
+        while let Some(line) = lines.next_if(|line| line.starts_with("warm") || line.starts_with("solve")) {
+            let (action, expected) = line.split_once(" =").unwrap();
+            let (action, input) = action.split_once(' ').unwrap_or((action, ""));
+            let input = billionths(input);
+            match (&mut part, action) {
+                (Part::Axis(part, axis), "warm") => part.warm_start(&mut velocities, *axis, input[0] as f32),
+                (Part::Axis(part, axis), _) => {
+                    part.solve_velocity_constraint(&mut velocities, *axis, input[0] as f32, input[1] as f32);
+                }
+                (Part::Point(part), "warm") => part.warm_start(&mut velocities, input[0] as f32),
+                (Part::Point(part), _) => {
+                    part.solve_velocity_constraint(&mut velocities);
+                }
+            }
+            velocities.store(&bodies);
+            let mut result = match &part {
+                Part::Axis(part, _) => vec![part.get_total_lambda()],
+                Part::Point(part) => (0..3).map(|i| part.get_total_lambda()[i]).collect(),
+            };
+            for body in &bodies {
+                for v in [body.get_linear_velocity(), body.get_angular_velocity()] {
+                    result.extend((0..3).map(|i| v[i]));
+                }
+            }
+            let expected = billionths(expected);
+            assert_eq!(result.len(), expected.len());
+            for (result, expected) in result.into_iter().zip(expected) {
+                let error = (f64::from(result) - expected).abs();
+                assert!(error < 1.0e-5, "{name} {num_parts}: {result} is not {expected}, {line}");
+                max_error = if error > max_error { error } else { max_error };
+            }
+        }
+        num_parts += 1;
+    }
+    println!("largest error: {max_error:e}");
+    assert_eq!((num_steps, num_parts), (12, 48));
 }

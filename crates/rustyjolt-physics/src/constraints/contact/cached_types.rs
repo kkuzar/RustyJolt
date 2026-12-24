@@ -272,7 +272,7 @@ impl<'a> MKeyValue<'a> {
         angular_friction: f32,
     ) {
         let words = self.0.value();
-        for (point, lambda) in words[HEAD_WORDS..].chunks_exact(POINT_WORDS).zip(non_penetration) {
+        for (point, lambda) in words[HEAD_WORDS..].as_chunks::<POINT_WORDS>().0.iter().zip(non_penetration) {
             point[6].store(lambda.to_bits(), Relaxed);
         }
         store(&words[4..], [friction[0], friction[1], angular_friction].map(f32::to_bits));

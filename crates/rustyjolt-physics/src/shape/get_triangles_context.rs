@@ -127,7 +127,9 @@ impl VertexLists<'_> {
         for (local_to_world, vertices) in &mut self.parts {
             let (next, rest) = vertices.split_at(vertices.len().min(max_vertices - length));
             *vertices = rest;
-            for (out, triangle) in out[length..][..next.len()].chunks_exact_mut(3).zip(next.chunks_exact(3)) {
+            for (out, triangle) in
+                out[length..][..next.len()].as_chunks_mut::<3>().0.iter_mut().zip(next.as_chunks::<3>().0.iter())
+            {
                 for (out, i) in out.iter_mut().zip(order) {
                     let v = support.map_or(triangle[i], |s| s.get_support(triangle[i]));
                     *out = (*local_to_world * v).store_float3();
