@@ -142,7 +142,7 @@ fn collision(i: &mut In, o: &mut Out) {
         }
         serial.vertices.push(v);
         serial.previous_positions.push(previous);
-        positions.push(Vec4::from_vec3(position, v.inv_mass));
+        positions.push(Vec4::from(position));
     }
     let rods: Vec<_> = (0..i.u32()).map(|_| (quat(i), quat(i))).collect();
     let (mut rods, previous): (Vec<_>, _) = rods.into_iter().unzip();
@@ -150,8 +150,9 @@ fn collision(i: &mut In, o: &mut Out) {
     serial.angular_velocities = vec![Vec3::zero(); rods.len()];
 
     motion.vertices = serial.vertices.clone();
+    let inv_masses: Vec<f32> = motion.vertices.iter().map(|v| v.inv_mass).collect();
     let context = ConstraintContext { motion: &motion, sub_step_delta_time, next_iteration: 1 };
-    let flat = &mut Flat { positions: &mut positions, rods: &mut rods };
+    let flat = &mut Flat { positions: &mut positions, inv_masses: &inv_masses, rods: &mut rods };
     apply_collision_constraints_and_update_velocities(&context, gravity, flat, &mut serial);
 
     for (v, &position) in serial.vertices.iter().zip(&positions) {
@@ -773,7 +774,7 @@ fn collisions_that_would_divide_zero_by_zero() {
         let mut motion = SoftBodyMotionProperties::default();
         motion.vertices = serial.vertices.clone();
         let context = ConstraintContext { motion: &motion, sub_step_delta_time: 1.0, next_iteration: 1 };
-        let flat = &mut Flat { positions: &mut [Vec4::from_vec3(down, 1.0)], rods: &mut [] };
+        let flat = &mut Flat { positions: &mut [Vec4::from(down)], inv_masses: &[1.0], rods: &mut [] };
         apply_collision_constraints_and_update_velocities(&context, Vec3::zero(), flat, &mut serial);
         assert_eq!(serial.vertices[0].velocity, expected, "{motion_type:?} {scale}");
     }
