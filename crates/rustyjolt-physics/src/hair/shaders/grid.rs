@@ -128,13 +128,13 @@ mod tests {
             Slot::Write(&mut grid),
         ];
         (HairGridAccumulate::SHADER.dispatch)(Slots::new(slots), Threads([1, 1, 1]));
-        for (cell, words) in grid.chunks_exact(4).enumerate() {
+        for (cell, words) in grid.as_chunks::<4>().0.iter().enumerate() {
             let [x, y, z] = [0, 1, 2].map(|i| if cell & (1 << i) != 0 { ma[i] } else { 1.0 - ma[i] });
             let weight = (x * y) * z;
             assert!(weight != x * (y * z) && weight != (x * z) * y, "cell {cell} does not show the order");
             let momentum = (weight * SPEED * FLOAT_TO_FIXED as f32).round() as i32 as u32;
             let density = (weight * FLOAT_TO_FIXED as f32).round() as u32;
-            assert_eq!(words, [momentum, momentum, momentum, density], "cell {cell}");
+            assert_eq!(words, &[momentum, momentum, momentum, density], "cell {cell}");
         }
     }
 
