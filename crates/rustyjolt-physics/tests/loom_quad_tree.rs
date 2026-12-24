@@ -227,6 +227,23 @@ fn change_and_remove() {
     });
 }
 
+/// A query while a body grows, as in a callback of a step: it does not lose the body where it was before, nor its
+/// neighbour in the same atomics. The tree has one node, because loom tries every old value of every atomic that a query
+/// reads: with a deeper tree it takes more than 10 minutes.
+#[test]
+fn query_during_change() {
+    // One preemption puts the query at each point in the change. With 2, the search of a deeper tree did not end in an hour
+    check(1, || {
+        let world = World::new(&[10.0, 12.0]);
+        world.add(&[0, 1]);
+        let thread = spawn(&world, |world| world.change(0, cube(-5.0, 300.0)));
+        let found = world.query(cube(10.2, 12.4));
+        assert!(found == [0, 1].into(), "a body is lost: {found:?}");
+        thread.join().unwrap();
+        world.assert_found(cube(250.0, 251.0), &[0]);
+    });
+}
+
 /// A body grows while another thread puts a new root above it. The body is found from the root at once.
 #[test]
 fn change_and_new_root() {

@@ -24,15 +24,15 @@ The compiler forbids `unsafe` in all crates of this repository. `wide` and the s
 | Streams, ObjectStream | `core.stream`, `core.object_stream` | Kani: a short list from any bytes | Strings, ObjectStream, `StateRecorder` |
 | GJK | `geom.gjk`, `geom.closest_point` | Kani, with any values for the float results: one step of `intersects` and `get_closest_points` ends or gets nearer, and the first 5 steps of all 4 loops stay in their arrays | Whether the answer is right. Later steps of the two casts: only an argument, and a fixed limit of steps |
 | EPA, convex hull builder | `geom.epa`, `geom.convex_hull` | | Everything: only tests, also with random hulls |
-| Triangle tree of a mesh | `geom.triangle_tree`, `phys.mesh` | Kani: packing of nodes and triangles, any bytes in a leaf | The builder and the walk over the nodes |
+| Triangle tree of a mesh | `geom.triangle_tree`, `phys.mesh` | Lean, for a new mesh and any split: each triangle in one leaf, boxes contain what is below, the stack of 128 is enough, a box query misses no leaf. Kani: packing of nodes and triangles, any bytes in a leaf | How the split is chosen, trees from saved bytes, rounded vertices in a leaf, float tests of rays and casts |
 | Height field | `phys.height_field*` | Kani: packing, places in the buffer, sub shape IDs of fields up to 256 x 256 samples | Sub shape IDs of larger fields |
 | Body and sub shape IDs | `physics.body_ids` | Kani: packing | |
-| Broad phase quad tree | `physics.quad_tree*`, `physics.broad_phase` | Lean: boxes contain what is below, box queries miss nothing. loom: changes and queries together | Rays, casts and `find_colliding_pairs`. Lean covers no threads, rounding or NaN |
+| Broad phase quad tree | `physics.quad_tree*`, `physics.broad_phase` | Lean: boxes contain what is below, box queries miss nothing. loom: changes and queries together | Rays, casts and `find_colliding_pairs`. loom: a query while a box changes only in a tree of one node. Lean covers no threads, rounding or NaN |
 | Islands | `physics.islands` | Lean: same island exactly when connected. loom: links | Lean covers one thread, and not `finalize` |
 | Batches of a large island | `physics.island_splitter` | Lean: each item once, no dynamic body twice in a batch, except in the last split. loom: taking batches, and the constraints in them | Lean covers no threads, not which islands are large, and not the batch numbers |
 | Constraints | `phys.constraint*`, `physics.contact_solver` | Lean, with exact fractions: number of steps, axis part, point part, spring | Rounding, position steps, limits of swing and twist, all other parts, whether the solver converges |
 | Contact cache | `physics.manifold_cache` | loom: a reader while a step ends | The memory orderings: the locks of loom hide them |
-| List of pairs, list of active bodies, query locks | | loom | |
+| List of pairs, job numbers of the find-collision jobs, list of active bodies, locks of several bodies, query locks | | loom | That a waiting writer can stop new readers of a `std` lock: loom does not model it |
 | Soft bodies | `phys.soft_body*` | loom: states of the update | The solver |
 | Characters | `phys.character*` | loom: the lock of the shared state | The solver |
 | Vehicles, ragdolls, hair, all other shapes | `phys.*` | | Everything |
