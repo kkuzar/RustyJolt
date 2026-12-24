@@ -480,6 +480,7 @@ impl CustomShape for TriangleShape {
         self.convex_radius.save_binary_state(stream)
     }
 
+    /// A negative or NaN convex radius or a NaN vertex gives an error. C++ does not check them.
     fn restore_binary_state(&mut self, stream: &mut StreamIn) -> Result<()> {
         self.base.restore_binary_state(stream)?;
         for v in &mut self.vertices {
