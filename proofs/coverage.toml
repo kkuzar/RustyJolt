@@ -35,3 +35,121 @@ claim = "No dynamic body is in two items of one batch, except in the batch of th
 [[model.theorem]]
 name = "LargeIslandSplitter.no_common_body"
 claim = "The same for all batches of one split together, which threads solve at the same time."
+
+[[model]]
+file = "proofs/lean/UnionFind.lean"
+of = "crates/rustyjolt-physics/src/island_builder.rs"
+functions = ["IslandBuilder::link_bodies", "IslandBuilder::lowest_body_index"]
+link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares the islands of 7 graphs with proofs/vectors/islands.txt"
+assumptions = ["One thread makes all calls, one after the other.", "The links start as after IslandBuilder::new or reset."]
+not_proved = [
+    "Calls of several threads at the same time: tests/loom.rs and tests/island_threads.rs test the lock-free links.",
+    "finalize: the test uses it to see the roots, but it is not in the model.",
+    "That the chains get shorter: this changes only the speed, so the vectors do not see it either.",
+]
+
+[[model.theorem]]
+name = "UnionFind.same_root_iff_connected"
+claim = "Two bodies have the same root exactly when the calls of link_bodies connect them."
+
+[[model.theorem]]
+name = "UnionFind.root_is_lowest"
+claim = "The root of a body is the lowest index of all bodies that are connected to it."
+
+[[model.theorem]]
+name = "UnionFind.link_le"
+claim = "No link goes to a higher index, so the search for the root ends."
+
+[[model]]
+file = "proofs/lean/Sorting.lean"
+of = "crates/rustyjolt-core/src: insertion_sort.rs, quick_sort.rs and binary_heap.rs"
+functions = ["insertion_sort", "quick_sort", "binary_heap_push", "binary_heap_pop"]
+link = "crates/rustyjolt-core/tests/lean_vectors.rs compares the order of 30 lists, also of equal elements, with proofs/vectors/sorts.txt"
+assumptions = [
+    "`less` is a strict weak order (StrictWeak in Arrays.lean). Floats have this only without NaN.",
+    "An index has no limit, and a read outside of the slice gives any value. In Rust it is a panic.",
+]
+not_proved = [
+    "The order of equal elements: only the vectors compare it.",
+    "The number of comparisons and the depth of the recursion.",
+    "That no index is outside of the slice.",
+    "That repeated calls of binary_heap_pop sort the slice: only one call is proved.",
+]
+
+[[model.theorem]]
+name = "Sorting.insertionSort_correct"
+claim = "insertion_sort gives the same elements in sorted order."
+
+[[model.theorem]]
+name = "Sorting.quickSort_correct"
+claim = "quick_sort gives the same elements in sorted order."
+
+[[model.theorem]]
+name = "Sorting.push_correct"
+claim = "binary_heap_push keeps the elements and makes a heap, when the others were a heap."
+
+[[model.theorem]]
+name = "Sorting.pop_correct"
+claim = "binary_heap_pop keeps the elements, puts a largest one at the end and makes a heap of the others."
+
+[[model]]
+file = "proofs/lean/HashTable.lean"
+of = "crates/rustyjolt-core/src/unordered_map.rs"
+functions = ["UnorderedMap::find", "UnorderedMap::erase", "UnorderedMap::try_emplace while load_left is not 0"]
+link = "crates/rustyjolt-core/tests/lean_vectors.rs compares results and the order of the buckets with proofs/vectors/hash_table.txt"
+assumptions = [
+    "The table starts empty with a fixed number of buckets, as after reserve.",
+    "Equal keys have equal hashes, and `==` of the keys is equality.",
+]
+not_proved = [
+    "grow and rehash, so also try_emplace when load_left is 0: only the golden tests and the ported C++ tests look at them.",
+    "The order of iteration and len: the vectors compare the order.",
+    "The bit operations on 16 control bytes: the model looks at one byte after the other.",
+]
+
+[[model.theorem]]
+name = "HashTable.new_correct"
+claim = "A new table is the empty map."
+
+[[model.theorem]]
+name = "HashTable.find_correct"
+claim = "find returns the value that the map has for the key."
+
+[[model.theorem]]
+name = "HashTable.tryEmplace_correct"
+claim = "try_emplace adds the element when the key is new, and else changes nothing."
+
+[[model.theorem]]
+name = "HashTable.erase_correct"
+claim = "erase removes only this key, also when it makes a bucket empty again."
+
+[[model.theorem]]
+name = "HashTable.exists_empty"
+claim = "There is always an empty bucket, so each search ends."
+
+[[model]]
+file = "proofs/lean/FreeList.lean"
+of = "crates/rustyjolt-core/src/fixed_size_free_list.rs"
+functions = ["FixedSizeFreeList::construct_object", "FixedSizeFreeList::destruct_object"]
+link = "crates/rustyjolt-core/tests/lean_vectors.rs compares 310 steps with proofs/vectors/free_list.txt"
+assumptions = ["One thread makes all calls.", "The caller frees only objects that are in use.", "An index has no limit. In Rust it is a u32, and INVALID is no index."]
+not_proved = [
+    "Threads, the tag against the ABA problem and the memory orderings: tests/loom.rs and tests/stress.rs test them.",
+    "Batches of more than one object.",
+]
+
+[[model.theorem]]
+name = "FreeList.new_uses"
+claim = "In a new list, no object is in use."
+
+[[model.theorem]]
+name = "FreeList.construct_some"
+claim = "construct_object returns an object below the capacity that nobody uses, and only this one becomes used."
+
+[[model.theorem]]
+name = "FreeList.construct_none"
+claim = "construct_object returns None only when all objects are in use."
+
+[[model.theorem]]
+name = "FreeList.destruct_uses"
+claim = "destruct_object makes only this object free."

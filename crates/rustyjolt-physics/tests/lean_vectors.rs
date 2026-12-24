@@ -80,3 +80,23 @@ fn large_island_splitter_is_equal_to_the_model() {
     }
     assert_eq!(num_cases, 17);
 }
+
+#[test]
+fn islands_are_equal_to_the_model() {
+    let mut lines = include_str!("../../../proofs/vectors/islands.txt").lines();
+    let mut num_cases = 0;
+    while let Some(case) = lines.next() {
+        let num_bodies = numbers(&case["case ".len()..])[0];
+        let builder = IslandBuilder::new(num_bodies, 0);
+        for link in lines.next().unwrap().split(' ').skip(1) {
+            let (body1, body2) = link.split_once(',').unwrap();
+            builder.link_bodies(body1.parse().unwrap(), body2.parse().unwrap());
+        }
+        let islands = builder.finalize(0..num_bodies, &[], 0);
+        let bodies: Vec<_> = (0..islands.len()).map(|island| islands.bodies(island).to_vec()).collect();
+        let expected = &lines.next().unwrap()["islands ".len()..];
+        assert_eq!(bodies, expected.split('|').map(numbers).collect::<Vec<_>>());
+        num_cases += 1;
+    }
+    assert_eq!(num_cases, 7);
+}
