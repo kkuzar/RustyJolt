@@ -3,6 +3,7 @@
 -- SPDX-FileCopyrightText: 2026 kuzar
 -- SPDX-License-Identifier: MIT
 
+import Constraints
 import FreeList
 import HashTable
 import LargeIslandSplitter
@@ -238,10 +239,68 @@ def quadTrees : IO Unit := do
       printLine "?" (boxText q :: (QuadTree.query (fun b => decide (q.overlaps b)) w.root).map toString)
       if step % 6 = 5 then IO.println s!"= {treeText w.root}"
 
+open Constraints in
+/-- * `steps <default> | <overrides> = <solver steps>`
+* `axis <bodies> <r1> <r2> <axis> <dt> <bias> <c> <stiffness> <damping>`, with `r1` and `r2` in world space
+* `point <bodies> <r1> <r2>`, in the space of the bodies
+* `warm <ratio> = <total> <v1> <w1> <v2> <w2>` and `solve <limits of an axis> = <the same>`
+All but the steps are billionths. The bodies: the inverse mass, the diagonal of the inverse inertia, and both velocities
+for each. Body 1 is turned by the quaternion (3/5, 0, 0, 4/5), body 2 by (0, 0, 5/13, 12/13). An inverse mass of 0 is a
+static body. -/
+def constraints : IO Unit := do
+  for seed in List.range 12 do
+    let default := seed % 5 * 3
+    let overrides := (randoms 12 (seed % 7) seed).map (· - 2)
+    IO.println s!"steps {default} | {words overrides} = {solverSteps default overrides}"
+  let numbers := fun l : List Rat => " ".intercalate (l.map fun x => toString (x * 10 ^ 9).floor)
+  let vector := fun a : V3 => [a.x, a.y, a.z]
+  let velocities := fun v : Velocities => vector v.v1 ++ vector v.w1 ++ vector v.v2 ++ vector v.w2
+  let turn1 : M3 := ⟨⟨1, 0, 0⟩, ⟨0, 7 / 25, 24 / 25⟩, ⟨0, -24 / 25, 7 / 25⟩⟩
+  let turn2 : M3 := ⟨⟨119 / 169, 120 / 169, 0⟩, ⟨-120 / 169, 119 / 169, 0⟩, ⟨0, 0, 1⟩⟩
+  for i in List.range 24 do
+    let random := (randoms 65536 64 (100 + i)).toArray
+    let small := fun k => ((random.getD k 0 % 65 : Nat) : Rat) / 16 - 2
+    let positive := fun k => ((random.getD k 0 % 8 + 1 : Nat) : Rat) / 8
+    let v3 := fun k => (⟨small k, small (k + 1), small (k + 2)⟩ : V3)
+    let zero : V3 := ⟨0, 0, 0⟩
+    let isStatic := i % 6 = 5
+    let m1 := positive 0
+    let m2 := if isStatic then 0 else positive 1
+    let d1 : V3 := ⟨positive 2, positive 3, positive 4⟩
+    let d2 : V3 := if isStatic then zero else ⟨positive 5, positive 6, positive 7⟩
+    let start : Velocities := ⟨v3 8, v3 11, if isStatic then zero else v3 14, if isStatic then zero else v3 17⟩
+    let (r1, r2) := (v3 20, v3 23)
+    let b1 : Body := ⟨m1, (turn1.mul (diagonal d1)).mul turn1.transposed⟩
+    let b2 : Body := ⟨m2, (turn2.mul (diagonal d2)).mul turn2.transposed⟩
+    let bodies := [m1, m2] ++ vector d1 ++ vector d2 ++ velocities start
+    let axis : V3 := [⟨0, 1, 0⟩, ⟨3 / 5, 4 / 5, 0⟩, ⟨2 / 3, -1 / 3, 2 / 3⟩].getD (i % 3) zero
+    let (dt, bias, c) := ((1 : Rat) / 64, small 26, small 27 / 8)
+    let (stiffness, damping) := ((if i % 4 = 2 then 100 * positive 28 else 0), (if 2 ≤ i % 4 then positive 29 else 0))
+    let part := axisPart b1 b2 r1 r2 axis (if i % 4 < 2 then hard bias else soft dt bias c stiffness damping)
+    IO.println s!"axis {numbers (bodies ++ vector r1 ++ vector r2 ++ vector axis ++ [dt, bias, c, stiffness, damping])}"
+    let mut state : State := ⟨0, start⟩
+    for k in List.range 6 do
+      if k = 3 then
+        state := part.warmStart state (3 / 4)
+        IO.println s!"warm {numbers [3 / 4]} = {numbers (state.total :: velocities state.velocities)}"
+      else
+        let limits := if (i + k) % 3 = 0 then (0, positive (30 + k)) else if (i + k) % 3 = 1 then (-1 / 2, 1 / 4)
+          else (-1000, 1000)
+        state := part.solve state limits
+        IO.println s!"solve {numbers [limits.1, limits.2]} = {numbers (state.total :: velocities state.velocities)}"
+    IO.println s!"point {numbers (bodies ++ vector r1 ++ vector r2)}"
+    let part := pointPart b1 b2 (turn1.transform r1) (turn2.transform r2)
+    let mut point : PointState := ⟨zero, start⟩
+    for k in List.range 3 do
+      point := if k = 1 then part.warmStart point (3 / 4) else part.solve point
+      let name := if k = 1 then s!"warm {numbers [3 / 4]}" else "solve"
+      IO.println s!"{name} = {numbers (vector point.total ++ velocities point.velocities)}"
+
 def main : List String → IO Unit
   | ["large_island_splitter"] => batches
   | ["islands"] => islands
   | ["quad_tree"] => quadTrees
+  | ["constraints"] => constraints
   | ["sorts"] => sorts
   | ["hash_table"] => hashTables
   | ["free_list"] => freeLists

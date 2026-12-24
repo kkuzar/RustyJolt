@@ -103,6 +103,69 @@ name = "QuadTree.ray_finds"
 claim = "A ray finds each body whose box it crosses, if its test misses no box."
 
 [[model]]
+file = "proofs/lean/Constraints.lean"
+of = "crates/rustyjolt-physics/src: calculate_solver_steps.rs, and axis.rs, point.rs and spring.rs in constraints/part"
+functions = [
+    "CalculateSolverSteps::add_body, add_constraint and finalize",
+    "AxisConstraintPart: calculate_with, warm_start and solve_velocity_constraint",
+    "PointConstraintPart: calculate, warm_start and solve_velocity_constraint",
+    "SpringPart: calculate_spring_properties_with_bias, calculate_spring_properties_with_stiffness_and_damping and get_bias",
+]
+link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares 12 numbers of steps, and 48 constraints with an error of at most 0.00001, with proofs/vectors/constraints.txt"
+assumptions = [
+    "Numbers are exact fractions: the theorems are about the formulas. Nothing is proved about the rounding of f32.",
+    "The axis has length 1, and the inverse of the effective mass (for a point: its determinant) is not 0.",
+    "For the momentum: both bodies are dynamic, all axes are free, the inverse inertia is the inverse of the inertia, and both lever arms go to the same point.",
+    "The two bodies are different.",
+]
+not_proved = [
+    "What more than one constraint does together, and whether the iterations converge.",
+    "solve_position_constraint, the other parts, the contact solver, and the limits of swing and twist.",
+    "Locked axes, and the conversion of a frequency or a mass-normalized stiffness to a stiffness.",
+    "The case without mass, in which the code deactivates the part.",
+]
+
+[[model.theorem]]
+name = "Constraints.solverSteps_eq"
+claim = "The number of steps is the highest that an object asks for, where 0 asks for the default. Without objects it is 0."
+
+[[model.theorem]]
+name = "Constraints.solverSteps_perm"
+claim = "The order of the objects does not matter."
+
+[[model.theorem]]
+name = "Constraints.axis_solved"
+claim = "After an iteration that no limit stops, the relative velocity along the axis is the wanted one, also for a soft constraint."
+
+[[model.theorem]]
+name = "Constraints.point_solved"
+claim = "After an iteration, the point has the same velocity on both bodies."
+
+[[model.theorem]]
+name = "Constraints.axis_momentum"
+claim = "An iteration of the axis part keeps the linear and angular momentum of two dynamic bodies, also at a limit."
+
+[[model.theorem]]
+name = "Constraints.point_momentum"
+claim = "An iteration of the point part keeps the linear and angular momentum of two dynamic bodies."
+
+[[model.theorem]]
+name = "Constraints.spring_is_implicit_euler"
+claim = "With a spring, after an iteration that no limit stops, the sum of the impulses is that of the spring and damper at the end of the time step."
+
+[[model.theorem]]
+name = "Constraints.total_in_limits"
+claim = "The sum of the impulses of the axis part is inside the limits after each iteration."
+
+[[model.theorem]]
+name = "Constraints.total_is_applied"
+claim = "After a warm start and any iterations of the axis part, the velocities are those before, changed by exactly the stored impulse."
+
+[[model.theorem]]
+name = "Constraints.point_total_is_applied"
+claim = "The same for the point part."
+
+[[model]]
 file = "proofs/lean/Sorting.lean"
 of = "crates/rustyjolt-core/src: insertion_sort.rs, quick_sort.rs and binary_heap.rs"
 functions = ["insertion_sort", "quick_sort", "binary_heap_push", "binary_heap_pop"]
