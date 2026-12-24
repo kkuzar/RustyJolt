@@ -63,6 +63,7 @@ pub struct PlaneShape {
     /// The base class of C++. Change its values before the shape becomes a [`Shape`].
     pub base: ShapeBase,
     /// The material, `None` for the default one.
+    /// C++: `PlaneShape::SetMaterial`.
     pub material: Option<PhysicsMaterialRef>,
     plane: Plane,
     half_extent: f32,

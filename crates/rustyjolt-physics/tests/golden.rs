@@ -98,6 +98,8 @@ mod narrow_phase;
 mod round_shapes;
 #[path = "golden/scene.rs"]
 mod scene;
+#[path = "golden/shape_predicates.rs"]
+mod shape_predicates;
 #[path = "golden/shape_settings.rs"]
 mod shape_settings;
 #[path = "golden/shape_zoo.rs"]

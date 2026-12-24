@@ -188,6 +188,7 @@ impl MutableCompoundShape {
     }
 
     /// A copy of the list of the children.
+    /// C++: `CompoundShape::GetNumSubShapes` is the length, and `CompoundShape::GetSubShape` is one element.
     pub fn get_sub_shapes(&self) -> Vec<SubShape> {
         self.data().sub_shapes.clone()
     }
