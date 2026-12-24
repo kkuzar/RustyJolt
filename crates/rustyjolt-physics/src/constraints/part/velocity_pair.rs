@@ -54,16 +54,29 @@ impl SolverBodies {
         self.load_from([bodies.arrays(); 2])
     }
 
+    /// As [`load`](Self::load), with the velocity of body 0 from the caller. A loop over the wheels of a vehicle keeps that
+    /// of the chassis in registers: a read of what was just stored delays each wheel.
+    #[inline(always)]
+    pub(crate) fn load_with(self, bodies: Bodies, chassis: [Lanes; 2]) -> VelocityPair {
+        debug_assert_eq!(chassis.map(<[u64; 2]>::from), self.load_body(bodies.arrays(), 0).map(<[u64; 2]>::from));
+        let [v1, w1] = chassis;
+        let [v2, w2] = if self.one_body { chassis } else { self.load_body(bodies.arrays(), 1) };
+        VelocityPair { linear: [v1, v2], angular: [w1, w2], bodies: self }
+    }
+
+    /// The velocities of body 0 or 1, 0 for a static body.
+    #[inline(always)]
+    pub(crate) fn load_body(self, arrays: &BodyArrays, i: usize) -> [Lanes; 2] {
+        if self.motion_type[i] == EMotionType::Static {
+            [Lanes::zero(); 2]
+        } else {
+            arrays.get_velocity_lanes(self.index[i])
+        }
+    }
+
     #[inline(always)]
     fn load_from(self, arrays: [&BodyArrays; 2]) -> VelocityPair {
-        let load = |i: usize| {
-            if self.motion_type[i] == EMotionType::Static {
-                [Lanes::zero(); 2]
-            } else {
-                arrays[i].get_velocity_lanes(self.index[i])
-            }
-        };
-        let ([v1, w1], [v2, w2]) = (load(0), load(1));
+        let ([v1, w1], [v2, w2]) = (self.load_body(arrays[0], 0), self.load_body(arrays[1], 1));
         VelocityPair { linear: [v1, v2], angular: [w1, w2], bodies: self }
     }
 }
@@ -80,6 +93,12 @@ pub struct VelocityPair {
 }
 
 impl VelocityPair {
+    /// The velocities of body 0, for [`SolverBodies::load_with`].
+    #[inline(always)]
+    pub(crate) fn body_0(&self) -> [Lanes; 2] {
+        [self.linear[0], self.angular[0]]
+    }
+
     /// Reads the velocities.
     #[inline(always)]
     pub fn load(bodies: &[BodyStep; 2]) -> Self {

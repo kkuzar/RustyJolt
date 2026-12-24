@@ -15,27 +15,27 @@ use rustyjolt_testkit::{Golden, In, Out};
 use std::sync::Arc;
 
 /// The head moves and rotates, and is sometimes teleported.
-const MOVES: u32 = 1;
+pub(super) const MOVES: u32 = 1;
 /// The roots follow a scalp that this file or the shader skins.
-const SKIN: u32 = 2;
+pub(super) const SKIN: u32 = 2;
 /// The strands only follow the modeled pose.
-const POSE_ONLY: u32 = 4;
-const GRID: u32 = 8;
+pub(super) const POSE_ONLY: u32 = 4;
+pub(super) const GRID: u32 = 8;
 /// Bodies move through the hair.
-const HULLS: u32 = 16;
+pub(super) const HULLS: u32 = 16;
 /// Each step has another time.
-const TIMES: u32 = 32;
+pub(super) const TIMES: u32 = 32;
 /// Times that are no multiple of an iteration, damping, and only the second material collides.
-const EDGES: u32 = 64;
+pub(super) const EDGES: u32 = 64;
 /// More than one thread group in each dispatch. The record has only the hashes.
-const LARGE: u32 = 128;
+pub(super) const LARGE: u32 = 128;
 /// The application changes the materials.
-const CHANGES: u32 = 256;
+pub(super) const CHANGES: u32 = 256;
 
-const HAIR_LAYER: ObjectLayer = ObjectLayer(1);
+pub(super) const HAIR_LAYER: ObjectLayer = ObjectLayer(1);
 
 /// Four layers. The hair does not collide with object layer 2 and with broad phase layer 3.
-struct Layers;
+pub(super) struct Layers;
 
 impl BroadPhaseLayerInterface for Layers {
     fn get_num_broad_phase_layers(&self) -> u32 {
@@ -59,28 +59,33 @@ impl ObjectLayerPairFilter for Layers {
     }
 }
 
-struct Random(rustyjolt_testkit::Random);
+pub(super) struct Random(rustyjolt_testkit::Random);
 
 impl Random {
-    fn bits(&mut self) -> u32 {
+    #[cfg(feature = "debug-renderer")]
+    pub(super) fn new(seed: u32) -> Self {
+        Self(rustyjolt_testkit::Random::new(seed))
+    }
+
+    pub(super) fn bits(&mut self) -> u32 {
         self.0.bits()
     }
 
-    fn range(&mut self, min: f32, max: f32) -> f32 {
+    pub(super) fn range(&mut self, min: f32, max: f32) -> f32 {
         min + (max - min) * ((self.bits() >> 8) as f32 / 16_777_216.0)
     }
 
-    fn range3(&mut self, min: f32, max: f32) -> Vec3 {
+    pub(super) fn range3(&mut self, min: f32, max: f32) -> Vec3 {
         let [x, y, z] = [(); 3].map(|()| self.range(min, max));
         Vec3::new(x, y, z)
     }
 
-    fn rotation(&mut self, size: f32) -> Quat {
+    pub(super) fn rotation(&mut self, size: f32) -> Quat {
         let v = self.range3(-size, size);
         Quat::new(v[0], v[1], v[2], 1.0).normalized()
     }
 
-    fn transform(&mut self, rotation: f32, translation: f32) -> Mat44 {
+    pub(super) fn transform(&mut self, rotation: f32, translation: f32) -> Mat44 {
         let q = self.rotation(rotation);
         Mat44::rotation_translation(q, self.range3(-translation, translation))
     }
@@ -170,15 +175,15 @@ impl Random {
     }
 }
 
-struct Scene {
-    settings: HairSettings,
-    bind_pose: Vec<Mat44>,
+pub(super) struct Scene {
+    pub(super) settings: HairSettings,
+    pub(super) bind_pose: Vec<Mat44>,
     /// This file skins the scalp.
-    external_scalp: bool,
+    pub(super) external_scalp: bool,
 }
 
 impl Scene {
-    fn new(random: &mut Random, features: u32) -> Self {
+    pub(super) fn new(random: &mut Random, features: u32) -> Self {
         let mut s = HairSettings { materials: random.materials(features), ..Default::default() };
         let is_large = features & LARGE != 0;
 

@@ -61,7 +61,7 @@ impl Hair {
         let settings = &self.get_groom().settings;
 
         let clamped_delta_time = std_min(delta_time, settings.max_delta_time);
-        let num_iterations = (clamped_delta_time * settings.num_iterations_per_second as f32).round();
+        let num_iterations = (clamped_delta_time * self.num_iterations_per_second as f32).round();
         // C++ converts any value to an unsigned number, which is undefined for negative and very large values. A negative
         // time step of less than half an iteration is no iteration.
         if !(0.0..=MAX_ITERATIONS).contains(&num_iterations) {

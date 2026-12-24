@@ -93,6 +93,7 @@ impl Hair {
             positions,
             rotations,
             velocities,
+            // Without a grid, or with zero iterations, C++ leaves the grid unset; ours is zero
             velocity_and_density: read_buffer::<hlsl::Float4>(&*velocity_and_density)?
                 .into_iter()
                 .map(|v| Vec4::from(v).store_float4())
