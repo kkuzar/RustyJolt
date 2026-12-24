@@ -239,6 +239,7 @@ impl<F: FnMut()> CollisionCollector<BodyID, CollisionCollectorTraitsCollideShape
 
 /// `optimize` frees the nodes of the old tree, so it waits for a query in another thread. In the collector it panics.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn optimize_waits_for_a_query() {
     let (bodies, ids) = manager(1, &mut Random::new(4));
     let tree = BroadPhaseQuadTree::new(&bodies);
@@ -265,6 +266,7 @@ fn optimize_waits_for_a_query() {
 
 /// Also for a query in `with_constraint`: its thread has the mark of a step, but it is not a job, which needs no lock.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn optimize_waits_for_a_query_in_with_constraint() {
     let system = PhysicsSystem::new(PhysicsSystemSettings {
         max_bodies: 1,
@@ -303,6 +305,7 @@ fn optimize_waits_for_a_query_in_with_constraint() {
 
 /// An update with a new tree in each of its collision steps. The next one waits for a query that began before it.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn update_with_several_steps_waits_for_a_query() {
     for num_steps in 1..=4 {
         let (bodies, ids) = manager(8, &mut Random::new(5));
@@ -343,6 +346,7 @@ impl Drop for Stop<'_> {
 
 /// Queries during updates, changes and `optimize` find each body once.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn queries_during_updates() {
     let random = &mut Random::new(3);
     let (bodies, ids) = manager(200, random);

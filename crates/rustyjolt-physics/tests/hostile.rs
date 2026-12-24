@@ -128,6 +128,7 @@ fn state_recorder_validates() {
 
 /// The table of 5 sub groups has 10 bits, so 6 bits of its second byte belong to no pair.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn setting_up_a_wrong_pair_panics() {
     let panics = |f: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err();
     for (a, b) in [(3, 3), (5, 0), (0, 5), (100, 0), (u32::MAX, 0)] {
@@ -150,6 +151,7 @@ fn setting_up_a_wrong_pair_panics() {
 
 /// In the simulation such a pair collides. Debug builds have an assertion for it.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_pair_that_does_not_exist_collides() {
     let collides = |f: &dyn Fn() -> bool| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(collides) => collides && !cfg!(debug_assertions),

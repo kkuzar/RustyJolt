@@ -65,6 +65,7 @@ fn cycles_are_errors() {
 
 /// The check for a cycle and the edit are one step, for `add_shape` and `modify_shape`.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn two_threads_cannot_make_a_cycle() {
     for _ in 0..200 {
         // Many children make the check take some time
@@ -260,6 +261,7 @@ fn children_shared_at_different_depths_take_no_extra_time() {
 
 /// The bytes of a mutable compound and its children are of one moment.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn a_save_during_edits_can_be_restored() {
     let (shape, outer) = (row(2), row(0));
     add(&outer, &shape).unwrap();

@@ -215,6 +215,7 @@ impl World {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn the_number_of_threads_does_not_change_the_result() {
     let [one, four] = [1, 4].map(|num_threads| {
         let world = World::new(100, 1000, 1000);
@@ -227,6 +228,7 @@ fn the_number_of_threads_does_not_change_the_result() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn threads_solve_a_large_island_as_one_thread() {
     let run = |num_threads, batch_size| {
         let world = World::new(300, 1000, 1000);
@@ -240,6 +242,7 @@ fn threads_solve_a_large_island_as_one_thread() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn too_many_contacts_and_pairs_are_errors() {
     let contacts_full = EPhysicsUpdateError::CONTACT_CONSTRAINTS_FULL.0;
     let pairs_full = EPhysicsUpdateError::BODY_PAIR_CACHE_FULL.0;
@@ -256,6 +259,7 @@ fn too_many_contacts_and_pairs_are_errors() {
 
 /// A point keeps its impulse also when its distance is equal to the maximum.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn a_point_that_did_not_move_keeps_its_impulse() {
     let run = |max_dist_sq| {
         let mut world = World::new(3, 100, 100);

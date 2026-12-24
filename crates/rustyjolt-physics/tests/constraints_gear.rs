@@ -174,6 +174,7 @@ fn pulley() {
 
 /// Debug builds assert that both bodies are dynamic. Release builds do not change the other body.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn gear_with_kinematic_body() {
     let c = context();
     let bodies = [(0.0, EMotionType::Dynamic), (5.0, EMotionType::Kinematic)].map(|(x, t)| create_box(&c, x, t));
@@ -191,6 +192,7 @@ fn gear_with_kinematic_body() {
 
 /// A large value never makes a step endless. Debug builds can assert that an angle or a velocity is not NaN.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn large_values() {
     for value in [1.0e9, 1.0e19, 1.0e30, f32::MAX, f32::INFINITY, f32::NAN] {
         for value in [value, -value] {

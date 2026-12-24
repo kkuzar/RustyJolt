@@ -5,6 +5,9 @@
 
 //! `legacy/UnitTests/Core/JobSystemTest.cpp`, panics, shutdown and a small copy of the jobs of a physics step.
 
+// wasm32-wasip1 has no threads, and these tests are about the threads of the job systems
+#![cfg(not(target_family = "wasm"))]
+
 use rustyjolt_core::{Barrier, JobHandle, JobPanic, JobScope, JobSystem, JobSystemSingleThreaded, JobSystemThreadPool};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};

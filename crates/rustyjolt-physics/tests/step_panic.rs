@@ -183,6 +183,7 @@ fn world(bomb: &Arc<Bomb>) -> (PhysicsSystem, Vec<BodyID>) {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn the_world_works_after_a_panic() {
     use Place::*;
     for num_threads in [1, 4, 13] {
@@ -229,6 +230,7 @@ fn the_world_works_after_a_panic() {
 
 /// The other threads wait for the batch of the large island that panics. They must stop.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_panic_in_a_batch_ends_the_update() {
     let bomb = Arc::new(Bomb::default());
     bomb.is_slow.store(true, Relaxed);
@@ -263,6 +265,7 @@ fn the_solver_does_not_depend_on_threads() {
 
 /// A function that locks would wait forever, so it panics.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_locking_call_in_a_step_panics() {
     struct Calls(Arc<PhysicsSystem>, BodyID);
 
@@ -285,6 +288,7 @@ fn a_locking_call_in_a_step_panics() {
 
 /// An update waits for the lock of a body, so a thread that has it must not wait for the update.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_call_that_waits_for_an_update_with_a_locked_body_panics() {
     let (system, ids) = world(&Arc::default());
     let jobs = scene::jobs(1);
@@ -306,6 +310,7 @@ fn a_call_that_waits_for_an_update_with_a_locked_body_panics() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn other_threads_wait_for_the_update() {
     let (system, ids) = world(&Arc::default());
     // Bodies that move give the broad phase a new tree in each update
@@ -395,6 +400,7 @@ impl<F: FnMut()> CollisionCollector<BodyID, CollisionCollectorTraitsCollideShape
 
 /// An update waits for the end of the query, so the query must not wait for the update.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn a_collector_does_not_wait_for_an_update() {
     let (system, ids) = world(&Arc::default());
     let jobs = scene::jobs(2);
