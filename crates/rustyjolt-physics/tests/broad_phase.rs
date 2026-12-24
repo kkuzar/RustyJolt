@@ -263,6 +263,44 @@ fn optimize_waits_for_a_query() {
     tree.optimize().unwrap();
 }
 
+/// Also for a query in `with_constraint`: its thread has the mark of a step, but it is not a job, which needs no lock.
+#[test]
+fn optimize_waits_for_a_query_in_with_constraint() {
+    let system = PhysicsSystem::new(PhysicsSystemSettings {
+        max_bodies: 1,
+        num_body_mutexes: 0,
+        max_body_pairs: 1,
+        max_contact_constraints: 1,
+        broad_phase_layer_interface: Arc::new(Layers),
+        object_vs_broad_phase_layer_filter: Arc::new(()),
+        object_layer_pair_filter: Arc::new(()),
+    })
+    .unwrap();
+    let interface = system.get_body_interface();
+    let shape = SphereShape::new(1.0, None).unwrap();
+    let settings =
+        BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), EMotionType::Dynamic, ObjectLayer(0));
+    let id = interface.create_and_add_body(&settings, EActivation::DontActivate).unwrap();
+    let constraint = interface.create_constraint(&DistanceConstraintSettings::default(), id, BodyID::INVALID).unwrap();
+    let constraint = system.add_constraint(constraint);
+    let (is_done, mut num_hits) = (AtomicBool::new(false), 0);
+    thread::scope(|threads| {
+        let mut call = Call(|| {
+            threads.spawn(|| {
+                system.optimize_broad_phase().unwrap();
+                is_done.store(true, Relaxed);
+            });
+            thread::sleep(Duration::from_millis(100));
+            assert!(!is_done.load(Relaxed));
+            num_hits += 1;
+        });
+        let query = system.get_broad_phase_query();
+        system.with_constraint(constraint, |_| query.collide_aabox(&ALL, &mut call, &(), &())).unwrap();
+    });
+    assert!(is_done.into_inner());
+    assert_eq!(num_hits, 1);
+}
+
 /// An update with a new tree in each of its collision steps. The next one waits for a query that began before it.
 #[test]
 fn update_with_several_steps_waits_for_a_query() {

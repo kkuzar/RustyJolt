@@ -7,6 +7,7 @@
 //! order. It knows only the locks of its own thread, so it cannot see a thread that has a lock and waits for the end of
 //! another thread that needs it.
 
+use rustyjolt_core::sync::thread_local;
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::{
@@ -38,7 +39,7 @@ enum Mark {
 
 thread_local! {
     /// What this thread does now, in all systems.
-    static MARKS: RefCell<Vec<(PhysicsLockContext, Mark)>> = const { RefCell::new(Vec::new()) };
+    static MARKS: RefCell<Vec<(PhysicsLockContext, Mark)>> = RefCell::default();
 }
 
 /// The number of a physics system. Each [`BodyManager`](crate::BodyManager) makes one.
@@ -54,15 +55,12 @@ impl PhysicsLockContext {
     }
 
     fn enter(self, mark: Mark) -> Scope {
-        // Loom runs all its threads on one real thread, and finds deadlocks itself
-        if !cfg!(loom) {
-            MARKS.with_borrow_mut(|marks| marks.push((self, mark)));
-        }
+        MARKS.with(|marks| marks.borrow_mut().push((self, mark)));
         Scope(self, mark, PhantomData)
     }
 
     fn has(self, mark: Mark) -> bool {
-        MARKS.with_borrow(|marks| marks.contains(&(self, mark)))
+        MARKS.with(|marks| marks.borrow().contains(&(self, mark)))
     }
 
     /// Marks this thread as one that runs a job of `PhysicsSystem::update` or calls it.
@@ -126,7 +124,8 @@ impl PhysicsLockContext {
     /// and drop the result with it.
     #[track_caller]
     pub fn lock(self, lock: EPhysicsLockTypes) -> LockScope {
-        let held = MARKS.with_borrow(|marks| {
+        let held = MARKS.with(|marks| {
+            let marks = marks.borrow();
             let locks = marks.iter().filter_map(|&(context, mark)| match mark {
                 Mark::Lock(held) if context == self && held >= lock => Some(held),
                 _ => None,
@@ -145,7 +144,8 @@ struct Scope(PhysicsLockContext, Mark, PhantomData<MutexGuard<'static, ()>>);
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        MARKS.with_borrow_mut(|marks| {
+        MARKS.with(|marks| {
+            let mut marks = marks.borrow_mut();
             if let Some(i) = marks.iter().rposition(|&mark| mark == (self.0, self.1)) {
                 marks.swap_remove(i);
             }
