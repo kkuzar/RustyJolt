@@ -392,7 +392,7 @@ const POINTS: [&[[f32; 3]]; 12] = [
 /// Reads the point clouds of `convex_hulls.bin`: each has its length and then its points.
 pub(super) fn read_hulls(points: &mut Vec<Vec<Vec3>>) -> Result<(), Error> {
     let data = read_asset("convex_hulls.bin")?;
-    let mut words = data.chunks_exact(4).map(|w| [w[0], w[1], w[2], w[3]]);
+    let mut words = data.as_chunks::<4>().0.iter().map(|w| [w[0], w[1], w[2], w[3]]);
     while let Some(len) = words.next().map(u32::from_le_bytes) {
         let mut number = || words.next().map(f32::from_le_bytes).ok_or("convex_hulls.bin is too short");
         if len > 0 {

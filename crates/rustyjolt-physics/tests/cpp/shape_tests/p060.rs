@@ -164,7 +164,7 @@ fn check_closed_triangle_mesh(
         }
         num_triangles += count;
 
-        for triangle in vertices[..3 * count].chunks_exact(3) {
+        for triangle in vertices[..3 * count].as_chunks::<3>().0.iter() {
             let v = [0, 1, 2].map(|i| Vec3::from(triangle[i]));
             let index = v.map(|v| {
                 // Check that the vertex is on the surface
