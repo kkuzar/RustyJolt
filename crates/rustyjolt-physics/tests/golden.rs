@@ -114,6 +114,8 @@ mod soft_body_shape;
 mod soft_body_stream;
 #[path = "golden/static_compound.rs"]
 mod static_compound;
+#[path = "golden/step_listener.rs"]
+mod step_listener;
 #[path = "golden/triangles.rs"]
 mod triangles;
 
