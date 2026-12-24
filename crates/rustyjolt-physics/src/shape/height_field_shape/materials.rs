@@ -33,9 +33,11 @@ fn bits_for(count: usize) -> u32 {
 }
 
 impl Materials {
-    /// The number of bytes of `indices` for `squares` squares.
-    pub(super) fn indices_len(squares: usize, bits: u32) -> usize {
-        (squares * bits as usize).div_ceil(8) + 1
+    /// The number of bytes of `indices` for `squares` squares. An error when a position of a bit does not fit in `usize`,
+    /// which happens only on 32-bit systems.
+    pub(super) fn indices_len(squares: usize, bits: u32) -> Result<usize, ShapeError> {
+        let num_bits = squares.checked_mul(bits as usize);
+        Ok(num_bits.ok_or_else(|| error("HeightFieldShape: Too many material indices"))?.div_ceil(8) + 1)
     }
 
     /// The index of a square. It is 0 when there are no indices.
@@ -58,12 +60,16 @@ impl Materials {
 
     /// The materials of the settings for a field of `squares` squares in a row. The settings have `input_squares`, which
     /// is less when the sample count was rounded. C++ calls it `StoreMaterialIndices`.
-    pub(super) fn new(settings: &super::HeightFieldShapeSettings, squares: usize, input_squares: usize) -> Self {
+    pub(super) fn new(
+        settings: &super::HeightFieldShapeSettings,
+        squares: usize,
+        input_squares: usize,
+    ) -> Result<Self, ShapeError> {
         let mut materials = Self { list: settings.materials.clone(), ..Self::default() };
         let capacity = settings.materials_capacity as usize;
         if materials.list.len() > 1 || capacity > 1 {
             materials.bits = bits_for(materials.list.len().max(capacity));
-            materials.indices = vec![0; Self::indices_len(squares * squares, materials.bits)];
+            materials.indices = vec![0; Self::indices_len(squares * squares, materials.bits)?];
             if materials.list.len() > 1 {
                 for y in 0..input_squares {
                     for x in 0..input_squares {
@@ -73,7 +79,7 @@ impl Materials {
                 }
             }
         }
-        materials
+        Ok(materials)
     }
 
     /// The material of a square. It is the default one when the index is not in the list, which only restored data has.
@@ -187,7 +193,7 @@ impl HeightFieldShape {
         let bits = bits_for(materials.list.len());
         if bits > materials.bits {
             let old_bits = materials.bits;
-            materials.indices.resize(Materials::indices_len(squares * squares, bits), 0);
+            materials.indices.resize(Materials::indices_len(squares * squares, bits)?, 0);
             materials.bits = bits;
             // Backwards, so that no index is overwritten before it is read
             for square in (0..squares * squares).rev() {

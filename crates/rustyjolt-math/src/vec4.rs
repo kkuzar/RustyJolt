@@ -297,20 +297,20 @@ impl Vec4 {
         Vec3([self.0[3], self.0[3], self.0[3], self.0[3]])
     }
 
-    /// The index of the first component that has the lowest value.
+    /// The index of the first component that has the lowest value. 0 when a NaN hides it; C++ then gives 32.
     #[inline(always)]
     pub fn get_lowest_component_index(self) -> usize {
         let v = Self::min(self, self.swizzle::<1, 0, 3, 2>());
         let v = Self::min(v, v.swizzle::<2, 3, 0, 1>());
-        Self::equals(self, v).get_trues().trailing_zeros() as usize
+        Self::equals(self, v).get_trues().trailing_zeros() as usize % 4
     }
 
-    /// The index of the first component that has the highest value.
+    /// The index of the first component that has the highest value. 0 when a NaN hides it; C++ then gives 32.
     #[inline(always)]
     pub fn get_highest_component_index(self) -> usize {
         let v = Self::max(self, self.swizzle::<1, 0, 3, 2>());
         let v = Self::max(v, v.swizzle::<2, 3, 0, 1>());
-        Self::equals(self, v).get_trues().trailing_zeros() as usize
+        Self::equals(self, v).get_trues().trailing_zeros() as usize % 4
     }
 
     /// Absolute value of each component. As with SSE4.1, -0 stays -0.
