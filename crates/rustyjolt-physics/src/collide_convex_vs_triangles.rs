@@ -102,7 +102,7 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
         (above | below) & 0b111 != 0
     }
 
-    /// Scales a triangle and transforms it to the space of 1: `transform_2_to_1 * (scale2 * v)`, on whole lanes.
+    /// Scales a triangle and transforms it to the space of 1: `transform_2_to_1 * (scale2 * v)`, on whole lanes for speed.
     #[inline(always)]
     fn to_space_of_1(&self, triangle: &[Vec3; 3]) -> [Lanes; 3] {
         let (matrix, scale) = (Columns::from(self.transform_2_to_1), Lanes::from(self.scale2));
