@@ -12,6 +12,7 @@ use std::ops::Range;
 /// Keeps track of connected bodies and builds islands. Bodies are named by their index in the list of active bodies.
 ///
 /// All accesses are relaxed: the dependencies between the jobs make the links visible to [`Self::finalize`].
+// `proofs/lean/UnionFind.lean` is a model of this code: change both.
 pub struct IslandBuilder {
     /// For each body a body with a lower index in the same island, or itself.
     body_links: Box<[AtomicU32]>,
