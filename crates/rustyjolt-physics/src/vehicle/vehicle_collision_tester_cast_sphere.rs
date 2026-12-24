@@ -34,6 +34,10 @@ impl VehicleCollisionTesterCastSphere {
 }
 
 impl VehicleCollisionTester for VehicleCollisionTesterCastSphere {
+    fn get_filters(&self) -> Option<&VehicleCollisionTesterFilters> {
+        Some(&self.filters)
+    }
+
     fn collide(
         &self,
         context: &StepListenerContext,
