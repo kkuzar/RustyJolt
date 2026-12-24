@@ -1,0 +1,75 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! Compares the code with the results of the Lean models in `proofs/`. The format is described in `Vectors.lean`.
+
+use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
+use rustyjolt_physics::{Fetch, IslandBuilder, LargeIslandSplitter};
+
+fn numbers(text: &str) -> Vec<u32> {
+    text.split_whitespace().map(|n| n.parse().unwrap()).collect()
+}
+
+#[test]
+fn large_island_splitter_is_equal_to_the_model() {
+    let text = include_str!("../../../proofs/vectors/large_island_splitter.txt");
+    let mut num_cases = 0;
+    for case in text.split("case ").skip(1) {
+        let mut lines = case.lines();
+        let [batch_size, num_contacts] = numbers(lines.next().unwrap())[..] else { panic!("wrong line") };
+        let items: Vec<([Option<u32>; 2], bool)> = lines.next().unwrap()["items ".len()..]
+            .split(' ')
+            .map(|item| {
+                let (body1, body2) = item.trim_end_matches('!').split_once(',').unwrap();
+                ([body1, body2].map(|body| body.parse().ok()), item.ends_with('!'))
+            })
+            .collect();
+        let splits = numbers(&lines.next().unwrap()["splits ".len()..]);
+
+        // All bodies are in one island
+        let num_bodies = items.iter().flat_map(|(bodies, _)| bodies).flatten().max().unwrap() + 1;
+        let builder = IslandBuilder::new(num_bodies, num_contacts);
+        (1..num_bodies).for_each(|body| builder.link_bodies(0, body));
+        (0..num_contacts).for_each(|contact| builder.link_contact(contact, 0));
+        let links = vec![0; items.len() - num_contacts as usize];
+        let islands = builder.finalize(0..num_bodies, &links, num_contacts);
+        let splitter = LargeIslandSplitter::new(&islands, num_bodies, batch_size);
+        assert!(splitter.is_large_island(0));
+
+        let masks = splitter.masks();
+        let assigned: Vec<(u32, u32)> = (0..)
+            .zip(&items)
+            .map(|(i, &([body1, body2], non_parallel))| {
+                let split = if non_parallel {
+                    masks.assign_to_non_parallel_split(body1.or(body2))
+                } else {
+                    masks.assign_split(body1, body2)
+                };
+                (i, split)
+            })
+            .collect();
+        assert_eq!(assigned.iter().map(|&(_, split)| split).collect::<Vec<_>>(), splits);
+
+        let (contacts, constraints) = assigned.split_at(num_contacts as usize);
+        splitter.split_island(0, contacts, constraints, 1, 0, 0);
+        // The warm start and one iteration
+        for iteration in 0..2 {
+            for line in lines.clone() {
+                let Fetch::Batch(batch) = splitter.fetch_next_batch() else { panic!("no batch for {line}") };
+                let mut parts = line["batch ".len()..].split('|').map(numbers);
+                let load = |indices: &[AtomicU32]| indices.iter().map(|i| i.load(Relaxed)).collect::<Vec<_>>();
+                assert_eq!(batch.iteration, iteration);
+                assert_eq!(vec![batch.batch], parts.next().unwrap());
+                assert!(batch.batch < splitter.max_batches());
+                assert_eq!(load(batch.constraints), parts.next().unwrap());
+                assert_eq!(load(batch.contacts), parts.next().unwrap());
+                let _ = splitter.mark_batch_processed(batch);
+            }
+        }
+        assert!(matches!(splitter.fetch_next_batch(), Fetch::Done));
+        num_cases += 1;
+    }
+    assert_eq!(num_cases, 14);
+}

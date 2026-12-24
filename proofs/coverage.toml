@@ -1,0 +1,39 @@
+# What is proved in Lean. The proofs are about a model that a person wrote after the Rust code, not about the Rust code.
+# `proofs/check.sh` makes sure that each theorem exists and uses no axiom except the three of Lean.
+
+[[model]]
+file = "proofs/lean/LargeIslandSplitter.lean"
+of = "crates/rustyjolt-physics/src/large_island_splitter.rs"
+functions = ["SplitMasks", "LargeIslandSplitter::split_island", "the ranges in SplitIsland::fetch_next_batch"]
+link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares 14 islands with proofs/vectors/large_island_splitter.txt"
+assumptions = [
+    "No u32 overflows: a number in the model has no limit.",
+    "The mask of a body is 0 before its island is split, and only the thread that splits the island changes it.",
+    "The caller gives the active index of each dynamic body, and the splits that assign_split returned, contacts first.",
+    "The batch size is more than 0. LargeIslandSplitter::new asserts this.",
+]
+not_proved = [
+    "The atomics, the status word and the order of the splits between threads: tests/loom.rs and tests/island_threads.rs test them.",
+    "The batch numbers and max_batches: the vectors and tests/island_threads.rs test them.",
+    "LargeIslandSplitter::new, take_all_contacts and which islands are large.",
+]
+
+[[model.theorem]]
+name = "LargeIslandSplitter.contacts_once"
+claim = "The batches of one iteration have each contact of the island exactly once."
+
+[[model.theorem]]
+name = "LargeIslandSplitter.constraints_once"
+claim = "The batches of one iteration have each constraint of the island exactly once."
+
+[[model.theorem]]
+name = "LargeIslandSplitter.no_body_twice"
+claim = "No dynamic body is in two items of one batch, except in the batch of the last split."
+
+[[model.theorem]]
+name = "LargeIslandSplitter.no_common_body"
+claim = "The same for all batches of one split together, which threads solve at the same time."
+
+[[model.theorem]]
+name = "LargeIslandSplitter.last_is_one_batch"
+claim = "The last split has at most one batch, so one thread solves it."
