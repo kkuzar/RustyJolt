@@ -23,6 +23,7 @@ struct Slot<T> {
 /// it needs them. Here the memory is there at once: no lock, and no check in [`get`](Self::get).
 ///
 /// The C++ destructor asserts that all objects were freed. Here nothing leaks if they were not, so there is no check.
+// `proofs/lean/FreeList.lean` is a model of this code: change both.
 pub struct FixedSizeFreeList<T> {
     slots: Box<[Slot<T>]>,
     /// The index of the first free object in the low half. The high half counts the changes, against the ABA problem.

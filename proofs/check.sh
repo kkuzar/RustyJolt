@@ -29,10 +29,13 @@ for file in ../rejected/*.lean; do
     echo "rejected: $file"
 done
 
-vectors=../vectors/large_island_splitter.txt
-if [[ ${1:-} == --bless ]]; then
-    lake env lean --run Vectors.lean > "$vectors"
-else
-    lake env lean --run Vectors.lean | diff "$vectors" -
-    echo "the vectors are equal"
+vectors=../vectors
+if [[ ${1:-} != --bless ]]; then
+    vectors=$tmp/vectors
+    mkdir "$vectors"
 fi
+for name in free_list hash_table islands large_island_splitter sorts; do
+    lake env lean --run Vectors.lean "$name" > "$vectors/$name.txt"
+done
+diff -r ../vectors "$vectors"
+echo "the vectors are equal"

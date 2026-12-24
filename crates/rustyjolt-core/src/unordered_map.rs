@@ -15,6 +15,7 @@ const USED: u8 = 0x80;
 ///
 /// Based on CppCon 2017: Matt Kulukundis "Designing a Fast, Efficient, Cache-friendly Hash Table, Step by Step".
 /// `map[key]` of C++ is `map.try_emplace(key, V::default()).0`. A map with another hash needs a key type of its own.
+// `proofs/lean/HashTable.lean` is a model of this code: change both.
 #[derive(Debug)]
 pub struct UnorderedMap<K, V> {
     /// The buckets; their number is 0 or a power of 2 of at least 16.
