@@ -307,7 +307,8 @@ pub trait CustomShape: Any + Send + Sync {
         (this.transformed(position_com, rotation, scale), SubShapeID::default())
     }
 
-    /// The part of the shape that is below a surface.
+    /// The part of the shape that is below a surface. A height field, mesh or plane does not support this: it
+    /// panics with debug assertions, else it gives zeros, where C++ leaves the results unwritten.
     fn get_submerged_volume(&self, center_of_mass_transform: Mat44, scale: Vec3, surface: &Plane) -> SubmergedVolume;
 
     /// The support function of a convex shape, `None` for others. It can use `buffer` for its points.
