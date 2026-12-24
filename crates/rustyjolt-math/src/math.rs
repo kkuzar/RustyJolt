@@ -139,3 +139,20 @@ pub fn find_root(a: f32, b: f32, c: f32) -> (usize, f32, f32) {
     let x1 = q / a;
     if det == 0.0 || q == 0.0 { (1, x1, x1) } else { (2, x1, c / q) }
 }
+
+/// Run by `cargo kani -p rustyjolt-math`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The assertion in the function is true for a few turns in both directions.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn center_angle() {
+        let v: f32 = kani::any();
+        kani::assume(v.abs() <= 7.0 * JPH_PI);
+        let angle = center_angle_around_zero(v);
+        assert!(v.abs() > JPH_PI || angle == v);
+        kani::cover!(v < -6.0 * JPH_PI && angle < 0.0);
+    }
+}

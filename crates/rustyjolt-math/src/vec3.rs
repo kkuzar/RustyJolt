@@ -580,3 +580,29 @@ impl fmt::Display for Vec3 {
         write!(f, "{x}, {y}, {z}")
     }
 }
+
+/// Run by `cargo kani -p rustyjolt-math`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The parts of a compressed vector stay in their bits, and the highest component is the stored one.
+    #[kani::proof]
+    fn vec3_compress_unit_vector() {
+        let v = Vec3::new(kani::any(), kani::any(), kani::any());
+        kani::assume((0..3).all(|i| v[i].abs() <= 1.0));
+        let value = v.compress_unit_vector();
+        let highest = (value >> 29 & 3) as usize;
+        assert!((0..3).all(|i| v[i].abs() <= v[highest].abs()));
+        assert!((value >> 31 != 0) == (v[highest] < 0.0) && value >> 28 & 1 == 0);
+        assert!((0..2).all(|i| value >> (i * NUM_BITS) & MASK <= MAX_VALUE));
+        kani::cover!(value == 0x8000_0000 | 1 << 29 | MAX_VALUE, "the ends of the range");
+    }
+
+    /// All bits have a vector. That it is the right one needs a square root: a test looks at all values of a component.
+    #[kani::proof]
+    fn vec3_decompress_any_bits() {
+        let v = Vec3::decompress_unit_vector(kani::any());
+        kani::cover!(v[1] < -0.7);
+    }
+}

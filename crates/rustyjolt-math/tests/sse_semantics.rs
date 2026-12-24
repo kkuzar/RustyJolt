@@ -97,3 +97,43 @@ fn sin_cos_of_a_huge_angle() {
     let (sin, cos) = Vec4::replicate(1.0e10).sin_cos();
     assert_eq!((bits(sin), bits(cos)), ([0xff800000; 4], [0x7f800000; 4]));
 }
+
+#[test]
+fn nan_has_no_component_index() {
+    // C++ gives 32 too, but then reads component 32 of the vector to compress it
+    let v = Vec4::replicate(NAN);
+    assert_eq!((v.get_highest_component_index(), v.get_lowest_component_index()), (32, 32));
+    Quat::from(v).compress_unit_quat();
+}
+
+/// Each value of a component with the other ones at 0. Kani proves the rest, but not with a square root.
+#[test]
+fn compressed_components_come_back() {
+    let mut num_compared = 0;
+    for highest in (0..8).map(|i| (i & 3) << 29 | i >> 2 << 31) {
+        for shift in [0, 14] {
+            for value in (0..=0x3ffe).map(|n| highest | 0x1fff << (14 - shift) | n << shift) {
+                let v = Vec3::decompress_unit_vector(value);
+                if highest >> 29 & 3 < 3 && n_is_not_highest(value >> shift & 0x3fff, 0x3ffe) {
+                    assert_eq!(v.compress_unit_vector(), value);
+                    num_compared += 1;
+                }
+            }
+        }
+        for shift in [0, 9, 18] {
+            for value in (0..=0x1fe).map(|n| highest | (0xff << 18 | 0xff << 9 | 0xff) & !(0x1ff << shift) | n << shift)
+            {
+                if n_is_not_highest(value >> shift & 0x1ff, 0x1fe) {
+                    assert_eq!(Quat::decompress_unit_quat(value).compress_unit_quat(), value);
+                    num_compared += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(num_compared, 6 * 2 * (0x3fff - 2) + 8 * 3 * (0x1ff - 2));
+}
+
+/// At both ends of the range a component is as high as the stored highest one.
+fn n_is_not_highest(n: u32, max: u32) -> bool {
+    n != 0 && n != max
+}

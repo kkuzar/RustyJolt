@@ -198,7 +198,7 @@ impl TreeWalk {
     }
 }
 
-/// Run by `cargo kani -p rustyjolt-geometry`.
+/// Run by `cargo kani -Z stubbing -p rustyjolt-geometry`.
 #[cfg(kani)]
 mod proofs {
     use super::*;
@@ -214,5 +214,60 @@ mod proofs {
         }
         kani::cover!(offset == OFFSET_MASK as usize * 4 && num_triangles == 8);
         kani::cover!(pack_properties(offset, num_triangles).is_none());
+    }
+
+    /// The half floats of a node contain the bounds of its children.
+    #[kani::proof]
+    fn triangle_tree_node_bounds() {
+        let corner = || rustyjolt_math::Vec3::new(kani::any(), kani::any(), kani::any());
+        let child = crate::AABox { min: corner(), max: corner() };
+        kani::assume((0..3).all(|i| child.min[i].is_finite() && child.max[i].is_finite()));
+        let (place, axis): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(place < 4 && axis < 3);
+        let mut children = [crate::AABox::default(); 4];
+        children[place] = child;
+        let node = decode_node(&encode_node(&children[..place + 1]));
+        assert!(node.bounds.min[axis][place] <= child.min[axis] && child.max[axis] <= node.bounds.max[axis][place]);
+        assert!((0..4).all(|i| unpack_properties(node.properties[i]) == (0, if i <= place { 0 } else { NO_CHILD })));
+        kani::cover!(node.bounds.min[axis][place] < child.min[axis]);
+    }
+
+    /// The children come from far to near, only those that are near enough, with their distances. NaN does no harm.
+    /// Kani does not know the vector instructions of `lanes`, so the proof uses the functions that they are equal to.
+    #[kani::proof]
+    #[kani::stub(lanes::less, Vec4::less)]
+    #[kani::stub(lanes::get_trues, UVec4::get_trues)]
+    fn children_from_distances() {
+        let distances = Vec4::new(kani::any(), kani::any(), kani::any(), kani::any());
+        let max_distance = kani::any();
+        let mut stack = DistanceStack::default();
+        let children = ChildrenToVisit::from_distances(distances, max_distance, &mut stack, 0);
+        let num = usize::from(children.num);
+        let order = children.order.map(usize::from);
+        assert!(num <= 4 && children.as_slice().len() == num && (num == 0 || children.last == children.order[num - 1]));
+        let (i, j): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(i < j && j < 4);
+        assert!(j >= num || order[i] != order[j]);
+        let k = kani::any_where(|&k: &usize| k < 4);
+        assert!(k >= num || order[k] < 4);
+        if (0..4).all(|i| !distances[i].is_nan()) {
+            assert!(num == (0..4).filter(|&i| distances[i] < max_distance).count());
+            assert!(j >= num || distances[order[j]] <= distances[order[i]]);
+            assert!(k >= num || distances[order[k]] < max_distance && stack.get(k) == distances[order[k]]);
+        }
+        kani::cover!(num == 4 && order == [2, 3, 0, 1]);
+        kani::cover!(num == 1 && k == 0);
+    }
+
+    /// Any place on the stack is safe, and a place that exists gets the distances.
+    #[kani::proof]
+    #[kani::stub(lanes::less, Vec4::less)]
+    #[kani::stub(lanes::get_trues, UVec4::get_trues)]
+    fn children_on_the_stack() {
+        let (mut stack, stack_top) = (DistanceStack::default(), kani::any());
+        ChildrenToVisit::from_distances(Vec4::new(1.0, 2.0, 3.0, 4.0), 9.0, &mut stack, stack_top);
+        assert!(stack_top > STACK_SIZE - 4 || (0..4).all(|i| stack.get(stack_top + i) == 4.0 - i as f32));
+        kani::cover!(stack_top == STACK_SIZE - 4);
+        kani::cover!(stack_top > STACK_SIZE);
     }
 }
