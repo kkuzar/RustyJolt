@@ -134,11 +134,25 @@ fn state(runner: &Runner, error: EPhysicsUpdateError) -> std::io::Result<Vec<u8>
     0_u32.save_binary_state(&mut stream)?;
     HASH_SEED.save_binary_state(&mut stream)?;
     runner.save_state(&mut stream)?;
+    runner.sample().record_state(&mut stream)?;
     Ok(stream.get_data().to_vec())
 }
 
+/// Makes what a sample needs in the current folder: the world of `SimpleTest` for `LoadSnapshotTest`, and for `HairTest`
+/// the grooms that `jolt-samples` makes too.
+pub fn prepare(class: &str) -> Result<(), String> {
+    match class {
+        "LoadSnapshotTest" => write_snapshot(),
+        "HairTest" => std::env::current_dir()
+            .and_then(|folder| crate::hair::use_test_grooms(&folder))
+            .map_err(|e| format!("Cannot write the test grooms: {e}")),
+        _ => Ok(()),
+    }
+}
+
 /// Compares a sample with its golden file: 600 frames with 1 thread, the same with the bodies and constraints drawn
-/// too, then the state of 120 frames with 4 threads. The error has the first frame that differs. A sample without code or without a golden file is an error too.
+/// too, then the state of 120 frames with 4 threads. The error has the first frame that differs. A sample without code
+/// or without a golden file is an error too.
 pub fn check(entry: &Entry) -> Result<(), String> {
     let (create, with_drawing) = match entry.port {
         Port::Equal(create) => (create, true),
