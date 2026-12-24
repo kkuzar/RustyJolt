@@ -68,7 +68,7 @@ jobs:
       - name: Prove
         shell: bash
         run: |
-          cargo kani -p rustyjolt-physics -p rustyjolt-geometry | tee kani.log
+          cargo kani -Z stubbing -p rustyjolt-physics -p rustyjolt-geometry -p rustyjolt-math -p rustyjolt-stream | tee kani.log
           awk '/cover properties satisfied/ && $2 != $4 { bad = 1 } END { exit bad }' kani.log
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed

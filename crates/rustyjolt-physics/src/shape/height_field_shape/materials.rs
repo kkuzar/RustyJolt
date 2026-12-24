@@ -210,3 +210,26 @@ impl HeightFieldShape {
         Ok(true)
     }
 }
+
+/// Run by `cargo kani -p rustyjolt-physics`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The index of a square comes back, and those of the other squares do not change.
+    #[kani::proof]
+    fn height_field_material_index() {
+        let bits: u32 = kani::any();
+        kani::assume((1..=32).contains(&bits));
+        let mut materials = Materials { bits, ..Materials::default() };
+        materials.indices = kani::any::<[u8; 17]>().to_vec(); // `indices_len(4, 32)`
+        let (square, other, index): (usize, usize, u16) = (kani::any(), kani::any(), kani::any());
+        kani::assume(square < 4 && other < 4 && square != other && index < 256 && u32::from(index) <= low_bits(bits));
+        assert!(Materials::indices_len(4, bits).is_ok_and(|len| len <= 17));
+        let before = materials.get(other, bits);
+        materials.set(square, index);
+        assert!(materials.get(square, bits) == index && materials.get(other, bits) == before);
+        kani::cover!(bits == 32 && square == 3);
+        kani::cover!(bits == 5 && index == 31);
+    }
+}

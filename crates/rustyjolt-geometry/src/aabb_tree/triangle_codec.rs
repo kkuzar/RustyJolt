@@ -236,4 +236,20 @@ mod proofs {
         kani::cover!(v == [COMPONENT_MASK; 3]);
         kani::cover!(v == [1, 1 << 11, 0], "the lowest bit of Y in the second word");
     }
+
+    /// No function of a leaf panics, for any bytes, any place and any triangle.
+    #[kani::proof]
+    #[kani::stub(lanes::to_float, UVec4::to_float)]
+    fn triangle_block_of_any_bytes() {
+        let bytes: [u8; WINDOW_SIZE + 28] = kani::any();
+        let decoder = Decoder { offset: [Vec4::zero(); 3], scale: [Vec4::zero(); 3] };
+        let (offset, index): (usize, usize) = (kani::any(), kani::any());
+        let block = TriangleBlock::new(&decoder, &bytes, offset);
+        if let Some(block) = block {
+            assert!(block.get_triangle(index).is_some() == block.get_flags(index).is_some());
+            block.get_user_data(index);
+        }
+        kani::cover!(block.is_some_and(|b| !b.user_data.is_empty() && b.get_flags(5) == Some(7)));
+        kani::cover!(block.is_none() && offset == 0);
+    }
 }
