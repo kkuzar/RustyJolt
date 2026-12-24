@@ -363,8 +363,7 @@ impl HingeConstraint {
         if !is_active {
             part.deactivate();
         } else if self.motor_state.is_position_motor() {
-            // From 2^27, 2π is too small to change the angle and the loop of C++ does not end. Below it the bits are equal.
-            let c = center_angle_around_zero((self.theta - self.target_angle) % 134217728.0);
+            let c = center_angle_around_zero(self.theta - self.target_angle);
             part.calculate_constraint_properties_with_settings_for_motor(
                 delta_time,
                 bodies,

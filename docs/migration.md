@@ -11,7 +11,7 @@ For people who know Jolt. The details are in the documentation of each type (`ca
 
 ## Crates
 
-`rustyjolt-math` (vectors), `rustyjolt-core` (job systems), `rustyjolt-physics` (the world), `rustyjolt-stream` (saving), `rustyjolt-debug` (drawing), `rustyjolt-geometry`, `rustyjolt-compute`. There is no `RegisterDefaultAllocator`, `Factory` setup or `RegisterTypes` to start a world.
+Add only `rustyjolt`. Its modules: `math` (vectors), `core` (job systems), `physics` (the world), `stream` (saving), `debug` (drawing, with the feature `debug-renderer`), `geometry`, `compute`. There is no `RegisterDefaultAllocator`, `Factory` setup or `RegisterTypes` to start a world.
 
 ## Ref, RefConst and lifetimes
 
@@ -26,7 +26,7 @@ For people who know Jolt. The details are in the documentation of each type (`ca
 C++ `Result` types and failed calls are `Result` or `Option`. The error types implement `std::error::Error`, so `?` works. A getter with a bad ID returns a default value, as in C++.
 
 ```rust
-# use rustyjolt_physics::*;
+# use rustyjolt::physics::*;
 # fn f(bodies: BodyInterface, settings: &BodyCreationSettings) {
 match SphereShape::new(-1.0, None) {
     Ok(_) => {}
@@ -46,7 +46,7 @@ match bodies.create_body(settings) {
 `BodyInterface` locks each call. A body lock gives you the body for several calls. There are no `NoLock` interfaces to choose.
 
 ```rust
-# use rustyjolt_physics::*;
+# use rustyjolt::physics::*;
 # fn f(system: &PhysicsSystem, id: BodyID) {
 let bodies = system.get_body_interface();
 bodies.set_friction(id, 0.5);
@@ -78,8 +78,8 @@ A panic in a callback comes back from `update`. The next update works, but the c
 `context.body_interface()` takes no lock. It has only the functions that C++ allows in a listener.
 
 ```rust
-# use rustyjolt_math::Vec3;
-# use rustyjolt_physics::*;
+# use rustyjolt::math::Vec3;
+# use rustyjolt::physics::*;
 struct Wind(BodyID);
 
 impl PhysicsStepListener for Wind {
@@ -101,7 +101,7 @@ system.add_step_listener(std::sync::Arc::new(Wind(id)));
 `StateRecorder` is in memory. It has what the simulation changes, not the settings of bodies.
 
 ```rust
-# use rustyjolt_physics::*;
+# use rustyjolt::physics::*;
 # fn f(system: &PhysicsSystem) -> std::io::Result<()> {
 let mut state = StateRecorder::default();
 system.save_state(&mut state, EStateRecorderState::ALL, None)?;
@@ -115,7 +115,7 @@ Characters have their own `save_state`.
 
 ## Scenes and files
 
-`rustyjolt-stream` has the streams, `SaveBinaryState` / `RestoreBinaryState` (trait `BinaryState`), ObjectStream (`write_object`, `read_object`) and RTTI for serializable classes (the `rtti!` macro). `StreamOut` is `std::io::Write`. A read returns `io::Error` at the first error.
+The module `stream` has the streams, `SaveBinaryState` / `RestoreBinaryState` (trait `BinaryState`), ObjectStream (`write_object`, `read_object`) and RTTI for serializable classes (the `rtti!` macro). `StreamOut` is `std::io::Write`. A read returns `io::Error` at the first error.
 
 ## Determinism and threads
 

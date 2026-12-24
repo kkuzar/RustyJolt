@@ -175,6 +175,9 @@ impl PhysicsScene {
 
     /// Restores what [`save_binary_state`](Self::save_binary_state) saved. The factory of `stream` needs the classes of
     /// the materials, group filters and constraints. C++ calls it `sRestoreFromBinaryState`.
+    ///
+    /// The values are not checked, as in C++: a debug assertion can stop on a damaged number, and a huge
+    /// `num_iterations` of a soft body makes a step slow. Check data from strangers yourself.
     pub fn restore_from_binary_state(stream: &mut StreamIn) -> Result<Self> {
         let invalid = |message| Error::new(ErrorKind::InvalidData, message);
         let (mut shapes, mut materials) = (IDToShapeMap::new(), IDToMaterialMap::new());

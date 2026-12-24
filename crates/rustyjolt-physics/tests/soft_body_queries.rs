@@ -298,8 +298,7 @@ impl ContactListener for Report {
     }
 }
 
-/// A rigid body with continuous collision detection can hit a soft body now. The response to the hit is not ported yet,
-/// but the step must work.
+/// A rigid body with continuous collision detection stops at a soft body.
 #[test]
 fn a_step_with_a_fast_body_that_hits_a_soft_body() {
     for activation in [EActivation::Activate, EActivation::DontActivate] {
