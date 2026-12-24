@@ -44,6 +44,14 @@ impl From<Lanes> for Vec3 {
     }
 }
 
+impl From<Lanes> for Vec4 {
+    #[inline(always)]
+    fn from(v: Lanes) -> Self {
+        let [x, y, z, w] = v.to_array();
+        Self::new(x, y, z, w)
+    }
+}
+
 /// XY and ZW.
 impl From<[u64; 2]> for Lanes {
     #[inline(always)]
@@ -216,6 +224,12 @@ impl Lanes {
     pub fn sum(self) -> f32 {
         let [x, y, z, _] = self.to_array();
         (x + y) + (z + 0.0)
+    }
+
+    /// [`Vec3::length_sq`]
+    #[inline(always)]
+    pub fn length_sq(self) -> f32 {
+        self.dot(self)
     }
 
     /// [`Vec3::dot`]
