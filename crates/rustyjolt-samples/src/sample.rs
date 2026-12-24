@@ -82,6 +82,12 @@ pub trait Sample: Send {
         Ok(())
     }
 
+    /// Writes what the golden state has beside the saved states, for a sample whose world says little about it: the
+    /// strands of hair. `jolt-samples` writes the same. It is not restored.
+    fn record_state(&self, _stream: &mut StateRecorder) -> Result<()> {
+        Ok(())
+    }
+
     /// If a frame after `restore_state` gives the same state again.
     fn is_deterministic(&self) -> bool {
         true

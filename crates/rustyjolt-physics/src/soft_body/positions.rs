@@ -12,8 +12,10 @@ use rustyjolt_math::{Quat, Vec4};
 /// What one lock protects.
 #[repr(align(64))]
 pub(crate) struct Chunk {
-    /// X, Y, Z and the inverse mass.
+    /// W has no meaning. With the inverse mass in it the compiler stores X, Y and Z in two parts, and then the next
+    /// constraint waits long for its vector.
     pub positions: [Vec4; CHUNK_SIZE],
+    pub inv_masses: [f32; CHUNK_SIZE],
     /// The rotations of the rods in [`Layout::rods`](super::layout::Layout::rods).
     pub rods: Vec<Quat>,
 }
@@ -29,6 +31,7 @@ pub(crate) trait Positions {
 
     fn get(&self, address: u32) -> Vec4;
     fn set(&mut self, address: u32, position: Vec4);
+    fn get_inv_mass(&self, address: u32) -> f32;
     fn get_rod(&self, rod: u32) -> Quat;
     fn set_rod(&mut self, rod: u32, rotation: Quat);
 }
@@ -48,6 +51,11 @@ impl Positions for OneChunk<'_> {
     #[inline(always)]
     fn set(&mut self, address: u32, position: Vec4) {
         self.chunk.positions[address as usize % CHUNK_SIZE] = position;
+    }
+
+    #[inline(always)]
+    fn get_inv_mass(&self, address: u32) -> f32 {
+        self.chunk.inv_masses[address as usize % CHUNK_SIZE]
     }
 
     #[inline(always)]
@@ -91,6 +99,11 @@ impl Positions for AllChunks<'_> {
     }
 
     #[inline(always)]
+    fn get_inv_mass(&self, address: u32) -> f32 {
+        self.chunks[(address >> 8) as usize].inv_masses[address as usize % CHUNK_SIZE]
+    }
+
+    #[inline(always)]
     fn get_rod(&self, rod: u32) -> Quat {
         let (chunk, i) = self.rod(rod);
         self.chunks[chunk].rods[i]
@@ -107,6 +120,7 @@ impl Positions for AllChunks<'_> {
 /// the constraints do not use the address table.
 pub(crate) struct Flat<'a> {
     pub positions: &'a mut [Vec4],
+    pub inv_masses: &'a [f32],
     pub rods: &'a mut [Quat],
 }
 
@@ -124,6 +138,11 @@ impl Positions for Flat<'_> {
     #[inline(always)]
     fn set(&mut self, address: u32, position: Vec4) {
         self.positions[address as usize] = position;
+    }
+
+    #[inline(always)]
+    fn get_inv_mass(&self, address: u32) -> f32 {
+        self.inv_masses[address as usize]
     }
 
     #[inline(always)]
