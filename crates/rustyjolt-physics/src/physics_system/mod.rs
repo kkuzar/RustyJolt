@@ -112,6 +112,14 @@ impl PhysicsSystem {
     /// The highest maximum number of bodies.
     pub const MAX_BODIES_LIMIT: u32 = BodyID::MAX_BODY_INDEX + 1;
 
+    /// A higher [`max_body_pairs`](PhysicsSystemSettings::max_body_pairs) is lowered to this. C++: `cMaxBodyPairsLimit`,
+    /// with its own value.
+    pub const MAX_BODY_PAIRS_LIMIT: u32 = MAX_BODY_PAIRS_LIMIT;
+
+    /// The same for [`max_contact_constraints`](PhysicsSystemSettings::max_contact_constraints). C++:
+    /// `cMaxContactConstraintsLimit`, with its own value.
+    pub const MAX_CONTACT_CONSTRAINTS_LIMIT: u32 = MAX_CONTACT_CONSTRAINTS_LIMIT;
+
     /// An empty world. The maximum numbers of pairs and contacts are lowered to the limits of C++. C++ calls it `Init`.
     pub fn new(settings: PhysicsSystemSettings) -> Result<Self, InitError> {
         if !(1..=Self::MAX_BODIES_LIMIT).contains(&settings.max_bodies) {

@@ -21,10 +21,13 @@ pub trait GroupFilter: SerializableObject + BinaryState {
 #[derive(Clone)]
 pub struct CollisionGroup {
     /// The filter. It is not in the binary state.
+    /// C++: `CollisionGroup::SetGroupFilter`.
     pub group_filter: Option<Arc<dyn GroupFilter>>,
     /// The main group.
+    /// C++: `CollisionGroup::SetGroupID`.
     pub group_id: u32,
     /// The group in the main group.
+    /// C++: `CollisionGroup::SetSubGroupID`.
     pub sub_group_id: u32,
 }
 

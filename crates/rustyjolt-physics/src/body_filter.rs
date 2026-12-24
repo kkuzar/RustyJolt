@@ -31,6 +31,8 @@ impl BodyFilter for IgnoreSingleBodyFilter {
 }
 
 /// Selects all bodies but these.
+/// C++: `IgnoreMultipleBodiesFilter::IgnoreBody`, `IgnoreMultipleBodiesFilter::Clear` and
+/// `IgnoreMultipleBodiesFilter::Reserve` are functions of the `Vec`.
 #[derive(Clone, Debug, Default)]
 pub struct IgnoreMultipleBodiesFilter(pub Vec<BodyID>);
 

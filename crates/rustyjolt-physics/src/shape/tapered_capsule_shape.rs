@@ -41,8 +41,14 @@ impl TaperedCapsuleShapeSettings {
         }
     }
 
-    /// One sphere is in the other.
-    fn is_sphere(&self) -> bool {
+    /// If both radii are positive and the half height is not negative. C++: `TaperedCapsuleShapeSettings::IsValid`.
+    pub fn is_valid(&self) -> bool {
+        self.top_radius > 0.0 && self.bottom_radius > 0.0 && self.half_height_of_tapered_cylinder >= 0.0
+    }
+
+    /// If one sphere is in the other, so that [`create`](ShapeSettings::create) makes a sphere. C++:
+    /// `TaperedCapsuleShapeSettings::IsSphere`.
+    pub fn is_sphere(&self) -> bool {
         (self.top_radius - self.bottom_radius).abs() >= 2.0 * self.half_height_of_tapered_cylinder
     }
 }
@@ -52,8 +58,7 @@ impl ShapeSettings for TaperedCapsuleShapeSettings {
         self.base.base.cached(|| {
             let (top_radius, bottom_radius) = (self.top_radius, self.bottom_radius);
             let half_height = self.half_height_of_tapered_cylinder;
-            let is_valid = top_radius > 0.0 && bottom_radius > 0.0 && half_height >= 0.0;
-            if is_valid && self.is_sphere() {
+            if self.is_valid() && self.is_sphere() {
                 let (radius, center) =
                     if top_radius > bottom_radius { (top_radius, half_height) } else { (bottom_radius, -half_height) };
                 let settings = SphereShapeSettings { base: self.base.clone(), radius };
