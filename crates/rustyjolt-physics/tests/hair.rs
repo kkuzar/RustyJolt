@@ -649,3 +649,66 @@ fn hulls_that_leave() {
     test.update();
     assert!(test.state() == new.state());
 }
+
+/// The lines and triangles that `hair` draws.
+#[cfg(feature = "debug-renderer")]
+fn drawn(hair: &Hair, settings: &HairDrawSettings) -> (Vec<rustyjolt_debug::RecordedLine>, usize) {
+    use rustyjolt_debug::{Command, DebugRendererRecorder};
+    let recorder = DebugRendererRecorder::default();
+    hair.draw(settings, &recorder);
+    recorder.end_frame();
+    let bytes = recorder.take_bytes();
+    let Some(Command::EndFrame(frame)) = Command::read(&mut bytes.as_slice()).unwrap() else { panic!("one frame") };
+    (frame.lines, frame.triangles.len())
+}
+
+/// Before the first read-back the copies are empty, and before the first update they are zero.
+#[cfg(feature = "debug-renderer")]
+#[test]
+fn draw_only_a_state_after_an_update() {
+    let all = HairDrawSettings {
+        draw_orientations: true,
+        draw_unloaded_rods: true,
+        draw_grid_density: true,
+        draw_grid_velocity: true,
+        ..Default::default()
+    };
+    let without_strands: Configure = |settings| {
+        settings.sim_vertices.clear();
+        settings.sim_strands.clear();
+        settings.render_vertices.clear();
+    };
+    for (configure, strands) in [(no_change as Configure, true), (without_strands, false)] {
+        let mut test = Test::new(configure);
+        assert!(drawn(&test.hair, &all).0.is_empty());
+        test = test.init();
+        assert!(drawn(&test.hair, &all).0.is_empty());
+        test.read_back().unwrap();
+        // Without strands there is no rotation that could show that there was no update
+        if strands {
+            assert!(drawn(&test.hair, &all).0.is_empty());
+        }
+        test.update();
+        test.read_back().unwrap();
+        assert!(!drawn(&test.hair, &all).0.is_empty());
+    }
+}
+
+/// Each of the three drawings of the grid also draws its box.
+#[cfg(feature = "debug-renderer")]
+#[test]
+fn draw_the_box_of_the_grid() {
+    let mut test = Test::new(no_change).init();
+    test.update();
+    test.read_back().unwrap();
+    let none = HairDrawSettings { draw_rods: false, draw_initial_gravity: false, ..Default::default() };
+    assert!(drawn(&test.hair, &none).0.is_empty());
+    for settings in [
+        HairDrawSettings { draw_neutral_density: true, ..none },
+        HairDrawSettings { draw_grid_density: true, ..none },
+        HairDrawSettings { draw_grid_velocity: true, ..none },
+    ] {
+        let lines = drawn(&test.hair, &settings).0;
+        assert_eq!(lines.iter().filter(|line| line.color == Color::GREY).count(), 12);
+    }
+}
