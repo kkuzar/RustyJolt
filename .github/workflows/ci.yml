@@ -27,6 +27,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --features double-precision -- -D warnings
       - run: cargo clippy -p rustyjolt-physics --all-targets --features object-layer-32 -- -D warnings
+      - run: cargo clippy -p rustyjolt --all-targets --features debug-renderer,object-layer-32 -- -D warnings
       - run: cargo xtask manifest --check
       - name: Minimum supported Rust version
         run: rustup toolchain install 1.93 --profile minimal && cargo +1.93 check --workspace
@@ -99,6 +100,8 @@ jobs:
           done
 
   # Proves the `#[kani::proof]` functions for all inputs. A `kani::cover!` that cannot happen shows a proof about nothing.
+  # `--no-overflow-checks` allows a float to become NaN. The overflow of integers is a panic of Rust, which Kani still finds,
+  # but not in `pow`, with or without this option.
   kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -108,8 +111,22 @@ jobs:
       - name: Prove
         shell: bash
         run: |
-          cargo kani -Z stubbing -p rustyjolt-physics -p rustyjolt-geometry -p rustyjolt-math -p rustyjolt-stream | tee kani.log
+          cargo kani --no-overflow-checks -Z stubbing -p rustyjolt-physics -p rustyjolt-geometry -p rustyjolt-math -p rustyjolt-stream | tee kani.log
           awk '/cover properties satisfied/ && $2 != $4 { bad = 1 } END { exit bad }' kani.log
+
+  # The golden files with AVX, which a program that uses the library can turn on. Rust 1.95 and 1.96 give wrong
+  # results with this setting; with target-cpu=x86-64-v3 (AVX2) they do not, so that setting would not show the fault.
+  golden-avx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: -C target-feature=+avx
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --release -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-physics --test golden
+      - name: The examples, here because this job is the fastest
+        run: for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed
   # golden files are made again and must be the same.

@@ -310,3 +310,88 @@ pub fn get_closest_point_on_tetrahedron<const MUST_INCLUDE_D: bool>(a: Vec3, b: 
 
     closest
 }
+
+/// Run by `cargo kani --no-overflow-checks -Z stubbing -p rustyjolt-geometry`.
+#[cfg(kani)]
+pub(crate) mod proofs {
+    use super::*;
+
+    pub fn any_vec3() -> Vec3 {
+        Vec3::new(kani::any(), kani::any(), kani::any())
+    }
+
+    /// For `Vec3::dot`: any number is more than what the function can give.
+    pub fn any_dot(_: Vec3, _: Vec3) -> f32 {
+        kani::any()
+    }
+
+    fn any_length_sq(_: Vec3) -> f32 {
+        kani::any()
+    }
+
+    fn any_cross(_: Vec3, _: Vec3) -> Vec3 {
+        any_vec3()
+    }
+
+    /// For `Vec3::length_sq` of a vector that is itself any: 0 for zero, the same for `-v`, and else any length or NaN.
+    pub fn any_equal_length_sq(v: Vec3) -> f32 {
+        v[0].abs()
+    }
+
+    pub fn any_line_coordinates(_: Vec3, _: Vec3) -> (bool, f32, f32) {
+        (kani::any(), kani::any(), kani::any())
+    }
+
+    pub fn any_triangle_coordinates(_: Vec3, _: Vec3, _: Vec3) -> (bool, f32, f32, f32) {
+        (kani::any(), kani::any(), kani::any(), kani::any())
+    }
+
+    // What the proofs below show of the functions. The proofs of GJK use these in place of them.
+
+    pub fn any_on_line(_: Vec3, _: Vec3) -> (Vec3, u32) {
+        (any_vec3(), kani::any_where(|set| (1..=0b0011).contains(set)))
+    }
+
+    pub fn any_on_triangle<const MUST_INCLUDE_C: bool>(_: Vec3, _: Vec3, _: Vec3) -> (Vec3, u32) {
+        (any_vec3(), kani::any_where(|set| (1..=0b0111).contains(set)))
+    }
+
+    pub fn any_on_tetrahedron<const MUST_INCLUDE_D: bool>(_: Vec3, _: Vec3, _: Vec3, _: Vec3) -> (Vec3, u32) {
+        let set = kani::any_where(|set| (1..=0b1111).contains(set));
+        (if set == 0b1111 { Vec3::zero() } else { any_vec3() }, set)
+    }
+
+    /// For any input, also NaN, the set is not empty and has only points that exist.
+    #[kani::proof]
+    #[kani::stub(Vec3::dot, any_dot)]
+    #[kani::stub(Vec3::length_sq, any_length_sq)]
+    #[kani::stub(Vec3::cross_precise, any_cross)]
+    fn closest_point_sets_of_line_and_triangle() {
+        let (_, line) = get_closest_point_on_line(any_vec3(), any_vec3());
+        assert!((1..=0b0011).contains(&line));
+        let (_, set) = get_closest_point_on_triangle::<false>(any_vec3(), any_vec3(), any_vec3());
+        assert!((1..=0b0111).contains(&set));
+        let (_, set_with_c) = get_closest_point_on_triangle::<true>(any_vec3(), any_vec3(), any_vec3());
+        assert!((1..=0b0111).contains(&set_with_c));
+        kani::cover!(line == 3 && set == 7 && set_with_c == 6);
+    }
+
+    /// The same for the tetrahedron. The set has all points only when the closest point is the origin.
+    #[kani::proof]
+    #[kani::stub(Vec3::dot, any_dot)]
+    #[kani::stub(Vec3::length_sq, any_length_sq)]
+    #[kani::stub(Vec3::cross_precise, any_cross)]
+    #[kani::stub(get_closest_point_on_triangle, any_on_triangle)]
+    fn closest_point_sets_of_tetrahedron() {
+        let (a, b, c, d) = (any_vec3(), any_vec3(), any_vec3(), any_vec3());
+        let (v, set) = if kani::any() {
+            get_closest_point_on_tetrahedron::<false>(a, b, c, d)
+        } else {
+            get_closest_point_on_tetrahedron::<true>(a, b, c, d)
+        };
+        assert!((1..=0b1111).contains(&set));
+        assert!(set != 0b1111 || (0..3).all(|i| v[i] == 0.0));
+        kani::cover!(set == 0b1111);
+        kani::cover!(set == 0b1110);
+    }
+}

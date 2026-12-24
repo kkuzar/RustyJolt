@@ -142,7 +142,7 @@ pub fn indexify(triangles: &[Triangle], vertex_weld_distance: f32) -> (VertexLis
 
     let indexed_triangles = triangles
         .iter()
-        .zip(welded_vertices.chunks_exact(3))
+        .zip(welded_vertices.as_chunks::<3>().0.iter())
         .map(|(t, idx)| IndexedTriangle::new(idx[0], idx[1], idx[2], t.material_index, t.user_data))
         .filter(|t| !t.is_degenerate(&vertices))
         .collect();

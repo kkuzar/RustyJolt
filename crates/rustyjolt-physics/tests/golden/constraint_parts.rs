@@ -457,7 +457,7 @@ fn part<T: Case>(i: &mut In, o: &mut Out) {
         }
         o.u32(log.0.len() as u32 / 4);
         o.u64(hash_bytes(&log.0, rustyjolt_core::HASH_SEED));
-        c.save().chunks_exact(4).for_each(|l| o.u32(u32::from_le_bytes(l.try_into().unwrap())));
+        c.save().as_chunks::<4>().0.iter().for_each(|l| o.u32(u32::from_le_bytes(*l)));
     }
 }
 

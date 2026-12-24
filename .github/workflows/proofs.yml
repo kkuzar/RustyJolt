@@ -10,6 +10,10 @@ on:
       - crates/rustyjolt-core/src/insertion_sort.rs
       - crates/rustyjolt-core/src/quick_sort.rs
       - crates/rustyjolt-core/src/unordered_map.rs
+      - crates/rustyjolt-geometry/src/aabb_tree/**
+      - crates/rustyjolt-physics/src/broad_phase/quad_tree.rs
+      - crates/rustyjolt-physics/src/calculate_solver_steps.rs
+      - crates/rustyjolt-physics/src/constraints/part/**
       - crates/rustyjolt-physics/src/island_builder.rs
       - crates/rustyjolt-physics/src/large_island_splitter.rs
       - .github/workflows/proofs.yml
@@ -22,6 +26,10 @@ on:
       - crates/rustyjolt-core/src/insertion_sort.rs
       - crates/rustyjolt-core/src/quick_sort.rs
       - crates/rustyjolt-core/src/unordered_map.rs
+      - crates/rustyjolt-geometry/src/aabb_tree/**
+      - crates/rustyjolt-physics/src/broad_phase/quad_tree.rs
+      - crates/rustyjolt-physics/src/calculate_solver_steps.rs
+      - crates/rustyjolt-physics/src/constraints/part/**
       - crates/rustyjolt-physics/src/island_builder.rs
       - crates/rustyjolt-physics/src/large_island_splitter.rs
       - .github/workflows/proofs.yml
