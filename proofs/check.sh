@@ -3,13 +3,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/lean"
 
-lake build
-printf 'import Audit\nimport LargeIslandSplitter\n#audit\n#coverage "../coverage.toml"\n' | lake env lean --stdin
+# All files, so that no model can be left out: lake fails when one is not in lakefile.toml
+modules=$(ls ./*.lean | sed 's/^..//; s/\.lean$//; /^Vectors$/d')
+# shellcheck disable=SC2086 # a list of words
+lake build $modules
+{ sed 's/^/import /' <<< "$modules"; printf '#audit\n#coverage "../coverage.toml"\n'; } | lake env lean --stdin
+# The kernel checks all again, so `debug.skipKernelTC` does not help
+# shellcheck disable=SC2086
+lake env leanchecker $modules && echo "the kernel accepts all modules"
 
-# Lean must reject each of these files, for the reason in its first line
+# Each of these files must be rejected, for the reason in its line `-- expect:`
+tmp=$(mktemp -d)
+trap 'rm -r "$tmp"' EXIT
+check() {
+    lake env lean -DwarningAsError=true -R ../rejected -o "$tmp/$1.olean" "../rejected/$1.lean" &&
+        lake env bash -c 'LEAN_PATH=$0:$LEAN_PATH leanchecker "$1"' "$tmp" "$1"
+}
 for file in ../rejected/*.lean; do
-    expected=$(sed -n '1s/^-- expect: //p' "$file")
-    if output=$(lake env lean -DwarningAsError=true "$file" 2>&1) || [[ -z $expected || $output != *"$expected"* ]]; then
+    expected=$(sed -n 's/^-- expect: //p' "$file")
+    if output=$(check "$(basename "$file" .lean)" 2>&1) || [[ -z $expected || $output != *"$expected"* ]]; then
         printf 'not rejected with "%s": %s\n%s\n' "$expected" "$file" "$output"
         exit 1
     fi

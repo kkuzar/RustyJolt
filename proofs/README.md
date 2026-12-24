@@ -5,6 +5,6 @@ Lean proves here that a **model** of an algorithm is correct. It does not prove 
 - `coverage.toml`: what is proved, on which model, with which assumptions, and what is not proved.
 - `lean/`: the models and proofs. They use only the library that comes with Lean, not Mathlib.
 - `rejected/`: wrong proofs that the check must reject.
-- `check.sh`: builds the proofs, looks for `sorry` and other axioms, tries the wrong proofs and compares the vectors. After a change of a model, `check.sh --bless` writes the vectors again.
+- `check.sh`: builds the proofs, looks for `sorry` and other axioms, checks all again with the kernel, tries the wrong proofs and compares the vectors. After a change of a model, `check.sh --bless` writes the vectors again.
 
 When you change a modelled Rust function, change the model too. The proofs of Kani are about the Rust code itself and are in the crates.

@@ -7,7 +7,7 @@ import LargeIslandSplitter
 
 /-!
 Prints `proofs/vectors/large_island_splitter.txt`. Each case has the lines
-* `case <batch size> <number of contacts>`
+* `case <batch size> <number of contacts> <items of a larger island before this one, or 0>`
 * `items`: the bodies of all contacts, then of all constraints; `-` is no dynamic body, `!` is the non-parallel split
 * `splits`: the result of `SplitMasks` for each item
 * `batch <number> | <constraints> | <contacts>` for each batch of an iteration
@@ -41,8 +41,15 @@ def pairs (numPairs n : Nat) : List Item :=
 /-- All items have body 0. -/
 def hub (n : Nat) : List Item := (List.range n).map fun i => ⟨i, some 0, some (i + 1), false⟩
 
-/-- The batch size, the number of contacts and the items. -/
-def cases : List (Nat × Nat × List Item) := [
+/-- Splits of 31, 62 and 62 items: the first is too small, so the others get a new number. -/
+def smallFirst : List Item :=
+  pairs 31 31 ++ (List.range 124).map fun i =>
+    ⟨31 + i, some (i % 62), some (if i < 62 then 62 + i else 138 + i), false⟩
+
+/-- The batch size, the number of contacts, the items of the island before this one, and the items. -/
+def cases : List (Nat × Nat × Nat × List Item) := (withoutIsland.map fun (b, n, items) => (b, n, 0, items)) ++ [
+  (16, 50, 0, smallFirst), (32, 500, 0, pairs 32 1056), (16, 75, 300, randomItems 200 75 200 0 9)]
+where withoutIsland : List (Nat × Nat × List Item) := [
   (16, 128, pairs 32 128), (16, 64, pairs 31 128), (32, 40, pairs 33 150), (16, 70, pairs 32 140), (1, 90, pairs 64 130),
   (16, 60, hub 128),
   (16, 160, randomItems 400 160 160 0 1), (16, 0, randomItems 300 0 150 0 2), (16, 75, randomItems 200 75 200 0 3),
@@ -57,11 +64,13 @@ def itemText (item : Item) : String :=
 def indexText (item : Option Item) : String := (item.map (toString ·.index)).getD "none"
 
 def main : IO Unit := do
-  for (batchSize, numContacts, items) in cases do
+  for (batchSize, numContacts, before, items) in cases do
     let (contacts, constraints) := items.splitAt numContacts
-    IO.println s!"case {batchSize} {numContacts}"
+    IO.println s!"case {batchSize} {numContacts} {before}"
     IO.println s!"items {" ".intercalate (items.map itemText)}"
     IO.println s!"splits {" ".intercalate ((assign contacts constraints).map (toString ·.split))}"
-    for b in iteration contacts constraints batchSize 0 0 do
+    -- As in `LargeIslandSplitter::new`
+    let firstBatch := if before = 0 then 0 else before / batchSize + before / combineThreshold + 2
+    for b in iteration contacts constraints batchSize before firstBatch do
       let words := [toString b.batch, "|"] ++ b.constraints.map indexText ++ ["|"] ++ b.contacts.map indexText
       IO.println s!"batch {" ".intercalate words}"
