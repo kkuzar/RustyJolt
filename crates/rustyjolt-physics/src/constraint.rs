@@ -268,7 +268,7 @@ pub trait Constraint: Any + Send {
     /// support it, as a path constraint.
     fn get_constraint_settings(&self) -> Option<Arc<dyn ConstraintSettings>>;
 
-    /// Draws the constraint. C++: `DrawConstraint`.
+    /// Draws the constraint: nothing by default. C++: `DrawConstraint`, which is pure virtual.
     #[cfg(feature = "debug-renderer")]
     fn draw_constraint(&self, _renderer: &dyn rustyjolt_debug::DebugRenderer, _bodies: Bodies) {}
 

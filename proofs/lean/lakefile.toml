@@ -1,6 +1,6 @@
 name = "rustyjolt_proofs"
 version = "0.1.0"
-defaultTargets = ["Audit", "Constraints", "FreeList", "HashTable", "LargeIslandSplitter", "QuadTree", "Sorting", "TriangleTree", "UnionFind"]
+defaultTargets = ["Audit", "Constraints", "FreeList", "HashTable", "LargeIslandSplitter", "Limits", "QuadTree", "Sorting", "TriangleTree", "UnionFind"]
 
 # An unfinished proof (`sorry`) is only a warning in Lean.
 [leanOptions]
@@ -27,6 +27,9 @@ name = "FreeList"
 
 [[lean_lib]]
 name = "HashTable"
+
+[[lean_lib]]
+name = "Limits"
 
 [[lean_lib]]
 name = "QuadTree"
