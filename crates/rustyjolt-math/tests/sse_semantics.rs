@@ -99,10 +99,10 @@ fn sin_cos_of_a_huge_angle() {
 }
 
 #[test]
-fn nan_has_a_component_index() {
-    // C++ reads component 32 of the vector when no component is equal to the highest one
+fn nan_has_no_component_index() {
+    // C++ gives 32 too, but then reads component 32 of the vector to compress it
     let v = Vec4::replicate(NAN);
-    assert!(v.get_highest_component_index() < 4 && v.get_lowest_component_index() < 4);
+    assert_eq!((v.get_highest_component_index(), v.get_lowest_component_index()), (32, 32));
     Quat::from(v).compress_unit_quat();
 }
 
