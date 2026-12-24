@@ -621,11 +621,12 @@ impl CustomShape for HeightFieldShape {
         let (bytes, min_max) = self.heights_between_edits();
         (min_max as u16).save_binary_state(stream)?;
         ((min_max >> 16) as u16).save_binary_state(stream)?;
-        {
+        let (indices, bits) = {
             let materials = self.materials();
-            materials.indices.save_binary_state(stream)?;
-            materials.bits.save_binary_state(stream)?;
-        }
+            (materials.indices.clone(), materials.bits)
+        };
+        indices.save_binary_state(stream)?;
+        bits.save_binary_state(stream)?;
         (!self.data.is_empty()).save_binary_state(stream)?;
         u8::save_elements(&bytes, stream)
     }

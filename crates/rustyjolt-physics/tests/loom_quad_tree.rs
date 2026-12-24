@@ -232,6 +232,7 @@ fn change_and_remove() {
 /// reads: with a deeper tree it takes more than 10 minutes.
 #[test]
 fn query_during_change() {
+    // One preemption puts the query at each point in the change. With 2, the search of a deeper tree did not end in an hour
     check(1, || {
         let world = World::new(&[10.0, 12.0]);
         world.add(&[0, 1]);
