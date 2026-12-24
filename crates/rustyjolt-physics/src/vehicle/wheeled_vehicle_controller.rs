@@ -751,6 +751,7 @@ impl VehicleController for WheeledVehicleController {
     ) -> bool {
         let mut impulse = false;
         let mut chassis = vehicle.pitch_roll_bodies.load_body(bodies.arrays(), 0);
+        let Some(body) = bodies.try_get(vehicle.body) else { return impulse };
         for (i, (wheel, wv)) in (0..).zip(vehicle.wheels.iter_mut().zip(&mut self.wheels)) {
             if !wheel.has_contact() {
                 continue;
@@ -772,7 +773,6 @@ impl VehicleController for WheeledVehicleController {
             );
 
             // The velocity between wheel and floor along the wheel. The impulses of the other wheels changed it
-            let Some(body) = bodies.try_get(vehicle.body) else { return impulse };
             let relative_velocity = point_velocity(body, chassis, wheel) - wheel.get_contact_point_velocity();
             let longitudinal_velocity = relative_velocity.dot(wheel.get_contact_longitudinal());
 
