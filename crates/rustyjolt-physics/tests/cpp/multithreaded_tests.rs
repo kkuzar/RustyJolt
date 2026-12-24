@@ -251,6 +251,7 @@ fn cast_rays(system: &Arc<PhysicsSystem>, jobs: &Arc<dyn JobSystem>, is_quitting
     }
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 // CPP: MultithreadedTests::TestMultithreadedAddRemoveAndQuery
 #[test]
 fn test_multithreaded_add_remove_and_query() {

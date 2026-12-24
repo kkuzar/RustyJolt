@@ -214,6 +214,7 @@ fn a_collector_can_start_a_query() {
 
 /// All of this would wait forever.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn wrong_calls_panic() {
     let (system, ids) = row();
     let jobs = scene::jobs(1);
@@ -255,6 +256,7 @@ fn wrong_calls_panic() {
 
 /// A query without bodies panics too, so that a wrong call does not depend on the world.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_wrong_query_panics_without_bodies() {
     let system = scene::system(LIMITS);
     let settings =
@@ -365,6 +367,7 @@ impl ContactListener for Queries {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_query_in_each_callback_of_a_step() {
     for num_threads in [1, 4] {
         let system = Arc::new(scene::system(LIMITS));
@@ -438,6 +441,7 @@ fn the_brute_force_broad_phase_does_not_hang() {
 
 /// Queries of 3 threads next to updates, while bodies come and go. The static row is always found.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn queries_during_updates() {
     let (system, _) = row();
     let fixed: Vec<_> =

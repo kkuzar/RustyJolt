@@ -357,6 +357,7 @@ fn own_render_positions() {
 /// In a callback of the physics system and in a thread with a locked body, hair that collides panics in place of waiting
 /// forever. Hair that does not collide works there.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn locks() {
     struct Listener(Weak<PhysicsSystem>, Mutex<Vec<(Test, Option<String>)>>);
 

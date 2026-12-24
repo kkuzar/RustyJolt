@@ -201,6 +201,7 @@ impl Drop for Done<'_> {
 /// The steps of a simulation: 8 jobs find contacts and CCD hits, while another thread looks at the result of the last
 /// step.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn threads_see_complete_contacts() {
     const THREADS: u32 = 8;
     const PAIRS: u32 = 400;
@@ -287,6 +288,7 @@ fn threads_see_complete_contacts() {
 
 /// Steps that are so short that one ends while another thread goes from the number of the step to the lock.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn last_step_is_never_a_cleared_cache() {
     let (caches, done) = (ManifoldCaches::new(4, 4), AtomicBool::new(false));
     let step = || {
@@ -309,6 +311,7 @@ fn last_step_is_never_a_cleared_cache() {
 
 /// `clear` while another thread looks at the last step.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn clear_never_shows_an_incomplete_cache() {
     let (caches, done) = (ManifoldCaches::new(4, 4), AtomicBool::new(false));
     thread::scope(|s| {

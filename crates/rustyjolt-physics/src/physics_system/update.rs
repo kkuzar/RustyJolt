@@ -664,16 +664,18 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(panic = "abort", ignore = "catches a panic")]
     fn a_panic_in_a_job_ends_the_update() {
         check_panics(&(Arc::new(JobSystemSingleThreaded) as Arc<dyn JobSystem>));
         for threads in [0, 1, 7] {
-            let pool = JobSystemThreadPool::new(Some(threads)).unwrap();
+            let pool = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(threads))).unwrap();
             check_panics(&pool.job_system());
         }
     }
 
     /// Delays one job after the other. No job that needs it may start before it.
     #[test]
+    #[cfg_attr(target_family = "wasm", ignore = "needs threads")]
     fn jobs_wait_for_what_they_need() {
         const NEEDS: [(&str, &[&str]); 21] = [
             ("ApplyGravity", &["StepListeners"]),

@@ -111,6 +111,7 @@ fn the_filter_decides_and_gets_the_original_order() {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_pair_without_a_function_asserts_and_has_no_hit() {
     let user = || TestShape::with_type(EShapeSubType::User1);
     let target = || place(sphere());
