@@ -898,8 +898,10 @@ impl<'a> BodyStep<'a> {
         }
     }
 
-    /// The timer of [`accumulate_sleep_time`](Self::accumulate_sleep_time) alone, for a soft body.
-    pub(crate) fn reset_sleep_test_timer(self) {
+    /// The timer of [`accumulate_sleep_time`](Self::accumulate_sleep_time) alone, for a soft body. Unlike
+    /// [`reset_sleep_timer`](Self::reset_sleep_timer) it keeps the spheres of the sleep test. C++:
+    /// `MotionProperties::ResetSleepTestTimer`.
+    pub fn reset_sleep_test_timer(self) {
         self.arrays.set_sleep_timer(self.motion_index(), 0.0);
     }
 
