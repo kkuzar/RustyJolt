@@ -24,7 +24,7 @@ The compiler forbids `unsafe` in all crates of this repository. `wide` and the s
 | Streams, ObjectStream | `core.stream`, `core.object_stream` | Kani: a short list from any bytes | Strings, ObjectStream, `StateRecorder` |
 | GJK | `geom.gjk`, `geom.closest_point` | Kani, with any values for the float results: one step of `intersects` and `get_closest_points` ends or gets nearer, and the first 5 steps of all 4 loops stay in their arrays | Whether the answer is right. Later steps of the two casts: only an argument, and a fixed limit of steps |
 | EPA, convex hull builder | `geom.epa`, `geom.convex_hull` | | Everything: only tests, also with random hulls |
-| Triangle tree of a mesh | `geom.triangle_tree`, `phys.mesh` | Kani: packing of nodes and triangles, any bytes in a leaf | The builder and the walk over the nodes |
+| Triangle tree of a mesh | `geom.triangle_tree`, `phys.mesh` | Lean, for a new mesh and any split: each triangle in one leaf, boxes contain what is below, the stack of 128 is enough, a box query misses no leaf. Kani: packing of nodes and triangles, any bytes in a leaf | How the split is chosen, trees from saved bytes, rounded vertices in a leaf, float tests of rays and casts |
 | Height field | `phys.height_field*` | Kani: packing, places in the buffer, sub shape IDs of fields up to 256 x 256 samples | Sub shape IDs of larger fields |
 | Body and sub shape IDs | `physics.body_ids` | Kani: packing | |
 | Broad phase quad tree | `physics.quad_tree*`, `physics.broad_phase` | Lean: boxes contain what is below, box queries miss nothing. loom: changes and queries together | Rays, casts and `find_colliding_pairs`. Lean covers no threads, rounding or NaN |
