@@ -149,16 +149,22 @@ pub fn restore_constraint_settings(stream: &mut StreamIn) -> Result<Arc<dyn Cons
 #[derive(Clone, Debug)]
 pub struct ConstraintBase {
     /// Constraints with a higher priority are solved later, so they win.
+    /// C++: `Constraint::SetConstraintPriority`.
     pub constraint_priority: u32,
     /// The number of velocity iterations for the island; 0 is the default. At most 255.
+    /// C++: `Constraint::SetNumVelocityStepsOverride`.
     pub num_velocity_steps_override: u8,
     /// The number of position iterations for the island; 0 is the default. At most 255.
+    /// C++: `Constraint::SetNumPositionStepsOverride`.
     pub num_position_steps_override: u8,
     /// If the constraint works. A change does not activate the bodies.
+    /// C++: `Constraint::SetEnabled`.
     pub enabled: bool,
     /// The size of the constraint when it is drawn.
+    /// C++: `Constraint::SetDrawConstraintSize`.
     pub draw_constraint_size: f32,
     /// A value of the user.
+    /// C++: `Constraint::SetUserData`.
     pub user_data: u64,
 }
 

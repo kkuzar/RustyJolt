@@ -28,6 +28,11 @@ pub struct WheelHit {
 /// The filters that C++ has in this base class are in the classes: without them the default filters of the object layer
 /// apply, see [`StepListenerContext::get_default_layer_filter`], and the vehicle body is ignored.
 pub trait VehicleCollisionTester: Send + Sync {
+    /// The filters of an installed tester, see [`Vehicle::get_vehicle_collision_tester`]. `None` when the tester has none.
+    fn get_filters(&self) -> Option<&VehicleCollisionTesterFilters> {
+        None
+    }
+
     /// Tests from `origin`, the attachment point of the suspension, in the unit direction `direction`, both in world space.
     fn collide(
         &self,

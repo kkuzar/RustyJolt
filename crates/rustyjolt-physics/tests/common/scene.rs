@@ -266,9 +266,9 @@ struct Listener(BodyID, AtomicU32);
 impl PhysicsStepListener for Listener {
     fn on_step(&self, context: &StepListenerContext) {
         match self.1.fetch_add(1, Relaxed) % 40 {
-            10 => context.activate_bodies(&[self.0]),
-            20 => context.add_torque(self.0, Vec3::new(100.0, 200.0, 300.0), EActivation::Activate),
-            21 => context.add_force(self.0, Vec3::new(1000.0, 2000.0, 0.0), EActivation::Activate),
+            10 => context.body_interface().activate_bodies(&[self.0]),
+            20 => context.body_interface().add_torque(self.0, Vec3::new(100.0, 200.0, 300.0), EActivation::Activate),
+            21 => context.body_interface().add_force(self.0, Vec3::new(1000.0, 2000.0, 0.0), EActivation::Activate),
             _ => {}
         }
     }

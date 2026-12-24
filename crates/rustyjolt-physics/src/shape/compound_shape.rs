@@ -16,6 +16,7 @@ use std::io::{Result, Write};
 #[derive(Clone)]
 pub struct SubShapeSettings {
     /// The shape.
+    /// C++: `SubShapeSettings::mShapePtr`.
     pub shape: ShapeSource,
     /// The position.
     pub position: Vec3,
@@ -116,6 +117,7 @@ impl SubShape {
     }
 
     /// See [`SubShapeSettings::user_data`].
+    /// C++: `CompoundShape::GetCompoundUserData`.
     pub fn get_user_data(&self) -> u32 {
         self.user_data
     }

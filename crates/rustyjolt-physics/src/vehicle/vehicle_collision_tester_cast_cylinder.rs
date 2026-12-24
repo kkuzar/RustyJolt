@@ -48,6 +48,10 @@ impl VehicleCollisionTesterCastCylinder {
 }
 
 impl VehicleCollisionTester for VehicleCollisionTesterCastCylinder {
+    fn get_filters(&self) -> Option<&VehicleCollisionTesterFilters> {
+        Some(&self.filters)
+    }
+
     fn collide(
         &self,
         context: &StepListenerContext,
