@@ -131,6 +131,10 @@ impl VehicleCollisionTesterRay {
 }
 
 impl VehicleCollisionTester for VehicleCollisionTesterRay {
+    fn get_filters(&self) -> Option<&VehicleCollisionTesterFilters> {
+        Some(&self.filters)
+    }
+
     fn collide(
         &self,
         context: &StepListenerContext,
