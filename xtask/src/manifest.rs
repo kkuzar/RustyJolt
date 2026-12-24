@@ -21,7 +21,7 @@ struct Status {
     minimum: usize,
 }
 
-fn files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) -> Result<(), String> {
+pub fn files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.is_dir() {
@@ -33,7 +33,7 @@ fn files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) -> Result<(), Stri
     Ok(())
 }
 
-fn read(path: &Path) -> Result<String, String> {
+pub fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
