@@ -289,7 +289,7 @@ impl TrackedVehicleController {
     fn calculate_angular_velocity(&self, wheels: &mut [Wheel], index: usize) {
         let Some(track) = self.tracks.get(self.wheels[index].track_index as usize) else { return };
         let Some(driven) = wheels.get(track.driven_wheel as usize) else { return };
-        let velocity = track.angular_velocity * driven.settings.base().radius / wheels[index].settings.base().radius;
+        let velocity = track.angular_velocity * driven.radius / wheels[index].radius;
         wheels[index].angular_velocity = velocity;
     }
 
@@ -453,6 +453,7 @@ impl VehicleController for TrackedVehicleController {
     ) -> bool {
         let mut impulse = false;
         let mut chassis = vehicle.pitch_roll_bodies.load_body(bodies.arrays(), 0);
+        let body = bodies.get_or_fixed_to_world(vehicle.body);
 
         for i in 0..vehicle.wheels.len() {
             if !vehicle.wheels[i].has_contact() {
@@ -461,9 +462,8 @@ impl VehicleController for TrackedVehicleController {
             let data = self.wheels[i];
             let track_index = data.track_index as usize;
             let Some(track) = self.tracks.get(track_index) else { continue };
-            let body = bodies.get_or_fixed_to_world(vehicle.body);
             let wheel = &mut vehicle.wheels[i];
-            let radius = wheel.settings.base().radius;
+            let radius = wheel.radius;
             let max_friction_impulse = data.combined_longitudinal_friction * wheel.get_suspension_lambda();
 
             // The velocity of the contact point relative to the ground, along the wheel

@@ -11,7 +11,7 @@ use std::sync::PoisonError;
 #[cfg(loom)]
 pub use loom::{
     sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, atomic::Ordering},
-    thread,
+    thread, thread_local,
 };
 #[cfg(loom)]
 pub use model::{AtomicBool, AtomicU32, AtomicU64};
@@ -21,7 +21,7 @@ pub use std::{
         Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, atomic::AtomicBool, atomic::AtomicU32,
         atomic::AtomicU64, atomic::Ordering,
     },
-    thread,
+    thread, thread_local,
 };
 
 #[cfg(loom)]

@@ -105,11 +105,16 @@ impl World {
             }
             writer.finish()
         };
-        let counts: Vec<ContactCounts> = std::thread::scope(|scope| {
-            let find = &find;
-            let threads: Vec<_> = (0..num_threads).map(|i| scope.spawn(move || find(i))).collect();
-            threads.into_iter().map(|thread| thread.join().unwrap()).collect()
-        });
+        // One thread is the calling one: wasm32-wasip1 cannot spawn
+        let counts: Vec<ContactCounts> = if num_threads == 1 {
+            vec![find(0)]
+        } else {
+            std::thread::scope(|scope| {
+                let find = &find;
+                let threads: Vec<_> = (0..num_threads).map(|i| scope.spawn(move || find(i))).collect();
+                threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+            })
+        };
 
         let contacts = self.contacts.take_contacts();
         let active = context.active_bodies.get_active_bodies(EBodyType::RigidBody);
@@ -215,6 +220,7 @@ impl World {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn the_number_of_threads_does_not_change_the_result() {
     let [one, four] = [1, 4].map(|num_threads| {
         let world = World::new(100, 1000, 1000);
@@ -227,6 +233,7 @@ fn the_number_of_threads_does_not_change_the_result() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn threads_solve_a_large_island_as_one_thread() {
     let run = |num_threads, batch_size| {
         let world = World::new(300, 1000, 1000);
@@ -240,6 +247,7 @@ fn threads_solve_a_large_island_as_one_thread() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn too_many_contacts_and_pairs_are_errors() {
     let contacts_full = EPhysicsUpdateError::CONTACT_CONSTRAINTS_FULL.0;
     let pairs_full = EPhysicsUpdateError::BODY_PAIR_CACHE_FULL.0;

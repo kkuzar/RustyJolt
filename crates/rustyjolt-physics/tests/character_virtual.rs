@@ -185,6 +185,7 @@ fn a_destroyed_character_is_gone() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn characters_of_two_threads() {
     let system = world();
     add_floor(&system);
@@ -226,6 +227,7 @@ fn a_callback_destroys_a_body() {
 
 /// After a panic the character still works, and each contact gets its callbacks again.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_callback_panics() {
     let system = world();
     let floor = add_floor(&system);
@@ -262,6 +264,7 @@ fn a_callback_panics() {
 
 /// A panic leaves the tracking that the application started itself.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn panic_in_a_tracking_of_the_application() {
     let system = world();
     add_floor(&system);

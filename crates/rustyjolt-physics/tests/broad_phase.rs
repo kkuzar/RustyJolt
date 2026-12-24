@@ -239,6 +239,7 @@ impl<F: FnMut()> CollisionCollector<BodyID, CollisionCollectorTraitsCollideShape
 
 /// `optimize` frees the nodes of the old tree, so it waits for a query in another thread. In the collector it panics.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn optimize_waits_for_a_query() {
     let (bodies, ids) = manager(1, &mut Random::new(4));
     let tree = BroadPhaseQuadTree::new(&bodies);
@@ -263,8 +264,48 @@ fn optimize_waits_for_a_query() {
     tree.optimize().unwrap();
 }
 
+/// Also for a query in `with_constraint`: its thread has the mark of a step, but it is not a job, which needs no lock.
+#[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
+fn optimize_waits_for_a_query_in_with_constraint() {
+    let system = PhysicsSystem::new(PhysicsSystemSettings {
+        max_bodies: 1,
+        num_body_mutexes: 0,
+        max_body_pairs: 1,
+        max_contact_constraints: 1,
+        broad_phase_layer_interface: Arc::new(Layers),
+        object_vs_broad_phase_layer_filter: Arc::new(()),
+        object_layer_pair_filter: Arc::new(()),
+    })
+    .unwrap();
+    let interface = system.get_body_interface();
+    let shape = SphereShape::new(1.0, None).unwrap();
+    let settings =
+        BodyCreationSettings::new(shape, RVec3::zero(), Quat::identity(), EMotionType::Dynamic, ObjectLayer(0));
+    let id = interface.create_and_add_body(&settings, EActivation::DontActivate).unwrap();
+    let constraint = interface.create_constraint(&DistanceConstraintSettings::default(), id, BodyID::INVALID).unwrap();
+    let constraint = system.add_constraint(constraint);
+    let (is_done, mut num_hits) = (AtomicBool::new(false), 0);
+    thread::scope(|threads| {
+        let mut call = Call(|| {
+            threads.spawn(|| {
+                system.optimize_broad_phase().unwrap();
+                is_done.store(true, Relaxed);
+            });
+            thread::sleep(Duration::from_millis(100));
+            assert!(!is_done.load(Relaxed));
+            num_hits += 1;
+        });
+        let query = system.get_broad_phase_query();
+        system.with_constraint(constraint, |_| query.collide_aabox(&ALL, &mut call, &(), &())).unwrap();
+    });
+    assert!(is_done.into_inner());
+    assert_eq!(num_hits, 1);
+}
+
 /// An update with a new tree in each of its collision steps. The next one waits for a query that began before it.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn update_with_several_steps_waits_for_a_query() {
     for num_steps in 1..=4 {
         let (bodies, ids) = manager(8, &mut Random::new(5));
@@ -305,6 +346,7 @@ impl Drop for Stop<'_> {
 
 /// Queries during updates, changes and `optimize` find each body once.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn queries_during_updates() {
     let random = &mut Random::new(3);
     let (bodies, ids) = manager(200, random);
@@ -314,6 +356,8 @@ fn queries_during_updates() {
     thread::scope(|s| {
         for _ in 0..3 {
             s.spawn(|| {
+                // When all queries panic, the wait below must not go on
+                let _stop = Stop(&done);
                 while !done.load(Relaxed) {
                     let mut hits = Nested { broad_phase: &tree, num_hits: 0 };
                     tree.collide_aabox(&ALL, &mut hits, &(), &());

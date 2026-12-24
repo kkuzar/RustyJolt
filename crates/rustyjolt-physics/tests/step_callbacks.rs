@@ -127,6 +127,7 @@ impl SimShapeFilter for Caller {
 
 /// A function that locks would wait forever in a callback, so it panics. After that the system works.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_locking_call_in_a_contact_callback_panics() {
     use Callback::*;
     let system = Arc::new(pile([200, 1000, 1000], 3));
@@ -294,6 +295,7 @@ fn threads_and_the_size_of_the_queue_change_nothing() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn the_jobs_of_the_tests_have_their_threads() {
     for num_threads in [2, 13] {
         check_threads(&scene::jobs(num_threads), num_threads);

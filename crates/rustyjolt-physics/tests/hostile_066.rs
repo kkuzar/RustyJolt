@@ -223,6 +223,7 @@ fn too_many_materials_after_one() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn read_during_edits() {
     let shape = HeightFieldShape::from_settings(&HeightFieldShapeSettings {
         min_height_value: -10.0,
@@ -259,6 +260,7 @@ fn read_during_edits() {
 /// A file, a clone and the heights are from before or after an edit. Each edit changes the whole field, so that its
 /// result depends only on the new heights.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn copies_during_edits() {
     let shape = HeightFieldShape::from_settings(&HeightFieldShapeSettings {
         height_samples: vec![0.0; 64 * 64],

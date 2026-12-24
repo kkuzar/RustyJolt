@@ -17,9 +17,9 @@ pub(crate) const CHUNK_SIZE: usize = 256;
 pub(crate) struct Layout {
     /// For each vertex `chunk << 8 | slot`.
     pub address: Box<[u32]>,
-    /// The number of slots that each chunk uses. Chunk `i` is that of parallel group `i`. The chunks after these have
-    /// the other vertices; there is at least one.
-    pub chunk_len: Box<[u32]>,
+    /// The vertices of each chunk in the order of the slots. Chunk `i` is that of parallel group `i`. The chunks after
+    /// these have the other vertices; there is at least one.
+    pub chunks: Box<[Box<[u32]>]>,
     /// The rod states of each group of `optimize`, also the last one. Chunk `i` has those of group `i`.
     pub rods: Box<[Range<u32>]>,
 }
@@ -30,7 +30,7 @@ impl Layout {
         const UNSET: u32 = u32::MAX;
         let groups = &settings.update_groups;
         let mut address = vec![UNSET; settings.vertices.len()];
-        let mut chunk_len = Vec::new();
+        let mut chunks: Vec<Box<[u32]>> = Vec::new();
         let mut rods = Vec::with_capacity(groups.len());
         let mut start = [0; 6];
         for (group, chunk) in groups.iter().zip(0_u32..) {
@@ -56,25 +56,24 @@ impl Layout {
                 .chain(settings.dihedral_bend_constraints[dihedral].iter().flat_map(|c| c.vertex))
                 .chain(settings.volume_constraints[volume].iter().flat_map(|c| c.vertex))
                 .chain(settings.skinned_constraints[skinned].iter().map(|c| c.vertex));
-            let mut len = 0;
+            let mut chunk_vertices = Vec::new();
             for v in vertices {
                 if address[v as usize] == UNSET {
-                    address[v as usize] = chunk << 8 | len;
-                    len += 1;
+                    address[v as usize] = chunk << 8 | chunk_vertices.len() as u32;
+                    chunk_vertices.push(v);
                 }
             }
-            chunk_len.push(len);
+            chunks.push(chunk_vertices.into());
         }
-        let mut len = 0;
-        for slot in address.iter_mut().filter(|slot| **slot == UNSET) {
-            if len == CHUNK_SIZE as u32 {
-                chunk_len.push(len);
-                len = 0;
+        let mut chunk_vertices = Vec::new();
+        for (slot, v) in address.iter_mut().zip(0..).filter(|(slot, _)| **slot == UNSET) {
+            if chunk_vertices.len() == CHUNK_SIZE {
+                chunks.push(std::mem::take(&mut chunk_vertices).into());
             }
-            *slot = (chunk_len.len() as u32) << 8 | len;
-            len += 1;
+            *slot = (chunks.len() as u32) << 8 | chunk_vertices.len() as u32;
+            chunk_vertices.push(v);
         }
-        chunk_len.push(len);
-        Self { address: address.into(), chunk_len: chunk_len.into(), rods: rods.into() }
+        chunks.push(chunk_vertices.into());
+        Self { address: address.into(), chunks: chunks.into(), rods: rods.into() }
     }
 }

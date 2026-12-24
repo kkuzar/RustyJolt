@@ -106,6 +106,7 @@ fn a_path_of_the_user() {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_path_that_panics_ends_the_update() {
     let (c, _, id) = world(Arc::new(Line::default()));
     c.simulate_single_step();

@@ -3,11 +3,14 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Containers, hashes, sorts and threads of RustyJolt.
+//! Containers, hashes, sorts and threads of RustyJolt. Most users need only the job systems:
+//! [`JobSystemThreadPool`] or [`JobSystemSingleThreaded`].
 //!
 //! These parts of C++ exist in the standard library: `Array` is `Vec`, `ScopeExit` is `Drop`, `StringFormat` is
 //! `format!`, `ConvertToString` is `to_string`, `StringReplace` is `str::replace`, `StringToVector` is `str::split`,
 //! `VectorToString` is `join`, `ToLower` is `to_ascii_lowercase` and `NibbleToBinary` is `{:04b}`.
+//!
+//! The feature `double-precision` changes nothing here.
 
 mod binary_heap;
 mod fixed_size_free_list;

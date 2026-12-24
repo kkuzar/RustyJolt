@@ -208,7 +208,9 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
     let num_determine_active_constraints_jobs =
         num_jobs(num_constraints, DETERMINE_ACTIVE_CONSTRAINTS_BATCH_SIZE, max_concurrency.saturating_sub(2));
     let num_setup_velocity_constraints_jobs = num_jobs(num_constraints, solve::SETUP_BATCH_SIZE, max_concurrency);
-    // The first job waits for the islands of the constraints, which can activate bodies. The second does not.
+    // All jobs wait for the islands of the constraints: else a contact with a wheel can activate a body before they are built,
+    // its sleep timer is not reset, and the result depends on the threads. C++ lets only the first job wait
+    // (PhysicsSystem.cpp:325, 381); its result with one thread is ours with any number.
     let num_find_collisions_jobs =
         num_jobs(num_active_bodies, find_collisions::ACTIVE_BODIES_BATCH_SIZE, max_concurrency)
             .max(max_concurrency.min(2));
@@ -243,11 +245,10 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
             step.jobs.update_broad_phase_finalize.remove_dependency();
         }));
 
-        // Waits for: apply gravity, determine active constraints, end of build, the first also for build islands
+        // Waits for: apply gravity, determine active constraints, end of build, build islands
         step.active_find_collision_jobs.0.store(u32::MAX >> (32 - num_find_collisions_jobs), Relaxed);
         let find_collisions = |i| {
-            let num_dependencies =
-                num_apply_gravity_jobs + num_determine_active_constraints_jobs + 1 + u32::from(i == 0);
+            let num_dependencies = num_apply_gravity_jobs + num_determine_active_constraints_jobs + 2;
             let job = world.job(step, "FindCollisions", move |world, step, scope| {
                 find_collisions::find_collisions(world, step, i, scope)
             });
@@ -284,7 +285,7 @@ fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
             num_determine_active_constraints_jobs + 1,
             |world, step, _| {
                 build_islands_from_constraints(world, step);
-                step.jobs.find_collisions.get()[0].remove_dependency(); // Now all bodies are active
+                step.jobs.find_collisions.remove_dependency(); // Now all bodies are active
                 step.jobs.finalize_islands.remove_dependency();
             },
         ));
@@ -663,16 +664,18 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(panic = "abort", ignore = "catches a panic")]
     fn a_panic_in_a_job_ends_the_update() {
         check_panics(&(Arc::new(JobSystemSingleThreaded) as Arc<dyn JobSystem>));
         for threads in [0, 1, 7] {
-            let pool = JobSystemThreadPool::new(Some(threads)).unwrap();
+            let pool = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(threads))).unwrap();
             check_panics(&pool.job_system());
         }
     }
 
     /// Delays one job after the other. No job that needs it may start before it.
     #[test]
+    #[cfg_attr(target_family = "wasm", ignore = "needs threads")]
     fn jobs_wait_for_what_they_need() {
         const NEEDS: [(&str, &[&str]); 21] = [
             ("ApplyGravity", &["StepListeners"]),
@@ -724,9 +727,9 @@ mod tests {
                         assert!(last((step, need)) < first((step, job)), "{job} did not wait for {need}: {log:?}");
                     }
                 }
-                // Only the first of these jobs waits for it
+                // All of these jobs wait for it, unlike in C++
                 let build_islands = last((step, "BuildIslandsFromConstraints"));
-                assert!(build_islands < last((step, "FindCollisions")), "{log:?}");
+                assert!(build_islands < first((step, "FindCollisions")), "{log:?}");
             }
             assert!(log[..first((0, "StartNextStep"))].iter().all(|&(step, _)| step == 0), "{log:?}");
         }

@@ -16,9 +16,8 @@ use rustyjolt_math::{Quat, RMat44, Vec3, square, std_max, std_min};
 /// What only the thread uses that ends an iteration.
 #[derive(Default)]
 pub(crate) struct Serial {
-    /// The positions in it are those of the start of the update.
+    /// The positions and velocities in it are those of the start of the update.
     pub vertices: Vec<SoftBodyVertex>,
-    pub previous_positions: Vec<Vec3>,
     pub angular_velocities: Vec<Vec3>,
     pub previous_rotations: Vec<Quat>,
     pub bodies: CollidingBodies,
@@ -36,16 +35,17 @@ pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
     let restitution_threshold = -2.0 * gravity.length() * dt;
     let vertex_radius = context.motion.vertex_radius;
     let table = &context.motion.layout.address[..];
-    for ((v, &previous_position), i) in serial.vertices.iter_mut().zip(&serial.previous_positions).zip(0..) {
+    for (v, i) in serial.vertices.iter_mut().zip(0..) {
         if v.inv_mass <= 0.0 || v.inv_mass.is_nan() {
             continue;
         }
         let address = P::address(table, i);
         let mut position = Vec3::from(positions.get(address));
-        let prev_v = v.velocity; // For the restitution
+        let prev_v = positions.get_velocity(address); // For the restitution
 
         // XPBD velocity update
-        v.velocity = (position - previous_position) / dt;
+        let mut velocity = (position - positions.get_previous(address)) / dt;
+        positions.set_velocity(address, velocity);
 
         // The index of a CCD contact is negative too
         if v.colliding_shape_index < 0 {
@@ -79,7 +79,7 @@ pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
             // Equation 30
             let r2 = position - shape.center_of_mass_transform.get_translation();
             let v2 = shape.linear_velocity + shape.angular_velocity.cross(r2);
-            let relative_velocity = v.velocity - v2;
+            let relative_velocity = velocity - v2;
             let v_normal = contact_normal * contact_normal.dot(relative_velocity);
             let v_tangential = relative_velocity - v_normal;
             let v_tangential_length = v_tangential.length();
@@ -101,25 +101,26 @@ pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
                 }
 
                 let p = dv / w1_plus_w2;
-                v.velocity -= p * vertex_inv_mass;
+                velocity -= p * vertex_inv_mass;
                 shape.linear_velocity += p * shape.inv_mass;
                 shape.angular_velocity += shape.inv_inertia * r2.cross(p);
                 shape.update_velocities = true;
             }
         } else if shape.soft_body_inv_mass_scale > 0.0 {
             // The same for a body that cannot move
-            let v_normal = contact_normal * contact_normal.dot(v.velocity);
-            let v_tangential = v.velocity - v_normal;
+            let v_normal = contact_normal * contact_normal.dot(velocity);
+            let v_tangential = velocity - v_normal;
             let v_tangential_length = v_tangential.length();
             if v_tangential_length > 0.0 {
-                v.velocity -= v_tangential * friction(v_tangential_length);
+                velocity -= v_tangential * friction(v_tangential_length);
             }
-            v.velocity -= v_normal;
+            velocity -= v_normal;
             let prev_v_normal = prev_v.dot(contact_normal);
             if prev_v_normal < restitution_threshold {
-                v.velocity -= shape.restitution * prev_v_normal * contact_normal;
+                velocity -= shape.restitution * prev_v_normal * contact_normal;
             }
         }
+        positions.set_velocity(address, velocity);
     }
 
     let two_div_dt = 2.0 / dt;

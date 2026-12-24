@@ -49,7 +49,8 @@ impl StepWorld {
     {
         let (world, index) = (self.clone(), step.index as usize);
         move |scope: &JobScope| {
-            let _step_scope = world.shared.bodies.lock_context().enter_step();
+            let context = world.shared.bodies.lock_context();
+            let _step_scope = (context.enter_step(), context.enter_job());
             #[cfg(test)]
             world.options.before_job.iter().for_each(|before_job| before_job(index as u32, _name));
             function(&world, &world.steps[index], scope);
