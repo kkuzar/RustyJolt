@@ -30,6 +30,7 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
 | `rustyjolt-stream` | Saving and loading |
 | `rustyjolt-debug` | The debug renderer interface |
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
+| `rustyjolt-testbed` | A window that shows the samples. Not for users |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
 
 ## Tests and samples
@@ -37,7 +38,11 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
     cargo test --workspace
     cargo test --workspace --features double-precision
 
-The samples have no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
+A window shows a scene: `HelloWorld`, `Pyramid`, or the class of a sample (`RigPileTest` is too large for it). It draws the bodies, but not the lines and texts of a sample, and a sample gets no keys. Drag to turn the camera, and scroll to change the distance. P is pause, O one step, R a new start and Esc the end:
+
+    cargo run --release -p rustyjolt-testbed -- Pyramid
+
+The command `samples` needs no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
 
     cargo run --release -p rustyjolt-samples -- list
     cargo run --release -p rustyjolt-samples -- check StackTest
