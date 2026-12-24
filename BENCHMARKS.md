@@ -52,6 +52,25 @@ There are more threads than processors here, so this table does not show how wel
 | SoftMany | 40 soft bodies of different sizes | 1.33 (1.31 to 1.33) | 1.18 (1.16 to 1.19) |
 | Cloth | A cloth of 100 x 100 and 9 boxes | 1.06 (1.05 to 1.07) | 1.21 (1.20 to 1.22) |
 
+## Memory
+
+The peak of the resident memory of the whole program, in MiB.
+
+| Scene | What it holds | C++ | Rust | Rust / C++ |
+|---|---|---|---|---|
+| MaxBodies / 8 | 1.05 million boxes | 1695 | 2117 | 1.25 |
+| MaxBodies / 4 | 2.1 million boxes | 3360 | 4358 | 1.30 |
+| LargeMesh, n = 1000 | a mesh of 2 million triangles | 276 | 290 | 1.05 |
+| LargeMesh, n = 2000 | a mesh of 8 million triangles | 1072 | 1154 | 1.08 |
+
+`MaxBodies` needs 25 to 30% more memory than in C++. RustyJolt makes all nodes of the broad phase tree when the world is made, and C++ makes them when it needs them. A contact has a fixed size of 672 bytes in RustyJolt, and at most 504 bytes in C++, which gives a contact only the room for its points. These are the two largest causes that we found, from the sizes of the buffers.
+
+- Commit `4c3ae961`, 24 December 2026. Single precision, 4 threads. One arm64 machine of GitHub (Neoverse N2, 4 virtual processors, 16 GB), Ubuntu 24.04. One run of each program.
+- C++: clang 18.1.3, `Distribution` **without** LTO. Rust: rustc 1.95.0, `cargo build --release`.
+- `MaxBodies / 8` is the scene of `PerformanceTest` with the limits for bodies, body pairs and contacts, and the temporary memory of C++, divided by 8. `n` is the number of cells along a side of the mesh.
+- Peak of `VmHWM` in `/proc`. 10 steps of `MaxBodies`, 120 steps of `LargeMesh`.
+- Not measured: x86-64, double precision, and `MaxBodies` with its full limits. `run.py` does not measure memory.
+
 ## How it was measured
 
 - Date: 24 December 2026. Single precision. Ubuntu 24.04.
