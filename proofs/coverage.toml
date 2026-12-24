@@ -112,6 +112,8 @@ link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares 12 numbers of st
 assumptions = [
     "Numbers are exact fractions: the theorems are about the formulas. Nothing is proved about the rounding of f32.",
     "The axis has length 1, and the inverse of the effective mass (for a point: its determinant) is not 0.",
+    "For total_in_limits and total_is_nearest: the lower limit is not above the upper limit.",
+    "For the spring: dt * (damping + dt * stiffness) is not 0.",
     "For the momentum: both bodies are dynamic, all axes are free, the inverse inertia is the inverse of the inertia, and both lever arms go to the same point.",
     "The two bodies are different.",
 ]
