@@ -190,19 +190,31 @@ impl BroadPhaseLayerInterface for Layers {
     }
 }
 
-fn is_solver_steps_of_the_model(line: &str) -> bool {
-    let (input, expected) = line.split_once(" = ").unwrap();
-    let (default, overrides) = input.split_once(" |").unwrap();
-    let default = default.parse().unwrap();
-    let settings = PhysicsSettings { num_velocity_steps: default, num_position_steps: default, ..Default::default() };
+fn body(motion_type: EMotionType, rotation: Quat) -> Body {
+    let shape = SphereShape::new(1.0, None).unwrap();
+    let settings = BodyCreationSettings::new(shape, RVec3::zero(), rotation, motion_type, ObjectLayer::default());
+    Body::new(&settings, &Layers).unwrap()
+}
+
+/// The objects are a body, a constraint, a body and so on.
+fn solver_steps(defaults: &[u32], overrides: &[u32]) -> [u32; 2] {
+    let settings =
+        PhysicsSettings { num_velocity_steps: defaults[0], num_position_steps: defaults[1], ..Default::default() };
     let mut steps = CalculateSolverSteps::new(&settings);
-    for n in numbers(overrides) {
-        let mut base = ConstraintBase::new(&ConstraintSettingsBase::default());
-        (base.num_velocity_steps_override, base.num_position_steps_override) = (n as u8, n as u8);
-        steps.add_constraint(&base);
+    for (i, n) in overrides.chunks(2).enumerate() {
+        if i % 2 == 0 {
+            let mut body = body(EMotionType::Dynamic, Quat::identity());
+            body.as_mut().set_num_velocity_steps_override(n[0]);
+            body.as_mut().set_num_position_steps_override(n[1]);
+            steps.add_body(body.as_ref());
+        } else {
+            let mut base = ConstraintBase::new(&ConstraintSettingsBase::default());
+            (base.num_velocity_steps_override, base.num_position_steps_override) = (n[0] as u8, n[1] as u8);
+            steps.add_constraint(&base);
+        }
     }
     steps.finalize();
-    [steps.get_num_velocity_steps(), steps.get_num_position_steps()] == [expected.parse().unwrap(); 2]
+    [steps.get_num_velocity_steps(), steps.get_num_position_steps()]
 }
 
 /// The model has no rounding, so the numbers are not equal.
@@ -220,18 +232,22 @@ fn constraint_parts_are_near_the_model() {
     while let Some(line) = lines.next() {
         let (name, input) = line.split_once(' ').unwrap();
         if name == "steps" {
-            assert!(is_solver_steps_of_the_model(input), "{line}");
+            let (input, expected) = input.split_once(" = ").unwrap();
+            let (defaults, overrides) = input.split_once(" |").unwrap();
+            assert_eq!(solver_steps(&numbers(defaults), &numbers(overrides)).to_vec(), numbers(expected), "{line}");
             num_steps += 1;
             continue;
         }
         let input = billionths(input);
         let rotations = [Quat::new(0.6, 0.0, 0.0, 0.8), Quat::new(0.0, 0.0, 5.0 / 13.0, 12.0 / 13.0)];
         let mut bodies = [0, 1].map(|i| {
-            let motion_type = if input[i] == 0.0 { EMotionType::Static } else { EMotionType::Dynamic };
-            let shape = SphereShape::new(1.0, None).unwrap();
-            let settings =
-                BodyCreationSettings::new(shape, RVec3::zero(), rotations[i], motion_type, ObjectLayer::default());
-            let mut body = Body::new(&settings, &Layers).unwrap();
+            let moves = input[8 + 6 * i..14 + 6 * i].iter().any(|&v| v != 0.0);
+            let motion_type = match (input[i] != 0.0, moves) {
+                (true, _) => EMotionType::Dynamic,
+                (false, true) => EMotionType::Kinematic,
+                (false, false) => EMotionType::Static,
+            };
+            let mut body = body(motion_type, rotations[i]);
             if input[i] != 0.0 {
                 let mut body = body.as_mut();
                 body.set_inverse_mass(input[i] as f32);
@@ -242,7 +258,7 @@ fn constraint_parts_are_near_the_model() {
         let [body1, body2] = &mut bodies;
         let (body1, body2) = (body1.as_mut(), body2.as_mut());
         let bodies = [body1.as_step(), body2.as_step()];
-        for (i, body) in bodies.iter().enumerate().filter(|(_, body)| body.is_dynamic()) {
+        for (i, body) in bodies.iter().enumerate().filter(|(_, body)| !body.is_static()) {
             body.set_linear_velocity(vector(&input[8 + 6 * i..]));
             body.set_angular_velocity(vector(&input[11 + 6 * i..]));
         }

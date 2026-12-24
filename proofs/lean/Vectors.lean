@@ -248,18 +248,19 @@ def quadTrees : IO Unit := do
     IO.println s!"{opText op}\n= {treeText w.root}"
 
 open Constraints in
-/-- * `steps <default> | <overrides> = <solver steps>`
+/-- * `steps <defaults> | <overrides of each object> = <solver steps>`, always for the velocity and the position
 * `axis <bodies> <r1> <r2> <axis> <dt> <bias> <c> <stiffness> <damping>`, with `r1` and `r2` in world space
 * `point <bodies> <r1> <r2>`, in the space of the bodies
 * `warm <ratio> = <total> <v1> <w1> <v2> <w2>` and `solve <limits of an axis> = <the same>`
 All but the steps are billionths. The bodies: the inverse mass, the diagonal of the inverse inertia, and both velocities
 for each. Body 1 is turned by the quaternion (3/5, 0, 0, 4/5), body 2 by (0, 0, 5/13, 12/13). An inverse mass of 0 is a
-static body. -/
+static body, or a kinematic one if it moves. -/
 def constraints : IO Unit := do
   for seed in List.range 12 do
-    let default := seed % 5 * 3
-    let overrides := (randoms 12 (seed % 7) seed).map (· - 2)
-    IO.println s!"steps {default} | {words overrides} = {solverSteps default overrides}"
+    let (velocity, position) := (seed % 5 * 3, (seed + 2) % 4)
+    let overrides := ((randoms 12 (seed % 7) seed).map (· - 2)).zip ((randoms 9 (seed % 7) (seed + 50)).map (· - 3))
+    let steps := [solverSteps velocity (overrides.map (·.1)), solverSteps position (overrides.map (·.2))]
+    IO.println s!"steps {velocity} {position} | {words (overrides.flatMap fun (v, p) => [v, p])} = {words steps}"
   let numbers := fun l : List Rat => " ".intercalate (l.map fun x => toString (x * 10 ^ 9).floor)
   let vector := fun a : V3 => [a.x, a.y, a.z]
   let velocities := fun v : Velocities => vector v.v1 ++ vector v.w1 ++ vector v.v2 ++ vector v.w2
@@ -271,12 +272,15 @@ def constraints : IO Unit := do
     let positive := fun k => ((random.getD k 0 % 8 + 1 : Nat) : Rat) / 8
     let v3 := fun k => (⟨small k, small (k + 1), small (k + 2)⟩ : V3)
     let zero : V3 := ⟨0, 0, 0⟩
-    let isStatic := i % 6 = 5
-    let m1 := positive 0
-    let m2 := if isStatic then 0 else positive 1
-    let d1 : V3 := ⟨positive 2, positive 3, positive 4⟩
-    let d2 : V3 := if isStatic then zero else ⟨positive 5, positive 6, positive 7⟩
-    let start : Velocities := ⟨v3 8, v3 11, if isStatic then zero else v3 14, if isStatic then zero else v3 17⟩
+    let (static1, static2) := (i % 8 == 5, i % 8 == 3)
+    let (fixed1, fixed2) := (static1 || i % 8 == 7, static2 || i % 8 == 6)
+    let m1 := if fixed1 then 0 else positive 0
+    let m2 := if fixed2 then 0 else positive 1
+    let d1 : V3 := if fixed1 then zero else ⟨positive 2, positive 3, positive 4⟩
+    let d2 : V3 := if fixed2 then zero else ⟨positive 5, positive 6, positive 7⟩
+    let start : Velocities :=
+      ⟨if static1 then zero else v3 8, if static1 then zero else v3 11,
+        if static2 then zero else v3 14, if static2 then zero else v3 17⟩
     let (r1, r2) := (v3 20, v3 23)
     let b1 : Body := ⟨m1, (turn1.mul (diagonal d1)).mul turn1.transposed⟩
     let b2 : Body := ⟨m2, (turn2.mul (diagonal d2)).mul turn2.transposed⟩
