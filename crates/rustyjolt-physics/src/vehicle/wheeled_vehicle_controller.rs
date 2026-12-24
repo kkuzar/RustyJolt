@@ -750,6 +750,7 @@ impl VehicleController for WheeledVehicleController {
         delta_time: f32,
     ) -> bool {
         let mut impulse = false;
+        let mut chassis = vehicle.pitch_roll_bodies.load_body(bodies.arrays(), 0);
         for (i, (wheel, wv)) in (0..).zip(vehicle.wheels.iter_mut().zip(&mut self.wheels)) {
             if !wheel.has_contact() {
                 continue;
@@ -772,8 +773,7 @@ impl VehicleController for WheeledVehicleController {
 
             // The velocity between wheel and floor along the wheel. The impulses of the other wheels changed it
             let Some(body) = bodies.try_get(vehicle.body) else { return impulse };
-            let relative_velocity =
-                body.get_point_velocity(wheel.get_contact_position()) - wheel.get_contact_point_velocity();
+            let relative_velocity = point_velocity(body, chassis, wheel) - wheel.get_contact_point_velocity();
             let longitudinal_velocity = relative_velocity.dot(wheel.get_contact_longitudinal());
 
             if wv.brake_impulse != 0.0 {
@@ -784,7 +784,7 @@ impl VehicleController for WheeledVehicleController {
                     if longitudinal_velocity >= 0.0 { (-brake_impulse, 0.0) } else { (0.0, brake_impulse) };
 
                 // Locked brakes are strong enough to hold the wheel, so it does not turn
-                impulse |= wheel.solve_longitudinal_constraint_part(bodies, min, max);
+                impulse |= wheel.solve_longitudinal_with_chassis(bodies, &mut chassis, min, max);
             } else {
                 // The impulse that makes the velocity between wheel and ground zero in one step
                 let desired_angular_velocity = longitudinal_velocity / settings.base.radius;
@@ -793,7 +793,7 @@ impl VehicleController for WheeledVehicleController {
 
                 let previous_lambda = wheel.get_longitudinal_lambda();
                 let lambda = clamp(previous_lambda + linear_impulse, -max_longitudinal, max_longitudinal);
-                impulse |= wheel.solve_longitudinal_constraint_part(bodies, lambda, lambda);
+                impulse |= wheel.solve_longitudinal_with_chassis(bodies, &mut chassis, lambda, lambda);
 
                 wheel.angular_velocity -=
                     (wheel.get_longitudinal_lambda() - previous_lambda) * settings.base.radius / settings.inertia;
@@ -803,7 +803,7 @@ impl VehicleController for WheeledVehicleController {
         for (wheel, wv) in vehicle.wheels.iter_mut().zip(&self.wheels) {
             if wheel.has_contact() {
                 let max = wv.max_lateral_impulse;
-                impulse |= wheel.solve_lateral_constraint_part(bodies, -max, max);
+                impulse |= wheel.solve_lateral_with_chassis(bodies, &mut chassis, -max, max);
             }
         }
         impulse
