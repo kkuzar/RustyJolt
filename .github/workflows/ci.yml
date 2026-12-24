@@ -109,6 +109,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --release -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-physics --test golden
+      - name: The examples, here because this job is the fastest
+        run: for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed
   # golden files are made again and must be the same.
