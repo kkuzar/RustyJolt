@@ -7,7 +7,7 @@
 
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
 use rustyjolt_geometry::AABox;
-use rustyjolt_math::{LARGE_FLOAT, Mat44, Quat, RVec3, Vec3};
+use rustyjolt_math::{LARGE_FLOAT, Mat44, Quat, RVec3, Vec3, atan2};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -313,4 +313,126 @@ fn constraint_parts_are_near_the_model() {
     }
     println!("largest error: {max_error:e}");
     assert_eq!((num_steps, num_parts), (12, 48));
+}
+
+/// A number of a vector, whose type depends on the precision.
+fn number(v: impl Into<f64>) -> f64 {
+    v.into()
+}
+
+/// The move and the turn of each body in one position step. `v` is the input that `limits` in `Vectors.lean` describes.
+fn position_step(name: &str, v: &[f64]) -> Vec<f64> {
+    let vector = |i: usize| Vec3::new(v[i] as f32, v[i + 1] as f32, v[i + 2] as f32);
+    let rotations = [Quat::new(0.6, 0.0, 0.0, 0.8), Quat::new(0.0, 0.0, 5.0 / 13.0, 12.0 / 13.0)];
+    let mut bodies = [0, 1].map(|i| {
+        let is_dynamic = v[i] != 0.0;
+        let mut body = body(if is_dynamic { EMotionType::Dynamic } else { EMotionType::Static }, rotations[i]);
+        if is_dynamic {
+            body.as_mut().set_inverse_mass(v[i] as f32);
+            body.as_mut().set_inverse_inertia(vector(2 + 3 * i), Quat::identity());
+        }
+        body
+    });
+    let [body1, body2] = &mut bodies;
+    let (body1, body2) = (body1.as_mut(), body2.as_mut());
+    let bodies = &[body1.as_step(), body2.as_step()];
+    let [r1, r2, n1, n2] = [8, 11, 14, 17].map(vector);
+    let [ratio, c, baumgarte] = [20, 21, 22].map(|i| v[i] as f32);
+    let [rotation1, rotation2] = rotations.map(Mat44::rotation);
+    match name {
+        "axis" => {
+            let mut part = AxisConstraintPart::default();
+            part.calculate_constraint_properties(bodies, r1, r2, n1, 0.0);
+            part.solve_position_constraint(bodies, n1, c, baumgarte);
+        }
+        "angle" => {
+            let mut part = AngleConstraintPart::default();
+            part.calculate_constraint_properties(bodies, n1, 0.0);
+            part.solve_position_constraint(bodies, c, baumgarte);
+        }
+        "point" => {
+            let mut part = PointConstraintPart::default();
+            let [local1, local2] = [rotations[0].conjugated() * r1, rotations[1].conjugated() * r2];
+            part.calculate_constraint_properties(bodies, rotation1, local1, rotation2, local2);
+            part.solve_position_constraint(bodies, baumgarte);
+        }
+        "rotation" => {
+            let mut part = RotationEulerConstraintPart::default();
+            part.calculate_constraint_properties(bodies, rotation1, rotation2);
+            let half = 0.5 * r1;
+            let error = Quat::new(half[0], half[1], half[2], (1.0 - half.length_sq()).sqrt());
+            part.solve_position_constraint(bodies, rotations[1].conjugated() * error * rotations[0], baumgarte);
+        }
+        "independent" => {
+            let mut part = IndependentAxisConstraintPart::default();
+            part.calculate_constraint_properties(bodies, r1, n1, r2, n2, ratio);
+            part.solve_position_constraint(bodies, n1, n2, ratio, c, baumgarte);
+        }
+        "gear" => {
+            let mut part = GearConstraintPart::default();
+            part.calculate_constraint_properties(bodies, n1, n2, ratio);
+            part.solve_position_constraint(bodies, c, baumgarte);
+        }
+        _ => {
+            let mut part = RackAndPinionConstraintPart::default();
+            part.calculate_constraint_properties(bodies, n1, n2, ratio);
+            part.solve_position_constraint(bodies, c, baumgarte);
+        }
+    }
+    let mut result = Vec::new();
+    for (body, rotation) in bodies.iter().zip(rotations) {
+        let position = body.get_center_of_mass_position();
+        result.extend((0..3).map(|i| number(position[i])));
+        let turn = (body.get_rotation() * rotation.conjugated()).ensure_w_positive();
+        let sin = number(turn.get_xyz().length());
+        let scale = if sin == 0.0 { 0.0 } else { 2.0 * number(atan2(turn.get_xyz().length(), turn.get_w())) / sin };
+        result.extend((0..3).map(|i| number(turn.get_xyz()[i]) * scale));
+    }
+    result
+}
+
+/// The bits and the clamped twist and swing.
+fn clamp_swing_twist(v: &[f64]) -> Vec<f64> {
+    let angle = |i: usize| 2.0 * atan2(v[2 * i] as f32, v[2 * i + 1] as f32);
+    let mut part = SwingTwistConstraintPart::default();
+    part.set_limits(angle(0), angle(1), angle(2), angle(3), angle(4), angle(5));
+    let [x, twist_w, y, z, swing_w] = [12, 13, 14, 15, 16].map(|i| v[i] as f32);
+    let (mut twist, mut swing) = (Quat::new(x, 0.0, 0.0, twist_w), Quat::new(0.0, y, z, swing_w));
+    let bits = part.clamp_swing_twist(&mut swing, &mut twist);
+    vec![
+        bits.into(),
+        twist.get_x().into(),
+        twist.get_w().into(),
+        swing.get_y().into(),
+        swing.get_z().into(),
+        swing.get_w().into(),
+    ]
+}
+
+/// The model has no rounding, so the numbers are not equal.
+#[test]
+fn position_steps_and_swing_twist_limits_are_near_the_model() {
+    let (mut num_clamps, mut num_steps, mut max_error) = (0, 0, 0.0);
+    for line in include_str!("../../../proofs/vectors/limits.txt").lines() {
+        let (name, rest) = line.split_once(' ').unwrap();
+        let (input, expected) = rest.split_once(" = ").unwrap();
+        let numbers = |text: &str| text.split(' ').map(|n| n.parse::<f64>().unwrap() / 1.0e9).collect::<Vec<_>>();
+        let (input, mut expected) = (numbers(input), numbers(expected));
+        let result = if name == "clamp" {
+            num_clamps += 1;
+            expected[0] = (expected[0] * 1.0e9).round();
+            clamp_swing_twist(&input)
+        } else {
+            num_steps += 1;
+            position_step(name, &input)
+        };
+        assert_eq!(result.len(), expected.len());
+        for (result, expected) in result.iter().zip(&expected) {
+            let error = (result - expected).abs();
+            assert!(error < 1.0e-5, "{result} is not {expected}, {line}");
+            max_error = if error > max_error { error } else { max_error };
+        }
+    }
+    println!("largest error: {max_error:e}");
+    assert_eq!((num_clamps, num_steps), (70, 42));
 }

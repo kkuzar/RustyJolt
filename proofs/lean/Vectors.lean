@@ -7,6 +7,7 @@ import Constraints
 import FreeList
 import HashTable
 import LargeIslandSplitter
+import Limits
 import QuadTree
 import Sorting
 import TriangleTree
@@ -364,11 +365,82 @@ def triangleTrees : IO Unit := do
       let found := TriangleTree.walk (TriangleTree.hits fun b => decide (q.overlaps b)) tree
       IO.println s!"? {boxText q} {"|".intercalate (found.map words)}"
 
+open Constraints Limits in
+/-- * `clamp <limits of the twist, the swing around Y and around Z> <x and w of the twist> <y, z and w of the swing> =
+  <bits> <twist> <swing>`, with the sine and cosine of half of each minimum and maximum
+* `<part> <inverse masses> <diagonals of the inverse inertia> <r1> <r2> <n1> <n2> <ratio> <c> <baumgarte> =
+  <move and turn of body 1 and of body 2>`: a position step. The point part has the separation `r2 - r1`, and `rotation`
+  the error `r1`. The bodies are turned as in `constraints`.
+All but the bits are billionths. -/
+def limits : IO Unit := do
+  let numbers := fun l : List Rat => " ".intercalate (l.map fun x => toString (x * 10 ^ 9).floor)
+  let vector := fun a : V3 => [a.x, a.y, a.z]
+  let root := fun x : Rat => (List.range 40).foldl (init := (1 : Rat)) fun r _ =>
+    (((r + x / r) / 2 * 10 ^ 12).floor : Rat) / 10 ^ 12
+  for i in List.range 70 do
+    let random := (randoms 65536 12 (300 + i)).toArray
+    let r := fun k => random.getD k 0
+    -- From the tangents of a quarter of the angles, in eighths
+    let range := fun (state : AxisState) (low high : Int) =>
+      let sin := fun t : Rat => 2 * t / (1 + t * t)
+      let cos := fun t : Rat => (1 - t * t) / (1 + t * t)
+      (⟨state, sin (low / 8), cos (low / 8), sin (high / 8), cos (high / 8)⟩ : AxisLimits)
+    let (locked, free) := (range .locked 0 0, range .free (-8) 8)
+    let limited := fun k =>
+      let low : Int := (r k % 15 : Nat) - 8
+      range .limited low (low + 1 + (r (k + 1) % (7 - low).toNat : Nat))
+    let cone := fun k =>
+      let high : Int := (r k % 7 + 1 : Nat)
+      range .limited (-high) high
+    let twist := [locked, free, limited 0, limited 0].getD (i % 4) free
+    let (ly, lz) := [(locked, locked), (locked, limited 2), (limited 2, locked), (locked, free), (free, cone 2),
+      (cone 2, cone 4), (cone 2, cone 4)].getD (i % 7) (free, free)
+    let tangent := fun k => (((r k % 41 : Nat) : Rat) - 20) / 17
+    let (a, b, c) := (tangent 6, tangent 7, tangent 8)
+    let s := 1 + a * a + b * b
+    let swing : Q4 := ⟨0, 2 * a / s, 2 * b / s, (2 - s) / s⟩
+    let t : Q4 := ⟨2 * c / (1 + c * c), 0, 0, (1 - c * c) / (1 + c * c)⟩
+    let (t', twistBits) := signed (clampTwist twist) t
+    let (swing', swingBits) := signed (clampSwing root ly lz) swing
+    let all := [twist, ly, lz].flatMap fun l => [l.sinMin, l.cosMin, l.sinMax, l.cosMax]
+    IO.println (s!"clamp {numbers (all ++ [t.x, t.w, swing.y, swing.z, swing.w])} = {twistBits + 4 * swingBits} " ++
+      numbers [t'.x, t'.w, swing'.y, swing'.z, swing'.w])
+  let turn1 : M3 := ⟨⟨1, 0, 0⟩, ⟨0, 7 / 25, 24 / 25⟩, ⟨0, -24 / 25, 7 / 25⟩⟩
+  let turn2 : M3 := ⟨⟨119 / 169, 120 / 169, 0⟩, ⟨-120 / 169, 119 / 169, 0⟩, ⟨0, 0, 1⟩⟩
+  for i in List.range 42 do
+    let random := (randoms 65536 24 (400 + i)).toArray
+    let small := fun k => (((random.getD k 0 % 17 : Nat) : Rat) - 8) / 16
+    let positive := fun k => ((random.getD k 0 % 8 + 1 : Nat) : Rat) / 8
+    let v3 := fun k => (⟨small k, small (k + 1), small (k + 2)⟩ : V3)
+    let part := ["axis", "angle", "point", "rotation", "independent", "gear", "rack"].getD (i % 7) ""
+    -- The gear and the rack need two dynamic bodies
+    let fixed := if i % 7 < 5 then i / 7 % 3 else 0
+    let inertia := fun k => (⟨positive k, positive (k + 1), positive (k + 2)⟩ : V3)
+    let (m1, d1) := if fixed = 1 then (0, zero) else (positive 0, inertia 2)
+    let (m2, d2) := if fixed = 2 then (0, zero) else (positive 1, inertia 5)
+    let b1 : Body := ⟨m1, (turn1.mul (diagonal d1)).mul turn1.transposed⟩
+    let b2 : Body := ⟨m2, (turn2.mul (diagonal d2)).mul turn2.transposed⟩
+    let axes : List V3 := [⟨0, 1, 0⟩, ⟨3 / 5, 4 / 5, 0⟩, ⟨2 / 3, -1 / 3, 2 / 3⟩]
+    let (r1, r2, n1, n2) := (v3 8, v3 11, axes.getD (i % 3) zero, axes.getD (i / 3 % 3) zero)
+    let (ratio, c, baumgarte) := (2 * positive 14, small 15, positive 16 / 2)
+    let row := fun j : Row => j.correct b1 b2 c baumgarte
+    let step := match part with
+      | "axis" => row (axisRow r1 r2 n1)
+      | "angle" => row (angleRow n1)
+      | "point" => pointCorrect b1 b2 r1 r2 (sub r2 r1) baumgarte
+      | "rotation" => rotationCorrect b1 b2 r1 baumgarte
+      | "independent" => row (independentRow r1 n1 r2 n2 ratio)
+      | "gear" => row (gearRow n1 n2 ratio)
+      | _ => row (rackRow n1 n2 ratio)
+    let input := [m1, m2] ++ [d1, d2, r1, r2, n1, n2].flatMap vector ++ [ratio, c, baumgarte]
+    IO.println s!"{part} {numbers input} = {numbers ([step.v1, step.w1, step.v2, step.w2].flatMap vector)}"
+
 def main : List String → IO Unit
   | ["large_island_splitter"] => batches
   | ["islands"] => islands
   | ["quad_tree"] => quadTrees
   | ["constraints"] => constraints
+  | ["limits"] => limits
   | ["sorts"] => sorts
   | ["hash_table"] => hashTables
   | ["free_list"] => freeLists
