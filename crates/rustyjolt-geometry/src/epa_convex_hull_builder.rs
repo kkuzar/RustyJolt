@@ -505,6 +505,7 @@ mod tests {
     /// twice, or in the queue and free.
     fn check(hull: &EPAConvexHullBuilder) {
         let used = usize::from(hull.high_watermark);
+        assert!(hull.triangles[..used].iter().any(|triangle| !triangle.removed));
         for (t, triangle) in hull.triangles[..used].iter().enumerate().filter(|(_, triangle)| !triangle.removed) {
             for (i, edge) in triangle.edge.iter().enumerate() {
                 let neighbour = &hull.triangles[usize::from(edge.neighbour_triangle.unwrap())];
