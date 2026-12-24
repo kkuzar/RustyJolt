@@ -30,8 +30,8 @@ struct View {
 }
 
 impl View {
-    fn new(event_loop: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
-        let window = Arc::new(event_loop.create_window(Window::default_attributes())?);
+    fn new(event_loop: &ActiveEventLoop, title: &str) -> Result<Self, Box<dyn Error>> {
+        let window = Arc::new(event_loop.create_window(Window::default_attributes().with_title(title))?);
         let instance = Instance::default();
         let surface = instance.create_surface(window.clone())?;
         let options = RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
@@ -55,9 +55,10 @@ impl View {
         }
     }
 
-    fn draw(&mut self, runner: &Runner) {
+    /// The error says that no other picture can follow. Other errors of `wgpu` are a panic with a message.
+    fn draw(&mut self, runner: &Runner) -> Result<(), &'static str> {
         if self.config.width == 0 || self.config.height == 0 {
-            return;
+            return Ok(());
         }
         match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -65,10 +66,15 @@ impl View {
                 self.window.pre_present_notify();
                 self.picture.queue.present(frame);
             }
-            CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost => self.resize(),
-            // Another window covers this one
-            _ => {}
+            CurrentSurfaceTexture::Outdated => self.resize(),
+            // For example when another window covers this one
+            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {}
+            // `wgpu` gives `Validation` for a lost device
+            CurrentSurfaceTexture::Lost | CurrentSurfaceTexture::Validation => {
+                return Err("the graphics device is lost");
+            }
         }
+        Ok(())
     }
 }
 
@@ -82,6 +88,8 @@ struct App {
     next: Instant,
     paused: bool,
     dragging: bool,
+    /// Why the program ends.
+    result: Result<(), Box<dyn Error>>,
 }
 
 impl App {
@@ -89,19 +97,32 @@ impl App {
         let error = self.runner.step(Keyboard::default(), |_| {});
         if error != EPhysicsUpdateError::NONE {
             eprintln!("{error:?}");
+            self.pause(true);
         }
+    }
+
+    fn pause(&mut self, paused: bool) {
+        self.paused = paused;
+        if let Some(view) = &self.view {
+            view.window.set_title(&format!("{}{}", self.name, if paused { " (paused)" } else { "" }));
+        }
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: Box<dyn Error>) {
+        self.result = Err(error);
+        event_loop.exit();
     }
 
     fn key(&mut self, event_loop: &ActiveEventLoop, key: &str, repeat: bool) {
         match key {
-            "p" if !repeat => self.paused = !self.paused,
+            "p" if !repeat => self.pause(!self.paused),
             "o" => {
-                self.paused = true;
+                self.pause(true);
                 self.step();
             }
-            "r" => match start(self.scene, self.jobs.clone()) {
+            "r" if !repeat => match start(self.scene, self.jobs.clone()) {
                 Ok(runner) => self.runner = runner,
-                Err(error) => eprintln!("{error}"),
+                Err(error) => self.fail(event_loop, error.to_string().into()),
             },
             "\u{1b}" => event_loop.exit(),
             _ => {}
@@ -111,12 +132,9 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        match View::new(event_loop) {
+        match View::new(event_loop, &self.name) {
             Ok(view) => self.view = Some(view),
-            Err(error) => {
-                eprintln!("{error}");
-                event_loop.exit();
-            }
+            Err(error) => self.fail(event_loop, error),
         }
     }
 
@@ -131,7 +149,6 @@ impl ApplicationHandler for App {
             if !self.paused {
                 self.step();
             }
-            window.set_title(&format!("{}{}", self.name, if self.paused { " (paused)" } else { "" }));
             window.request_redraw();
         }
     }
@@ -141,7 +158,11 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) => view.resize(),
-            WindowEvent::RedrawRequested => view.draw(&self.runner),
+            WindowEvent::RedrawRequested => {
+                if let Err(error) = view.draw(&self.runner) {
+                    self.fail(event_loop, error.into());
+                }
+            }
             WindowEvent::MouseInput { state, .. } => self.dragging = state == ElementState::Pressed,
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
@@ -173,7 +194,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let jobs = pool.job_system();
     let runner = start(scene, jobs.clone()).map_err(|error| error.to_string())?;
     let next = Instant::now();
-    let mut app = App { name, scene, jobs, runner, view: None, next, paused: false, dragging: false };
+    let mut app = App { name, scene, jobs, runner, view: None, next, paused: false, dragging: false, result: Ok(()) };
     EventLoop::new()?.run_app(&mut app)?;
-    Ok(())
+    app.result
 }
