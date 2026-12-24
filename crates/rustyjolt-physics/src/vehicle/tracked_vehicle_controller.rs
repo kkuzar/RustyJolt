@@ -452,6 +452,7 @@ impl VehicleController for TrackedVehicleController {
         _delta_time: f32,
     ) -> bool {
         let mut impulse = false;
+        let mut chassis = vehicle.pitch_roll_bodies.load_body(bodies.arrays(), 0);
 
         for i in 0..vehicle.wheels.len() {
             if !vehicle.wheels[i].has_contact() {
@@ -466,15 +467,14 @@ impl VehicleController for TrackedVehicleController {
             let max_friction_impulse = data.combined_longitudinal_friction * wheel.get_suspension_lambda();
 
             // The velocity of the contact point relative to the ground, along the wheel
-            let relative_velocity =
-                body.get_point_velocity(wheel.get_contact_position()) - wheel.get_contact_point_velocity();
+            let relative_velocity = point_velocity(*body, chassis, wheel) - wheel.get_contact_point_velocity();
             let relative_velocity = relative_velocity.dot(wheel.get_contact_longitudinal());
 
             if data.brake_impulse != 0.0 {
                 // Never an impulse that accelerates the vehicle
                 let brake_impulse = std_min(data.brake_impulse, max_friction_impulse);
                 let (min, max) = if relative_velocity >= 0.0 { (-brake_impulse, 0.0) } else { (0.0, brake_impulse) };
-                impulse |= wheel.solve_longitudinal_constraint_part(bodies, min, max);
+                impulse |= wheel.solve_longitudinal_with_chassis(bodies, &mut chassis, min, max);
             } else {
                 // The impulse that makes track and ground equally fast, limited by the friction
                 let desired_angular_velocity = relative_velocity / radius;
@@ -482,7 +482,7 @@ impl VehicleController for TrackedVehicleController {
                     (track.angular_velocity - desired_angular_velocity) * track.settings.inertia / radius;
                 let previous_lambda = wheel.get_longitudinal_lambda();
                 let lambda = clamp(previous_lambda + linear_impulse, -max_friction_impulse, max_friction_impulse);
-                impulse |= wheel.solve_longitudinal_constraint_part(bodies, lambda, lambda);
+                impulse |= wheel.solve_longitudinal_with_chassis(bodies, &mut chassis, lambda, lambda);
 
                 let applied = wheel.get_longitudinal_lambda() - previous_lambda;
                 let track = &mut self.tracks[track_index];
@@ -496,7 +496,7 @@ impl VehicleController for TrackedVehicleController {
                 self.calculate_angular_velocity(&mut vehicle.wheels, i);
                 let wheel = &mut vehicle.wheels[i];
                 let max = self.wheels[i].combined_lateral_friction * wheel.get_suspension_lambda();
-                impulse |= wheel.solve_lateral_constraint_part(bodies, -max, max);
+                impulse |= wheel.solve_lateral_with_chassis(bodies, &mut chassis, -max, max);
             }
         }
 

@@ -131,6 +131,14 @@ impl WheelSettings for WheelSettingsBase {
     }
 }
 
+/// As [`BodyRef::get_point_velocity`] at the contact of the wheel, for a chassis that is not static and has the
+/// velocities `[linear, angular]`.
+#[cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
+pub(crate) fn point_velocity(chassis: BodyRef, [linear, angular]: [Lanes; 2], wheel: &Wheel) -> Vec3 {
+    let r = Vec3::from(wheel.contact_position - chassis.get_center_of_mass_position());
+    Vec3::from(linear) + Vec3::from(angular).cross(r)
+}
+
 /// The state of a wheel that all controllers share. A controller has its own data for each wheel, with the same index.
 pub struct Wheel {
     pub(crate) settings: Arc<dyn WheelSettings>,
@@ -298,25 +306,52 @@ impl Wheel {
 
     /// For a controller: applies an impulse along the wheel. Does nothing without contact.
     pub fn solve_longitudinal_constraint_part(&mut self, bodies: Bodies, min_impulse: f32, max_impulse: f32) -> bool {
+        let mut chassis = self.solver_bodies.load_body(bodies.arrays(), 0);
+        self.solve_longitudinal_with_chassis(bodies, &mut chassis, min_impulse, max_impulse)
+    }
+
+    /// As [`solve_longitudinal_constraint_part`](Self::solve_longitudinal_constraint_part), see
+    /// `SolverBodies::load_with`.
+    pub(crate) fn solve_longitudinal_with_chassis(
+        &mut self,
+        bodies: Bodies,
+        chassis: &mut [Lanes; 2],
+        min_impulse: f32,
+        max_impulse: f32,
+    ) -> bool {
         if !self.is_contact_body_valid {
             return false;
         }
-        let velocities = &mut self.solver_bodies.load(bodies);
+        let velocities = &mut self.solver_bodies.load_with(bodies, *chassis);
         let axis = -self.contact_longitudinal;
         let applied = self.longitudinal_part.solve_velocity_constraint(velocities, axis, min_impulse, max_impulse);
         velocities.store_all(bodies);
+        *chassis = velocities.body_0();
         applied
     }
 
     /// For a controller: applies a sideways impulse. Does nothing without contact.
     pub fn solve_lateral_constraint_part(&mut self, bodies: Bodies, min_impulse: f32, max_impulse: f32) -> bool {
+        let mut chassis = self.solver_bodies.load_body(bodies.arrays(), 0);
+        self.solve_lateral_with_chassis(bodies, &mut chassis, min_impulse, max_impulse)
+    }
+
+    /// As [`solve_lateral_constraint_part`](Self::solve_lateral_constraint_part), see `SolverBodies::load_with`.
+    pub(crate) fn solve_lateral_with_chassis(
+        &mut self,
+        bodies: Bodies,
+        chassis: &mut [Lanes; 2],
+        min_impulse: f32,
+        max_impulse: f32,
+    ) -> bool {
         if !self.is_contact_body_valid {
             return false;
         }
-        let velocities = &mut self.solver_bodies.load(bodies);
+        let velocities = &mut self.solver_bodies.load_with(bodies, *chassis);
         let axis = -self.contact_lateral;
         let applied = self.lateral_part.solve_velocity_constraint(velocities, axis, min_impulse, max_impulse);
         velocities.store_all(bodies);
+        *chassis = velocities.body_0();
         applied
     }
 }
