@@ -73,6 +73,7 @@ not_proved = [
     "The order of equal elements: only the vectors compare it.",
     "The number of comparisons and the depth of the recursion.",
     "That no index is outside of the slice.",
+    "That repeated calls of binary_heap_pop sort the slice: only one call is proved.",
 ]
 
 [[model.theorem]]
@@ -131,11 +132,15 @@ file = "proofs/lean/FreeList.lean"
 of = "crates/rustyjolt-core/src/fixed_size_free_list.rs"
 functions = ["FixedSizeFreeList::construct_object", "FixedSizeFreeList::destruct_object"]
 link = "crates/rustyjolt-core/tests/lean_vectors.rs compares 310 steps with proofs/vectors/free_list.txt"
-assumptions = ["One thread makes all calls.", "The caller frees only objects that are in use."]
+assumptions = ["One thread makes all calls.", "The caller frees only objects that are in use.", "An index has no limit. In Rust it is a u32, and INVALID is no index."]
 not_proved = [
     "Threads, the tag against the ABA problem and the memory orderings: tests/loom.rs and tests/stress.rs test them.",
     "Batches of more than one object.",
 ]
+
+[[model.theorem]]
+name = "FreeList.new_uses"
+claim = "In a new list, no object is in use."
 
 [[model.theorem]]
 name = "FreeList.construct_some"
