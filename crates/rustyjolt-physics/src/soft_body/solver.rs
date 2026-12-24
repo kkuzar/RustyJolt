@@ -440,7 +440,6 @@ mod tests {
     use crate::soft_body::motion_properties::{RodState, SkinState};
     use crate::soft_body::positions::{AllChunks, Chunk, FlatStorage, OneChunk};
     use crate::soft_body::{Face, Skinned, SoftBodyVertex};
-    use rustyjolt_core::sync::Mutex;
     use rustyjolt_testkit::{Golden, In, Out};
     use std::sync::Arc;
 
@@ -690,9 +689,8 @@ mod tests {
         world.motion.layout = Arc::new(Layout { address: address.clone(), ..Default::default() });
         let r = rods.len() as u32;
         let ranges = [0..r / 3, r / 3..r / 3 * 2, r / 3 * 2..r];
-        let chunks = ranges.clone().map(|r| Mutex::new(Chunk::new(rods[r.start as usize..r.end as usize].to_vec())));
-        let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
-        let mut positions = AllChunks { chunks: guards, rods: &ranges };
+        let mut chunks = ranges.clone().map(|r| Chunk::new(rods[r.start as usize..r.end as usize].to_vec()));
+        let mut positions = AllChunks { chunks: chunks.iter_mut().collect(), rods: &ranges };
         address.iter().zip(&vertices).for_each(|(&a, v)| positions.chunks[a as usize >> 8].set_vertex(a, v));
         positions.chunks.iter_mut().for_each(|c| integrate(world, c.as_flat()));
         let previous_rotations = apply(which, world, &mut positions);
@@ -806,10 +804,8 @@ mod tests {
     /// States that the settings have no rods for, see [`AllChunks`].
     #[test]
     fn rods_beyond_the_layout() {
-        let chunk = |rods| Mutex::new(Chunk::new(rods));
-        let chunks = [chunk(vec![Quat::identity()]), chunk(vec![Quat::zero(), Quat::identity()])];
-        let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
-        let positions = AllChunks { chunks: guards, rods: &[0..1, 1..1] };
+        let mut chunks = [vec![Quat::identity()], vec![Quat::zero(), Quat::identity()]].map(Chunk::new);
+        let positions = AllChunks { chunks: chunks.iter_mut().collect(), rods: &[0..1, 1..1] };
         assert_eq!([0, 1, 2].map(|r| positions.get_rod(r)), [Quat::identity(), Quat::zero(), Quat::identity()]);
     }
 
