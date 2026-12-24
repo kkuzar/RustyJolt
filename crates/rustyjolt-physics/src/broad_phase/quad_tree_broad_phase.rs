@@ -322,7 +322,6 @@ impl BroadPhase for BroadPhaseQuadTree {
     }
 
     fn notify_bodies_layer_changed(&self, ids: &mut [BodyID]) -> Result<(), OutOfNodes> {
-        let _lock = self.lock_update("BroadPhase::notify_bodies_layer_changed");
         // The bodies that go to another tree move to the start
         let mut num_changed = ids.len();
         for i in (0..ids.len()).rev() {
@@ -335,6 +334,11 @@ impl BroadPhase for BroadPhaseQuadTree {
             }
         }
         let ids = &mut ids[..num_changed];
+        if ids.is_empty() {
+            return Ok(());
+        }
+        // Not before, as in C++: a step listener can change the object layer while the step has this lock
+        let _lock = self.lock_update("BroadPhase::notify_bodies_layer_changed");
         self.remove(ids);
         let state = self.add_bodies_prepare(ids)?;
         self.add(ids, state)

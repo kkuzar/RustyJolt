@@ -342,7 +342,7 @@ impl<'a> BodyRef<'a> {
 
     /// The collision group.
     pub fn get_collision_group(self) -> &'a CollisionGroup {
-        &self.cold.collision_group
+        self.cold.collision_group.get()
     }
 
     /// If the body can go to sleep.
@@ -589,7 +589,7 @@ impl<'a> BodyRef<'a> {
             angular_velocity: arrays.get_angular_velocity(index),
             user_data: self.get_user_data(),
             object_layer: self.get_object_layer(),
-            collision_group: self.cold.collision_group.clone(),
+            collision_group: self.cold.collision_group.get().clone(),
             motion_type: self.get_motion_type(),
             allowed_dofs: self.cold.allowed_dofs,
             allow_dynamic_or_kinematic: has_motion,
@@ -765,7 +765,7 @@ impl<'a> BodyRef<'a> {
         }
         debug_assert!(self.get_id() != body2.get_id());
 
-        self.cold.collision_group.can_collide(&body2.cold.collision_group)
+        self.cold.collision_group.get().can_collide(body2.cold.collision_group.get())
     }
 
     /// The place in the list of active bodies, or [`Body::INACTIVE_INDEX`].
@@ -845,6 +845,38 @@ impl<'a> BodyStep<'a> {
         }
     }
 
+    /// As [`BodyMut::set_collision_group`] in a step, without `&mut`. See [`GroupCell::push`].
+    pub(crate) fn push_collision_group(self, group: CollisionGroup) -> bool {
+        self.body.arrays.set_flag(self.body.index, HAS_GROUP_FILTER, group.group_filter.is_some());
+        self.body.cold.collision_group.push(group)
+    }
+
+    /// See [`BodyMut::set_motion_type`].
+    pub(crate) fn set_motion_type_internal(self, motion_type: EMotionType) {
+        let (arrays, index, body) = (self.body.arrays, self.body.index, self.body);
+        if body.get_motion_type() == motion_type {
+            return;
+        }
+        debug_assert!(motion_type == EMotionType::Static || body.can_be_kinematic_or_dynamic());
+        debug_assert!(motion_type != EMotionType::Static || !body.is_active(), "deactivate the body first");
+        debug_assert!(motion_type == EMotionType::Dynamic || !body.is_soft_body());
+        arrays.set_motion_type(index, motion_type);
+        if motion_type == EMotionType::Static {
+            arrays.set_linear_velocity(index, Vec3::zero());
+            arrays.set_angular_velocity(index, Vec3::zero());
+        }
+        if motion_type != EMotionType::Dynamic {
+            arrays.set_force(index, Vec3::zero());
+            arrays.set_torque(index, Vec3::zero());
+        }
+    }
+
+    /// See [`BodyMut::set_object_layer_internal`].
+    pub(crate) fn set_object_layer_internal(self, layer: ObjectLayer, layer_interface: &dyn BroadPhaseLayerInterface) {
+        let broad_phase_layer = layer_interface.get_broad_phase_layer(layer);
+        self.body.arrays.set_layers(self.body.index, layer, broad_phase_layer);
+    }
+
     /// For [`StepListenerContext::body_mut`]: position and rotation can only be read.
     pub(crate) fn for_listener(body: BodyRef<'a>) -> Self {
         Self {
@@ -898,8 +930,10 @@ impl<'a> BodyStep<'a> {
         }
     }
 
-    /// The timer of [`accumulate_sleep_time`](Self::accumulate_sleep_time) alone, for a soft body.
-    pub(crate) fn reset_sleep_test_timer(self) {
+    /// The timer of [`accumulate_sleep_time`](Self::accumulate_sleep_time) alone, for a soft body. Unlike
+    /// [`reset_sleep_timer`](Self::reset_sleep_timer) it keeps the spheres of the sleep test. C++:
+    /// `MotionProperties::ResetSleepTestTimer`.
+    pub fn reset_sleep_test_timer(self) {
         self.arrays.set_sleep_timer(self.motion_index(), 0.0);
     }
 
@@ -1390,28 +1424,13 @@ impl<'a> BodyMut<'a> {
     /// See [`BodyRef::get_motion_type`]. The body must have [`BodyRef::can_be_kinematic_or_dynamic`], and an active body
     /// cannot become static.
     pub fn set_motion_type(&mut self, motion_type: EMotionType) {
-        let (arrays, index, body) = (self.arrays, self.index, self.as_ref());
-        if body.get_motion_type() == motion_type {
-            return;
-        }
-        debug_assert!(motion_type == EMotionType::Static || body.can_be_kinematic_or_dynamic());
-        debug_assert!(motion_type != EMotionType::Static || !body.is_active(), "deactivate the body first");
-        debug_assert!(motion_type == EMotionType::Dynamic || !body.is_soft_body());
-        arrays.set_motion_type(index, motion_type);
-        if motion_type == EMotionType::Static {
-            arrays.set_linear_velocity(index, Vec3::zero());
-            arrays.set_angular_velocity(index, Vec3::zero());
-        }
-        if motion_type != EMotionType::Dynamic {
-            arrays.set_force(index, Vec3::zero());
-            arrays.set_torque(index, Vec3::zero());
-        }
+        self.as_step().set_motion_type_internal(motion_type);
     }
 
     /// See [`BodyRef::get_collision_group`].
     pub fn set_collision_group(&mut self, group: CollisionGroup) {
         self.arrays.set_flag(self.index, HAS_GROUP_FILTER, group.group_filter.is_some());
-        self.cold.collision_group = group;
+        self.cold.collision_group.set(group);
     }
 
     /// Changes everything. The body must not be in the broad phase. After an error the body did not change.
@@ -1650,7 +1669,7 @@ impl<'a> BodyMut<'a> {
     /// Changes the layer, but not the broad phase. Use
     /// [`BodyInterface::set_object_layer`](crate::BodyInterface::set_object_layer).
     pub fn set_object_layer_internal(&mut self, layer: ObjectLayer, layer_interface: &dyn BroadPhaseLayerInterface) {
-        self.arrays.set_layers(self.index, layer, layer_interface.get_broad_phase_layer(layer));
+        self.as_step().set_object_layer_internal(layer, layer_interface);
     }
 
     /// Restores what [`BodyRef::save_state`] saved. After an error the body did not change.

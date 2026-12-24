@@ -70,6 +70,7 @@ pub struct SkeletalAnimation {
     /// The joints and their keys.
     pub animated_joints: Vec<AnimatedJoint>,
     /// Whether the animation starts again after its end.
+    /// C++: `SkeletalAnimation::SetIsLooping`.
     pub is_looping: bool,
 }
 

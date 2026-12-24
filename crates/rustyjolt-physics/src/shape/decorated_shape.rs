@@ -77,6 +77,7 @@ pub struct DecoratedShapeSettings {
     /// The base class of C++.
     pub base: ShapeSettingsBase,
     /// The shape to change.
+    /// C++: `DecoratedShapeSettings::mInnerShapePtr`.
     pub inner: ShapeSource,
 }
 
