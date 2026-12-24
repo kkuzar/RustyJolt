@@ -95,13 +95,19 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
     /// vertices: the compiler makes slower code when it shares them with the calculation of the normal.
     #[inline(always)]
     fn is_outside_bounds(&self, triangle: &[Vec3; 3]) -> bool {
-        let [v0, v1, v2] = triangle.map(|v| self.transform_2_to_1 * (self.scale2 * v));
-        let outside = |i: usize| {
-            let (a, b, c) = (v0[i], v1[i], v2[i]);
-            let (min, max) = (self.bounds_of1.min[i], self.bounds_of1.max[i]);
-            (a > max) & (b > max) & (c > max) | (a < min) & (b < min) & (c < min)
-        };
-        outside(0) | outside(1) | outside(2)
+        let [v0, v1, v2] = self.to_space_of_1(triangle);
+        let (min, max) = (Lanes::from(self.bounds_of1.min), Lanes::from(self.bounds_of1.max));
+        let above = max.less(v0) & max.less(v1) & max.less(v2);
+        let below = v0.less(min) & v1.less(min) & v2.less(min);
+        (above | below) & 0b111 != 0
+    }
+
+    /// Scales a triangle and transforms it to the space of 1: `transform_2_to_1 * (scale2 * v)`, on whole lanes.
+    #[inline(always)]
+    fn to_space_of_1(&self, triangle: &[Vec3; 3]) -> [Lanes; 3] {
+        let (matrix, scale) = (Columns::from(self.transform_2_to_1), Lanes::from(self.scale2));
+        let translation = Lanes::from(self.transform_2_to_1.get_translation());
+        triangle.map(|v| matrix.multiply_3x3(scale * Lanes::from(v)) + translation)
     }
 
     /// The rest of [`Self::collide`] for a triangle that can touch the shape. It is another function, because most triangles
@@ -109,7 +115,7 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
     #[inline(never)]
     fn collide_close(&mut self, triangle: &[Vec3; 3], active_edges: u8, sub_shape_id2: SubShapeID) {
         // Scale triangle and transform it to the space of 1
-        let [v0, v1, v2] = triangle.map(|v| self.transform_2_to_1 * (self.scale2 * v));
+        let [v0, v1, v2] = self.to_space_of_1(triangle).map(Vec3::from);
 
         // Calculate triangle normal
         let triangle_normal = self.scale_sign2 * (v1 - v0).cross(v2 - v0);
