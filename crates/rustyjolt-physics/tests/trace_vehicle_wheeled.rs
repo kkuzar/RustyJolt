@@ -38,3 +38,8 @@ fn car_differentials() {
 fn car_two() {
     check("CarTwo");
 }
+
+#[test]
+fn cars() {
+    check("Cars");
+}
