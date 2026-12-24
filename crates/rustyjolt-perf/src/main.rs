@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = "Usage:
 -s=<scene>: Select scene (Ragdoll, ConvexVsMesh, ConvexHullPile, Pyramid, LargeMesh, MaxBodies, HighSpeed,
-            CharacterVirtual)
+            CharacterVirtual), or <name>.scene for a file of oracle/scenes
 -i=<num physics steps>: Number of physics steps to simulate (default 500)
 -q=<quality>: Test only with specified quality (Discrete, LinearCast)
 -t=<num threads>: Test only with N threads (default is to iterate over 1 .. num hardware threads)
@@ -43,7 +43,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
-    let mut selected = None;
+    let (mut selected, mut file) = (None, None);
     let max_threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (mut qualities, mut threads) = (vec!["Discrete", "LinearCast"], (1..=max_threads).collect());
     let (mut num_steps, mut repeat, mut validate_hash) = (500, 1, None);
@@ -52,6 +52,7 @@ fn run() -> Result<(), String> {
         let (name, value) = arg.split_once('=').unwrap_or((&arg, ""));
         let number = || value.parse::<usize>().map_err(|e| format!("{arg}: {e}"));
         match name {
+            "-s" if value.ends_with(".scene") => file = value.strip_suffix(".scene").map(String::from),
             "-s" => selected = Some(*scenes::SCENES.iter().find(|(name, _)| *name == value).ok_or("Invalid scene")?),
             "-i" => num_steps = number()?,
             "-q" => qualities.retain(|quality| *quality == value),
@@ -79,22 +80,23 @@ fn run() -> Result<(), String> {
     println!("{precision} precision {} (Cross Platform Deterministic)", std::env::consts::ARCH);
     // Without `-s`, C++ runs Ragdoll
     let (name, load) = selected.unwrap_or(scenes::SCENES[0]);
-    println!("Running scene: {}", if name == "LargeMesh" { "LargeMeshScene" } else { name });
-    let start_scene = load();
+    let title = if name == "LargeMesh" { "LargeMeshScene" } else { name };
+    println!("Running scene: {}", file.as_deref().unwrap_or(title));
+    let start_scene = file.map_or_else(load, scenes::file);
     println!("Motion Quality, Thread Count, Steps / Second, Hash");
     for _ in 0..repeat {
         for quality in &qualities {
             for &num_threads in &threads {
-                let jobs = scene::jobs(num_threads);
                 let motion_quality = match *quality {
                     "Discrete" => EMotionQuality::Discrete,
                     _ => EMotionQuality::LinearCast,
                 };
-                let scenes::World { system, mut characters } = start_scene(motion_quality);
+                let scenes::World { mut scene, mut characters } = start_scene(motion_quality);
+                let jobs = scene::jobs(num_threads.min(scene.max_threads));
                 if no_sleep {
-                    disable_sleep(&system);
+                    disable_sleep(&scene.system);
                 }
-                system.optimize_broad_phase().map_err(|e| format!("{e:?}"))?;
+                scene.system.optimize_broad_phase().map_err(|e| format!("{e:?}"))?;
 
                 let quality_lower = quality.to_lowercase();
                 let open = |write, name: String| {
@@ -107,14 +109,14 @@ fn run() -> Result<(), String> {
                 for step in 0..num_steps {
                     let start = Instant::now();
                     if let Some(characters) = &mut characters {
-                        characters.update(&system, 1.0 / 60.0);
+                        characters.update(&scene.system, 1.0 / 60.0);
                     }
-                    let error = system.update(1.0 / 60.0, 1, &jobs);
+                    let error = scene.update(step, &jobs);
                     times.push(start.elapsed());
                     assert_eq!(error, EPhysicsUpdateError::NONE);
                     if let Some(file) = &mut state_file {
                         let check = if record { record_state } else { validate_state };
-                        check(&system, file).map_err(|e| format!("State of step {step}: {e}"))?;
+                        check(&scene.system, file).map_err(|e| format!("State of step {step}: {e}"))?;
                     }
                 }
                 if per_frame {
@@ -124,7 +126,7 @@ fn run() -> Result<(), String> {
                     file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
                 }
 
-                let mut hash = hash(&system);
+                let mut hash = hash(&scene.system);
                 if let Some(characters) = &characters {
                     characters.update_hash(&mut hash);
                 }
