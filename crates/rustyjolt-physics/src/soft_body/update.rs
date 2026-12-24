@@ -84,8 +84,9 @@ struct UpdateWork<'a, F> {
 }
 
 impl SoftBodyUpdate {
-    /// `gravity` is that of the system. C++: `InitializeUpdateContext`.
-    pub fn new(soft_body: BodyRef, gravity: Vec3, delta_time: f32) -> Self {
+    /// `gravity` is that of the system. With `one_thread` the parallel groups use no chunks: this is faster, but only one
+    /// thread at a time can work. C++: `InitializeUpdateContext`.
+    pub fn new(soft_body: BodyRef, gravity: Vec3, delta_time: f32, one_thread: bool) -> Self {
         let motion = soft_body.get_soft_body().expect("only soft bodies have this update");
         let center_of_mass_transform = soft_body.get_center_of_mass_transform();
         let gravity = center_of_mass_transform.multiply_3x3_transposed(soft_body.get_gravity_factor() * gravity);
@@ -115,7 +116,7 @@ impl SoftBodyUpdate {
                 * gravity,
             delta_time,
             sub_step_delta_time,
-            is_flat: num_parallel_groups == 0,
+            is_flat: one_thread || num_parallel_groups == 0,
             states: States::new(motion.vertices.len() as u32, num_parallel_groups, motion.num_iterations),
             bodies: OnceLock::new(),
             planes: motion.vertices.chunks(VERTEX_COLLISION_BATCH as usize).map(|_| Mutex::default()).collect(),
@@ -433,8 +434,7 @@ impl PhysicsSystem {
         let (update, layer) = {
             let lock = locks.read_for(NAME, id).ok_or_else(missing)?;
             let body = Some(lock.body()).filter(|body| body.is_soft_body()).ok_or_else(missing)?;
-            let update = SoftBodyUpdate::new(body, self.get_gravity(), delta_time);
-            (SoftBodyUpdate { is_flat: true, ..update }, body.get_object_layer())
+            (SoftBodyUpdate::new(body, self.get_gravity(), delta_time, true), body.get_object_layer())
         };
 
         let search = CollisionSearch {

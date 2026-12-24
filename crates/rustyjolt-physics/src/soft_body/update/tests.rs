@@ -479,7 +479,7 @@ fn update_on_threads(system: &PhysicsSystem, id: BodyID, other: BodyID, delta_ti
             assert_eq!(body, other);
             f(lock.body(0).unwrap(), lock.body(1).unwrap());
         };
-        let update = SoftBodyUpdate::new(lock.body(0).unwrap(), system.get_gravity(), delta_time);
+        let update = SoftBodyUpdate::new(lock.body(0).unwrap(), system.get_gravity(), delta_time, false);
         let search = CollisionSearch {
             context: None,
             center_of_mass_transform: update.center_of_mass_transform,
@@ -606,7 +606,7 @@ fn a_panic_in_the_listener() {
     });
 
     let lock = system.get_body_lock_interface().read(id).unwrap();
-    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02);
+    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02, false);
     let num_panics = Mutex::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -665,7 +665,7 @@ fn a_body_without_vertices_and_groups() {
     system.custom_update_soft_body(id, 0.02).unwrap();
     assert_eq!(system.get_body_interface().get_position(id), RVec3::zero());
     let lock = system.get_body_lock_interface().read(id).unwrap();
-    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02);
+    let update = SoftBodyUpdate::new(lock.body(), Vec3::zero(), 0.02, false);
     let status = update.parallel_update(BodyStep::new(lock.body()), None, None, &PhysicsSettings::default());
     assert_eq!((status, update.get_velocity_changes()), (EStatus::Done, &[][..]));
 }
