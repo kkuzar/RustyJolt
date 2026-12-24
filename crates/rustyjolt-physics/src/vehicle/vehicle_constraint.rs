@@ -277,6 +277,7 @@ impl Vehicle {
     }
 
     /// The wheels.
+    /// C++: `VehicleConstraint::GetWheel` is one element.
     pub fn get_wheels(&self) -> &[Wheel] {
         &self.wheels
     }
