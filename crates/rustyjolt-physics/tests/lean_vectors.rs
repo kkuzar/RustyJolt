@@ -6,7 +6,10 @@
 //! Compares the code with the results of the Lean models in `proofs/`. The format is described in `Vectors.lean`.
 
 use rustyjolt_core::sync::{AtomicU32, Ordering::Relaxed};
-use rustyjolt_physics::{Fetch, IslandBuilder, LargeIslandSplitter};
+use rustyjolt_geometry::AABox;
+use rustyjolt_math::{LARGE_FLOAT, Vec3};
+use rustyjolt_physics::*;
+use std::sync::Arc;
 
 fn numbers(text: &str) -> Vec<u32> {
     text.split_whitespace().map(|n| n.parse().unwrap()).collect()
@@ -99,4 +102,78 @@ fn islands_are_equal_to_the_model() {
         num_cases += 1;
     }
     assert_eq!(num_cases, 7);
+}
+
+fn aabox(text: &str) -> AABox {
+    let v: Vec<f32> = text.split(',').map(|v| v.parse().unwrap()).collect();
+    AABox::new(Vec3::new(v[0], v[1], v[2]), Vec3::new(v[3], v[4], v[5]))
+}
+
+/// The same text as `treeText` in `Vectors.lean`.
+fn tree_text(nodes: &[[u32; 31]], id: u32) -> String {
+    if id & BodyID::BROAD_PHASE_BIT == 0 {
+        return BodyID::new(id).get_index().to_string();
+    }
+    let node = nodes.iter().find(|node| node[0] | BodyID::BROAD_PHASE_BIT == id).unwrap();
+    let children = (0..4).map(|i| {
+        let bounds = [0, 1, 2, 3, 4, 5].map(|corner| f32::from_bits(node[7 + 4 * corner + i]));
+        let empty = bounds == [LARGE_FLOAT, LARGE_FLOAT, LARGE_FLOAT, -LARGE_FLOAT, -LARGE_FLOAT, -LARGE_FLOAT];
+        let child = if node[3 + i] == !0 { "-".to_string() } else { tree_text(nodes, node[3 + i]) };
+        let bounds = bounds.map(|v| (v as i64).to_string()).join(",");
+        if empty && child == "-" { child } else { format!("{bounds}:{child}") }
+    });
+    format!("({}{})", if node[2] != 0 { "*" } else { "" }, children.collect::<Vec<_>>().join(" "))
+}
+
+#[test]
+fn quad_trees_are_equal_to_the_model() {
+    let (mut num_cases, mut num_trees) = (0, 0);
+    for case in include_str!("../../../proofs/vectors/quad_tree.txt").split("case ").skip(1) {
+        let mut lines = case.lines();
+        let num_bodies: u32 = lines.next().unwrap().parse().unwrap();
+        let arrays = BodyArrays::new(num_bodies);
+        let tracking: Vec<_> = (0..num_bodies).map(|_| Tracking::default()).collect();
+        for (body, tracking) in (0..).zip(&tracking) {
+            arrays.set_layers(body, ObjectLayer(0), BroadPhaseLayer(0));
+            tracking.set_layers(BroadPhaseLayer(0), ObjectLayer(0));
+        }
+        let tree = QuadTree::new(Arc::new(QuadTree::new_allocator(4 * num_bodies)));
+        let id = |body: &str| BodyID::with_sequence_number(body.parse().unwrap(), 0);
+        for line in lines {
+            let (action, rest) = line.split_once(' ').unwrap();
+            let set_bounds = |body: &str| {
+                let (body, bounds) = body.split_once(':').unwrap();
+                arrays.set_bounds(body.parse().unwrap(), &aabox(bounds));
+                id(body)
+            };
+            match action {
+                "+" => {
+                    let mut ids: Vec<_> = rest.split(' ').map(set_bounds).collect();
+                    let state = tree.add_bodies_prepare(&arrays, &tracking, &mut ids).unwrap();
+                    tree.add_bodies_finalize(&tracking, ids.len() as u32, state).unwrap();
+                }
+                ">" => tree.notify_bodies_aabb_changed(&arrays, &tracking, &[set_bounds(rest)]),
+                "-" => tree.remove_bodies(&tracking, &[id(rest)]),
+                "u" => {
+                    tree.discard_old_tree();
+                    let state = tree.update_prepare(&arrays, &tracking, rest == "0").unwrap();
+                    tree.update_finalize(&arrays, &tracking, state);
+                }
+                "?" => {
+                    let mut found = rest.split(' ');
+                    let mut hits = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();
+                    tree.collide_aabox(&aabox(found.next().unwrap()), &mut hits, &(), &tracking);
+                    assert_eq!(hits.hits, found.map(id).collect::<Vec<_>>());
+                }
+                _ => {
+                    let nodes = tree.dump();
+                    let root = nodes[0][0] | BodyID::BROAD_PHASE_BIT;
+                    assert_eq!((action, tree_text(&nodes, root).as_str()), ("=", rest));
+                    num_trees += 1;
+                }
+            }
+        }
+        num_cases += 1;
+    }
+    assert_eq!((num_cases, num_trees), (5, 34));
 }

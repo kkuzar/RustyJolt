@@ -6,6 +6,7 @@
 import FreeList
 import HashTable
 import LargeIslandSplitter
+import QuadTree
 import Sorting
 import UnionFind
 
@@ -177,9 +178,70 @@ def freeLists : IO Unit := do
         used := used.erase index
         IO.println s!"- {index}"
 
+def boxText (b : QuadTree.Box) : String := s!"{b.x0},{b.y0},{b.z0},{b.x1},{b.y1},{b.z1}"
+
+/-- The 4 children of a node with their boxes, `*` for a changed node and `-` for no child. -/
+def treeText : QuadTree.Tree → String
+  | .empty => "-"
+  | .body id => toString id
+  | .node changed box child =>
+    let children := QuadTree.order.reverse.map fun i =>
+      let text := treeText (child i)
+      if text = "-" ∧ box i = QuadTree.nothing then text else s!"{boxText (box i)}:{text}"
+    s!"({if changed then "*" else ""}{" ".intercalate children})"
+
+/-- Boxes anywhere, with only few different centers, or in a row in which each distance is twice the one before. -/
+def randomBox (style : Nat) (r : Nat → Nat) : QuadTree.Box :=
+  let (x, y, z) := match style with
+    | 0 => (r 0 % 200, r 1 % 200, r 2 % 200)
+    | 1 => (r 0 % 3 * 10, r 1 % 2 * 10, 0)
+    | _ => (2 ^ (r 0 % 20), 0, 0)
+  let size := fun i => (r i % 9 : Int)
+  ⟨x - 100 - size 3, y - 100 - size 4, z - 100 - size 5, x - 100 + size 3, y - 100 + size 4, z - 100 + size 5⟩
+
+/-- `case <bodies>`, then `+ <body>:<box> ...`, `> <body>:<box>` (a move), `- <body>`, `u <0 for a full rebuild>`,
+`? <box> <bodies that the query finds>` and `= <tree>`. -/
+def quadTrees : IO Unit := do
+  for (n, numSteps, style, seed) in [(3, 30, 0, 1), (12, 50, 1, 2), (40, 60, 0, 3), (40, 40, 2, 4), (70, 30, 1, 5)] do
+    IO.println s!"case {n}"
+    let numbers := (randoms 65536 (30 * numSteps + 6 * n * numSteps) seed).toArray
+    let mut w := QuadTree.new
+    for step in List.range numSteps do
+      let r := fun i => numbers.getD ((30 + 6 * n) * step + i) 0
+      let bodies := (List.range n).map fun i => (i + r 0) % n
+      let (inside, outside) := bodies.partition fun id => (w.boxOf id).isSome
+      let box := fun i => randomBox style fun k => r (30 + 6 * i + k)
+      let bodyBox := fun (id, b) => s!"{id}:{boxText b}"
+      let mut op : Option QuadTree.Op := none
+      if step = 0 ∨ r 1 % 8 < 3 then
+        let added := (outside.take (1 + r 2 % (n / 2))).map fun id => (id, box id)
+        if !added.isEmpty then
+          op := some (.add added)
+          printLine "+" (added.map bodyBox)
+      else if r 1 % 8 < 6 then
+        if let id :: _ := inside then
+          if r 1 % 8 = 3 then
+            op := some (.remove id)
+            IO.println s!"- {id}"
+          else
+            op := some (.move id (box id))
+            IO.println s!"> {bodyBox (id, box id)}"
+      else
+        op := some (.update (r 2 % 2 = 0))
+        IO.println s!"u {r 2 % 2}"
+      if let some operation := op then
+        let next := QuadTree.step w operation
+        let boxes := array next.boxOf n
+        w := ⟨next.root, fun id => boxes.getD id none⟩
+      let q := box 0
+      let q := { q with x0 := q.x0 - r 3 % 200, y1 := q.y1 + r 4 % 200, z0 := q.z0 - r 5 % 200 }
+      printLine "?" (boxText q :: (QuadTree.query (fun b => decide (q.overlaps b)) w.root).map toString)
+      if step % 6 = 5 then IO.println s!"= {treeText w.root}"
+
 def main : List String → IO Unit
   | ["large_island_splitter"] => batches
   | ["islands"] => islands
+  | ["quad_tree"] => quadTrees
   | ["sorts"] => sorts
   | ["hash_table"] => hashTables
   | ["free_list"] => freeLists

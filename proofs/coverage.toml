@@ -61,6 +61,48 @@ name = "UnionFind.link_le"
 claim = "No link goes to a higher index, so the search for the root ends."
 
 [[model]]
+file = "proofs/lean/QuadTree.lean"
+of = "crates/rustyjolt-physics/src/broad_phase/quad_tree.rs"
+functions = [
+    "partition, partition4, Build::build_tree and Build::build_node",
+    "QuadTree::add_bodies_prepare and add_bodies_finalize",
+    "QuadTree::notify_bodies_aabb_changed",
+    "QuadTree::remove_bodies",
+    "QuadTree::update_prepare and update_finalize",
+    "QuadTree::collide",
+]
+link = "crates/rustyjolt-physics/tests/lean_vectors.rs compares trees and the order of the hits of box queries with proofs/vectors/quad_tree.txt"
+assumptions = [
+    "One thread makes all calls.",
+    "A coordinate is a whole number, so there is no NaN and no rounding, also not in the centers and the split. Only comparisons, min and max touch the boxes in the tree.",
+    "No box goes beyond LARGE_FLOAT. The caller adds only bodies that are not in the tree, moves only those that are, and tells each change of a box.",
+    "The query has no filter and no early out, and its test misses no box that touches what it looks for. For a ray, this is not proved of the float test ray_aabox4.",
+]
+not_proved = [
+    "Threads and the lock-free widening: tests/loom_quad_tree.rs and tests/quad_tree_threads.rs test them.",
+    "The links to the parents and body_location: in the model a node contains its children.",
+    "That a query finds a body only once: the vectors look at this.",
+    "cast with its order and early out, find_colliding_pairs, the number of nodes, errors, add_bodies_abort and discard_update.",
+    "The static triangle tree (AABBTreeBuilder and TriangleTree). Kani proves only that the bounds of one node are rounded outwards.",
+]
+
+[[model.theorem]]
+name = "QuadTree.boxes_contain"
+claim = "After any operations, the box of each child contains the boxes of the children below it, and at a body the box that it has now."
+
+[[model.theorem]]
+name = "QuadTree.query_finds"
+claim = "A query finds each body in the tree whose box touches what it looks for."
+
+[[model.theorem]]
+name = "QuadTree.box_query_finds"
+claim = "collide_aabox finds each body whose box overlaps."
+
+[[model.theorem]]
+name = "QuadTree.ray_finds"
+claim = "A ray finds each body whose box it crosses, if its test misses no box."
+
+[[model]]
 file = "proofs/lean/Sorting.lean"
 of = "crates/rustyjolt-core/src: insertion_sort.rs, quick_sort.rs and binary_heap.rs"
 functions = ["insertion_sort", "quick_sort", "binary_heap_push", "binary_heap_pop"]
