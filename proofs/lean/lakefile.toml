@@ -1,0 +1,13 @@
+name = "rustyjolt_proofs"
+version = "0.1.0"
+defaultTargets = ["LargeIslandSplitter", "Audit"]
+
+# An unfinished proof (`sorry`) is only a warning in Lean.
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "LargeIslandSplitter"
+
+[[lean_lib]]
+name = "Audit"
