@@ -32,6 +32,7 @@ rtti!(Joint, "Skeleton::Joint" { "mName": name, "mParentName": parent_name });
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton {
     /// The joints. Many functions need the parents before their children.
+    /// C++: `Skeleton::GetJoint` is one element.
     pub joints: Vec<Joint>,
 }
 
