@@ -1,6 +1,6 @@
 # RustyJolt compared with Jolt Physics
 
-RustyJolt gives the same results as Jolt, bit for bit, and is a little slower. With one thread, a physics step takes 1.00 to 1.45 times as long as in C++. Our target is at most 1.10. With one thread, 3 of 12 scenes reach it on arm64, and 2 of 12 on x86-64.
+RustyJolt gives the same results as Jolt, bit for bit, but it is slower. A physics step takes 1.00 to 1.45 times as long as in C++ with one thread, and up to 1.49 times with 8 threads. Our target is at most 1.10. With one thread, 3 of 12 scenes reach it on arm64, and 2 of 12 on x86-64.
 
 ## Same results
 
@@ -9,8 +9,8 @@ C++ here is Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`.
 | Check | Result |
 |---|---|
 | Unit tests of Jolt | 685 of 694 are ported. 4 need a GPU and are not ported yet. 5 test C++ allocators or the floating point mode, which RustyJolt does not have |
-| Samples of Jolt | All 145 are ported. 144 are compared with C++ byte by byte. `MultithreadedTest` depends on the timing of its threads and has its own test |
-| Scenes on this page | C++ and Rust end in the same state, with 1 and 8 threads, on arm64 and x86-64 |
+| Samples of Jolt | All 145 are ported. For 144, a hash of the full state is compared with C++ after each of 600 frames. `MultithreadedTest` depends on the timing of its threads and has its own test |
+| Scenes on this page | After the last step, a hash of the positions and rotations of all rigid bodies is the same in C++ and Rust, with 1 and 8 threads, on arm64 and x86-64 |
 
 ## Speed
 
@@ -56,6 +56,9 @@ There are more threads than processors here, so this table does not show how wel
 
 - Date: 24 December 2026. Single precision. Ubuntu 24.04.
 - Machines: hosted runners of GitHub with 4 virtual processors. arm64: three Neoverse N2. x86-64: two AMD EPYC 7763 and one EPYC 9V74.
+- Commit: `c978c46d`.
+- Scenes: six come from `PerformanceTest` of Jolt, and six are files in `oracle/scenes`. The mesh of `LargeMesh` has a fixed size of 8 million triangles. `ConvexHullPile` and `MaxBodies` of `PerformanceTest` were not measured.
+- Steps: 120 to 300 for each scene, each 1/60 of a second. `run.py` has the number and the motion quality of each scene.
 - C++: clang 18.1.3, build type `Distribution` with link-time optimization (LTO), as Jolt sets it by default.
 - Rust: rustc 1.95.0, `cargo build --release` with thin LTO.
 - The programs run in turn, three times. For each step, the fastest of the three counts. The time to load a scene does not count.
