@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#![allow(dead_code)] // Step 0: remove it when the callers exist
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use crate::bits::invalid;

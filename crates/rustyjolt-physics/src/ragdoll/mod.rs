@@ -10,6 +10,4 @@ mod ragdoll;
 mod ragdoll_settings;
 mod stabilize;
 
-// Empty until their package is merged. Remove the attribute then
-#[allow(unused_imports)]
-pub use {ragdoll::*, ragdoll_settings::*, stabilize::*};
+pub use {ragdoll::*, ragdoll_settings::*};
