@@ -5,8 +5,11 @@
 
 //! See `oracle/src/PhysGoldenGaps.cpp`.
 
-use super::{put, rvec3, vec3};
+#[cfg(not(feature = "double-precision"))]
+use super::put;
+use super::{rvec3, vec3};
 use rustyjolt_math::*;
+use rustyjolt_physics::soft_body::Skinned;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::{Golden, In, Out};
 use std::sync::Arc;
