@@ -19,6 +19,8 @@ pub(crate) struct Chunk {
     pub inv_masses: [f32; CHUNK_SIZE],
     pub velocities: [Vec3; CHUNK_SIZE],
     pub previous_positions: [Vec3; CHUNK_SIZE],
+    /// See [`Flat::has_velocity`].
+    pub has_velocity: [bool; CHUNK_SIZE],
     /// The rotations of the rods in [`Layout::rods`](super::layout::Layout::rods).
     pub rods: Vec<Quat>,
 }
@@ -31,6 +33,7 @@ impl Chunk {
             inv_masses: [0.0; _],
             velocities: [Vec3::zero(); _],
             previous_positions: [Vec3::zero(); _],
+            has_velocity: [true; _],
             rods,
         }
     }
@@ -43,8 +46,8 @@ impl Chunk {
 
     /// The slots in their order.
     pub fn as_flat(&mut self) -> Flat<'_> {
-        let Self { positions, inv_masses, velocities, previous_positions, rods } = self;
-        Flat { positions, inv_masses, velocities, previous_positions, rods }
+        let Self { positions, inv_masses, velocities, previous_positions, has_velocity, rods } = self;
+        Flat { positions, inv_masses, velocities, previous_positions, has_velocity, rods }
     }
 }
 
@@ -62,6 +65,7 @@ pub(crate) trait Positions {
     fn get_inv_mass(&self, address: u32) -> f32;
     fn get_previous(&self, address: u32) -> Vec3;
     fn get_velocity(&self, address: u32) -> Vec3;
+    /// Also marks that the vertex has its velocity.
     fn set_velocity(&mut self, address: u32, velocity: Vec3);
     fn get_rod(&self, rod: u32) -> Quat;
     fn set_rod(&mut self, rod: u32, rotation: Quat);
@@ -102,6 +106,7 @@ impl Positions for OneChunk<'_> {
     #[inline(always)]
     fn set_velocity(&mut self, address: u32, velocity: Vec3) {
         self.chunk.velocities[address as usize % CHUNK_SIZE] = velocity;
+        self.chunk.has_velocity[address as usize % CHUNK_SIZE] = true;
     }
 
     #[inline(always)]
@@ -161,7 +166,9 @@ impl Positions for AllChunks<'_> {
 
     #[inline(always)]
     fn set_velocity(&mut self, address: u32, velocity: Vec3) {
-        self.chunks[(address >> 8) as usize].velocities[address as usize % CHUNK_SIZE] = velocity;
+        let chunk = &mut *self.chunks[(address >> 8) as usize];
+        chunk.velocities[address as usize % CHUNK_SIZE] = velocity;
+        chunk.has_velocity[address as usize % CHUNK_SIZE] = true;
     }
 
     #[inline(always)]
@@ -184,7 +191,17 @@ pub(crate) struct Flat<'a> {
     pub inv_masses: &'a [f32],
     pub velocities: &'a mut [Vec3],
     pub previous_positions: &'a mut [Vec3],
+    /// If `velocities` has the velocity. If not, it still has that of the last iteration, and the new one comes from the
+    /// two positions: see [`update_velocities`](super::solver::update_velocities).
+    pub has_velocity: &'a mut [bool],
     pub rods: &'a mut [Quat],
+}
+
+impl Flat<'_> {
+    pub fn reborrow(&mut self) -> Flat<'_> {
+        let Self { positions, inv_masses, velocities, previous_positions, has_velocity, rods } = self;
+        Flat { positions, inv_masses, velocities, previous_positions, has_velocity, rods }
+    }
 }
 
 /// What a [`Flat`] refers to.
@@ -193,6 +210,7 @@ pub(crate) struct FlatStorage {
     pub inv_masses: Vec<f32>,
     pub velocities: Vec<Vec3>,
     pub previous_positions: Vec<Vec3>,
+    pub has_velocity: Vec<bool>,
     pub rods: Vec<Quat>,
 }
 
@@ -203,13 +221,14 @@ impl FlatStorage {
             inv_masses: vertices.iter().map(|v| v.inv_mass).collect(),
             velocities: vertices.iter().map(|v| v.velocity).collect(),
             previous_positions: vec![Vec3::zero(); vertices.len()],
+            has_velocity: vec![true; vertices.len()],
             rods,
         }
     }
 
     pub fn as_flat(&mut self) -> Flat<'_> {
-        let Self { positions, inv_masses, velocities, previous_positions, rods } = self;
-        Flat { positions, inv_masses, velocities, previous_positions, rods }
+        let Self { positions, inv_masses, velocities, previous_positions, has_velocity, rods } = self;
+        Flat { positions, inv_masses, velocities, previous_positions, has_velocity, rods }
     }
 }
 
@@ -247,6 +266,7 @@ impl Positions for Flat<'_> {
     #[inline(always)]
     fn set_velocity(&mut self, address: u32, velocity: Vec3) {
         self.velocities[address as usize] = velocity;
+        self.has_velocity[address as usize] = true;
     }
 
     #[inline(always)]

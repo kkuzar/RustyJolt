@@ -75,23 +75,46 @@ pub(crate) fn apply_pressure<P: Positions>(context: &ConstraintContext, position
     }
 }
 
+/// The velocity of a vertex that the last iteration moved.
+#[inline(always)]
+fn xpbd_velocity(position: Lanes, previous: Vec3, dt: f32) -> Lanes {
+    (position - Lanes::from(previous)) / Lanes::splat(dt)
+}
+
+/// The velocities that vertices do not have yet. C++ does this for all vertices in
+/// `ApplyCollisionConstraintsAndUpdateVelocities`.
+pub(crate) fn update_velocities(context: &ConstraintContext, vertices: Flat) {
+    let Flat { positions, inv_masses, velocities, previous_positions, has_velocity, .. } = vertices;
+    let vertices = positions.iter().zip(inv_masses).zip(velocities).zip(previous_positions).zip(has_velocity);
+    for ((((&position, &inv_mass), velocity), &mut previous), has_velocity) in vertices {
+        if inv_mass > 0.0 && !*has_velocity {
+            *velocity = xpbd_velocity(position.into(), previous, context.sub_step_delta_time).into();
+        }
+        *has_velocity = true;
+    }
+}
+
 /// Moves vertices by their velocities, and stores where they were. Each vertex is independent, so the thread of a
-/// parallel group does it for its own. C++: `IntegratePositions`.
+/// parallel group does it for its own. C++: `IntegratePositions`. The velocities that are missing are calculated first,
+/// as in [`update_velocities`].
 pub(crate) fn integrate_vertices(context: &ConstraintContext, forces: &Forces, vertices: Flat) {
     let dt = context.sub_step_delta_time;
     let linear_damping = std_max(0.0, 1.0 - forces.linear_damping * dt);
     let sub_step_gravity = Lanes::from(forces.gravity * dt);
     let num_vertices = context.motion.vertices.len();
     let sub_step_impulse = Lanes::from(forces.force * dt / std_max(num_vertices as f32, 1.0));
-    let Flat { positions, inv_masses, velocities, previous_positions, .. } = vertices;
-    let vertices = positions.iter_mut().zip(inv_masses).zip(velocities).zip(previous_positions);
-    for (((position, &inv_mass), stored_velocity), previous) in vertices {
+    let Flat { positions, inv_masses, velocities, previous_positions, has_velocity, .. } = vertices;
+    let vertices = positions.iter_mut().zip(inv_masses).zip(velocities).zip(previous_positions).zip(has_velocity);
+    for ((((position, &inv_mass), stored_velocity), previous), has_velocity) in vertices {
+        let start = Lanes::from(*position);
         let mut velocity = Lanes::from(*stored_velocity);
         if inv_mass > 0.0 {
+            if !std::mem::take(has_velocity) {
+                velocity = xpbd_velocity(start, *previous, dt);
+            }
             velocity = (velocity + (sub_step_gravity + sub_step_impulse * inv_mass)) * linear_damping;
             *stored_velocity = velocity.into();
         }
-        let start = Lanes::from(*position);
         *previous = start.into();
         *position = (start + velocity * dt).into();
     }

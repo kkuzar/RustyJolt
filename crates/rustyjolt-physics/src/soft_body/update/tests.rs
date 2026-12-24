@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::soft_body::Face;
+use rustyjolt_geometry::Plane;
 use rustyjolt_math::{Float3, Mat44, RVec3};
 use rustyjolt_stream::{BinaryState, StreamIn};
 use rustyjolt_testkit::{Golden, In, Out};
@@ -140,7 +141,11 @@ fn collision(i: &mut In, o: &mut Out) {
             1 => {}
             _ => v.colliding_shape_index = i.i32(),
         }
-        serial.vertices.push(v);
+        if v.colliding_shape_index >= 0 {
+            let (plane, shape) = (v.collision_plane, v.colliding_shape_index);
+            serial.hits.push(VertexHit { vertex: motion.vertices.len() as u32, plane, shape, has_contact: false });
+        }
+        motion.vertices.push(v);
         previous_positions.push(previous);
     }
     let rods: Vec<_> = (0..i.u32()).map(|_| (quat(i), quat(i))).collect();
@@ -148,15 +153,19 @@ fn collision(i: &mut In, o: &mut Out) {
     serial.previous_rotations = previous;
     serial.angular_velocities = vec![Vec3::zero(); rods.len()];
 
-    motion.vertices = serial.vertices.clone();
     let context = ConstraintContext { motion: &motion, sub_step_delta_time, next_iteration: 1 };
-    let mut flat = FlatStorage { previous_positions, ..FlatStorage::new(&motion.vertices, rods) };
-    apply_collision_constraints_and_update_velocities(&context, gravity, &mut flat.as_flat(), &mut serial);
+    // As after an iteration
+    let has_velocity = vec![false; previous_positions.len()];
+    let mut flat = FlatStorage { previous_positions, has_velocity, ..FlatStorage::new(&motion.vertices, rods) };
+    apply_collision_constraints(&context, gravity, &mut flat.as_flat(), &mut serial);
+    update_velocities(&context, flat.as_flat());
+    let mut has_contact: Vec<_> = motion.vertices.iter().map(|v| v.has_contact).collect();
+    serial.hits.iter().for_each(|hit| has_contact[hit.vertex as usize] |= hit.has_contact);
 
-    for ((v, &position), &velocity) in serial.vertices.iter().zip(&flat.positions).zip(&flat.velocities) {
+    for ((has_contact, &position), &velocity) in has_contact.into_iter().zip(&flat.positions).zip(&flat.velocities) {
         put(o, position.into());
         put(o, velocity);
-        o.u32(v.has_contact.into());
+        o.u32(has_contact.into());
     }
     for s in &serial.bodies.shapes {
         put(o, s.linear_velocity);
@@ -749,10 +758,8 @@ fn collisions_that_would_divide_zero_by_zero() {
         (EMotionType::Dynamic, 1.0, Vec3::zero()),
         (EMotionType::Dynamic, 0.0, down),
     ] {
-        let mut v = SoftBodyVertex::new(down, Vec3::zero(), 1.0);
-        v.collision_plane = Plane::new(-down, 0.0);
-        v.colliding_shape_index = 0;
-        let mut serial = Serial { vertices: vec![v], ..Default::default() };
+        let hit = VertexHit { vertex: 0, plane: Plane::new(-down, 0.0), shape: 0, has_contact: false };
+        let mut serial = Serial { hits: vec![hit], ..Default::default() };
         serial.bodies.shapes.push(CollidingShape {
             center_of_mass_transform: Mat44::identity(),
             shapes: Vec::new(),
@@ -770,10 +777,10 @@ fn collisions_that_would_divide_zero_by_zero() {
             original_angular_velocity: Vec3::zero(),
         });
         let mut motion = SoftBodyMotionProperties::default();
-        motion.vertices = serial.vertices.clone();
+        motion.vertices = vec![SoftBodyVertex::new(down, Vec3::zero(), 1.0)];
         let context = ConstraintContext { motion: &motion, sub_step_delta_time: 1.0, next_iteration: 1 };
         let mut flat = FlatStorage::new(&motion.vertices, Vec::new());
-        apply_collision_constraints_and_update_velocities(&context, Vec3::zero(), &mut flat.as_flat(), &mut serial);
+        apply_collision_constraints(&context, Vec3::zero(), &mut flat.as_flat(), &mut serial);
         assert_eq!(flat.velocities[0], expected, "{motion_type:?} {scale}");
     }
 }

@@ -8,24 +8,36 @@
 
 use crate::soft_body::positions::Positions;
 use crate::soft_body::solver::ConstraintContext;
-use crate::soft_body::{CollidingBodies, SoftBodyMotionProperties, SoftBodyVertex};
+use crate::soft_body::{CollidingBodies, SoftBodyMotionProperties};
 use crate::*;
-use rustyjolt_geometry::AABox;
+use rustyjolt_geometry::{AABox, Plane};
 use rustyjolt_math::{Quat, RMat44, Vec3, square, std_max, std_min};
+
+/// A vertex that can hit a shape.
+#[derive(Clone, Copy)]
+pub(crate) struct VertexHit {
+    pub vertex: u32,
+    pub plane: Plane,
+    pub shape: i32,
+    /// If the vertex was behind the plane.
+    pub has_contact: bool,
+}
 
 /// What only the thread uses that ends an iteration.
 #[derive(Default)]
 pub(crate) struct Serial {
-    /// The positions and velocities in it are those of the start of the update.
-    pub vertices: Vec<SoftBodyVertex>,
+    /// In the order of the vertices.
+    pub hits: Vec<VertexHit>,
     pub angular_velocities: Vec<Vec3>,
     pub previous_rotations: Vec<Quat>,
     pub bodies: CollidingBodies,
     pub need_contact_callback: bool,
 }
 
-/// `gravity` is in the space of the soft body.
-pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
+/// The part of `ApplyCollisionConstraintsAndUpdateVelocities` that needs the vertices in their order, because they change
+/// the velocities of the shapes. The velocities of the vertices that touch no shape are for
+/// [`update_velocities`](super::solver::update_velocities). `gravity` is in the space of the soft body.
+pub(crate) fn apply_collision_constraints<P: Positions>(
     context: &ConstraintContext,
     gravity: Vec3,
     positions: &mut P,
@@ -35,32 +47,25 @@ pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
     let restitution_threshold = -2.0 * gravity.length() * dt;
     let vertex_radius = context.motion.vertex_radius;
     let table = &context.motion.layout.address[..];
-    for (v, i) in serial.vertices.iter_mut().zip(0..) {
-        if v.inv_mass <= 0.0 || v.inv_mass.is_nan() {
+    for hit in &mut serial.hits {
+        let address = P::address(table, hit.vertex);
+        let inv_mass = positions.get_inv_mass(address);
+        if inv_mass <= 0.0 || inv_mass.is_nan() {
             continue;
         }
-        let address = P::address(table, i);
         let mut position = Vec3::from(positions.get(address));
-        let prev_v = positions.get_velocity(address); // For the restitution
-
-        // XPBD velocity update
-        let mut velocity = (position - positions.get_previous(address)) / dt;
-        positions.set_velocity(address, velocity);
-
-        // The index of a CCD contact is negative too
-        if v.colliding_shape_index < 0 {
-            continue;
-        }
-        let projected_distance = -v.collision_plane.signed_distance(position) + vertex_radius;
+        let projected_distance = -hit.plane.signed_distance(position) + vertex_radius;
         if projected_distance <= 0.0 || projected_distance.is_nan() {
             continue;
         }
-        v.has_contact = true;
+        hit.has_contact = true;
         serial.need_contact_callback = true;
+        let prev_v = positions.get_velocity(address); // For the restitution
+        let mut velocity = (position - positions.get_previous(address)) / dt;
 
         // The velocity is already calculated, so this does not change it: the next iteration starts at this position
-        let shape = &mut serial.bodies.shapes[v.colliding_shape_index as usize];
-        let contact_normal = v.collision_plane.get_normal();
+        let shape = &mut serial.bodies.shapes[hit.shape as usize];
+        let contact_normal = hit.plane.get_normal();
         position += contact_normal * projected_distance;
         positions.set(address, position.into());
 
@@ -84,7 +89,7 @@ pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
             let v_tangential = relative_velocity - v_normal;
             let v_tangential_length = v_tangential.length();
 
-            let vertex_inv_mass = shape.soft_body_inv_mass_scale * v.inv_mass;
+            let vertex_inv_mass = shape.soft_body_inv_mass_scale * inv_mass;
             let r2_cross_n = r2.cross(contact_normal);
             let w2 = shape.inv_mass + r2_cross_n.dot(shape.inv_inertia * r2_cross_n);
             let w1_plus_w2 = vertex_inv_mass + w2;
