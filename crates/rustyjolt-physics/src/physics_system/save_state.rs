@@ -43,6 +43,9 @@ impl PhysicsSystem {
 
     /// Restores what [`save_state`](Self::save_state) saved. Bodies and constraints must be the same. After an error
     /// the world is partly restored.
+    ///
+    /// The values are not checked, as in C++: a debug assertion can stop on a damaged number. Check data from
+    /// strangers yourself.
     pub fn restore_state(&self, stream: &mut StateRecorder, filter: Option<&dyn StateRecorderFilter>) -> Result<()> {
         let shared = &self.shared;
         let context = shared.bodies.lock_context();
