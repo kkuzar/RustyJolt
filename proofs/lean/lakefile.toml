@@ -1,13 +1,32 @@
 name = "rustyjolt_proofs"
 version = "0.1.0"
-defaultTargets = ["LargeIslandSplitter", "Audit"]
+defaultTargets = ["Audit", "FreeList", "HashTable", "LargeIslandSplitter", "Sorting", "UnionFind"]
 
 # An unfinished proof (`sorry`) is only a warning in Lean.
 [leanOptions]
 warningAsError = true
+# These three only look at the style
+linter.unusedSectionVars = false
+linter.unusedSimpArgs = false
+linter.unusedVariables = false
 
 [[lean_lib]]
 name = "LargeIslandSplitter"
 
 [[lean_lib]]
 name = "Audit"
+
+[[lean_lib]]
+name = "Arrays"
+
+[[lean_lib]]
+name = "FreeList"
+
+[[lean_lib]]
+name = "HashTable"
+
+[[lean_lib]]
+name = "Sorting"
+
+[[lean_lib]]
+name = "UnionFind"

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 /// Sorts `elements` with the comparisons of C++. `less` returns true when its first argument goes before the second.
+// `proofs/lean/Sorting.lean` is a model of this code: change both.
 pub fn insertion_sort<T>(elements: &mut [T], less: impl Fn(&T, &T) -> bool) {
     for i in 1..elements.len() {
         let x = &elements[i];

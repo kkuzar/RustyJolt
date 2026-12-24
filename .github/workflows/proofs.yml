@@ -3,10 +3,28 @@ name: Proofs
 # The Lean models. The tests in ci.yml compare the Rust code with the vectors of the models.
 on:
   pull_request:
-    paths: [proofs/**, crates/rustyjolt-physics/src/large_island_splitter.rs, .github/workflows/proofs.yml]
+    paths:
+      - proofs/**
+      - crates/rustyjolt-core/src/binary_heap.rs
+      - crates/rustyjolt-core/src/fixed_size_free_list.rs
+      - crates/rustyjolt-core/src/insertion_sort.rs
+      - crates/rustyjolt-core/src/quick_sort.rs
+      - crates/rustyjolt-core/src/unordered_map.rs
+      - crates/rustyjolt-physics/src/island_builder.rs
+      - crates/rustyjolt-physics/src/large_island_splitter.rs
+      - .github/workflows/proofs.yml
   push:
     branches: [master]
-    paths: [proofs/**, crates/rustyjolt-physics/src/large_island_splitter.rs, .github/workflows/proofs.yml]
+    paths:
+      - proofs/**
+      - crates/rustyjolt-core/src/binary_heap.rs
+      - crates/rustyjolt-core/src/fixed_size_free_list.rs
+      - crates/rustyjolt-core/src/insertion_sort.rs
+      - crates/rustyjolt-core/src/quick_sort.rs
+      - crates/rustyjolt-core/src/unordered_map.rs
+      - crates/rustyjolt-physics/src/island_builder.rs
+      - crates/rustyjolt-physics/src/large_island_splitter.rs
+      - .github/workflows/proofs.yml
 
 permissions:
   contents: read

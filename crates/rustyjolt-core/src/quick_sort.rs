@@ -6,6 +6,7 @@
 use crate::insertion_sort;
 
 /// Moves the median of three elements to `middle`.
+// `proofs/lean/Sorting.lean` is a model of this code: change both.
 fn median_of_three<T>(e: &mut [T], first: usize, middle: usize, last: usize, less: impl Fn(&T, &T) -> bool) {
     debug_assert!(first != middle && middle != last);
     for (a, b) in [(first, middle), (first, last), (middle, last)] {
