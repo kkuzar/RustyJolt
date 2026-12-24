@@ -282,6 +282,8 @@ pub struct WheeledVehicleController {
     differential_limited_slip_ratio: f32,
     previous_delta_time: f32,
     tire_max_impulse_callback: Box<TireMaxImpulseCallback>,
+    #[cfg(feature = "debug-renderer")]
+    pub(super) rpm_meter: super::draw::RPMMeter,
 }
 
 impl WheeledVehicleController {
@@ -328,6 +330,8 @@ impl WheeledVehicleController {
             differentials: settings.differentials.clone(),
             differential_limited_slip_ratio: settings.differential_limited_slip_ratio,
             previous_delta_time: 0.0,
+            #[cfg(feature = "debug-renderer")]
+            rpm_meter: Default::default(),
             tire_max_impulse_callback: Box::new(
                 |_, longitudinal, lateral, suspension, friction1, friction2, _, _, _| {
                     *longitudinal = friction1 * suspension;
@@ -415,6 +419,12 @@ impl WheeledVehicleController {
     /// The gear box. Changes work from the next step.
     pub fn get_transmission_mut(&mut self) -> &mut VehicleTransmission {
         &mut self.transmission
+    }
+
+    /// Sets the place of the RPM meter in the space of the body, and its size. C++: `SetRPMMeter`.
+    #[cfg(feature = "debug-renderer")]
+    pub fn set_rpm_meter(&mut self, position: rustyjolt_math::Vec3, size: f32) {
+        self.rpm_meter = super::draw::RPMMeter::new(position, size);
     }
 
     /// The differentials.
@@ -818,5 +828,10 @@ impl VehicleController for WheeledVehicleController {
         self.previous_delta_time.restore_binary_state(&mut reader)?;
         self.engine.restore_state(stream)?;
         self.transmission.restore_state(stream)
+    }
+
+    #[cfg(feature = "debug-renderer")]
+    fn draw(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, vehicle: &Vehicle, body: BodyRef, size: f32) {
+        self.draw_wheeled(renderer, vehicle, body, size);
     }
 }

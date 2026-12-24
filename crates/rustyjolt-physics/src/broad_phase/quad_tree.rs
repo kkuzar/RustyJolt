@@ -56,7 +56,7 @@ impl Tracking {
     /// Changes the layers.
     pub fn set_layers(&self, broad_phase_layer: BroadPhaseLayer, object_layer: ObjectLayer) {
         self.broad_phase_layer.store(broad_phase_layer.0.into(), Relaxed);
-        self.object_layer.store(object_layer.0.into(), Relaxed);
+        self.object_layer.store(object_layer.0 as _, Relaxed);
     }
 }
 

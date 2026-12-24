@@ -10,12 +10,12 @@
 use super::step_world::{CCDBody, Step, StepWorld};
 use crate::soft_body::{SoftBodyContactSettings, SoftBodyValidateResult};
 use crate::*;
-use rustyjolt_core::sync::{Mutex, Ordering::Relaxed, lock};
+use rustyjolt_core::sync::{Ordering::Relaxed, lock};
 use rustyjolt_core::{JobScope, quick_sort};
 use rustyjolt_geometry::closest_point::get_bary_centric_coordinates_triangle;
 use rustyjolt_geometry::{Plane, RayInvDirection, ray_aabox};
 use rustyjolt_math::{Mat44, RMat44, RVec3, Vec3, Vec4, clamp};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 /// The number of casts for a job.
 const CCD_BODIES_PER_JOB: usize = 4;
@@ -25,10 +25,9 @@ const ACTIVATION_BATCH_SIZE: usize = 64;
 
 /// The job that takes the bodies for continuous collision detection and starts the jobs that cast them.
 pub fn post_integrate_velocity(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
-    let ccd_bodies: Vec<_> = std::mem::take(&mut *lock(&step.found_ccd_bodies)).into_iter().map(Mutex::new).collect();
-    debug_assert!(ccd_bodies.len() <= world.active_bodies().get_num_active_ccd_bodies() as usize);
-    let num_jobs = ccd_bodies.len().div_ceil(CCD_BODIES_PER_JOB).min(world.max_concurrency as usize);
-    assert!(step.ccd_bodies.set(ccd_bodies).is_ok());
+    let num_ccd_bodies = step.ccd_bodies.read().unwrap_or_else(PoisonError::into_inner).len();
+    debug_assert!(num_ccd_bodies <= world.active_bodies().get_num_active_ccd_bodies() as usize);
+    let num_jobs = num_ccd_bodies.div_ceil(CCD_BODIES_PER_JOB).min(world.max_concurrency as usize);
     let jobs = &step.jobs;
     if num_jobs == 0 {
         jobs.contact_removed_callbacks.remove_dependency();
@@ -280,6 +279,10 @@ fn find_ccd_contacts(world: &StepWorld, step: &Step) {
     let (shared, physics_settings) = (&world.shared, &world.options.settings);
     let mut contact_job = shared.contacts.begin_job(None);
     let mut contacts = contact_job.writer(world.contact_context());
+    #[cfg(feature = "debug-renderer")]
+    {
+        contacts.draw = world.options.debug_draw.as_deref();
+    }
     let mut settings = ShapeCastSettings {
         use_shrunken_shape_and_convex_radius: true,
         return_deepest_point: true,
@@ -293,13 +296,17 @@ fn find_ccd_contacts(world: &StepWorld, step: &Step) {
         EActiveEdgeMode::CollideWithAll
     };
 
-    let ccd_bodies = step.ccd_bodies.get().expect("the bodies are set before this job is made");
+    let ccd_bodies = step.ccd_bodies.read().unwrap_or_else(PoisonError::into_inner);
+    let mut hits = Vec::new();
     while let Some(i) = step.next_ccd_body.take(1, ccd_bodies.len() as u32) {
-        let ccd_body = &ccd_bodies[i.start as usize];
-        let start = *lock(ccd_body);
+        let start = ccd_bodies[i.start as usize];
         let body = world.bodies().get(start.body_id1.get_index());
         let layer = body.get_object_layer();
         let com = body.get_center_of_mass_transform();
+        #[cfg(feature = "debug-renderer")]
+        if let Some(draw) = &world.options.debug_draw {
+            draw.linear_cast(body, start.delta_position);
+        }
         let shape_cast = RShapeCast::new(body.get_shape(), Vec3::one(), com, start.delta_position);
         let mut collector = BroadPhaseCollector {
             step,
@@ -331,9 +338,10 @@ fn find_ccd_contacts(world: &StepWorld, step: &Step) {
         let NarrowPhaseCollector { ccd_body: mut found, result, .. } = collector.collector;
         if found.fraction_plus_slop < 1.0 {
             add_contact(world, &mut contacts, body, &com, &mut found, &result.base);
-            *lock(ccd_body) = found;
+            hits.push((i.start, found));
         }
     }
+    lock(&step.ccd_hits).extend(hits);
 
     let counts = contacts.finish();
     step.num_body_pairs.fetch_add(counts.num_body_pairs, Relaxed);
@@ -359,7 +367,7 @@ fn add_contact(
         sub_shape_id2: hit.sub_shape_id2,
         ..Default::default()
     };
-    manifold_between_two_faces(
+    manifold_between_two_faces_drawn(
         hit.contact_point_on1,
         hit.contact_point_on2,
         hit.penetration_axis,
@@ -368,6 +376,8 @@ fn add_contact(
         &hit.shape2_face,
         &mut manifold.relative_contact_points_on1,
         &mut manifold.relative_contact_points_on2,
+        #[cfg(feature = "debug-renderer")]
+        world.options.debug_draw.as_deref().map(|draw| (draw, com1.get_translation())),
     );
     if body2.is_soft_body() {
         // The scales are those of the validation
@@ -398,7 +408,10 @@ fn add_contact(
 
 /// The job that moves these bodies until their hit, and changes their velocities.
 pub fn resolve_ccd_contacts(world: &StepWorld, step: &Step) {
-    let mut ccd_bodies: Vec<CCDBody> = step.ccd_bodies.get().into_iter().flatten().map(|body| *lock(body)).collect();
+    let mut ccd_bodies = step.ccd_bodies.write().unwrap_or_else(PoisonError::into_inner);
+    for (i, ccd_body) in std::mem::take(&mut *lock(&step.ccd_hits)) {
+        ccd_bodies[i as usize] = ccd_body;
+    }
     // The first hits come first. This makes the result independent of the threads, and a body can ignore a later hit when
     // it was hit itself.
     let mut order: Vec<u32> = (0..ccd_bodies.len() as u32).collect();
@@ -440,6 +453,17 @@ pub fn resolve_ccd_contacts(world: &StepWorld, step: &Step) {
                         world.active_bodies().activate(bodies, &bodies_to_activate);
                         bodies_to_activate.clear();
                     }
+                }
+                #[cfg(feature = "debug-renderer")]
+                if let Some(draw) = &world.options.debug_draw {
+                    draw.linear_cast_hit(
+                        *body1,
+                        ccd_body.delta_position,
+                        [ccd_body.fraction, ccd_body.fraction_plus_slop],
+                        ccd_body.contact_point_on2,
+                        ccd_body.contact_normal,
+                        [body1.get_linear_velocity(), body1.get_angular_velocity()],
+                    );
                 }
             }
         }

@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
+#[cfg(feature = "debug-renderer")]
+#[path = "draw/gear.rs"]
+mod draw;
+
 use super::two_body_constraint;
 use crate::*;
 use rustyjolt_math::{JPH_PI, Mat44, Vec3, Vec4, center_angle_around_zero};

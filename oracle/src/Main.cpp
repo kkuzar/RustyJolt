@@ -4,8 +4,33 @@
 #include "Oracle.h"
 #include <Jolt/Core/Factory.h>
 #include <Jolt/RegisterTypes.h>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+
+static int sFill = -1;
+
+/// Fills all new memory with one byte, so that two runs with different bytes show which state bytes are garbage
+void InstallFillAllocator(int inFill)
+{
+	sFill = inFill;
+	Allocate = [](size_t inSize) { void *p = malloc(inSize); memset(p, sFill, inSize); return p; };
+	Reallocate = [](void *inBlock, size_t inOldSize, size_t inNewSize) {
+		void *p = realloc(inBlock, inNewSize);
+		if (inNewSize > inOldSize)
+			memset(static_cast<char *>(p) + inOldSize, sFill, inNewSize - inOldSize);
+		return p;
+	};
+	Free = [](void *inBlock) { free(inBlock); };
+	AlignedAllocate = [](size_t inSize, size_t inAlignment) {
+		void *p = nullptr;
+		if (posix_memalign(&p, inAlignment < sizeof(void *)? sizeof(void *) : inAlignment, inSize) != 0)
+			abort();
+		memset(p, sFill, inSize);
+		return p;
+	};
+	AlignedFree = [](void *inBlock) { free(inBlock); };
+}
 
 std::map<std::string, std::vector<std::pair<std::string, Function>>> &GetModules()
 {
@@ -63,11 +88,26 @@ static bool sWriteModule(const std::string &inPath, const std::vector<std::pair<
 	return file.good();
 }
 
-void InstallFillAllocator(int inFill);
+#ifndef ORACLE_DRAW
 int TraceScene(const std::string &inScene, int inSteps, int inThreads, const char *inPath);
+#endif
 
 int main(int inArgc, char **inArgv)
 {
+	if (inArgc == 2 && std::string(inArgv[1]) == "modules")
+	{
+		for (const auto &[module, functions] : GetModules())
+			printf("%s\n", module.c_str());
+		return 0;
+	}
+	// The one module to write, so that golden.sh can run a process for each. A record does not depend on the other modules
+	const char *only = getenv("ORACLE_MODULE");
+	if (only != nullptr && GetModules().count(only) == 0)
+	{
+		fprintf(stderr, "no module %s\n", only);
+		return 1;
+	}
+
 	bool trace = inArgc > 1 && std::string(inArgv[1]) == "trace";
 	int count = inArgc > 2? atoi(inArgv[2]) : 32;
 	if (trace? inArgc < 6 || inArgc > 7 || atoi(inArgv[3]) < 0 || atoi(inArgv[4]) < 1 : inArgc < 2 || inArgc > 5 || count < 1)
@@ -77,6 +117,10 @@ int main(int inArgc, char **inArgv)
 		return 1;
 	}
 
+#ifdef ORACLE_DRAW
+	if (trace) // This build has no traces
+		return 1;
+#endif
 	int fill = trace? 6 : 4;
 	if (inArgc > fill)
 		InstallFillAllocator(atoi(inArgv[fill]));
@@ -85,13 +129,15 @@ int main(int inArgc, char **inArgv)
 	Factory::sInstance = new Factory();
 	RegisterTypes();
 
+#ifndef ORACLE_DRAW
 	if (trace)
 		return TraceScene(inArgv[2], atoi(inArgv[3]), atoi(inArgv[4]), inArgv[5]);
+#endif
 
 	uint32 seed = inArgc > 3? uint32(atoi(inArgv[3])) : 1;
 	std::filesystem::create_directories(inArgv[1]);
 	for (const auto &[module, functions] : GetModules())
-		if (!sWriteModule(std::string(inArgv[1]) + "/" + module + ".jgv", functions, seed, uint32(count)))
+		if ((only == nullptr || module == only) && !sWriteModule(std::string(inArgv[1]) + "/" + module + ".jgv", functions, seed, uint32(count)))
 		{
 			fprintf(stderr, "cannot write %s\n", module.c_str());
 			return 1;

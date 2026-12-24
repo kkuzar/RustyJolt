@@ -155,6 +155,8 @@ impl VehicleControllerSettings for TrackedVehicleControllerSettings {
             transmission: VehicleTransmission::new(t.clone()),
             tracks: self.tracks.clone().map(|settings| VehicleTrack { settings, angular_velocity: 0.0 }),
             wheels,
+            #[cfg(feature = "debug-renderer")]
+            rpm_meter: Default::default(),
         }))
     }
 
@@ -182,6 +184,8 @@ pub struct TrackedVehicleController {
     transmission: VehicleTransmission,
     tracks: VehicleTracks,
     wheels: Vec<WheelTV>,
+    #[cfg(feature = "debug-renderer")]
+    pub(super) rpm_meter: super::draw::RPMMeter,
 }
 
 impl TrackedVehicleController {
@@ -258,6 +262,12 @@ impl TrackedVehicleController {
     /// The gear box. Changes take effect in the next step.
     pub fn get_transmission_mut(&mut self) -> &mut VehicleTransmission {
         &mut self.transmission
+    }
+
+    /// Sets the place of the RPM meter in the space of the body, and its size. C++: `SetRPMMeter`.
+    #[cfg(feature = "debug-renderer")]
+    pub fn set_rpm_meter(&mut self, position: rustyjolt_math::Vec3, size: f32) {
+        self.rpm_meter = super::draw::RPMMeter::new(position, size);
     }
 
     /// The tracks.
@@ -509,5 +519,10 @@ impl VehicleController for TrackedVehicleController {
         self.engine.restore_state(stream)?;
         self.transmission.restore_state(stream)?;
         self.tracks.iter_mut().try_for_each(|track| track.restore_state(stream))
+    }
+
+    #[cfg(feature = "debug-renderer")]
+    fn draw(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, vehicle: &Vehicle, body: BodyRef, size: f32) {
+        self.draw_tracked(renderer, vehicle, body, size);
     }
 }

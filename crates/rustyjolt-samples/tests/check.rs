@@ -19,20 +19,29 @@ struct Wrong {
     draws: bool,
     needs_one_thread: bool,
     has_threads: bool,
+    /// Draws the constraints larger: only the picture of the world has that.
+    large_constraints: bool,
 }
 
 fn wrong(draws: bool, needs_one_thread: bool) -> Box<dyn Sample> {
     let sample = find("SimpleTest").unwrap().create().unwrap()();
-    Box::new(Wrong { sample, draws, needs_one_thread, has_threads: false })
+    Box::new(Wrong { sample, draws, needs_one_thread, has_threads: false, large_constraints: false })
 }
 
 impl Sample for Wrong {
     fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
         self.has_threads = context.jobs.max_concurrency() > 1;
-        self.sample.initialize(context)
+        self.sample.initialize(context)?;
+        if self.large_constraints {
+            for id in context.system.get_constraints() {
+                context.system.with_constraint(id, |constraint| constraint.base_mut().draw_constraint_size = 2.0);
+            }
+        }
+        Ok(())
     }
 
-    fn pre_physics_update(&mut self, context: &mut SampleContext, _: &PreUpdateParams) {
+    fn pre_physics_update(&mut self, context: &mut SampleContext, params: &PreUpdateParams) {
+        self.sample.pre_physics_update(context, params);
         if self.draws {
             context.renderer.draw_line(RVec3::zero(), RVec3::zero(), Color::WHITE);
         }
@@ -51,6 +60,17 @@ fn check_finds_a_wrong_drawing_and_a_wrong_state() {
     assert_eq!(check(Port::Equal(|| wrong(true, false))), Err("the drawing of frame 0 differs from C++".into()));
     let error = "the state with 4 threads of frame 0 differs from C++";
     assert_eq!(check(Port::Equal(|| wrong(false, true))), Err(error.into()));
+}
+
+#[test]
+fn check_finds_a_wrong_picture_of_the_world() {
+    fn large() -> Box<dyn Sample> {
+        let sample = find("HingeConstraintTest").unwrap().create().unwrap()();
+        let (draws, needs_one_thread, has_threads) = (false, false, false);
+        Box::new(Wrong { sample, draws, needs_one_thread, has_threads, large_constraints: true })
+    }
+    let check = check::check(&Entry { port: Port::Equal(large), ..*find("HingeConstraintTest").unwrap() });
+    assert_eq!(check, Err("the picture of the world of frame 0 differs from C++".into()));
 }
 
 /// `Main.cpp` writes the bodies in the broad phase, with a flag for those that have motion properties.
@@ -75,6 +95,7 @@ fn the_state_has_the_bodies_of_the_broad_phase() {
         || Box::new(Bodies),
         1,
         1,
+        false,
         |_, state, _| {
             let numbers = state.as_chunks::<4>().0.iter().map(|bytes| u32::from_le_bytes(*bytes)).collect::<Vec<_>>();
             // The error and the number of bodies, then for each body its ID, the flag and the bounds
@@ -112,6 +133,7 @@ fn the_bounds_of_a_mesh_have_no_negative_zero() {
         || Box::new(Mesh),
         1,
         1,
+        false,
         |_, _, mut drawing| {
             let mut last = None;
             while let Some(command) = Command::read(&mut drawing).unwrap() {

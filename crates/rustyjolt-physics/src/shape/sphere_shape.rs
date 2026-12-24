@@ -165,8 +165,26 @@ impl CustomShape for SphereShape {
             // The center, see: http://mathworld.wolfram.com/SphericalCap.html (eq 10). Against the normal, because the part
             // is under the surface.
             let z = (3.0 / 4.0) * square(2.0 * scaled_radius - h) / (3.0 * scaled_radius - h);
+            #[cfg(feature = "debug-renderer")]
+            crate::draw::submerged(|renderer, base_offset| {
+                let normal = surface.get_normal();
+                let radius = (square(scaled_radius) - square(distance_to_surface)).sqrt();
+                renderer.draw_pie(
+                    base_offset + (center - distance_to_surface * normal),
+                    radius,
+                    normal,
+                    normal.get_normalized_perpendicular(),
+                    -JPH_PI,
+                    JPH_PI,
+                    rustyjolt_math::Color::GREEN,
+                    rustyjolt_debug::CastShadow::Off,
+                    rustyjolt_debug::DrawMode::Solid,
+                );
+            });
             (volume, center - z * surface.get_normal())
         };
+        #[cfg(feature = "debug-renderer")]
+        crate::draw::submerged_center(center_of_buoyancy);
         SubmergedVolume { total_volume, submerged_volume, center_of_buoyancy }
     }
 
