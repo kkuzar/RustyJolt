@@ -19,6 +19,8 @@
 //!
 //! **Own shaders.** Write the shader with [`cpu_shader!`] and give it to `ComputeSystemCPU::register_shader`. A backend for
 //! a GPU loads the shader of the same name from a file.
+//!
+//! Feature `double-precision`: the double precision types of `rustyjolt-math`.
 
 pub mod cpu;
 pub mod hlsl;

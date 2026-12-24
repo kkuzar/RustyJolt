@@ -40,6 +40,8 @@
 //!
 //! `Ref<T>` is declared as `instance` but stored as a number, as in C++. So a file with an unknown `Ref` attribute cannot
 //! be read, and tests with old files need classes with the attributes of that time.
+//!
+//! Feature `double-precision`: [`RVec3`](rustyjolt_math::RVec3) and other large world types are read and written with `f64`.
 
 mod attribute;
 mod binary_state;
