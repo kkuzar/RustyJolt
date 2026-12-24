@@ -31,6 +31,7 @@ pub enum EPhysicsLockTypes {
 enum Mark {
     Lock(EPhysicsLockTypes),
     Step,
+    Job,
     ActivationCallback,
     Query,
 }
@@ -67,6 +68,16 @@ impl PhysicsLockContext {
     /// Marks this thread as one that runs a job of `PhysicsSystem::update` or calls it.
     pub fn enter_step(self) -> StepScope {
         StepScope(self.enter(Mark::Step))
+    }
+
+    /// Marks this thread as one that runs a job of `PhysicsSystem::update`, in addition to [`enter_step`](Self::enter_step).
+    pub fn enter_job(self) -> StepScope {
+        StepScope(self.enter(Mark::Job))
+    }
+
+    /// If this thread runs a job of `PhysicsSystem::update`.
+    pub fn is_in_job(self) -> bool {
+        self.has(Mark::Job)
     }
 
     /// Marks this thread as one that calls a [`BodyActivationListener`](crate::BodyActivationListener).

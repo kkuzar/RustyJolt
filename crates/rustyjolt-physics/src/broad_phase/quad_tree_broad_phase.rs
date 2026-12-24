@@ -69,9 +69,9 @@ impl BroadPhaseQuadTree {
     }
 
     /// Keeps the nodes that a query can visit. It is not in the check of the order of the locks, because nothing waits for a
-    /// query while it has another lock.
-    fn lock_query(&self) -> (RwLockReadGuard<'_, ()>, StepScope) {
-        (self.query_locks.read(), self.context.enter_query())
+    /// query while it has another lock. A job of a step needs no lock, because the nodes become free only between the updates.
+    fn lock_query(&self) -> Option<(RwLockReadGuard<'_, ()>, StepScope)> {
+        (!self.context.is_in_job()).then(|| (self.query_locks.read(), self.context.enter_query()))
     }
 
     /// Calls `query` for the trees with bodies in the layers of the filter, until it returns true.
