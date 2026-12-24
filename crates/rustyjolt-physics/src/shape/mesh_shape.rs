@@ -58,15 +58,16 @@ fn find_active_edges(settings: &MeshShapeSettings) -> Vec<IndexedTriangle> {
         return triangles;
     }
 
-    // The first two triangles of each edge, with the index of the edge in the triangle, and the number of triangles
-    let mut edges = UnorderedMap::<u64, (u32, [(usize, usize); 2])>::default();
+    // The number of triangles of each edge and the first two of them, each as `triangle * 4 + edge`, which fits because
+    // the map has fewer than 2^31 buckets. Small entries: the map has 4 to 8 per triangle.
+    let mut edges = UnorderedMap::<u64, (u32, [u32; 2])>::default();
     edges.reserve(triangles.len() * 3);
     for (t, triangle) in triangles.iter_mut().enumerate() {
         for edge in 0..3 {
             let (a, b) = (u64::from(triangle.idx[edge]), u64::from(triangle.idx[(edge + 1) % 3]));
-            let (count, users) = edges.try_emplace(a.min(b) << 32 | a.max(b), (0, [(0, 0); 2])).0;
+            let (count, users) = edges.try_emplace(a.min(b) << 32 | a.max(b), (0, [0; 2])).0;
             if let Some(user) = users.get_mut(*count as usize) {
-                *user = (t, edge);
+                *user = (t * 4 + edge) as u32;
                 *count += 1;
             } else {
                 // 3 or more triangles share the edge, so it is active
@@ -78,7 +79,9 @@ fn find_active_edges(settings: &MeshShapeSettings) -> Vec<IndexedTriangle> {
 
     for (_, (count, users)) in edges.iter() {
         // The vertices of the edge and the normal
-        let side = |(t, edge): (usize, usize)| {
+        let split = |user: u32| (user as usize / 4, user as usize % 4);
+        let side = |user: u32| {
+            let (t, edge) = split(user);
             let v =
                 [0, 1, 2].map(|i| Vec3::from(settings.triangle_vertices[triangles[t].idx[(edge + i) % 3] as usize]));
             (v[0], v[1], Plane::from_points_ccw(v[0], v[1], v[2]).get_normal())
@@ -91,7 +94,8 @@ fn find_active_edges(settings: &MeshShapeSettings) -> Vec<IndexedTriangle> {
             }
             _ => 2,
         };
-        for &(t, edge) in &users[..num_active] {
+        for &user in &users[..num_active] {
+            let (t, edge) = split(user);
             triangles[t].material_index |= 1 << (edge as u32 + FLAGS_MATERIAL_BITS);
         }
     }
