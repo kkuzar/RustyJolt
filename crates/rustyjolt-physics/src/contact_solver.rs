@@ -742,6 +742,7 @@ mod tests {
 
     /// With a lever that is almost 0, the angle is too large for `sin_cos`.
     #[test]
+    #[cfg_attr(panic = "abort", ignore = "catches a panic")]
     #[cfg(debug_assertions)]
     fn a_pose_that_is_nan_does_not_reach_the_body() {
         let manager = BodyManager::new(2, 0, std::sync::Arc::new(Layers));

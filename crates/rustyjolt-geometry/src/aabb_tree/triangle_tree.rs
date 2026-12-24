@@ -241,7 +241,7 @@ impl TriangleTree {
     /// C++: `sGetTriangleBlockStart`.
     #[inline(always)]
     pub fn get_triangle_block(&self, block_id: u32) -> Option<TriangleBlock<'_>> {
-        TriangleBlock::new(&self.decoder, &self.bytes, block_id as usize * 4)
+        TriangleBlock::new(&self.decoder, &self.bytes, (block_id as usize).saturating_mul(4))
     }
 
     /// Starts a walk for [`TriangleTree::continue_walk`].
