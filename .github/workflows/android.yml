@@ -1,0 +1,23 @@
+name: Android
+
+# The tests on x86-64 Android in an emulator, see `.github/android.sh`. It takes 5 to 7 minutes, so it does not run
+# for pull requests and cannot protect a merge: it shows a fault on master.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .github/android.sh
