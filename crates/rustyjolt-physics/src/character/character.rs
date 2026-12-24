@@ -101,8 +101,8 @@ impl Character {
     }
 
     /// Wakes up the body.
-    pub fn activate(&self, system: &PhysicsSystem) {
-        system.get_body_interface().activate_body(self.body_id);
+    pub fn activate(&self, system: &impl BodySystem) {
+        system.body_interface().activate_body(self.body_id);
     }
 
     character_base_getters!();
@@ -145,39 +145,39 @@ impl Character {
     /// Changes the layer. After an error the body is not in the world. The layer must be one that the
     /// [`BroadPhaseLayerInterface`] knows: with another one, such as [`OBJECT_LAYER_INVALID`], it can panic, and C++
     /// asserts.
-    pub fn set_layer(&mut self, system: &PhysicsSystem, layer: ObjectLayer) -> Result<(), OutOfNodes> {
+    pub fn set_layer(&mut self, system: &impl BodySystem, layer: ObjectLayer) -> Result<(), OutOfNodes> {
         self.layer = layer;
-        system.get_body_interface().set_object_layer(self.body_id, layer)
+        system.body_interface().set_object_layer(self.body_id, layer)
     }
 
     /// Changes both velocities.
-    pub fn set_linear_and_angular_velocity(&self, system: &PhysicsSystem, linear: Vec3, angular: Vec3) {
-        system.get_body_interface().set_linear_and_angular_velocity(self.body_id, linear, angular);
+    pub fn set_linear_and_angular_velocity(&self, system: &impl BodySystem, linear: Vec3, angular: Vec3) {
+        system.body_interface().set_linear_and_angular_velocity(self.body_id, linear, angular);
     }
 
     /// The linear velocity (unit: m/s).
-    pub fn get_linear_velocity(&self, system: &PhysicsSystem) -> Vec3 {
-        system.get_body_interface().get_linear_velocity(self.body_id)
+    pub fn get_linear_velocity(&self, system: &impl BodySystem) -> Vec3 {
+        system.body_interface().get_linear_velocity(self.body_id)
     }
 
     /// Sets the linear velocity (unit: m/s).
-    pub fn set_linear_velocity(&self, system: &PhysicsSystem, velocity: Vec3) {
-        system.get_body_interface().set_linear_velocity(self.body_id, velocity);
+    pub fn set_linear_velocity(&self, system: &impl BodySystem, velocity: Vec3) {
+        system.body_interface().set_linear_velocity(self.body_id, velocity);
     }
 
     /// Adds to the linear velocity (unit: m/s).
-    pub fn add_linear_velocity(&self, system: &PhysicsSystem, velocity: Vec3) {
-        system.get_body_interface().add_linear_velocity(self.body_id, velocity);
+    pub fn add_linear_velocity(&self, system: &impl BodySystem, velocity: Vec3) {
+        system.body_interface().add_linear_velocity(self.body_id, velocity);
     }
 
     /// Adds an impulse at the center of mass.
-    pub fn add_impulse(&self, system: &PhysicsSystem, impulse: Vec3) {
-        system.get_body_interface().add_impulse(self.body_id, impulse);
+    pub fn add_impulse(&self, system: &impl BodySystem, impulse: Vec3) {
+        system.body_interface().add_impulse(self.body_id, impulse);
     }
 
     /// Position and rotation of the body.
-    pub fn get_position_and_rotation(&self, system: &PhysicsSystem) -> (RVec3, Quat) {
-        system.get_body_interface().get_position_and_rotation(self.body_id)
+    pub fn get_position_and_rotation(&self, system: &impl BodySystem) -> (RVec3, Quat) {
+        system.body_interface().get_position_and_rotation(self.body_id)
     }
 
     /// Moves the body at once.
@@ -192,8 +192,8 @@ impl Character {
     }
 
     /// The position of the origin of the shape.
-    pub fn get_position(&self, system: &PhysicsSystem) -> RVec3 {
-        system.get_body_interface().get_position(self.body_id)
+    pub fn get_position(&self, system: &impl BodySystem) -> RVec3 {
+        system.body_interface().get_position(self.body_id)
     }
 
     /// Moves the body at once.
@@ -202,8 +202,8 @@ impl Character {
     }
 
     /// The rotation.
-    pub fn get_rotation(&self, system: &PhysicsSystem) -> Quat {
-        system.get_body_interface().get_rotation(self.body_id)
+    pub fn get_rotation(&self, system: &impl BodySystem) -> Quat {
+        system.body_interface().get_rotation(self.body_id)
     }
 
     /// Rotates the body at once.
@@ -212,18 +212,18 @@ impl Character {
     }
 
     /// The position of the center of mass.
-    pub fn get_center_of_mass_position(&self, system: &PhysicsSystem) -> RVec3 {
-        system.get_body_interface().get_center_of_mass_position(self.body_id)
+    pub fn get_center_of_mass_position(&self, system: &impl BodySystem) -> RVec3 {
+        system.body_interface().get_center_of_mass_position(self.body_id)
     }
 
     /// The transform of the origin of the shape.
-    pub fn get_world_transform(&self, system: &PhysicsSystem) -> RMat44 {
-        system.get_body_interface().get_world_transform(self.body_id)
+    pub fn get_world_transform(&self, system: &impl BodySystem) -> RMat44 {
+        system.body_interface().get_world_transform(self.body_id)
     }
 
     /// The shape in the world, for collision checks.
-    pub fn get_transformed_shape(&self, system: &PhysicsSystem) -> TransformedShape {
-        system.get_body_interface().get_transformed_shape(self.body_id)
+    pub fn get_transformed_shape(&self, system: &impl BodySystem) -> TransformedShape {
+        system.body_interface().get_transformed_shape(self.body_id)
     }
 
     /// Changes the shape, for example to crouch. When `max_penetration_depth` is less than `f32::MAX`, a shape that
@@ -256,7 +256,7 @@ impl Character {
     /// `base_offset`, see [`NarrowPhaseQuery::collide_shape`].
     pub fn check_collision(
         &self,
-        system: &PhysicsSystem,
+        system: &impl BodySystem,
         position: RVec3,
         rotation: Quat,
         movement_direction: Vec3,
@@ -281,7 +281,7 @@ impl Character {
     /// With the transform of the center of mass.
     fn collide(
         &self,
-        system: &PhysicsSystem,
+        system: &impl BodySystem,
         center_of_mass_transform: RMat44,
         movement_direction: Vec3,
         max_separation_distance: f32,
@@ -293,15 +293,16 @@ impl Character {
         settings.base.active_edge_mode = EActiveEdgeMode::CollideOnlyWithActive;
         settings.base.active_edge_movement_direction = movement_direction;
         settings.back_face_mode = EBackFaceMode::IgnoreBackFaces;
-        system.get_narrow_phase_query().collide_shape(
+        let (broad_phase_layer_filter, object_layer_filter) = system.default_filters(self.layer);
+        system.narrow_phase_query().collide_shape(
             shape,
             Vec3::one(),
             center_of_mass_transform,
             &settings,
             base_offset,
             collector,
-            &system.get_default_broad_phase_layer_filter(self.layer),
-            &system.get_default_layer_filter(self.layer),
+            &broad_phase_layer_filter,
+            &object_layer_filter,
             &OtherBodies(self.body_id),
             ShapeFilterArg::default(),
         );
@@ -310,30 +311,28 @@ impl Character {
     /// Where the body is now, with the velocity of the body as movement direction.
     fn check_collision_here(
         &self,
-        system: &PhysicsSystem,
+        system: &impl BodySystem,
         shape: &Shape,
         max_separation_distance: f32,
         base_offset: RVec3,
         collector: &mut CollideShapeCollector,
     ) {
-        let (transform, velocity) = {
-            let Some(lock) = system.get_body_lock_interface().read(self.body_id) else { return };
-            let body = lock.body();
+        let body = system.body_interface().read("Character::check_collision", self.body_id, None, |body| {
             // The center of mass of the new shape can be elsewhere
             let offset = shape.get_center_of_mass() - self.base.shape.get_center_of_mass();
-            (body.get_center_of_mass_transform().pre_translated(offset), body.get_linear_velocity())
-        };
+            Some((body.get_center_of_mass_transform().pre_translated(offset), body.get_linear_velocity()))
+        });
+        let Some((transform, velocity)) = body else { return };
         self.collide(system, transform, velocity, max_separation_distance, shape, base_offset, collector);
     }
 
     /// Finds the ground. Call it after each [`PhysicsSystem::update`]. The character stands on something that is at most
     /// `max_separation_distance` away.
-    pub fn post_simulation(&mut self, system: &PhysicsSystem, max_separation_distance: f32) {
-        let (position, rotation, velocity) = {
-            let Some(lock) = system.get_body_lock_interface().read(self.body_id) else { return };
-            let body = lock.body();
-            (body.get_position(), body.get_rotation(), body.get_linear_velocity())
-        };
+    pub fn post_simulation(&mut self, system: &impl BodySystem, max_separation_distance: f32) {
+        let body = system.body_interface().read("Character::post_simulation", self.body_id, None, |body| {
+            Some((body.get_position(), body.get_rotation(), body.get_linear_velocity()))
+        });
+        let Some((position, rotation, velocity)) = body else { return };
 
         // The hit with the normal that is the most up, the first of equal ones
         let up = self.base.up;
@@ -357,8 +356,7 @@ impl Character {
         (base.ground_body_id, base.ground_sub_shape_id) = (body_id, sub_shape_id);
         (base.ground_position, base.ground_normal) = (ground_position, ground_normal);
 
-        if let Some(lock) = system.get_body_lock_interface().read(body_id) {
-            let body = lock.body();
+        let found = system.body_interface().read("Character::post_simulation", body_id, false, |body| {
             let inverse = RMat44::inverse_rotation_translation(rotation, position);
             let local = Vec3::from(inverse * ground_position);
             base.ground_state = if base.get_supporting_volume().signed_distance(local) > 0.0 {
@@ -371,7 +369,9 @@ impl Character {
             base.ground_material = body.get_shape().get_material(sub_shape_id);
             base.ground_velocity = body.get_point_velocity(ground_position);
             base.ground_user_data = body.get_user_data();
-        } else {
+            true
+        });
+        if !found {
             base.ground_state = EGroundState::InAir;
             base.ground_material = default_physics_material().clone();
             base.ground_velocity = Vec3::zero();
@@ -380,22 +380,22 @@ impl Character {
     }
 
     /// The settings that make a character like this one. `None` when the body is destroyed, which C++ does not allow.
-    pub fn get_character_settings(&self, system: &PhysicsSystem) -> Option<CharacterSettings> {
-        let lock = system.get_body_lock_interface().read(self.body_id)?;
-        let body = lock.body();
-        Some(CharacterSettings {
-            base: CharacterBaseSettings {
-                up: self.base.up,
-                supporting_volume: self.base.get_supporting_volume(),
-                max_slope_angle: acos(self.base.get_cos_max_slope_angle()),
-                enhanced_internal_edge_removal: body.get_enhanced_internal_edge_removal(),
-                shape: Some(self.base.shape.clone()),
-            },
-            layer: self.layer,
-            mass: 1.0 / body.get_inverse_mass_unchecked(),
-            friction: body.get_friction(),
-            gravity_factor: body.get_gravity_factor(),
-            allowed_dofs: body.get_allowed_dofs(),
+    pub fn get_character_settings(&self, system: &impl BodySystem) -> Option<CharacterSettings> {
+        system.body_interface().read("Character::get_character_settings", self.body_id, None, |body| {
+            Some(CharacterSettings {
+                base: CharacterBaseSettings {
+                    up: self.base.up,
+                    supporting_volume: self.base.get_supporting_volume(),
+                    max_slope_angle: acos(self.base.get_cos_max_slope_angle()),
+                    enhanced_internal_edge_removal: body.get_enhanced_internal_edge_removal(),
+                    shape: Some(self.base.shape.clone()),
+                },
+                layer: self.layer,
+                mass: 1.0 / body.get_inverse_mass_unchecked(),
+                friction: body.get_friction(),
+                gravity_factor: body.get_gravity_factor(),
+                allowed_dofs: body.get_allowed_dofs(),
+            })
         })
     }
 }

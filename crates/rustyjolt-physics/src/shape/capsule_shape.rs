@@ -37,13 +37,24 @@ impl CapsuleShapeSettings {
             radius,
         }
     }
+
+    /// If the radius is positive and the half height is not negative. C++: `CapsuleShapeSettings::IsValid`.
+    pub fn is_valid(&self) -> bool {
+        self.radius > 0.0 && self.half_height_of_cylinder >= 0.0
+    }
+
+    /// If the capsule has no height, so that [`create`](ShapeSettings::create) makes a [`SphereShape`]. C++:
+    /// `CapsuleShapeSettings::IsSphere`.
+    pub fn is_sphere(&self) -> bool {
+        self.half_height_of_cylinder == 0.0
+    }
 }
 
 impl ShapeSettings for CapsuleShapeSettings {
     fn create(&self) -> ShapeResult {
         self.base.base.cached(|| {
             // Without a height it is a sphere
-            if self.radius > 0.0 && self.half_height_of_cylinder == 0.0 {
+            if self.is_valid() && self.is_sphere() {
                 let settings = SphereShapeSettings { base: self.base.clone(), radius: self.radius };
                 return SphereShape::from_settings(&settings).map(Shape::from);
             }

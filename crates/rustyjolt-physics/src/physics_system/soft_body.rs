@@ -133,7 +133,7 @@ fn finalize(world: &StepWorld, step: &Step) {
     let (mut moved, mut can_sleep) = (Vec::with_capacity(BODIES_BATCH), Vec::with_capacity(BODIES_BATCH));
     for update in step.soft_bodies() {
         for &(body, linear, angular) in update.get_velocity_changes() {
-            context.add_linear_and_angular_velocity(body, linear, angular);
+            context.body_interface().add_linear_and_angular_velocity(body, linear, angular);
         }
         world.bodies().get_step(update.body_id.get_index()).move_soft_body(update.get_delta_position());
         moved.push(update.body_id);

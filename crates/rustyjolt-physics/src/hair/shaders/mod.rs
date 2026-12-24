@@ -349,6 +349,7 @@ pub const HAIR_SHADERS: [CpuShader; 15] = [
 ];
 
 /// Makes the shaders of hair known to the CPU backend.
+/// C++: `RegisterHair`.
 pub fn hair_register_shaders(system: &mut ComputeSystemCPU) {
     HAIR_SHADERS.into_iter().for_each(|shader| system.register_shader(shader));
 }
