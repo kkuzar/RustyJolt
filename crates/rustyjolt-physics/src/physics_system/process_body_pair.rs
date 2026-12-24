@@ -86,7 +86,7 @@ pub fn process_body_pair(world: &StepWorld, writer: &mut ContactWriter, manifold
 pub fn default_sim_collide_body_vs_body(
     body1: BodyRef,
     body2: BodyRef,
-    center_of_mass_transforms: [Mat44; 2],
+    [transform1, transform2]: [&Mat44; 2], // A copy would wait for the stores of the caller
     settings: &mut CollideShapeSettings,
     collector: &mut CollideShapeCollector,
     shape_filter: ShapeFilterArg,
@@ -97,7 +97,7 @@ pub fn default_sim_collide_body_vs_body(
     } else {
         CollisionDispatch::collide_shape_vs_shape
     };
-    let ([transform1, transform2], id) = (&center_of_mass_transforms, SubShapeIDCreator::default());
+    let id = SubShapeIDCreator::default();
     let (shape1, shape2, scale) = (body1.get_shape(), body2.get_shape(), Vec3::one());
     collide(shape1, shape2, scale, scale, transform1, transform2, id, id, settings, collector, shape_filter);
 }
