@@ -37,6 +37,17 @@ pub enum PhysicsSceneError {
     Constraint(usize),
 }
 
+impl std::fmt::Display for PhysicsSceneError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Body(error) => write!(f, "body: {error}"),
+            Self::Constraint(index) => write!(f, "constraint {index} is not valid"),
+        }
+    }
+}
+
+impl std::error::Error for PhysicsSceneError {}
+
 /// The creation settings of a set of bodies, constraints and soft bodies.
 ///
 /// Read it from an object stream with [`read_object_complete`](rustyjolt_stream::read_object_complete):

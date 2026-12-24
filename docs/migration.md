@@ -23,7 +23,7 @@ For people who know Jolt. The details are in the documentation of each type (`ca
 
 ## Errors
 
-C++ `Result` types and failed calls are `Result` or `Option`. A getter with a bad ID returns a default value, as in C++.
+C++ `Result` types and failed calls are `Result` or `Option`. The error types implement `std::error::Error`, so `?` works. A getter with a bad ID returns a default value, as in C++.
 
 ```rust
 # use rustyjolt_physics::*;
