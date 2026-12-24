@@ -9,6 +9,7 @@ import HashTable
 import LargeIslandSplitter
 import QuadTree
 import Sorting
+import TriangleTree
 import UnionFind
 
 /-! `Vectors.lean <name>` prints the file with this name in `proofs/vectors`, for the tests `lean_vectors.rs`. -/
@@ -308,6 +309,61 @@ def constraints : IO Unit := do
       let name := if k = 1 then s!"warm {numbers [3 / 4]}" else "solve"
       IO.println s!"{name} = {numbers (vector point.total ++ velocities point.velocities)}"
 
+/-- The corners of a triangle: anywhere, all the same, far away, or in a row in which each distance is twice the one before. -/
+def corners (style i : Nat) (r : Nat → Nat) : List (Int × Int × Int) :=
+  let small := fun k => (r k % 19 : Int)
+  match style with
+  | 0 => [0, 3, 6].map fun k => (r 9 % 200 - 100 + small k, r 10 % 200 - 100 + small (k + 1), r 11 % 200 - 100 + small (k + 2))
+  | 1 => [(5, -1, 0), (8, 1, 0), (8, 0, 0)] -- f32 rounds the mean of 13 such centroids up, so all go to the left
+  | 2 => [0, 3, 6].map fun k => (r k % 60000 - 30000, r (k + 1) % 60000 - 30000, r (k + 2) % 60000 - 30000)
+  | _ => [(2 ^ i, 0, 0), (2 ^ i, 1, 0), (2 ^ i, 0, 1)]
+
+/-- `find_split_mean`. `sum` gives 3 times the centroid of a triangle. -/
+def meanSplit (sum : Nat → Fin 3 → Int) (l : List Nat) : Option (Nat → Bool) :=
+  let n : Int := l.length
+  let total := fun d => (l.map (sum · d)).sum
+  let deviation := fun d => n * (l.map fun i => sum i d ^ 2).sum - total d ^ 2
+  let (x, y, z) := (deviation 0, deviation 1, deviation 2)
+  let d : Fin 3 := if x > y then if z > x then 2 else 0 else if z > y then 2 else 1
+  let total := total d
+  some fun i => decide (n * sum i d < total)
+
+/-- All visits of a walk that skips nothing: a node with its place on the stack and the boxes of its children, or a leaf. -/
+def visitTexts (place : Nat) : TriangleTree.Quad → List String
+  | .absent => []
+  | .leaf l => [words l]
+  | .node box child =>
+    s!"{place}: {" ".intercalate (TriangleTree.kids.map fun k => boxText (box k))}" ::
+      TriangleTree.kids.reverse.flatMap fun k => visitTexts (place + k.val) (child k)
+
+/-- `case <triangles per leaf> <the 9 coordinates of each triangle>`, then `= <visits>` and
+`? <box> <triangles of each leaf that the query visits>`. If only some centroids were on the mean, the rounding of f32
+would decide where they go: no list here has that. -/
+def triangleTrees : IO Unit := do
+  for (most, n, style, seed) in
+      [(1, 1, 0, 1), (1, 5, 0, 2), (4, 60, 0, 3), (1, 45, 0, 4), (8, 130, 0, 5), (2, 13, 1, 6), (3, 50, 2, 7), (1, 16, 3, 8)] do
+    let numbers := (randoms 65536 (12 * n + 60) seed).toArray
+    let triangles := (List.range n).toArray.map fun i => corners style i fun k => numbers.getD (12 * i + k) 0
+    let axis := fun (d : Fin 3) (v : Int × Int × Int) => [v.1, v.2.1, v.2.2].getD d.val 0
+    let values := fun i d => (triangles.getD i []).map (axis d)
+    let boxes := (List.range n).toArray.map fun i =>
+      let low := fun d => (values i d).foldl min 1000000
+      let high := fun d => (values i d).foldl max (-1000000)
+      (⟨low 0, low 1, low 2, high 0, high 1, high 2⟩ : QuadTree.Box)
+    let boxOf := fun i => boxes.getD i TriangleTree.nothing
+    let texts := triangles.toList.map fun t => ",".intercalate (t.map fun v => s!"{v.1},{v.2.1},{v.2.2}")
+    printLine "case" (toString most :: texts)
+    let some tree := TriangleTree.tree (meanSplit fun i d => (values i d).sum) most boxOf TriangleTree.packHalf n
+      | throw (.userError "too deep")
+    IO.println s!"= {"|".intercalate (visitTexts 0 tree)}"
+    for q in List.range 10 do
+      let r := fun k => (numbers.getD (12 * n + 6 * q + k) 0 : Int)
+      let scale : Int := if style < 2 then 1 else 200
+      let q : QuadTree.Box := ⟨(r 0 % 200 - 120) * scale, (r 1 % 200 - 150) * scale, (r 2 % 200 - 150) * scale,
+        (r 0 % 200 - 120 + r 3 % 90) * scale, (r 1 % 200 - 150 + r 4 % 200) * scale, (r 2 % 200 - 150 + r 5 % 200) * scale⟩
+      let found := TriangleTree.walk (TriangleTree.hits fun b => decide (q.overlaps b)) tree
+      IO.println s!"? {boxText q} {"|".intercalate (found.map words)}"
+
 def main : List String → IO Unit
   | ["large_island_splitter"] => batches
   | ["islands"] => islands
@@ -316,4 +372,5 @@ def main : List String → IO Unit
   | ["sorts"] => sorts
   | ["hash_table"] => hashTables
   | ["free_list"] => freeLists
+  | ["triangle_tree"] => triangleTrees
   | _ => throw (.userError "usage: Vectors.lean <name of a file in proofs/vectors>")

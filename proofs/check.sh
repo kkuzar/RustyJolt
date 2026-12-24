@@ -34,7 +34,7 @@ if [[ ${1:-} != --bless ]]; then
     vectors=$tmp/vectors
     mkdir "$vectors"
 fi
-for name in constraints free_list hash_table islands large_island_splitter quad_tree sorts; do
+for name in constraints free_list hash_table islands large_island_splitter quad_tree sorts triangle_tree; do
     lake env lean --run Vectors.lean "$name" > "$vectors/$name.txt"
 done
 diff -r ../vectors "$vectors"

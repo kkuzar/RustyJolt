@@ -84,7 +84,6 @@ not_proved = [
     "That a query finds a body only once: the vectors look at this.",
     "Rays: nothing is proved separately for them, and not that their float test ray_aabox4 misses no box.",
     "cast with its order and early out, find_colliding_pairs, the number of nodes, errors, add_bodies_abort and discard_update.",
-    "The static triangle tree (AABBTreeBuilder and TriangleTree). Kani proves only that the bounds of one node are rounded outwards.",
 ]
 
 [[model.theorem]]
@@ -98,6 +97,64 @@ claim = "A query finds each body in the tree whose box touches what it looks for
 [[model.theorem]]
 name = "QuadTree.box_query_finds"
 claim = "collide_aabox finds each body whose box overlaps."
+
+[[model]]
+file = "proofs/lean/TriangleTree.lean"
+of = "crates/rustyjolt-geometry/src/aabb_tree"
+functions = [
+    "SplitterState::split, without the choice of the split",
+    "AABBTreeBuilder::build and get_4_children",
+    "TriangleTree::new: which nodes, boxes and leaves it writes",
+    "TriangleTree::continue_walk, ChildrenToVisit::from_hits",
+]
+link = "crates/rustyjolt-geometry/tests/lean_vectors.rs compares 8 trees of the Mean splitter, with the places on the stack, and 80 box queries with proofs/vectors/triangle_tree.txt"
+assumptions = [
+    "never_smaller: packing a box as half floats and reading it again never makes it smaller. Kani proves this for encode_node and decode_node and all finite floats (triangle_tree_node_bounds). The model proves it only for its own packing of whole numbers.",
+    "A coordinate is a whole number, so there is no NaN. The splitter can choose any split, also none, so the theorems are for Binning and Mean.",
+    "The mesh has a triangle, and a leaf may have at least one: TriangleTree::new gives an error otherwise.",
+    "For stack_fits and walk_ends: the tree has at most 42 levels of nodes. boxes_contain proves this for new; decode_nodes tests it for saved bytes, which is not in the model.",
+    "For the queries: the test misses no box that touches what the query looks for, and the walk does not stop early.",
+]
+not_proved = [
+    "How find_split_binning and find_split_mean choose. The vectors compare only Mean, and the golden file geom.triangle_tree compares both with C++.",
+    "The bytes: offsets, properties, block IDs, and decode_nodes. A node in the model contains its children. Kani proves the packing of the properties.",
+    "The triangles in a leaf: their vertices are rounded when they are packed, so a triangle can go a little out of its box. That a hit in a visited leaf is found is not proved.",
+    "Rays and casts: that their float tests miss no box, from_distances, and that should_visit_node drops only what is too far. stack_fits holds for them too.",
+    "When new gives TooDeep: only that no tree is deeper than the limit.",
+    "That a query visits a leaf only once: the vectors look at this.",
+]
+
+[[model.theorem]]
+name = "TriangleTree.each_triangle_once"
+claim = "In the tree that new makes, each triangle is in exactly one leaf, once, and each leaf has 1 to the maximum number of triangles."
+
+[[model.theorem]]
+name = "TriangleTree.builder_boxes_contain"
+claim = "In the tree of AABBTreeBuilder, the box of a node contains the boxes of both children, and the box of a leaf those of its triangles."
+
+[[model.theorem]]
+name = "TriangleTree.boxes_contain"
+claim = "In the tree that new makes, the packed box of each child contains the boxes of all triangles below it, and there are at most 42 levels of nodes."
+
+[[model.theorem]]
+name = "TriangleTree.stack_fits"
+claim = "In a tree of at most 42 levels, the 4 places that a node needs are always inside the 128 places, for any order of the visits and any nodes that the visitor drops."
+
+[[model.theorem]]
+name = "TriangleTree.walk_ends"
+claim = "In such a tree, a walk that does not stop early ends, and visits the same leaves in the same order as a recursion without a stack."
+
+[[model.theorem]]
+name = "TriangleTree.query_finds"
+claim = "A walk visits the leaf of each triangle whose box touches what the query looks for."
+
+[[model.theorem]]
+name = "TriangleTree.box_query_finds"
+claim = "A walk with aabox4_vs_box visits the leaf of each triangle whose box overlaps."
+
+[[model.theorem]]
+name = "TriangleTree.packHalf_contains"
+claim = "The packing that the vectors use, for whole numbers up to 65504, never makes a box smaller."
 
 [[model]]
 file = "proofs/lean/Constraints.lean"
