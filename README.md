@@ -8,7 +8,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 - The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
 - Not there yet: bindings for other languages, a window with graphics, a GPU backend for compute shaders.
 - Rust 1.93 or newer.
-- On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler (LLVM 22.1.2) gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag.
+- On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
 Start with the example in the documentation of `rustyjolt-physics` (`cargo doc --open`) or run `cargo run -p rustyjolt-physics --example hello_world`. If you know Jolt, read [docs/migration.md](docs/migration.md).
 
