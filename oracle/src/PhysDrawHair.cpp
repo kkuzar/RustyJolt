@@ -10,7 +10,7 @@ namespace { // Other files have types and functions with these names
 
 void sDraw(In &i, Out &o)
 {
-	Logger renderer;
+	DrawLogger renderer;
 	static Ref<ComputeSystem> compute_system = []() {
 		Ref<ComputeSystem> s = CreateComputeSystemCPU().Get();
 		HairRegisterShaders(static_cast<ComputeSystemCPU *>(s.GetPtr()));

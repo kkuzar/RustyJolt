@@ -36,7 +36,7 @@ struct Random
 
 void sDraw(In &i, Out &o)
 {
-	Logger renderer;
+	DrawLogger renderer;
 	Random random { uint32(i.Int(0, 1 << 30)) };
 	bool large = i.Int(0, 3) == 0;
 	uint32 bits = uint32(i.Int(0, 4095));

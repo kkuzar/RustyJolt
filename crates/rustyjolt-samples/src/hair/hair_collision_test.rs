@@ -6,7 +6,7 @@
 use crate::hair::Simulation;
 use crate::{Error, PreUpdateParams, Sample, SampleContext, Setting, Value, layers};
 use rustyjolt_math::{Float3, JPH_PI, Mat44, Quat, RVec3, Vec3};
-use rustyjolt_physics::hair::{Gradient, HairSettings, Material, SStrand, SVertex};
+use rustyjolt_physics::hair::{Gradient, HairDrawSettings, HairSettings, Material, SStrand, SVertex};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -70,6 +70,11 @@ impl Sample for HairCollisionTest {
     }
 
     fn pre_physics_update(&mut self, context: &mut SampleContext, params: &PreUpdateParams) {
+        if let Some(simulation) = &self.simulation {
+            let settings = HairDrawSettings { draw_orientations: true, ..Default::default() };
+            simulation.draw(&settings, context);
+        }
+
         // Set moving body velocity
         self.frame += 1;
         let (linear, angular) = if self.rotating {
