@@ -45,7 +45,6 @@ impl BroadPhaseTest {
 
             let layer = if random.bits().is_multiple_of(10) { layers::MOVING } else { layers::NON_MOVING };
             let shape = BoxShape::new(b.get_extent(), 0.0, None)?;
-            #[allow(clippy::useless_conversion)]
             let position = RVec3::from(b.get_center());
             let settings = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Dynamic, layer);
             let body = Body::new(&settings, &Layers)?;

@@ -6,7 +6,7 @@
 use super::create_rig::add_ragdoll;
 use super::ragdoll_loader::{self, EConstraintOverride, read_human};
 use crate::{Error, PreUpdateParams, Sample, SampleContext, layers};
-use rustyjolt_math::{Quat, RVec3, Real, Vec3};
+use rustyjolt_math::{Quat, RMat44, RVec3, Real, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::sync::Arc;
@@ -77,8 +77,13 @@ impl AnimatedRig {
     }
 
     /// Goes to the pose of the next frame.
-    fn drive(&mut self, context: &SampleContext, delta_time: f32) {
-        // C++ draws the pose of the old time here, which the ragdoll should have reached
+    fn drive(&mut self, context: &SampleContext, params: &PreUpdateParams) {
+        let delta_time = params.delta_time;
+
+        // Sample previous pose and draw it (ragdoll should have achieved this position)
+        self.animation.sample(self.time, &mut self.pose);
+        self.pose.calculate_joint_matrices();
+        self.pose.draw(&params.pose_draw_settings, &*context.renderer, RMat44::identity());
 
         // Update time
         self.time += delta_time;
@@ -111,7 +116,7 @@ impl Sample for KinematicRigTest {
 
     fn pre_physics_update(&mut self, context: &mut SampleContext, params: &PreUpdateParams) {
         let Some(rig) = &mut self.0 else { return };
-        rig.drive(context, params.delta_time);
+        rig.drive(context, params);
     }
 
     fn save_state(&self, _: &SampleContext, stream: &mut StateRecorder) -> std::io::Result<()> {
@@ -139,7 +144,7 @@ impl Sample for SoftKeyframedRigTest {
     fn pre_physics_update(&mut self, context: &mut SampleContext, params: &PreUpdateParams) {
         let Some(rig) = &mut self.0 else { return };
         // Drive the ragdoll by setting velocities
-        rig.drive(context, params.delta_time);
+        rig.drive(context, params);
 
         // Cancel gravity that will be applied in the next step
         rig.ragdoll.add_linear_velocity(&context.system, context.system.get_gravity() * params.delta_time);

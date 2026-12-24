@@ -110,13 +110,16 @@ impl Sample for SkeletonMapperTest {
         rig.calculate_ragdoll_pose(self.time);
         rig.ragdoll.drive_to_pose_using_motors(&context.system, &rig.ragdoll_pose);
 
-        // Draw animated skeleton. C++ also draws each of the three poses, before its text
+        // Draw animated skeleton
+        let draw_pose = |pose: &SkeletonPose, offset| pose.draw(&params.pose_draw_settings, &*context.renderer, offset);
         let draw_text = |position, text| context.renderer.draw_text_3d(position, text, Color::WHITE, 0.2);
         let animated = rig.animated_pose.root_offset + rig.animated_pose.joint_matrices[0].get_translation();
+        draw_pose(&rig.animated_pose, RMat44::identity());
         draw_text(animated, "Animated");
 
         // Draw mapped skeleton
         let offset = RMat44::translation(RVec3::new(1.0, 0.0, 0.0));
+        draw_pose(&rig.ragdoll_pose, offset);
         draw_text(offset * animated, "Reverse Mapped");
 
         // Get ragdoll pose in model space
@@ -135,6 +138,7 @@ impl Sample for SkeletonMapperTest {
         rig.ragdoll_to_animated.map(&pose1_model, &pose2_local, &mut pose2_world.joint_matrices);
 
         // Draw mapped pose
+        draw_pose(&pose2_world, offset);
         draw_text(offset * pose2_world.joint_matrices[1].get_translation(), "Mapped");
     }
 

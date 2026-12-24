@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#include "Oracle.h"
+#include "DrawLogger.h"
 #include "OffsetShape.h"
-#include <Jolt/Core/StreamWrapper.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Constraints/ConeConstraint.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
@@ -19,65 +18,9 @@
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/Renderer/DebugRendererRecorder.h>
-#include <sstream>
+#include <limits>
 
 namespace { // Other files have types and functions with these names
-
-/// A recorder, and beside its bytes what it does not record: the bounds and the LOD scale of a geometry, and the texts
-class Logger : public DebugRenderer
-{
-public:
-	Logger()												{ Initialize(); Take(); mExtra.clear(); }
-
-	virtual void	DrawLine(RVec3Arg inFrom, RVec3Arg inTo, ColorArg inColor) override { mRecorder.DrawLine(inFrom, inTo, inColor); }
-	virtual void	DrawTriangle(RVec3Arg inV1, RVec3Arg inV2, RVec3Arg inV3, ColorArg inColor, ECastShadow inCastShadow) override { mRecorder.DrawTriangle(inV1, inV2, inV3, inColor, inCastShadow); }
-	virtual Batch	CreateTriangleBatch(const Triangle *inTriangles, int inTriangleCount) override { return Base().CreateTriangleBatch(inTriangles, inTriangleCount); }
-	virtual Batch	CreateTriangleBatch(const Vertex *inVertices, int inVertexCount, const uint32 *inIndices, int inIndexCount) override { return Base().CreateTriangleBatch(inVertices, inVertexCount, inIndices, inIndexCount); }
-
-	virtual void	DrawText3D(RVec3Arg inPosition, const string_view &inString, ColorArg inColor, float inHeight) override
-	{
-		sPush(mExtra, inPosition);
-		sPush(mExtra, inColor.mU32);
-		sPush(mExtra, inHeight);
-		for (char c : inString)
-			mExtra.push_back(uint32(uint8(c)));
-	}
-
-	virtual void	DrawGeometry(RMat44Arg inModelMatrix, const AABox &inWorldSpaceBounds, float inLODScaleSq, ColorArg inModelColor, const GeometryRef &inGeometry, ECullMode inCullMode, ECastShadow inCastShadow, EDrawMode inDrawMode) override
-	{
-		// The minimum and maximum of NEON order -0 before 0, those of SSE do not
-		AABox &bounds = const_cast<Geometry *>(inGeometry.GetPtr())->mBounds;
-		bounds.mMin += Vec3::sZero();
-		bounds.mMax += Vec3::sZero();
-		AABox world = inWorldSpaceBounds;
-		world.mMin += Vec3::sZero();
-		world.mMax += Vec3::sZero();
-		sPush(mExtra, world.mMin);
-		sPush(mExtra, world.mMax);
-		sPush(mExtra, inLODScaleSq);
-		mRecorder.DrawGeometry(inModelMatrix, inWorldSpaceBounds, inLODScaleSq, inModelColor, inGeometry, inCullMode, inCastShadow, inDrawMode);
-	}
-
-	std::string		Take()									{ std::string bytes = mData.str(); mData.str({}); return bytes; }
-
-	/// The end of a frame and what was drawn since the last call
-	void			Result(Out &o)
-	{
-		mRecorder.EndFrame();
-		std::string bytes = Take();
-		o(uint32(bytes.size()), uint64(HashBytes(bytes.data(), uint(bytes.size()))), uint64(HashBytes(mExtra.data(), uint(4 * mExtra.size()))));
-		mExtra.clear();
-	}
-
-private:
-	DebugRenderer &	Base()									{ return mRecorder; }
-
-	std::ostringstream		mData;
-	StreamOutWrapper		mStream { mData };
-	DebugRendererRecorder	mRecorder { mStream };
-	Words					mExtra;
-};
 
 struct Layers final : BroadPhaseLayerInterface
 {
@@ -98,7 +41,7 @@ struct World
 					World()														{ mSystem.Init(2, 0, 1, 1, mLayers, mObjectVsBroadPhase, mObjectPairs); }
 };
 
-Body *sBody(In &i, World &inWorld)
+BodyCreationSettings sBodySettings(In &i)
 {
 	int kind = i.Int(0, 2);
 	Vec3 half_extent = i.V3(0.5f, 1.5f);
@@ -109,7 +52,12 @@ Body *sBody(In &i, World &inWorld)
 	BodyCreationSettings b(sOffsetShape(kind, half_extent), RVec3(position), rotation, EMotionType::Dynamic, 0);
 	b.mLinearVelocity = linear;
 	b.mAngularVelocity = angular;
-	return inWorld.mSystem.GetBodyInterface().CreateBody(b);
+	return b;
+}
+
+Body *sBody(In &i, World &inWorld)
+{
+	return inWorld.mSystem.GetBodyInterface().CreateBody(sBodySettings(i));
 }
 
 /// A point, in the space of the settings
@@ -128,8 +76,21 @@ void sAxes(In &i, Vec3 &outAxis, Vec3 &outNormal)
 EConstraintSpace sSpace(In &i)							{ return EConstraintSpace(i.Int(0, 1)); }
 EMotorState sMotorState(In &i)							{ return EMotorState(i.Int(0, 3)); }
 
-/// Draws a constraint between two new bodies, or one of them and the world, after the setup of a step. Then a second
-/// frame, so that the caches of the renderer are used.
+/// Two frames, so that the caches of the renderer are used
+void sFrames(Out &o, TwoBodyConstraint &c)
+{
+	DrawLogger logger;
+	c.DrawConstraint(&logger);
+	c.DrawConstraintLimits(&logger);
+	c.DrawConstraintReferenceFrame(&logger);
+	logger.Result(o);
+	logger.NextFrame();
+	c.DrawConstraintLimits(&logger);
+	c.DrawConstraint(&logger);
+	logger.Result(o);
+}
+
+/// Draws a constraint between two new bodies, or one of them and the world, after the setup of a step
 template <class FillSettings, class SetUp>
 void sDraw(In &i, Out &o, FillSettings inFill, SetUp inSetUp, int inMaxFixed = 4)
 {
@@ -142,18 +103,8 @@ void sDraw(In &i, Out &o, FillSettings inFill, SetUp inSetUp, int inMaxFixed = 4
 	auto c = Ref(static_cast<TwoBodyConstraint *>(settings.Create(*b1, *b2)));
 	inSetUp(i, *c);
 	c->SetupVelocityConstraint(1.0f / 60.0f);
-
-	Logger logger;
-	c->DrawConstraint(&logger);
-	c->DrawConstraintLimits(&logger);
-	c->DrawConstraintReferenceFrame(&logger);
-	logger.Result(o);
-	logger.NextFrame();
-	c->DrawConstraintLimits(&logger);
-	c->DrawConstraint(&logger);
-	logger.Result(o);
+	sFrames(o, *c);
 }
-
 void sNothing(In &, TwoBodyConstraint &) { }
 
 void sPointCase(In &i, Out &o)
@@ -376,9 +327,123 @@ void sPathCase(In &i, Out &o)
 	});
 }
 
+// The edges of the conditions of the drawing, which random values do not hit
+
+/// Friction and velocity motors without a position motor, on a free and on a limited rotation
+void sSixDofMotorsCase(In &i, Out &o)
+{
+	using EAxis = SixDOFConstraintSettings::EAxis;
+	sDraw(i, o, [](In &i) {
+		SixDOFConstraintSettings s;
+		s.mSpace = sSpace(i);
+		s.mPosition1 = sPoint(i);
+		s.mPosition2 = sPoint(i);
+		bool limited = i.Int(0, 1) != 0;
+		for (int a = EAxis::RotationX; a <= EAxis::RotationZ; ++a)
+		{
+			if (limited)
+				s.SetLimitedAxis(EAxis(a), -1.0f, 1.0f);
+			s.mMaxFriction[a] = float(i.Int(0, 1));
+		}
+		return s;
+	}, [](In &i, TwoBodyConstraint &c) {
+		SixDOFConstraint &six_dof = static_cast<SixDOFConstraint &>(c);
+		for (int a = EAxis::RotationX; a <= EAxis::RotationZ; ++a)
+			six_dof.SetMotorState(EAxis(a), EMotorState(i.Int(0, 1)));
+		six_dof.SetTargetAngularVelocityCS(i.V3(-3, 3));
+		six_dof.SetTargetOrientationCS(i.Rot());
+	});
+}
+
+/// Two equal bodies and points, so that the length is 0, the same as a limit or below it
+void sDistanceEdgesCase(In &i, Out &o)
+{
+	World world;
+	BodyCreationSettings b = sBodySettings(i);
+	Body *b1 = world.mSystem.GetBodyInterface().CreateBody(b);
+	Body *b2 = world.mSystem.GetBodyInterface().CreateBody(b);
+	DistanceConstraintSettings s;
+	s.mSpace = EConstraintSpace::LocalToBodyCOM;
+	s.mMinDistance = float(i.Int(0, 1));
+	s.mMaxDistance = s.mMinDistance + float(i.Int(0, 1));
+	auto c = Ref(static_cast<TwoBodyConstraint *>(s.Create(*b1, *b2)));
+	c->SetupVelocityConstraint(1.0f / 60.0f);
+	sFrames(o, *c);
+}
+
+/// The length is the minimum or the maximum length
+void sPulleyEdgesCase(In &i, Out &o)
+{
+	sDraw(i, o, [](In &i) {
+		PulleyConstraintSettings s;
+		s.mSpace = EConstraintSpace::LocalToBodyCOM;
+		s.mBodyPoint1 = sPoint(i);
+		s.mBodyPoint2 = sPoint(i);
+		s.mFixedPoint1 = sPoint(i);
+		s.mFixedPoint2 = sPoint(i);
+		return s;
+	}, [](In &i, TwoBodyConstraint &c) {
+		PulleyConstraint &pulley = static_cast<PulleyConstraint &>(c);
+		float length = pulley.GetCurrentLength();
+		int kind = i.Int(0, 2);
+		pulley.SetLength(kind == 2? 0.0f : length, kind == 0? length + 1.0f : length);
+	});
+}
+
+/// Limits of a full turn are no limits
+void sHingeEdgesCase(In &i, Out &o)
+{
+	sDraw(i, o, [](In &i) {
+		HingeConstraintSettings s;
+		s.mSpace = sSpace(i);
+		s.mPoint1 = sPoint(i);
+		s.mPoint2 = sPoint(i);
+		sAxes(i, s.mHingeAxis1, s.mNormalAxis1);
+		sAxes(i, s.mHingeAxis2, s.mNormalAxis2);
+		s.mLimitsMin = i.Int(0, 1) != 0? -JPH_PI : -1.0f;
+		s.mLimitsMax = i.Int(0, 1) != 0? JPH_PI : 1.0f;
+		return s;
+	}, sNothing);
+}
+
+/// A line along the x axis whose end is a sum of the steps of `DrawPath`, or whose closest point is not a number
+class LinePath final : public PathConstraintPath
+{
+public:
+	float			mEnd = 0.0f;
+	bool			mNaN = false;
+
+	virtual float	GetPathMaxFraction() const override									{ return mEnd; }
+	virtual float	GetClosestPoint(Vec3Arg, float) const override						{ return mNaN? numeric_limits<float>::quiet_NaN() : 0.0f; }
+	virtual void	GetPointOnPath(float inFraction, Vec3 &outPosition, Vec3 &outTangent, Vec3 &outNormal, Vec3 &outBinormal) const override
+	{
+		outPosition = Vec3(inFraction, 0, 0);
+		outTangent = Vec3::sAxisX();
+		outNormal = Vec3::sAxisY();
+		outBinormal = Vec3::sAxisZ();
+	}
+};
+
+void sPathEdgesCase(In &i, Out &o)
+{
+	sDraw(i, o, [](In &i) {
+		Ref<LinePath> path = new LinePath;
+		for (int n = i.Int(0, 5); n > 0; --n)
+			path->mEnd += 0.1f;
+		path->mNaN = i.Int(0, 1) != 0;
+		PathConstraintSettings s;
+		s.mPath = path;
+		s.mPathPosition = i.V3(-1, 1);
+		s.mPathRotation = i.Rot();
+		return s;
+	}, sNothing);
+}
+
 Register sRegister("phys.draw_constraints", {
 	{ "point", sPointCase }, { "fixed", sFixedCase }, { "cone", sConeCase }, { "distance", sDistanceCase },
 	{ "pulley", sPulleyCase }, { "gear", sGearCase }, { "rack_and_pinion", sRackAndPinionCase }, { "hinge", sHingeCase },
-	{ "slider", sSliderCase }, { "swing_twist", sSwingTwistCase }, { "six_dof", sSixDofCase }, { "path", sPathCase } });
+	{ "slider", sSliderCase }, { "swing_twist", sSwingTwistCase }, { "six_dof", sSixDofCase }, { "path", sPathCase },
+	{ "six_dof_motors", sSixDofMotorsCase }, { "distance_edges", sDistanceEdgesCase }, { "pulley_edges", sPulleyEdgesCase },
+	{ "hinge_edges", sHingeEdgesCase }, { "path_edges", sPathEdgesCase } });
 
 } // namespace

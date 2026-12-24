@@ -195,7 +195,7 @@ void sSwitches(uint32 inBits)
 	HeightFieldShape::sDrawTriangleOutlines = (inBits & 8) != 0;
 }
 
-void sDrawOnce(In &i, const Shape &inShape, RMat44Arg inMatrix, Vec3Arg inScale, Logger &ioRenderer)
+void sDrawOnce(In &i, const Shape &inShape, RMat44Arg inMatrix, Vec3Arg inScale, DrawLogger &ioRenderer)
 {
 	uint32 switches = uint32(i.Int(0, 15));
 	Color color(i.Bits());
@@ -211,7 +211,7 @@ void sDraw(In &i, Out &o)
 	Ref<Shape> shape = sShape(i);
 	Vec3 scale = sScale(i, *shape);
 	RMat44 matrix = sMatrix(i);
-	Logger renderer;
+	DrawLogger renderer;
 	for (int n = 0; n < 3; ++n)
 		sDrawOnce(i, *shape, matrix, scale, renderer);
 	renderer.Result(o);
@@ -258,7 +258,7 @@ void sMirrored(In &i, Out &o)
 	Vec3 scale(x, y, z);
 	sPush(i.mWords, scale);
 	RMat44 matrix = sMatrix(i);
-	Logger renderer;
+	DrawLogger renderer;
 	sDrawOnce(i, *shape, matrix, scale, renderer);
 	renderer.Result(o);
 }
@@ -270,7 +270,7 @@ void sSupport(In &i, Out &o)
 	RMat44 matrix = sMatrix(i);
 	Color color(i.Bits());
 	bool direction = i.Int(0, 3) == 0;
-	Logger renderer;
+	DrawLogger renderer;
 	shape->DrawGetSupportFunction(&renderer, matrix, scale, color, direction);
 	renderer.Result(o);
 	shape->DrawGetSupportingFace(&renderer, matrix, scale);
@@ -290,7 +290,7 @@ void sTurned(In &i, Out &o)
 	Ref<Shape> shape = settings.Create().Get();
 	Vec3 scale = i.V3(0.5f, 2);
 	RMat44 matrix = sMatrix(i);
-	Logger renderer;
+	DrawLogger renderer;
 	sDrawOnce(i, *shape, matrix, scale, renderer);
 	renderer.Result(o);
 	shape->DrawGetSupportFunction(&renderer, matrix, scale, Color::sWhite, false);
@@ -308,7 +308,7 @@ void sShrunk(In &i, Out &o)
 	Ref<Shape> shape = ConvexHullShapeSettings(points.data(), int(points.size()), radius).Create().Get();
 	Vec3 scale = sScale(i, *shape);
 	RMat44 matrix = sMatrix(i);
-	Logger renderer;
+	DrawLogger renderer;
 	static_cast<const ConvexHullShape &>(*shape).DrawShrunkShape(&renderer, matrix, scale);
 	renderer.Result(o);
 }

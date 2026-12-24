@@ -396,4 +396,10 @@ impl VehicleController for MotorcycleController {
         self.wheeled.restore_state(stream)?;
         self.target_lean.restore_binary_state(&mut StreamIn::without_factory(stream))
     }
+
+    #[cfg(feature = "debug-renderer")]
+    fn draw(&self, renderer: &dyn rustyjolt_debug::DebugRenderer, vehicle: &Vehicle, body: BodyRef, size: f32) {
+        self.wheeled.draw_wheeled(renderer, vehicle, body, size);
+        super::draw::draw_lean(renderer, vehicle, body, self.target_lean);
+    }
 }

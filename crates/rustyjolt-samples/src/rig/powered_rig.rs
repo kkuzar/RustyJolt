@@ -6,7 +6,7 @@
 use super::create_rig::add_ragdoll;
 use super::ragdoll_loader::{self, EConstraintOverride, read_human};
 use crate::{Error, PreUpdateParams, Sample, SampleContext, Setting, Value};
-use rustyjolt_math::{Color, RMat44, Vec3};
+use rustyjolt_math::{Color, RMat44, Vec3, std_max};
 use rustyjolt_physics::*;
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::sync::Arc;
@@ -35,8 +35,11 @@ impl Default for PoweredRigTest {
     }
 }
 
-/// As `%.3g` of `printf`, for a finite number.
+/// As `%.3g` of `printf`.
 fn format_3g(value: f64) -> String {
+    if !value.is_finite() {
+        return value.to_string().to_lowercase();
+    }
     let scientific = format!("{value:.2e}");
     let (digits, exponent) = scientific.split_once('e').expect("the format has an exponent");
     let exponent: i32 = exponent.parse().expect("the exponent is a number");
@@ -66,9 +69,7 @@ impl Rig {
             let target = RMat44::translation(self.pose.root_offset) * self.previous_pose.joint_matrices[joint];
             let actual = bodies.get_center_of_mass_transform(body2) * constraint_to_body2;
             let error = f64::from((target.get_translation() - actual.get_translation()).length());
-            if maximum < error {
-                maximum = error;
-            }
+            maximum = std_max(maximum, error);
             average += error;
         }
         (average / self.pose.get_joint_count() as f64, maximum)
@@ -123,7 +124,7 @@ impl Sample for PoweredRigTest {
         rig.pose.joints[0] = root;
         rig.pose.root_offset = root_offset;
         rig.pose.calculate_joint_matrices();
-        // C++ draws the pose here
+        rig.pose.draw(&params.pose_draw_settings, &*context.renderer, RMat44::identity());
 
         // Sample previous pose (you can also store this, but since we can scrub back in time we need to resample)
         rig.animation.sample(previous_time, &mut rig.previous_pose);
@@ -179,6 +180,8 @@ mod tests {
             (12.345, "12.3"),
             (999.6, "1e+03"),
             (123456.0, "1.23e+05"),
+            (f64::NAN, "nan"),
+            (f64::NEG_INFINITY, "-inf"),
         ];
         numbers.iter().for_each(|&(number, text)| assert_eq!(format_3g(number), text));
     }
