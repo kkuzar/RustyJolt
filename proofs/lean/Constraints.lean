@@ -312,6 +312,16 @@ theorem clamp_limits (v : Rat) {low high : Rat} (h : low ≤ high) :
 theorem total_in_limits (p : AxisPart) (s : State) {limits : Rat × Rat} (h : limits.1 ≤ limits.2) :
     limits.1 ≤ (p.solve s limits).total ∧ (p.solve s limits).total ≤ limits.2 := clamp_limits _ h
 
+/-- The new sum is the wanted one, or the limit that it is beyond. -/
+theorem total_is_nearest (p : AxisPart) (s : State) {limits : Rat × Rat} (h : limits.1 ≤ limits.2) :
+    let wanted := s.total + p.lambda s
+    let total := (p.solve s limits).total
+    wanted < limits.1 ∧ total = limits.1 ∨ limits.1 ≤ wanted ∧ wanted ≤ limits.2 ∧ total = wanted ∨
+      limits.2 < wanted ∧ total = limits.2 := by
+  simp only [AxisPart.solve, clamp]
+  generalize s.total + p.lambda s = wanted
+  grind
+
 /-- After a warm start and any iterations, the bodies got exactly the impulse that the part has stored, also when limits
 stopped it. -/
 theorem total_is_applied (p : AxisPart) (s : State) (ratio : Rat) (iterations : List (Rat × Rat)) :

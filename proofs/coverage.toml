@@ -155,6 +155,10 @@ name = "Constraints.total_in_limits"
 claim = "The sum of the impulses of the axis part is inside the limits after each iteration."
 
 [[model.theorem]]
+name = "Constraints.total_is_nearest"
+claim = "The new sum is the wanted one, or the limit that it is beyond."
+
+[[model.theorem]]
 name = "Constraints.total_is_applied"
 claim = "After a warm start and any iterations of the axis part, the velocities are those before, changed by exactly the stored impulse."
 
