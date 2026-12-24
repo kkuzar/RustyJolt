@@ -6,10 +6,12 @@
 //! Test helpers: reads the results that `oracle/` recorded from C++ Jolt, its scenes, and the random generator of the C++
 //! tests.
 
+mod damage;
 mod golden;
 mod random;
 mod trace;
 
+pub use damage::damaged;
 pub use golden::{Canonical, Golden, In, Out, canonical_state};
 pub use random::Random;
 pub use trace::{Trace, scene};

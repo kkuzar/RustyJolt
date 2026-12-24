@@ -23,7 +23,7 @@ fn main() {
         }
         balls.map(|id| world.system.get_body_interface().get_position_and_rotation(id))
     };
-    run();
+    let start = run();
 
     // The state has what the simulation changes: not the shapes, and not which bodies exist
     let mut state = StateRecorder::default();
@@ -34,5 +34,6 @@ fn main() {
     world.system.restore_state(&mut state, None).unwrap();
     let second = run();
     println!("Saved {saved} bytes. The balls are at {first:?}");
+    assert_ne!(start, first);
     assert_eq!(first, second);
 }

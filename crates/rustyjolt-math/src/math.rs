@@ -67,10 +67,15 @@ pub const fn radians_to_degrees(v: f32) -> f32 {
     v * (180.0 / JPH_PI)
 }
 
-/// Converts an angle in radians to the range [-pi, pi]. The number of steps grows with `v`, and like in C++ the
-/// loop does not end when `v` is so large that subtracting 2 pi does not change it.
+/// Converts an angle in radians to the range [-pi, pi]. The number of steps grows with `v`.
+///
+/// Above 2^27 (and for infinity) the result is 0: subtracting 2 pi does not change such a number, so the loop of C++
+/// does not end. Such a value can come from damaged saved data.
 #[inline(always)]
 pub fn center_angle_around_zero(mut v: f32) -> f32 {
+    if v.abs() > 134_217_728.0 {
+        return 0.0;
+    }
     while v < -JPH_PI {
         v += 2.0 * JPH_PI;
     }
