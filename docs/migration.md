@@ -30,7 +30,7 @@ C++ `Result` types and failed calls are `Result` or `Option`. The error types im
 # fn f(bodies: BodyInterface, settings: &BodyCreationSettings) {
 match SphereShape::new(-1.0, None) {
     Ok(_) => {}
-    Err(error) => println!("{}", error.0), // A `ShapeError`
+    Err(error) => println!("{error}"), // A `ShapeError`
 }
 match bodies.create_body(settings) {
     Ok(id) => bodies.add_body(id, EActivation::Activate).unwrap(), // `OutOfNodes`
@@ -67,9 +67,9 @@ A thread that has a lock must not call a function that locks the same system aga
 
 ## Callbacks
 
-Listeners and filters are traits: `ContactListener`, `BodyActivationListener`, `ObjectLayerPairFilter` and more. They take `&self` and are `Send + Sync`, because several threads call them. Protect your own data. Give a listener as `Arc`.
+Listeners and filters are traits: `ContactListener`, `BodyActivationListener`, `ObjectLayerPairFilter` and more. Several threads can call them. Listeners and the filters of the system take `&self` and are `Send + Sync`. Protect your own data. Give a listener as `Arc`.
 
-A callback of a step gets a `StepContext`. Use it to read bodies and to query. A locking function of the system panics there.
+Contact listeners get a `StepContext`. Use it to read bodies and to query. In a callback of a step, a locking function of the system panics.
 
 A panic in a callback comes back from `update`. The next update works, but the contacts are forgotten.
 
@@ -132,6 +132,7 @@ Characters have their own `save_state`.
 - Where C++ crashes, loops without end or reads outside an array, RustyJolt returns an error or does nothing. The documentation of the function says it.
 - Shape settings also refuse NaN and some values that C++ does not test.
 - Where C++ reads memory that was never written, RustyJolt uses 0.
+- All jobs that find collisions wait for the islands of the constraints. In C++ only the first job waits. So with vehicles the result does not depend on the threads there: it is that of C++ with one thread.
 - Where C++ has a bug with a fixed result, RustyJolt usually has the same result.
 
 ## What does not exist
