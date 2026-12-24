@@ -105,11 +105,16 @@ impl World {
             }
             writer.finish()
         };
-        let counts: Vec<ContactCounts> = std::thread::scope(|scope| {
-            let find = &find;
-            let threads: Vec<_> = (0..num_threads).map(|i| scope.spawn(move || find(i))).collect();
-            threads.into_iter().map(|thread| thread.join().unwrap()).collect()
-        });
+        // One thread is the calling one: wasm32-wasip1 cannot spawn
+        let counts: Vec<ContactCounts> = if num_threads == 1 {
+            vec![find(0)]
+        } else {
+            std::thread::scope(|scope| {
+                let find = &find;
+                let threads: Vec<_> = (0..num_threads).map(|i| scope.spawn(move || find(i))).collect();
+                threads.into_iter().map(|thread| thread.join().unwrap()).collect()
+            })
+        };
 
         let contacts = self.contacts.take_contacts();
         let active = context.active_bodies.get_active_bodies(EBodyType::RigidBody);
@@ -259,7 +264,6 @@ fn too_many_contacts_and_pairs_are_errors() {
 
 /// A point keeps its impulse also when its distance is equal to the maximum.
 #[test]
-#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn a_point_that_did_not_move_keeps_its_impulse() {
     let run = |max_dist_sq| {
         let mut world = World::new(3, 100, 100);

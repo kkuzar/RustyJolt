@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: MIT
 
 //! `legacy/UnitTests/Core/JobSystemTest.cpp`, panics, shutdown and a small copy of the jobs of a physics step.
-
-// wasm32-wasip1 has no threads, and these tests are about the threads of the job systems
-#![cfg(not(target_family = "wasm"))]
+//!
+//! wasm32-wasip1 has no threads and no panic that comes back: tests that need one of these are ignored there, and the
+//! pool has no workers.
 
 use rustyjolt_core::{Barrier, JobHandle, JobPanic, JobScope, JobSystem, JobSystemSingleThreaded, JobSystemThreadPool};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -32,7 +32,8 @@ impl JobSystem for NoThreads {
 fn for_each_system(test: impl Fn(&Arc<dyn JobSystem>)) {
     test(&(Arc::new(NoThreads) as _));
     test(&(Arc::new(JobSystemSingleThreaded) as _));
-    for num_threads in [0, 1, 3, 9] {
+    let workers: &[usize] = if cfg!(target_family = "wasm") { &[0] } else { &[0, 1, 3, 9] };
+    for &num_threads in workers {
         let pool = pool(num_threads);
         let system = pool.job_system();
         assert_eq!(system.max_concurrency(), num_threads + 1);
@@ -99,6 +100,7 @@ fn run_chain() {
     for_each_system(run_chain_on);
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 // CPP: JobSystemTest::TestJobSystemCheckBarrierDoesNotReleaseWaitEarly
 #[test]
 fn check_barrier_does_not_release_wait_early() {
@@ -130,6 +132,7 @@ fn check_barrier_does_not_release_wait_early() {
     }
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 // CPP: JobSystemTest::TestJobSystemBarrierFreesJobsWhenWorkersAreStalled
 #[test]
 fn barrier_frees_jobs_when_workers_are_stalled() {
@@ -175,6 +178,7 @@ fn nothing_to_do() {
     });
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 #[test]
 fn hooks_run_on_every_worker() {
     let calls = zeros(6);
@@ -188,6 +192,7 @@ fn hooks_run_on_every_worker() {
     assert_eq!(values(&calls), [1; 6]);
 }
 
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 #[test]
 fn panic_drops_what_did_not_start_and_the_system_stays_usable() {
     for_each_system(|system| {
@@ -226,6 +231,7 @@ impl<F: FnMut()> Drop for OnDrop<F> {
     }
 }
 
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 #[test]
 fn panic_in_drop_of_a_closure() {
     for_each_system(|system| {
@@ -243,6 +249,7 @@ fn panic_in_drop_of_a_closure() {
     });
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 #[test]
 fn a_job_that_waits_for_another_sees_the_panic() {
     let pool = pool(1);
@@ -258,6 +265,7 @@ fn a_job_that_waits_for_another_sees_the_panic() {
     assert_eq!(barrier.wait().unwrap_err().job, "Bad");
 }
 
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 #[test]
 fn wrong_number_of_dependencies_is_reported() {
     for_each_system(|system| {
@@ -283,6 +291,7 @@ fn wake_up_sleeping_owner(barrier: Barrier, wake_up: impl FnOnce()) -> Result<()
     receiver.recv_timeout(Duration::from_secs(20)).expect("the owner of the barrier still sleeps")
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 #[test]
 fn a_wrong_job_in_a_batch_does_not_stop_the_others() {
     let barrier = Barrier::new(&(Arc::new(NoThreads) as _));
@@ -296,6 +305,7 @@ fn a_wrong_job_in_a_batch_does_not_stop_the_others() {
     assert_eq!(good.name(), "Good");
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 #[test]
 fn a_panic_in_queue_jobs_does_not_stop_the_owner() {
     struct Panics;
@@ -313,6 +323,7 @@ fn a_panic_in_queue_jobs_does_not_stop_the_owner() {
     assert!(job.is_done());
 }
 
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 #[test]
 fn drop_of_a_barrier_does_not_start_jobs() {
     for_each_system(|system| {
@@ -348,6 +359,7 @@ fn a_job_can_wait_on_its_own_barrier() {
     });
 }
 
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 #[test]
 fn drop_of_the_pool_with_queued_jobs() {
     for _ in 0..20 {
@@ -475,6 +487,7 @@ fn build(barrier: &JobScope, world: &Arc<World>) {
     }
 }
 
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 #[test]
 fn stress_of_physics_steps_with_panics() {
     const NUM_JOBS: u32 = (NUM_STEPS * (NUM_GRAVITY + 2 * NUM_FIND + 1 + NUM_INTEGRATE)) as u32;
