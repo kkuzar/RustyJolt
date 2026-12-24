@@ -5,104 +5,15 @@
 
 //! What the shapes draw. See `oracle/src/PhysDrawShapes.cpp`.
 
+use super::draw_logger::{DrawLogger, quat};
 use super::shapes::PointsShape;
 use super::vec3;
-use rustyjolt_core::{HASH_SEED, hash_bytes};
 use rustyjolt_debug::*;
-use rustyjolt_geometry::{AABox, IndexedTriangle, Plane};
+use rustyjolt_geometry::{IndexedTriangle, Plane};
 use rustyjolt_math::*;
 use rustyjolt_physics::*;
 use rustyjolt_testkit::{Golden, In, Out};
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-
-/// The minimum and maximum of NEON order -0 before 0, those of SSE do not.
-fn no_negative_zero(b: &AABox) -> AABox {
-    AABox { min: b.min + Vec3::zero(), max: b.max + Vec3::zero() }
-}
-
-/// The `Logger` of the oracle: a recorder, and beside its bytes what it does not record.
-struct Logger {
-    base: DebugRendererBase,
-    recorder: DebugRendererRecorder,
-    extra: Mutex<Vec<u32>>,
-    /// The geometries with their normalized bounds, by the number of the original one.
-    geometries: Mutex<BTreeMap<u64, GeometryRef>>,
-}
-
-impl Logger {
-    fn new() -> Self {
-        let logger = Self {
-            base: DebugRendererBase::default(),
-            recorder: DebugRendererRecorder::new(),
-            extra: Mutex::default(),
-            geometries: Mutex::default(),
-        };
-        logger.dynamic().initialize();
-        logger.recorder.take_bytes();
-        logger
-    }
-
-    fn dynamic(&self) -> &(dyn DebugRenderer + 'static) {
-        self
-    }
-
-    fn result(&self, o: &mut Out) {
-        self.recorder.end_frame();
-        let bytes = self.recorder.take_bytes();
-        o.u32(bytes.len() as u32);
-        o.u64(hash_bytes(&bytes, HASH_SEED));
-        let words = std::mem::take(&mut *self.extra.lock().unwrap());
-        let extra: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        o.u64(hash_bytes(&extra, HASH_SEED));
-    }
-}
-
-impl DebugRenderer for Logger {
-    fn base(&self) -> &DebugRendererBase {
-        &self.base
-    }
-
-    fn draw_line(&self, from: RVec3, to: RVec3, color: Color) {
-        self.recorder.draw_line(from, to, color);
-    }
-
-    fn draw_triangle(&self, vertices: [RVec3; 3], color: Color, cast_shadow: CastShadow) {
-        self.recorder.draw_triangle(vertices, color, cast_shadow);
-    }
-
-    fn create_triangle_batch(&self, triangles: &[Triangle]) -> Batch {
-        self.recorder.create_triangle_batch(triangles)
-    }
-
-    fn create_indexed_batch(&self, vertices: &[Vertex], indices: &[u32]) -> Batch {
-        self.recorder.create_indexed_batch(vertices, indices)
-    }
-
-    fn draw_geometry_with_bounds(&self, instance: &GeometryInstance, geometry: &GeometryRef) {
-        let normalized = self
-            .geometries
-            .lock()
-            .unwrap()
-            .entry(geometry.id())
-            .or_insert_with(|| {
-                let mut normalized = Geometry::new(no_negative_zero(&geometry.bounds));
-                normalized.lods.clone_from(&geometry.lods);
-                GeometryRef::new(normalized)
-            })
-            .clone();
-        let world = no_negative_zero(&instance.world_space_bounds);
-        let values = [world.min.get_x(), world.min.get_y(), world.min.get_z(), world.max.get_x()];
-        let values = values.into_iter().chain([world.max.get_y(), world.max.get_z(), instance.lod_scale_sq]);
-        let words = values.map(|v| if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() });
-        self.extra.lock().unwrap().extend(words);
-        self.recorder.draw_geometry_with_bounds(instance, &normalized);
-    }
-
-    fn draw_text_3d(&self, position: RVec3, text: &str, color: Color, height: f32) {
-        self.recorder.draw_text_3d(position, text, color, height);
-    }
-}
+use std::sync::Arc;
 
 fn color(i: &mut In) -> Color {
     let [r, g, b, a] = i.u32().to_le_bytes();
@@ -111,11 +22,6 @@ fn color(i: &mut In) -> Color {
 
 fn material(i: &mut In) -> Option<PhysicsMaterialRef> {
     Some(Arc::new(PhysicsMaterialSimple { debug_name: "Material".into(), debug_color: color(i) }))
-}
-
-fn quat(i: &mut In) -> Quat {
-    let [x, y, z, w] = i.f32s();
-    Quat::new(x, y, z, w)
 }
 
 fn mesh(i: &mut In) -> Shape {
@@ -145,10 +51,13 @@ fn height_field(i: &mut In) -> Shape {
     let big = i.i32() == 0;
     let block = i.i32() as u32;
     let n = if big { 66 } else { block * i.i32() as u32 };
+    let empty = !big && i.i32() == 0;
     let mut samples = Vec::new();
     for y in 0..n {
         for x in 0..n {
-            samples.push(if big {
+            samples.push(if empty {
+                HeightFieldShape::NO_COLLISION_VALUE
+            } else if big {
                 if (x * 5 + y * 3) % 17 == 0 {
                     HeightFieldShape::NO_COLLISION_VALUE
                 } else {
@@ -266,7 +175,7 @@ fn matrix(i: &mut In) -> RMat44 {
     RMat44::rotation_translation(q, RVec3::new(x as Real, y as Real, z as Real))
 }
 
-fn draw_once(i: &mut In, shape: &Shape, matrix: RMat44, scale: Vec3, renderer: &Logger) {
+fn draw_once(i: &mut In, shape: &Shape, matrix: RMat44, scale: Vec3, renderer: &DrawLogger) {
     let bits = i.i32();
     let switches = DrawSwitches {
         convex_hull_face_outlines: bits & 1 != 0,
@@ -285,7 +194,7 @@ fn draw(i: &mut In, o: &mut Out) {
     let shape = shape(i);
     let scale = scale(i);
     let matrix = matrix(i);
-    let renderer = Logger::new();
+    let renderer = DrawLogger::new();
     for _ in 0..3 {
         draw_once(i, &shape, matrix, scale, &renderer);
     }
@@ -295,9 +204,11 @@ fn draw(i: &mut In, o: &mut Out) {
     if let Some(field) = shape.as_height_field() {
         let block = field.get_block_size();
         let heights: Vec<f32> = (0..block * block).map(|_| i.f32()).collect();
-        field.set_heights(0, 0, block, block, &heights, block as isize, 0.996195).unwrap();
-        draw_once(i, &shape, matrix, scale, &renderer);
-        renderer.result(o);
+        // A field without collision cannot be changed
+        if field.set_heights(0, 0, block, block, &heights, block as isize, 0.996195).is_ok() {
+            draw_once(i, &shape, matrix, scale, &renderer);
+            renderer.result(o);
+        }
     }
 }
 
@@ -311,7 +222,7 @@ fn mirrored(i: &mut In, o: &mut Out) {
     };
     let scale = scale(i);
     let matrix = matrix(i);
-    let renderer = Logger::new();
+    let renderer = DrawLogger::new();
     draw_once(i, &shape, matrix, scale, &renderer);
     renderer.result(o);
 }
@@ -322,8 +233,27 @@ fn support(i: &mut In, o: &mut Out) {
     let matrix = matrix(i);
     let color = color(i);
     let direction = i.i32() == 0;
-    let renderer = Logger::new();
+    let renderer = DrawLogger::new();
     shape.draw_get_support_function(&renderer, matrix, scale, color, direction);
+    renderer.result(o);
+    shape.draw_get_supporting_face(&renderer, matrix, scale);
+    renderer.result(o);
+}
+
+fn turned(i: &mut In, o: &mut Out) {
+    let mut settings = CompoundShapeSettings::default();
+    for _ in 0..2 {
+        let position = vec3(i);
+        let rotation = if i.i32() == 0 { Quat::identity() } else { Quat::new(0.0, 0.0, 0.707_106_77, 0.707_106_77) };
+        settings.add_shape(position, rotation, Shape::from(BoxShape::new(vec3(i), 0.05, None).unwrap()), 0);
+    }
+    let shape = StaticCompoundShapeSettings { base: settings }.create().unwrap();
+    let scale = vec3(i);
+    let matrix = matrix(i);
+    let renderer = DrawLogger::new();
+    draw_once(i, &shape, matrix, scale, &renderer);
+    renderer.result(o);
+    shape.draw_get_support_function(&renderer, matrix, scale, Color::WHITE, false);
     renderer.result(o);
     shape.draw_get_supporting_face(&renderer, matrix, scale);
     renderer.result(o);
@@ -335,7 +265,7 @@ fn shrunk(i: &mut In, o: &mut Out) {
     let shape = ConvexHullShapeSettings::new(points, radius, None).create().unwrap();
     let scale = scale(i);
     let matrix = matrix(i);
-    let renderer = Logger::new();
+    let renderer = DrawLogger::new();
     shape.as_convex_hull().unwrap().draw_shrunk_shape(&renderer, matrix, scale);
     renderer.result(o);
 }
@@ -347,6 +277,7 @@ fn draw_shapes() {
     golden.check("mirrored", mirrored);
     golden.check("support", support);
     golden.check("shrunk", shrunk);
+    golden.check("turned", turned);
 }
 
 fn plain_settings() -> ShapeDrawSettings {
@@ -415,4 +346,32 @@ fn cache_belongs_to_one_renderer() {
         shape.draw(&renderers[0], RMat44::identity(), Vec3::one(), &settings);
         assert!(renderers[0].take_bytes().is_empty());
     }
+}
+
+/// New batches are made when the coloring changes, and a clone of a height field has the batches of the original.
+#[test]
+fn cache_follows_the_colors_and_a_clone() {
+    let [a, b, c] = [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)].map(|(x, y, z)| Vec3::new(x, y, z));
+    let mesh =
+        MeshShapeSettings::new(&[rustyjolt_geometry::Triangle::new(a, b, c, 0, 0)], Vec::new()).create().unwrap();
+    let field = HeightFieldShapeSettings::new(vec![0.0; 16], Vec3::zero(), Vec3::one(), 4, Vec::new(), Vec::new());
+    let field = field.create().unwrap();
+    let recorder = DebugRendererRecorder::new();
+    recorder.take_bytes();
+    let drawn = |shape: &Shape, use_material_colors| {
+        shape.draw(
+            &recorder,
+            RMat44::identity(),
+            Vec3::one(),
+            &ShapeDrawSettings { use_material_colors, ..plain_settings() },
+        );
+        !recorder.take_bytes().is_empty()
+    };
+    for shape in [&mesh, &field] {
+        assert!(drawn(shape, false));
+        assert!(drawn(shape, true));
+        assert!(!drawn(shape, true));
+    }
+    let clone = Shape::from(field.as_height_field().unwrap().clone_shape());
+    assert!(!drawn(&clone, true));
 }

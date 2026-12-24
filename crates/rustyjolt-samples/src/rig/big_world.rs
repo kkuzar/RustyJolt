@@ -99,7 +99,7 @@ impl Sample for BigWorldTest {
         Ok(())
     }
 
-    /// C++ also draws the shapes of the piles, as if they were at the origin.
+    /// Draws the piles that are far away as if they were at the origin.
     fn pre_physics_update(&mut self, context: &mut SampleContext, _: &crate::PreUpdateParams) {
         let locks = context.system.get_body_lock_interface();
         for (i, ragdolls) in self.piles.iter().enumerate().skip(1) {

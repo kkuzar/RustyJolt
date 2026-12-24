@@ -6,6 +6,8 @@
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use crate::*;
+#[cfg(feature = "debug-renderer")]
+use rustyjolt_math::Color;
 use rustyjolt_math::{Vec3, cos, degrees_to_radians, std_max};
 
 /// The settings of [`CharacterVirtual::extended_update`].
@@ -105,6 +107,8 @@ impl CharacterVirtual {
             up *= contact.fraction;
         }
         let up_position = self.position + up;
+        #[cfg(feature = "debug-renderer")]
+        self.draw_stairs_sweep(self.position, up_position, Color::WHITE);
 
         // Before `move_shape`, which can change the contacts through the listener
         let character_velocity = step_forward / delta_time;
@@ -141,12 +145,17 @@ impl CharacterVirtual {
             return false;
         }
 
+        #[cfg(feature = "debug-renderer")]
+        self.draw_stairs_sweep(up_position, new_position, Color::WHITE);
+
         // Down by what we went up, and the extra
         let down = -up + step_down_extra;
         let Some(contact) = self.get_first_contact_for_sweep(system, new_position, down, &[], filters) else {
             return false;
         };
         let final_position = new_position + contact.fraction * down;
+        #[cfg(feature = "debug-renderer")]
+        self.draw_stairs_down(new_position, final_position, &contact, Color::WHITE);
 
         let mut surface_normal = contact.surface_normal;
         if self.is_slope_too_steep(surface_normal) {
@@ -160,9 +169,16 @@ impl CharacterVirtual {
             if Vec3::from(test_position - up_position).length_sq() <= horizontal_movement_sq + 1.0e-8 {
                 return false;
             }
+            #[cfg(feature = "debug-renderer")]
+            self.draw_stairs_sweep(up_position, test_position, Color::CYAN);
             let Some(test_contact) = self.get_first_contact_for_sweep(system, test_position, down, &[], filters) else {
                 return false;
             };
+            #[cfg(feature = "debug-renderer")]
+            {
+                let end = test_position + test_contact.fraction * down;
+                self.draw_stairs_down(test_position, end, &test_contact, Color::CYAN);
+            }
             surface_normal = test_contact.surface_normal;
             if self.is_slope_too_steep(surface_normal) {
                 return false;
@@ -189,6 +205,8 @@ impl CharacterVirtual {
                 return false;
             };
             let new_position = character.position + contact.fraction * step_down;
+            #[cfg(feature = "debug-renderer")]
+            character.draw_stick_to_floor(new_position);
             character.move_to_contact(system, new_position, &contact, filters);
             true
         })
