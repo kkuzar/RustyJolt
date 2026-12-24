@@ -6,7 +6,7 @@
 //! C++ reads outside of its arrays or never stops for some of these inputs. Rust must return a hull or an error.
 
 use rustyjolt_geometry::{ConvexHullBuilder, ConvexHullError};
-use rustyjolt_math::Vec3;
+use rustyjolt_math::{Vec3, cos, sin};
 use rustyjolt_testkit::Random;
 
 /// Special values, of which each cloud uses a few.
@@ -67,6 +67,35 @@ fn any_input_gives_a_hull_or_an_error() {
         builder.determine_max_error();
         builder.get_center_of_mass_and_volume();
     }
+}
+
+/// Prisms with many sides and points on the caps, moved a little: many triangles merge into faces with many edges.
+#[test]
+fn faces_with_many_edges() {
+    let mut random = Random::new(2);
+    let (mut most_edges, mut num_hulls) = (0, 0);
+    for i in 0..5_000 {
+        let sides = 3 + random.bits() % 62;
+        let noise = [0.0, 1.0e-7, 1.0e-6, 1.0e-5, 1.0e-3][i % 5];
+        let height = [1.0, 1.0e-2, 1.0e-5][i % 3];
+        let mut positions = Vec::new();
+        for k in 0..2 * sides + 20 {
+            let angle = std::f32::consts::TAU * (k / 2) as f32 / sides as f32;
+            let radius = if k < 2 * sides { 1.0 } else { 0.5 };
+            let y = [0.0, height][k as usize % 2];
+            let mut moved = |v: f32| v + noise * random.range(-1.0, 1.0);
+            let (x, z) = (moved(radius * cos(angle)), moved(radius * sin(angle)));
+            positions.push(Vec3::new(x, moved(y), z));
+        }
+        let mut builder = ConvexHullBuilder::new(&positions);
+        if builder.initialize(usize::MAX, [1.0e-3, 0.0][i % 2]).is_ok() {
+            num_hulls += 1;
+            most_edges = builder.get_faces().iter().map(|f| f.indices.len()).fold(most_edges, usize::max);
+            assert!(builder.get_faces().iter().all(|f| f.indices.len() >= 3));
+        }
+    }
+    println!("{num_hulls} hulls, a face with {most_edges} edges");
+    assert!(num_hulls > 2_500 && most_edges >= 50);
 }
 
 #[test]
