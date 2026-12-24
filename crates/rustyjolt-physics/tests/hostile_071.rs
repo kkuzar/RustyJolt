@@ -8,8 +8,9 @@
 #[path = "common/pin.rs"]
 mod pin;
 
-use pin::{factory, restore, save, scene, system};
+use pin::{factory, restore, save, system};
 use rustyjolt_math::{Quat, RVec3};
+use rustyjolt_physics::soft_body::{SoftBodyCreationSettings, SoftBodySharedSettings};
 use rustyjolt_physics::*;
 use rustyjolt_stream::*;
 use std::sync::Arc;
@@ -30,10 +31,27 @@ fn use_scene(mut scene: PhysicsScene) {
         let bounds = shape.get_local_bounds();
         (0..3).all(|i| is_small(bounds.min[i]) && is_small(bounds.max[i]) && body.position[i].abs() < 1.0e6)
     });
+    // Numbers are checked at creation, but not their size
+    scene.soft_bodies.retain(|soft_body| {
+        let vertices = soft_body.settings.iter().flat_map(|s| &s.vertices);
+        let mut coordinates = vertices.flat_map(|v| [v.position.x, v.position.y, v.position.z]);
+        coordinates.all(is_small)
+            && (0..3).all(|i| soft_body.position[i].abs() < 1.0e6)
+            && is_small(soft_body.vertex_radius)
+    });
     let system = system(8);
     let _ = scene.create_bodies(&system);
     // A body that was created is in the system, so its constraints have both bodies
     PhysicsScene::default().from_physics_system(&system).unwrap();
+}
+
+/// The scene of `pin` with a soft body.
+fn scene() -> PhysicsScene {
+    let mut scene = pin::scene();
+    let shared = Arc::new(SoftBodySharedSettings::create_cube(2, 0.5).unwrap());
+    let position = RVec3::new(4.0, 0.0, 0.0);
+    scene.add_soft_body(SoftBodyCreationSettings::new(shared, position, Quat::identity(), ObjectLayer(1)));
+    scene
 }
 
 /// Also a scene with shapes, which the binary state needs.

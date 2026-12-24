@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// At least so many samples have code, so that a merge that loses a port fails. Do not change it in a port, because two equal
 /// changes merge without a conflict: only the coordinator raises it, after the merge.
-const NUM_PORTED: usize = 6;
+const NUM_PORTED: usize = 142;
 /// How many samples run at once.
 const MAX_PROCESSES: usize = 4;
 
@@ -27,10 +27,14 @@ fn run(entry: &Entry) -> Result<String, String> {
         Port::State(_, reason) => format!("state equal, drawing not compared: {reason}"),
         Port::Equal(_) => "equal".into(),
     };
-    let output = Command::new(env!("CARGO_BIN_EXE_samples")).args(["check", entry.class]).output();
+    let output = Command::new(env!("CARGO_BIN_EXE_samples"))
+        .args(["check", entry.class])
+        .current_dir(env!("CARGO_TARGET_TMPDIR"))
+        .output();
     let output = output.map_err(|e| e.to_string())?;
     if output.status.success() {
-        return Ok(format!("{text}, world picture not compared"));
+        let restore = check::restore_note(entry).map(|note| format!(", {note}")).unwrap_or_default();
+        return Ok(format!("{text}{restore}"));
     }
     Err(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim_end()))
 }
@@ -52,8 +56,23 @@ fn check_files(entries: &[&Entry]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    let filters: Vec<String> = std::env::args().skip(1).filter(|argument| !argument.starts_with('-')).collect();
+    let (options, filters): (Vec<String>, Vec<String>) =
+        std::env::args().skip(1).partition(|argument| argument.starts_with('-'));
     let all: Vec<&Entry> = CATEGORIES.iter().flat_map(|category| category.samples).collect();
+    // The full name of a sample does not select others with a longer name
+    let matches = |entry: &Entry, filter: &String| match find(filter) {
+        Some(named) => named.class == entry.class,
+        None => entry.class.contains(filter),
+    };
+    let selected = |entry: &Entry| filters.is_empty() || filters.iter().any(|filter| matches(entry, filter));
+    // As the harness of Rust, for `cargo xtask manifest`: the names of what would run, and none of it is ignored
+    if options.iter().any(|option| option == "--list") {
+        if !options.iter().any(|option| option == "--ignored") {
+            let runs = |entry: &&&Entry| matches!(entry.port, Port::State(..) | Port::Equal(_)) && selected(entry);
+            all.iter().filter(runs).for_each(|entry| println!("{}: test", entry.class));
+        }
+        return ExitCode::SUCCESS;
+    }
     let mut failures = Vec::new();
     if let Err(error) = check_files(&all) {
         failures.push(error);
@@ -67,14 +86,8 @@ fn main() -> ExitCode {
             failures.push(format!("no sample has the name {filter}"));
         }
     }
-    // The full name of a sample does not select others with a longer name
-    let matches = |entry: &Entry, filter: &String| match find(filter) {
-        Some(named) => named.class == entry.class,
-        None => entry.class.contains(filter),
-    };
-
     let (mut not_ported, mut no_golden, mut runs) = (0, 0, Vec::new());
-    for entry in all.iter().filter(|entry| filters.is_empty() || filters.iter().any(|filter| matches(entry, filter))) {
+    for entry in all.iter().filter(|entry| selected(entry)) {
         let text = match entry.port {
             Port::State(..) | Port::Equal(_) => {
                 runs.push(entry);
@@ -121,7 +134,7 @@ fn main() -> ExitCode {
     failures.iter().for_each(|failure| println!("\n{failure}"));
     let word = if failures.is_empty() { "ok" } else { "FAILED" };
     println!(
-        "\ntest result: {word}. {passed} passed (world picture not compared); {} failed; {not_ported} not ported; {no_golden} not compared\n",
+        "\ntest result: {word}. {passed} passed; {} failed; {not_ported} not ported; {no_golden} not compared\n",
         failures.len()
     );
     if failures.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }

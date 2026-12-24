@@ -14,10 +14,10 @@ use std::array::from_fn;
 use std::sync::Arc;
 
 /// `PointsShape` of the oracle.
-struct PointsShape {
-    base: ConvexShape,
-    points: Vec<Vec3>,
-    convex_radius: f32,
+pub(super) struct PointsShape {
+    pub(super) base: ConvexShape,
+    pub(super) points: Vec<Vec3>,
+    pub(super) convex_radius: f32,
 }
 
 /// The support function with the radius.

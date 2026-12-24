@@ -98,6 +98,9 @@ pub struct TaperedCapsuleShape {
     /// The sine and the tangent of the angle between the side and the Y axis, see `TaperedCapsuleShape.gliffy`.
     sin_alpha: f32,
     tan_alpha: f32,
+    /// What was drawn: not part of a clone or of the saved data.
+    #[cfg(feature = "debug-renderer")]
+    pub(super) draw_cache: super::draw::DrawCache<(), rustyjolt_debug::GeometryRef>,
 }
 
 impl TaperedCapsuleShape {
@@ -113,6 +116,8 @@ impl TaperedCapsuleShape {
             convex_radius: 0.0,
             sin_alpha: 0.0,
             tan_alpha: 0.0,
+            #[cfg(feature = "debug-renderer")]
+            draw_cache: Default::default(),
         }
     }
 
@@ -140,6 +145,8 @@ impl TaperedCapsuleShape {
             convex_radius: std_min(top_radius, bottom_radius),
             sin_alpha,
             tan_alpha: sin_alpha / (1.0 - square(sin_alpha)).sqrt(),
+            #[cfg(feature = "debug-renderer")]
+            draw_cache: Default::default(),
         };
         shape.validate()?;
         Ok(shape)
