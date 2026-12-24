@@ -13,13 +13,15 @@ pub(crate) use states::EStatus;
 
 use crate::soft_body::collision_response::*;
 use crate::soft_body::motion_properties::RodState;
-use crate::soft_body::positions::{AllChunks, Chunk, Flat, OneChunk, Positions};
-use crate::soft_body::solver::{ConstraintContext, Forces, apply_pressure, integrate_positions, process_group};
+use crate::soft_body::positions::{AllChunks, Chunk, FlatStorage, OneChunk, Positions};
+use crate::soft_body::solver::{
+    ConstraintContext, Forces, apply_pressure, integrate_rods, integrate_vertices, process_group,
+};
 use crate::soft_body::*;
 use crate::*;
-use rustyjolt_core::sync::{Mutex, MutexGuard, RwLock};
+use rustyjolt_core::sync::{Mutex, MutexGuard};
 use rustyjolt_geometry::Plane;
-use rustyjolt_math::{Quat, RMat44, Vec3, Vec4, square};
+use rustyjolt_math::{Quat, RMat44, Vec3, square};
 use states::{States, VERTEX_COLLISION_BATCH, Work};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock, PoisonError};
@@ -46,7 +48,7 @@ pub(crate) struct SoftBodyUpdate {
     is_flat: bool,
     states: States,
     /// What the soft body can hit, until the first iteration takes it.
-    bodies: RwLock<CollidingBodies>,
+    bodies: OnceLock<CollidingBodies>,
     /// The vertices of each batch that hit a shape: index, plane and number of the shape. No two threads use one lock.
     planes: Vec<Mutex<Vec<(u32, Plane, i32)>>>,
     /// The sensors that a vertex is in.
@@ -63,7 +65,7 @@ struct Solver {
 
 /// The positions and the rotations of the rods.
 enum Storage {
-    Flat(Mutex<(Vec<Vec4>, Vec<f32>, Vec<Quat>)>),
+    Flat(Mutex<FlatStorage>),
     /// See [`Layout::chunk_len`](super::layout::Layout::chunk_len).
     Chunks(Box<[Mutex<Chunk>]>),
 }
@@ -114,7 +116,7 @@ impl SoftBodyUpdate {
             sub_step_delta_time,
             is_flat: num_parallel_groups == 0,
             states: States::new(motion.vertices.len() as u32, num_parallel_groups, motion.num_iterations),
-            bodies: RwLock::default(),
+            bodies: OnceLock::new(),
             planes: motion.vertices.chunks(VERTEX_COLLISION_BATCH as usize).map(|_| Mutex::default()).collect(),
             touched_sensors: Mutex::default(),
             solver: OnceLock::new(),
@@ -128,7 +130,7 @@ impl SoftBodyUpdate {
     pub fn determine_colliding_shapes(&self, search: &CollisionSearch, read: &mut ReadBodies) {
         let bodies = determine_colliding_shapes(search, &self.motion, read);
         self.states.set_num_sensors(bodies.sensors.len() as u32);
-        *self.bodies.write().unwrap_or_else(PoisonError::into_inner) = bodies;
+        let _ = self.bodies.set(bodies);
     }
 
     /// Does a part of the work. Many threads can call it. The last part writes the state of the shape, calls the
@@ -178,41 +180,35 @@ impl SoftBodyUpdate {
     /// Before the first iteration.
     fn make_solver(&self) -> Solver {
         let motion = &*self.motion;
-        let positions = motion.vertices.iter().map(|v| Vec4::from(v.position));
-        let inv_masses = motion.vertices.iter().map(|v| v.inv_mass);
         let rods = motion.rod_states.iter().map(|r| r.rotation);
         let storage = if self.is_flat {
-            Storage::Flat(Mutex::new((positions.collect(), inv_masses.collect(), rods.collect())))
+            Storage::Flat(Mutex::new(FlatStorage::new(&motion.vertices, rods.collect())))
         } else {
             let layout = &*motion.layout;
             let last = layout.rods.len() - 1;
-            let mut chunks: Vec<_> = (0..layout.chunk_len.len())
+            let chunks: Box<[_]> = (0..layout.chunk_len.len())
                 .map(|i| {
                     let mut range = layout.rods.get(i).map_or(0..0, |r| r.start as usize..r.end as usize);
                     if i == last {
                         range.end = motion.rod_states.len(); // See `AllChunks`
                     }
-                    Chunk {
-                        positions: [Vec4::zero(); _],
-                        inv_masses: [0.0; _],
-                        rods: rods.clone().skip(range.start).take(range.len()).collect(),
-                    }
+                    Mutex::new(Chunk::new(rods.clone().skip(range.start).take(range.len()).collect()))
                 })
                 .collect();
-            for ((position, inv_mass), &address) in positions.zip(inv_masses).zip(&layout.address) {
-                let (chunk, slot) = (&mut chunks[(address >> 8) as usize], address as usize % 256);
-                (chunk.positions[slot], chunk.inv_masses[slot]) = (position, inv_mass);
+            let mut locked: Vec<_> = chunks.iter().map(lock).collect();
+            for (v, &address) in motion.vertices.iter().zip(&layout.address) {
+                locked[(address >> 8) as usize].set_vertex(address, v);
             }
-            Storage::Chunks(chunks.into_iter().map(Mutex::new).collect())
+            drop(locked);
+            Storage::Chunks(chunks)
         };
 
         let mut serial = Serial {
             // With the contacts of continuous collision detection
             vertices: motion.vertices.clone(),
-            previous_positions: vec![Vec3::zero(); motion.vertices.len()],
             angular_velocities: motion.rod_states.iter().map(|r| r.angular_velocity).collect(),
             previous_rotations: vec![Quat::identity(); motion.rod_states.len()],
-            bodies: std::mem::take(&mut *self.bodies.write().unwrap_or_else(PoisonError::into_inner)),
+            bodies: self.bodies.get().cloned().unwrap_or_default(),
             need_contact_callback: motion.need_contact_callback,
         };
         for batch in &self.planes {
@@ -234,13 +230,25 @@ impl SoftBodyUpdate {
         let serial = &mut lock(&solver.serial);
         match &solver.storage {
             Storage::Flat(flat) => {
-                let (positions, inv_masses, rods) = &mut *lock(flat);
-                self.run_alone_with(&mut Flat { positions, inv_masses, rods }, serial, next_iteration, is_last)
+                let flat = &mut *lock(flat);
+                let result = self.run_alone_with(&mut flat.as_flat(), serial, next_iteration, is_last);
+                if !is_last {
+                    integrate_vertices(&self.context(next_iteration), &self.forces, flat.as_flat());
+                }
+                result
             }
             Storage::Chunks(chunks) => {
                 let chunks = chunks.iter().map(lock).collect();
                 let positions = &mut AllChunks { chunks, rods: &self.motion.layout.rods };
-                self.run_alone_with(positions, serial, next_iteration, is_last)
+                let result = self.run_alone_with(positions, serial, next_iteration, is_last);
+                if !is_last {
+                    // The threads of the parallel groups do the others
+                    let num_parallel = self.motion.layout.rods.len() - 1;
+                    for chunk in &mut positions.chunks[num_parallel..] {
+                        integrate_vertices(&self.context(next_iteration), &self.forces, chunk.as_flat());
+                    }
+                }
+                result
             }
         }
     }
@@ -259,13 +267,11 @@ impl SoftBodyUpdate {
             apply_collision_constraints_and_update_velocities(context, self.forces.gravity, positions, serial);
         }
         if !is_last {
-            apply_pressure(context, positions, &mut serial.vertices);
-            integrate_positions(
+            apply_pressure(context, positions);
+            integrate_rods(
                 context,
                 &self.forces,
                 positions,
-                &mut serial.vertices,
-                &mut serial.previous_positions,
                 &serial.angular_velocities,
                 &mut serial.previous_rotations,
             );
@@ -274,7 +280,8 @@ impl SoftBodyUpdate {
 
         let mut vertices = std::mem::take(&mut serial.vertices);
         for (v, i) in vertices.iter_mut().zip(0..) {
-            v.position = positions.get(P::address(&motion.layout.address, i)).into();
+            let address = P::address(&motion.layout.address, i);
+            (v.position, v.velocity) = (positions.get(address).into(), positions.get_velocity(address));
         }
         let rods = serial.angular_velocities.iter().zip(0..);
         let rods = rods.map(|(&angular_velocity, i)| RodState { rotation: positions.get_rod(i), angular_velocity });
@@ -333,7 +340,7 @@ impl SoftBodyUpdate {
 impl<F: Fn(SoftBodyMotionProperties, CollidingBodies)> Work for UpdateWork<'_, F> {
     fn collide_vertices(&self, vertices: Range<u32>) {
         let update = self.update;
-        let bodies = update.bodies.read().unwrap_or_else(PoisonError::into_inner);
+        let Some(bodies) = update.bodies.get() else { return };
         if bodies.shapes.is_empty() {
             return;
         }
@@ -347,12 +354,14 @@ impl<F: Fn(SoftBodyMotionProperties, CollidingBodies)> Work for UpdateWork<'_, F
         determine_collision_planes(&bodies.shapes, batch);
         let slot = &update.planes[(vertices.start / VERTEX_COLLISION_BATCH) as usize];
         let hits = batch.iter().zip(vertices).filter(|(v, _)| v.colliding_shape_index >= 0);
-        *lock(slot) = hits.map(|(v, i)| (i, v.collision_plane, v.colliding_shape_index)).collect();
+        let mut hit = Vec::with_capacity(batch.len());
+        hit.extend(hits.map(|(v, i)| (i, v.collision_plane, v.colliding_shape_index)));
+        *lock(slot) = hit;
     }
 
     fn collide_sensor(&self, sensor: u32) {
         let update = self.update;
-        let bodies = update.bodies.read().unwrap_or_else(PoisonError::into_inner);
+        let Some(bodies) = update.bodies.get() else { return };
         if determine_sensor_collision(&bodies.sensors[sensor as usize], &update.motion.vertices) {
             lock(&update.touched_sensors).push(sensor);
         }
@@ -368,12 +377,12 @@ impl<F: Fn(SoftBodyMotionProperties, CollidingBodies)> Work for UpdateWork<'_, F
         let context = &update.context(next_iteration);
         match &update.solver().storage {
             Storage::Flat(flat) => {
-                let (positions, inv_masses, rods) = &mut *lock(flat);
-                process_group(context, group, &mut Flat { positions, inv_masses, rods });
+                process_group(context, group, &mut lock(flat).as_flat());
             }
             Storage::Chunks(chunks) => {
                 let first_rod = update.motion.layout.rods[group as usize].start;
                 let chunk = &mut *lock(&chunks[group as usize]);
+                integrate_vertices(context, &update.forces, chunk.as_flat());
                 process_group(context, group, &mut OneChunk { chunk, first_rod });
             }
         }

@@ -7,9 +7,9 @@
 //! `ProcessGroup`.
 
 use crate::lanes::Lanes;
-use crate::soft_body::positions::Positions;
+use crate::soft_body::positions::{Flat, Positions};
 use crate::soft_body::shared_settings::UpdateGroup;
-use crate::soft_body::{DihedralBend, Edge, LRA, RodBendTwist, SoftBodyMotionProperties, SoftBodyVertex, Volume};
+use crate::soft_body::{DihedralBend, Edge, LRA, RodBendTwist, SoftBodyMotionProperties, Volume};
 use crate::soft_body::{RodStretchShear, Skinned};
 use rustyjolt_math::{Quat, Vec3, Vec4, acos_approximate, sign, square, std_max};
 use std::f32::consts::PI;
@@ -47,21 +47,17 @@ fn store(positions: &mut impl Positions, address: u32, position: impl Into<Lanes
 }
 
 /// Adds the pressure to the velocities.
-pub(crate) fn apply_pressure<P: Positions>(
-    context: &ConstraintContext,
-    positions: &P,
-    vertices: &mut [SoftBodyVertex],
-) {
+pub(crate) fn apply_pressure<P: Positions>(context: &ConstraintContext, positions: &mut P) {
     let pressure = context.motion.pressure;
     if pressure <= 0.0 || pressure.is_nan() {
         return;
     }
     let (table, faces) = (&context.motion.layout.address[..], &context.motion.settings.faces);
-    let corners = |vertex: [u32; 3]| vertex.map(|v| Vec3::from(positions.get(P::address(table, v))));
+    let corners = |positions: &P, vertex: [u32; 3]| vertex.map(|v| Vec3::from(positions.get(P::address(table, v))));
 
     let mut six_volume = 0.0;
     for f in faces {
-        let [x1, x2, x3] = corners(f.vertex);
+        let [x1, x2, x3] = corners(positions, f.vertex);
         // The origin is the center of the bounding box, which gives good accuracy
         six_volume += x1.cross(x2).dot(x3);
     }
@@ -69,42 +65,48 @@ pub(crate) fn apply_pressure<P: Positions>(
         // p = F / A = n R T / V, so the impulse is pressure / V * A * dt. The factor 6 of the volume is in it.
         let coefficient = pressure * context.sub_step_delta_time / six_volume;
         for f in faces {
-            let [x1, x2, x3] = corners(f.vertex);
+            let [x1, x2, x3] = corners(positions, f.vertex);
             let impulse = coefficient * (x2 - x1).cross(x3 - x1); // Half of it is the area, a third goes to each vertex
             for i in f.vertex {
-                let v = &mut vertices[i as usize];
-                v.velocity += v.inv_mass * impulse;
+                let at = P::address(table, i);
+                positions.set_velocity(at, positions.get_velocity(at) + positions.get_inv_mass(at) * impulse);
             }
         }
     }
 }
 
-/// Moves the vertices and rods by their velocities, and stores where they were.
-pub(crate) fn integrate_positions<P: Positions>(
+/// Moves vertices by their velocities, and stores where they were. Each vertex is independent, so the thread of a
+/// parallel group does it for its own. C++: `IntegratePositions`.
+pub(crate) fn integrate_vertices(context: &ConstraintContext, forces: &Forces, vertices: Flat) {
+    let dt = context.sub_step_delta_time;
+    let linear_damping = std_max(0.0, 1.0 - forces.linear_damping * dt);
+    let sub_step_gravity = Lanes::from(forces.gravity * dt);
+    let num_vertices = context.motion.vertices.len();
+    let sub_step_impulse = Lanes::from(forces.force * dt / std_max(num_vertices as f32, 1.0));
+    let Flat { positions, inv_masses, velocities, previous_positions, .. } = vertices;
+    let vertices = positions.iter_mut().zip(inv_masses).zip(velocities).zip(previous_positions);
+    for (((position, &inv_mass), stored_velocity), previous) in vertices {
+        let mut velocity = Lanes::from(*stored_velocity);
+        if inv_mass > 0.0 {
+            velocity = (velocity + (sub_step_gravity + sub_step_impulse * inv_mass)) * linear_damping;
+            *stored_velocity = velocity.into();
+        }
+        let start = Lanes::from(*position);
+        *previous = start.into();
+        *position = (start + velocity * dt).into();
+    }
+}
+
+/// As [`integrate_vertices`], for the rods.
+pub(crate) fn integrate_rods<P: Positions>(
     context: &ConstraintContext,
     forces: &Forces,
     positions: &mut P,
-    vertices: &mut [SoftBodyVertex],
-    previous_positions: &mut [Vec3],
     angular_velocities: &[Vec3],
     previous_rotations: &mut [Quat],
 ) {
     let dt = context.sub_step_delta_time;
     let linear_damping = std_max(0.0, 1.0 - forces.linear_damping * dt);
-    let sub_step_gravity = forces.gravity * dt;
-    let sub_step_impulse = forces.force * dt / std_max(vertices.len() as f32, 1.0);
-    let table = &context.motion.layout.address[..];
-    for ((v, previous), i) in vertices.iter_mut().zip(previous_positions).zip(0..) {
-        if v.inv_mass > 0.0 {
-            v.velocity += sub_step_gravity + sub_step_impulse * v.inv_mass;
-            v.velocity *= linear_damping;
-        }
-        let address = P::address(table, i);
-        let position = Vec3::from(positions.get(address));
-        *previous = position;
-        store(positions, address, position + v.velocity * dt);
-    }
-
     let half_dt = 0.5 * dt;
     for ((&angular_velocity, previous), rod) in angular_velocities.iter().zip(previous_rotations).zip(0..) {
         let rotation = positions.get_rod(rod);
@@ -413,8 +415,8 @@ mod tests {
     use crate::soft_body::SoftBodySharedSettings;
     use crate::soft_body::layout::Layout;
     use crate::soft_body::motion_properties::{RodState, SkinState};
-    use crate::soft_body::positions::{AllChunks, Chunk, Flat, OneChunk};
-    use crate::soft_body::{Face, Skinned};
+    use crate::soft_body::positions::{AllChunks, Chunk, FlatStorage, OneChunk};
+    use crate::soft_body::{Face, Skinned, SoftBodyVertex};
     use rustyjolt_core::sync::Mutex;
     use rustyjolt_testkit::{Golden, In, Out};
     use std::sync::Arc;
@@ -583,14 +585,30 @@ mod tests {
 
     /// What a run changes.
     struct State {
-        vertices: Vec<SoftBodyVertex>,
+        positions: Vec<Vec3>,
+        velocities: Vec<Vec3>,
         previous_positions: Vec<Vec3>,
-        previous_rotations: Vec<Quat>,
-        positions: Vec<Vec4>,
         rods: Vec<Quat>,
+        previous_rotations: Vec<Quat>,
     }
 
-    fn apply<P: Positions>(which: Which, world: &World, positions: &mut P, state: &mut State) {
+    impl State {
+        fn new<P: Positions>(world: &World, positions: &P, previous_rotations: Vec<Quat>) -> Self {
+            let addresses =
+                || (0..world.motion.vertices.len() as u32).map(|v| P::address(&world.motion.layout.address, v));
+            Self {
+                positions: addresses().map(|a| positions.get(a).into()).collect(),
+                velocities: addresses().map(|a| positions.get_velocity(a)).collect(),
+                previous_positions: addresses().map(|a| positions.get_previous(a)).collect(),
+                rods: (0..previous_rotations.len() as u32).map(|r| positions.get_rod(r)).collect(),
+                previous_rotations,
+            }
+        }
+    }
+
+    /// Returns the previous rotations. `Integrate` is only for the rods here.
+    fn apply<P: Positions>(which: Which, world: &World, positions: &mut P) -> Vec<Quat> {
+        let mut previous_rotations = vec![Quat::identity(); world.motion.rod_states.len()];
         let motion = &world.motion;
         let (sub_step_delta_time, next_iteration) = (world.sub_step_delta_time, world.next_iteration);
         let context = &ConstraintContext { motion, sub_step_delta_time, next_iteration };
@@ -605,111 +623,76 @@ mod tests {
             }
             Which::RodBendTwist => apply_rod_bend_twist_constraints(context, &s.rod_bend_twist_constraints, positions),
             Which::Lra => apply_lra_constraints(context, &s.lra_constraints, positions),
-            Which::Pressure => apply_pressure(context, positions, &mut state.vertices),
+            Which::Pressure => apply_pressure(context, positions),
             Which::Integrate => {
                 let angular_velocities: Vec<_> = motion.rod_states.iter().map(|r| r.angular_velocity).collect();
-                integrate_positions(
-                    context,
-                    &world.forces,
-                    positions,
-                    &mut state.vertices,
-                    &mut state.previous_positions,
-                    &angular_velocities,
-                    &mut state.previous_rotations,
-                )
+                integrate_rods(context, &world.forces, positions, &angular_velocities, &mut previous_rotations)
             }
             Which::Group => (0..3).for_each(|group| process_group(context, group, positions)),
         }
+        previous_rotations
     }
 
     /// The bits of a run with the positions of the three kinds.
     fn run(which: Which, parts: u32, world: &mut World, out: &mut Out) {
         let n = world.motion.vertices.len();
-        let start: Vec<Vec4> = world.motion.vertices.iter().map(|v| Vec4::from(v.position)).collect();
-        let inv_masses: Vec<f32> = world.motion.vertices.iter().map(|v| v.inv_mass).collect();
+        let vertices = world.motion.vertices.clone();
         let rods: Vec<Quat> = world.motion.rod_states.iter().map(|r| r.rotation).collect();
-        let fresh = |world: &World| State {
-            vertices: world.motion.vertices.clone(),
-            previous_positions: world.motion.vertices.iter().map(|v| v.position).collect(),
-            previous_rotations: vec![Quat::identity(); rods.len()],
-            positions: start.clone(),
-            rods: rods.clone(),
+        let integrate = |world: &World, vertices: Flat| {
+            if which == Which::Integrate {
+                let (sub_step_delta_time, next_iteration) = (world.sub_step_delta_time, world.next_iteration);
+                let context = &ConstraintContext { motion: &world.motion, sub_step_delta_time, next_iteration };
+                integrate_vertices(context, &world.forces, vertices);
+            }
         };
 
         // In the order of the vertices
-        let mut flat = fresh(world);
-        let (mut positions, mut rod_rotations) = (std::mem::take(&mut flat.positions), std::mem::take(&mut flat.rods));
-        apply(
-            which,
-            world,
-            &mut Flat { positions: &mut positions, inv_masses: &inv_masses, rods: &mut rod_rotations },
-            &mut flat,
-        );
-        (flat.positions, flat.rods) = (positions, rod_rotations);
+        let mut storage = FlatStorage::new(&vertices, rods.clone());
+        integrate(world, storage.as_flat());
+        let previous_rotations = apply(which, world, &mut storage.as_flat());
+        let flat = State::new(world, &storage.as_flat(), previous_rotations);
 
         // One chunk, with the vertices in the opposite order
         let address: Box<[u32]> = (0..n as u32).rev().collect();
         world.motion.layout = Arc::new(Layout { address: address.clone(), ..Default::default() });
-        let mut one = fresh(world);
-        let mut chunk = Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods: rods.clone() };
-        for ((&a, &p), &inv_mass) in address.iter().zip(&start).zip(&inv_masses) {
-            (chunk.positions[a as usize], chunk.inv_masses[a as usize]) = (p, inv_mass);
-        }
-        apply(which, world, &mut OneChunk { chunk: &mut chunk, first_rod: 0 }, &mut one);
-        one.positions = address.iter().map(|&a| chunk.positions[a as usize]).collect();
-        one.rods = chunk.rods;
+        let mut chunk = Chunk::new(rods.clone());
+        address.iter().zip(&vertices).for_each(|(&a, v)| chunk.set_vertex(a, v));
+        integrate(world, chunk.as_flat());
+        let mut positions = OneChunk { chunk: &mut chunk, first_rod: 0 };
+        let previous_rotations = apply(which, world, &mut positions);
+        let one = State::new(world, &positions, previous_rotations);
 
         // Three chunks, with the rods split between them
         let address: Box<[u32]> = (0..n as u32).map(|v| (v % 3) << 8 | (v / 3 + 7)).collect();
         world.motion.layout = Arc::new(Layout { address: address.clone(), ..Default::default() });
-        let mut all = fresh(world);
         let r = rods.len() as u32;
         let ranges = [0..r / 3, r / 3..r / 3 * 2, r / 3 * 2..r];
-        let chunks: Vec<Mutex<Chunk>> = ranges
-            .iter()
-            .map(|range| {
-                let rods = rods[range.start as usize..range.end as usize].to_vec();
-                Mutex::new(Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods })
-            })
-            .collect();
-        {
-            let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
-            let mut positions = AllChunks { chunks: guards, rods: &ranges };
-            for ((&a, &p), &inv_mass) in address.iter().zip(&start).zip(&inv_masses) {
-                positions.set(a, p);
-                positions.chunks[a as usize >> 8].inv_masses[a as usize % 256] = inv_mass;
-            }
-            apply(which, world, &mut positions, &mut all);
-            all.positions = address.iter().map(|&a| positions.get(a)).collect();
-            all.rods = (0..r).map(|i| positions.get_rod(i)).collect();
-        }
+        let chunks = ranges.clone().map(|r| Mutex::new(Chunk::new(rods[r.start as usize..r.end as usize].to_vec())));
+        let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
+        let mut positions = AllChunks { chunks: guards, rods: &ranges };
+        address.iter().zip(&vertices).for_each(|(&a, v)| positions.chunks[a as usize >> 8].set_vertex(a, v));
+        positions.chunks.iter_mut().for_each(|c| integrate(world, c.as_flat()));
+        let previous_rotations = apply(which, world, &mut positions);
+        let all = State::new(world, &positions, previous_rotations);
 
-        let [flat, one, all] = [flat, one, all].map(|state| {
-            let mut out = Vec::new();
-            // The sign of a NaN differs between the three on x86, because the compiler orders the operands
-            let bits = |v: &f32| if v.is_nan() { f32::NAN.to_bits() } else { v.to_bits() };
-            let mut push = |values: &[f32]| out.extend(values.iter().map(bits));
-            for i in 0..n {
-                let p = state.positions[i];
-                push(&[p.get_x(), p.get_y(), p.get_z()]);
-                let v = state.vertices[i].velocity;
-                push(&[v.get_x(), v.get_y(), v.get_z()]);
-            }
-            for q in &state.rods {
-                push(&[q.get_x(), q.get_y(), q.get_z(), q.get_w()]);
-            }
-            (out, state.positions, state.vertices, state.previous_positions, state.rods, state.previous_rotations)
+        // The sign of a NaN differs between the three on x86, because the compiler orders the operands
+        let bits = |v: f32| if v.is_nan() { f32::NAN.to_bits() } else { v.to_bits() };
+        let [flat_bits, one, all] = [&flat, &one, &all].map(|state| -> Vec<u32> {
+            let vectors = state.positions.iter().chain(&state.velocities).chain(&state.previous_positions);
+            let vectors = vectors.flat_map(|v| [v.get_x(), v.get_y(), v.get_z()]);
+            let rods = state.rods.iter().flat_map(|q| [q.get_x(), q.get_y(), q.get_z(), q.get_w()]);
+            vectors.chain(rods).map(bits).collect()
         });
-        assert_eq!(flat.0, one.0, "{which:?}: one chunk");
-        assert_eq!(flat.0, all.0, "{which:?}: all chunks");
+        assert_eq!(flat_bits, one, "{which:?}: one chunk");
+        assert_eq!(flat_bits, all, "{which:?}: all chunks");
 
-        let (_, positions, vertices, previous_positions, rods, previous_rotations) = flat;
+        let State { positions, velocities, previous_positions, rods, previous_rotations } = flat;
         let has = |part: u32| parts & part != 0;
         let vec3 = |out: &mut Out, v: Vec3| out.f32s(&[v.get_x(), v.get_y(), v.get_z()]);
         for i in 0..n {
-            vec3(out, positions[i].into());
+            vec3(out, positions[i]);
             if has(VELOCITY | FACE) {
-                vec3(out, vertices[i].velocity);
+                vec3(out, velocities[i]);
             }
             if has(MOTION) {
                 vec3(out, previous_positions[i]);
@@ -738,22 +721,9 @@ mod tests {
         motion.skin_state = skin_state;
         let forces = Forces { gravity: Vec3::zero(), force: Vec3::zero(), linear_damping: 0.0 };
         let world = World { motion, sub_step_delta_time: 0.01, next_iteration: 1, forces };
-        let mut positions: Vec<Vec4> = vertices.iter().map(|&p| Vec4::from(p)).collect();
-        let mut rods = rods.to_vec();
-        let mut state = State {
-            vertices: Vec::new(),
-            previous_positions: Vec::new(),
-            previous_rotations: Vec::new(),
-            positions: Vec::new(),
-            rods: Vec::new(),
-        };
-        apply(
-            which,
-            &world,
-            &mut Flat { positions: &mut positions, inv_masses: &vec![1.0; vertices.len()], rods: &mut rods },
-            &mut state,
-        );
-        (positions.into_iter().map(Vec3::from).collect(), rods)
+        let mut storage = FlatStorage::new(&world.motion.vertices, rods.to_vec());
+        apply(which, &world, &mut storage.as_flat());
+        (storage.positions.into_iter().map(Vec3::from).collect(), storage.rods)
     }
 
     /// An edge shorter than 1e-6 has no direction for a bend.
@@ -803,7 +773,7 @@ mod tests {
     #[test]
     fn rods_of_a_later_group() {
         let rods = vec![Quat::identity(), Quat::zero()];
-        let mut chunk = Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods };
+        let mut chunk = Chunk::new(rods);
         let mut positions = OneChunk { chunk: &mut chunk, first_rod: 5 };
         assert_eq!(positions.get_rod(6), Quat::zero());
         positions.set_rod(5, Quat::new(1.0, 2.0, 3.0, 4.0));
@@ -813,7 +783,7 @@ mod tests {
     /// States that the settings have no rods for, see [`AllChunks`].
     #[test]
     fn rods_beyond_the_layout() {
-        let chunk = |rods| Mutex::new(Chunk { positions: [Vec4::zero(); 256], inv_masses: [0.0; 256], rods });
+        let chunk = |rods| Mutex::new(Chunk::new(rods));
         let chunks = [chunk(vec![Quat::identity()]), chunk(vec![Quat::zero(), Quat::identity()])];
         let guards = chunks.iter().map(|c| c.lock().unwrap()).collect();
         let positions = AllChunks { chunks: guards, rods: &[0..1, 1..1] };
