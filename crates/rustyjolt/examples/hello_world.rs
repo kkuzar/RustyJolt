@@ -5,9 +5,9 @@
 
 //! `HelloWorld` of Jolt: a sphere falls on a floor until it sleeps. A start for your own application.
 
-use rustyjolt_core::JobSystemThreadPool;
-use rustyjolt_math::{Quat, RVec3, Vec3};
-use rustyjolt_physics::*;
+use rustyjolt::core::JobSystemThreadPool;
+use rustyjolt::math::{Quat, RVec3, Vec3};
+use rustyjolt::physics::*;
 use std::sync::Arc;
 
 // Layer that objects can be in. You want at least one for moving and one for static bodies, but you can have more, for
@@ -124,11 +124,15 @@ fn main() {
     let mut step = 0;
     while bodies.is_active(sphere) {
         step += 1;
+        assert!(step < 600, "The sphere does not go to sleep");
         let (p, v) = (bodies.get_center_of_mass_position(sphere), bodies.get_linear_velocity(sphere));
         println!("Step {step}: Position = ({}, {}, {}), Velocity = ({}, {}, {})", p[0], p[1], p[2], v[0], v[1], v[2]);
         // For a stable simulation, use one collision step for each 1/60 of a second
         assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
     }
+
+    // It lies on the floor
+    assert!((bodies.get_center_of_mass_position(sphere)[1] - 0.5).abs() < 0.05);
 
     for id in [sphere, floor] {
         bodies.remove_body(id);
