@@ -149,14 +149,16 @@ impl<'a, 'c> CollideConvexVsTriangles<'a, 'c> {
         // Perform GJK step
         let mut max_separation_distance = self.settings.max_separation_distance;
         let mut pen_depth = EPAPenetrationDepth::default();
-        let status = pen_depth.get_penetration_depth_step_gjk(
-            support1,
-            support1.get_convex_radius() + max_separation_distance,
-            &triangle,
-            0.0,
-            self.settings.base.collision_tolerance,
-            &mut penetration_axis,
-        );
+        let (radius, tolerance) =
+            (support1.get_convex_radius() + max_separation_distance, self.settings.base.collision_tolerance);
+        let axis = &mut penetration_axis;
+        // A box has GJK of its own, without the choice of the support function in each step
+        let status = match support1 {
+            ConvexSupport::Box { bounds, .. } => {
+                pen_depth.get_penetration_depth_step_gjk(bounds, radius, &triangle, 0.0, tolerance, axis)
+            }
+            _ => pen_depth.get_penetration_depth_step_gjk(support1, radius, &triangle, 0.0, tolerance, axis),
+        };
         let (mut point1, mut point2) = match status {
             PenetrationStatus::Colliding(point1, point2) => (point1, point2),
             PenetrationStatus::NotColliding => return,
