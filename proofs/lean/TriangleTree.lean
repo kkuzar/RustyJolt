@@ -342,13 +342,14 @@ theorem height_node {box : Fin 4 → Box} {child : Fin 4 → Quad} {n : Nat} :
     have := h 3
     omega
 
-theorem compress_correct {boxOf : Nat → Box} {pack : Box → Box} (never_smaller : ∀ b, (pack b).contains b) (room : Nat)
+theorem compress_correct {boxOf : Nat → Box} {pack : Box → Box} (room : Nat)
     (t : Binary) (q : Quad) (good : t.Good boxOf) (e : compress pack room t = some q) :
-    q.leaves.Perm t.leaves ∧ q.height ≤ room ∧ q.Good boxOf := by
-  have leaf : ∀ {room l q}, some (Quad.leaf l) = some q → q.leaves.Perm [l] ∧ q.height ≤ room ∧ q.Good boxOf := by
+    q.leaves.Perm t.leaves ∧ q.height ≤ room ∧ ((∀ b, (pack b).contains b) → q.Good boxOf) := by
+  have leaf : ∀ {room l q}, some (Quad.leaf l) = some q →
+      q.leaves.Perm [l] ∧ q.height ≤ room ∧ ((∀ b, (pack b).contains b) → q.Good boxOf) := by
     intro room l q e
     rw [← Option.some.inj e]
-    exact ⟨.refl _, Nat.zero_le _, trivial⟩
+    exact ⟨.refl _, Nat.zero_le _, fun _ => trivial⟩
   induction room generalizing t q with
   | zero =>
     cases t with
@@ -372,24 +373,25 @@ theorem compress_correct {boxOf : Nat → Box} {pack : Box → Box} (never_small
         have child : ∀ o : Option Binary, (∀ t, o = some t → t ∈ c') →
             (match o with | none => some Quad.absent | some t => compress pack room t).isSome = true →
             ∃ x : Quad, (match o with | none => some Quad.absent | some t => compress pack room t).getD .absent = x ∧
-              x.leaves.Perm ((o.map Binary.leaves).getD []) ∧ x.height ≤ room ∧ x.Good boxOf ∧
-              ∀ i ∈ x.leaves.flatten, (match o with | none => far | some t => pack t.box).contains (boxOf i) := by
+              x.leaves.Perm ((o.map Binary.leaves).getD []) ∧ x.height ≤ room ∧
+              ((∀ b, (pack b).contains b) → x.Good boxOf ∧
+                ∀ i ∈ x.leaves.flatten, (match o with | none => far | some t => pack t.box).contains (boxOf i)) := by
           intro o mem ok
           cases o with
-          | none => exact ⟨.absent, rfl, .refl _, Nat.zero_le _, trivial, fun i h => absurd h List.not_mem_nil⟩
+          | none => exact ⟨.absent, rfl, .refl _, Nat.zero_le _, fun _ => ⟨trivial, fun i h => absurd h List.not_mem_nil⟩⟩
           | some t =>
             obtain ⟨x, ex⟩ := Option.isSome_iff_exists.mp ok
             have ex : compress pack room t = some x := ex
             have gt := goods t (mem t rfl)
             have r := ih t x gt ex
-            refine ⟨x, ?_, r.1, r.2.1, r.2.2, fun i hi =>
-              contains_trans (never_smaller _) (box_contains t gt i (r.1.flatten.mem_iff.mp hi))⟩
+            refine ⟨x, ?_, r.1, r.2.1, fun never_smaller => ⟨r.2.2 never_smaller, fun i hi =>
+              contains_trans (never_smaller _) (box_contains t gt i (r.1.flatten.mem_iff.mp hi))⟩⟩
             show (compress pack room t).getD .absent = x
             rw [ex]
             rfl
         have child := fun k : Fin 4 => child c'[k.val]? (fun t => List.mem_of_getElem?) (all k)
         rw [← Option.some.inj e]
-        refine ⟨?_, height_node.mpr fun k => ?_, fun k => ?_⟩
+        refine ⟨?_, height_node.mpr fun k => ?_, fun never_smaller k => ?_⟩
         · show List.Perm (kids.flatMap _) _
           refine (perm_flatMap (g := fun k : Fin 4 => (c'[k.val]?.map Binary.leaves).getD []) (fun k => ?_) kids).trans
             ((List.Perm.of_eq (kids_flatMap c' short)).trans (perm.trans (.of_eq (by simp [Binary.leaves]))))
@@ -399,9 +401,9 @@ theorem compress_correct {boxOf : Nat → Box} {pack : Box → Box} (never_small
         · obtain ⟨x, ex, _, h, _⟩ := child k
           subst ex
           exact h
-        · obtain ⟨x, ex, _, _, h1, h2⟩ := child k
+        · obtain ⟨x, ex, _, _, h⟩ := child k
           subst ex
-          exact ⟨h2, h1⟩
+          exact ⟨(h never_smaller).2, (h never_smaller).1⟩
       · exact nomatch e
 
 /-! The stack -/
@@ -534,12 +536,12 @@ theorem start_correct {root : Quad} (h : root.height ≤ maxLevels) : Holds [roo
 
 /-- `new` puts each triangle in exactly one leaf, and no leaf is empty or too large. -/
 theorem each_triangle_once {choose : List Nat → Option (Nat → Bool)} {most : Nat} {boxOf : Nat → Box}
-    {pack : Box → Box} (never_smaller : ∀ b, (pack b).contains b) (hm : 0 < most) {n : Nat} (hn : 0 < n) {q : Quad}
+    {pack : Box → Box} (hm : 0 < most) {n : Nat} (hn : 0 < n) {q : Quad}
     (e : tree choose most boxOf pack n = some q) :
     q.leaves.flatten.Perm (List.range n) ∧ ∀ l ∈ q.leaves, 0 < l.length ∧ l.length ≤ most := by
   obtain ⟨t, et, eq⟩ := Option.bind_eq_some_iff.mp e
   have b := build_correct hm _ _ t (by rw [List.length_range]; exact hn) et
-  have c := compress_correct never_smaller _ t q b.good eq
+  have c := compress_correct _ t q b.good eq
   exact ⟨c.1.flatten.trans b.once, fun l hl => b.small l (c.1.mem_iff.mp hl)⟩
 
 /-- In the tree with 2 children, each box contains the boxes directly below it. -/
@@ -554,8 +556,8 @@ theorem boxes_contain {choose : List Nat → Option (Nat → Bool)} {most : Nat}
     (never_smaller : ∀ b, (pack b).contains b) (hm : 0 < most) {n : Nat} (hn : 0 < n) {q : Quad}
     (e : tree choose most boxOf pack n = some q) : q.Good boxOf ∧ q.height ≤ maxLevels := by
   obtain ⟨t, et, eq⟩ := Option.bind_eq_some_iff.mp e
-  have c := compress_correct never_smaller _ t q (builder_boxes_contain hm hn et) eq
-  exact ⟨c.2.2, c.2.1⟩
+  have c := compress_correct _ t q (builder_boxes_contain hm hn et) eq
+  exact ⟨c.2.2 never_smaller, c.2.1⟩
 
 /-- In a tree of at most 42 levels, no visitor needs more than the 128 places: a node always has 4 free places. -/
 theorem stack_fits {root : Quad} (h : root.height ≤ maxLevels) {w : Walk} (r : Reachable root w) :
@@ -630,7 +632,8 @@ theorem run_correct {order : (Fin 4 → Box) → List (Fin 4)} (most4 : ∀ box,
       simp only [List.reverse_append, List.flatMap_append, List.reverse_cons, List.reverse_nil, List.nil_append,
         List.flatMap_cons, List.flatMap_nil, List.append_nil, ← List.append_assoc, same]
 
-/-- In a tree of at most 42 levels, a walk ends, and visits the leaves as a recursion without a stack does. -/
+/-- In a tree of at most 42 levels, a walk without `drop` ends, and visits the leaves as a recursion without a stack does.
+`order` is the same function for the whole walk. -/
 theorem walk_ends {order : (Fin 4 → Box) → List (Fin 4)} (most4 : ∀ box, (order box).length ≤ 4) {root : Quad}
     (h : root.height ≤ maxLevels) :
     (run order (turns order root) (start root)).len = 0 ∧ walk order root = visits order root := by
@@ -667,7 +670,7 @@ theorem query_finds {choose : List Nat → Option (Nat → Bool)} {most : Nat} {
   have most4 : ∀ box, (hits test box).length ≤ 4 := fun box => List.length_filter_le _ kids
   rw [(walk_ends most4 b.2).2]
   exact visits_all mono never_misses hit q b.1
-    ((each_triangle_once never_smaller hm hn e).1.mem_iff.mpr (List.mem_range.mpr hi))
+    ((each_triangle_once hm hn e).1.mem_iff.mpr (List.mem_range.mpr hi))
 
 /-- The walk with `aabox4_vs_box` visits the leaf of each triangle whose box overlaps. -/
 theorem box_query_finds {choose : List Nat → Option (Nat → Bool)} {most : Nat} {boxOf : Nat → Box} {pack : Box → Box}
