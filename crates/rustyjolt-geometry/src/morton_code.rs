@@ -29,6 +29,24 @@ impl MortonCode {
     }
 }
 
+/// Run by `cargo kani -p rustyjolt-geometry`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Bit `i` of the number goes to bit `3 * i`, and there are no other bits.
+    #[kani::proof]
+    fn morton_expand_bits() {
+        let v: f32 = kani::any();
+        kani::assume(v.is_nan() || (0.0..=1.0).contains(&v));
+        let number = (v * 1023.0 + 0.5) as u32;
+        let code = MortonCode::expand_bits(v);
+        assert!(code & !0x0924_9249 == 0 && (0..10).all(|i| code >> (3 * i) & 1 == number >> i & 1));
+        kani::cover!(code == 0x0924_9249);
+        kani::cover!(v.is_nan());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

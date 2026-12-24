@@ -732,3 +732,57 @@ fn compare_exchange(v: &mut [f32; 4], idx: &mut [u32; 4], a: usize, b: usize, co
     (v[a], v[b]) = (select_unpredictable(c, v[b], v[a]), select_unpredictable(c, v[a], v[b]));
     (idx[a], idx[b]) = (select_unpredictable(c, idx[b], idx[a]), select_unpredictable(c, idx[a], idx[b]));
 }
+
+/// Run by `cargo kani -p rustyjolt-math`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The parts of a compressed vector stay in their bits, and the highest component is the stored one.
+    #[kani::proof]
+    fn vec4_compress_unit_vector() {
+        let v = Vec4::new(kani::any(), kani::any(), kani::any(), kani::any());
+        kani::assume((0..4).all(|i| v[i].abs() <= 1.0));
+        let value = v.compress_unit_vector();
+        let highest = (value >> 29 & 3) as usize;
+        assert!((0..4).all(|i| v[i].abs() <= v[highest].abs()));
+        assert!((value >> 31 != 0) == (v[highest] < 0.0) && value >> 27 & 3 == 0);
+        assert!((0..3).all(|i| value >> (i * NUM_BITS) & MASK <= MAX_VALUE));
+        kani::cover!(value == 0x8000_0000 | 1 << 29 | MAX_VALUE, "the ends of the range");
+    }
+
+    /// All bits have a vector. That it is the right one needs a square root: a test looks at all values of a component.
+    #[kani::proof]
+    fn vec4_decompress_any_bits() {
+        let v = Vec4::decompress_unit_vector(kani::any());
+        kani::cover!(v[1] < -0.7);
+    }
+
+    /// Any input has a result, also NaN: C++ reads outside of the vector there.
+    #[kani::proof]
+    fn vec4_compress_any_vector() {
+        let v = Vec4::new(kani::any(), kani::any(), kani::any(), kani::any());
+        let (highest, lowest) = (v.get_highest_component_index(), v.get_lowest_component_index());
+        assert!(highest < 4 && lowest < 4);
+        if (0..4).all(|i| !v[i].is_nan()) {
+            assert!((0..4).all(|i| v[lowest] <= v[i] && v[i] <= v[highest]));
+        }
+        v.compress_unit_vector();
+        kani::cover!((0..4).all(|i| v[i].is_nan()));
+    }
+
+    /// Sorting gives the values in order with their indices, and a NaN never loses an index.
+    #[kani::proof]
+    fn vec4_sort4() {
+        let values = Vec4::new(kani::any(), kani::any(), kani::any(), kani::any());
+        let (mut sorted, mut index) = (values, UVec4::new(0, 1, 2, 3));
+        Vec4::sort4(&mut sorted, &mut index);
+        let index = index.store_int4();
+        assert!((0..4).all(|i| index.contains(&i)));
+        assert!((0..4).all(|i| sorted[i].to_bits() == values[index[i] as usize].to_bits()));
+        if (0..4).all(|i| !values[i].is_nan()) {
+            assert!(sorted[0] <= sorted[1] && sorted[1] <= sorted[2] && sorted[2] <= sorted[3]);
+        }
+        kani::cover!(index == [3, 2, 1, 0]);
+    }
+}

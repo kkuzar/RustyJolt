@@ -268,3 +268,26 @@ pub(crate) fn restore_length(current: usize, stream: &mut StreamIn) -> Result<us
 pub(crate) fn invalid(message: &'static str) -> Error {
     Error::new(ErrorKind::InvalidData, message)
 }
+
+/// Run by `cargo kani -p rustyjolt-stream`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Any short stream gives the elements that are in it, or an error: also with a wrong length or a wrong `bool`.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn restore_vec_of_any_bytes() {
+        let (bytes, len): ([u8; 7], usize) = (kani::any(), kani::any());
+        kani::assume(len <= bytes.len());
+        let mut input = &bytes[..len];
+        let mut values = vec![true];
+        let ok = values.restore_binary_state(&mut StreamIn::without_factory(&mut input)).is_ok();
+        if ok {
+            assert!(len >= 4 && values.len() == u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize);
+            assert!((0..values.len()).all(|i| u8::from(values[i]) == bytes[4 + i]));
+        }
+        kani::cover!((ok, values.len()) == (true, 3));
+        kani::cover!((ok, len) == (false, 7));
+    }
+}

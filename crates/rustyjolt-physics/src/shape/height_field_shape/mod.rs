@@ -685,3 +685,37 @@ impl CustomShape for HeightFieldShape {
         Ok(())
     }
 }
+
+/// Run by `cargo kani -p rustyjolt-physics`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The sub shape ID of a triangle gives its square again. Larger fields take the solver too long.
+    #[kani::proof]
+    fn height_field_sub_shape_id() {
+        let mut shape = HeightFieldShape::empty();
+        shape.sample_count = kani::any();
+        kani::assume((4..=256).contains(&shape.sample_count));
+        let (x, y, triangle): (u32, u32, u32) = (kani::any(), kani::any(), kani::any());
+        kani::assume(x < shape.sample_count - 1 && y < shape.sample_count - 1 && triangle < 2);
+        let id = shape.encode_sub_shape_id(SubShapeIDCreator::default(), x, y, triangle);
+        assert!(shape.get_sub_shape_coordinates(id) == (x, y, triangle));
+        kani::cover!(shape.sample_count == 256 && x == 254 && y == 254 && triangle == 1);
+    }
+
+    /// An ID that is not of the shape gives a square in the field.
+    #[kani::proof]
+    fn height_field_wrong_sub_shape_id() {
+        let mut shape = HeightFieldShape::empty();
+        shape.sample_count = kani::any();
+        kani::assume((4..=1 << 15).contains(&shape.sample_count));
+        // Not more bits than those of the shape: debug assertions look at them
+        let (value, bits): (u32, u32) = (kani::any(), shape.get_sub_shape_id_bits_recursive());
+        kani::assume(value < 1 << bits);
+        let id = SubShapeIDCreator::default().push_id(value, bits).get_id();
+        let (x, y, triangle) = shape.get_sub_shape_coordinates(id);
+        assert!(x < shape.sample_count - 1 && y < shape.sample_count - 1 && triangle < 2);
+        kani::cover!(x == shape.sample_count - 2);
+    }
+}
