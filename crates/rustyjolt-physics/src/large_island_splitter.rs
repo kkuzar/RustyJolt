@@ -28,6 +28,7 @@ const NOT_STARTED: u64 = 0xffff_ffff;
 /// so that several threads can solve them.
 ///
 /// See "High-Performance Physical Simulations on Next-Generation Architecture with Many Cores" by Chen et al.
+// `proofs/lean/LargeIslandSplitter.lean` is a model of this code: change both.
 pub struct LargeIslandSplitter {
     masks: SplitMasks,
     /// Indices of contacts and constraints, ordered by island and split.
