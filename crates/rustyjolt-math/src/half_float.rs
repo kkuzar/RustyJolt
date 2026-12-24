@@ -162,3 +162,40 @@ pub mod half_float_conversion {
         UVec4::load_int4(&r.store_int4().map(quiet)).reinterpret_as_float()
     }
 }
+
+/// Run by `cargo kani -p rustyjolt-math`.
+#[cfg(kani)]
+mod proofs {
+    use super::half_float_conversion::{RoundingMode::*, from_float, to_float};
+    use super::*;
+
+    /// A half float in any lane comes back in each rounding mode. A NaN comes back quiet.
+    #[kani::proof]
+    fn half_float_round_trip() {
+        let (halves, lane): ([HalfFloat; 4], usize) = (kani::any(), kani::any());
+        kani::assume(lane < 4);
+        let [a, b, c, d] = halves.map(u32::from);
+        let float = to_float(UVec4::new(a | b << 16, c | d << 16, 0, 0))[lane];
+        let is_nan = halves[lane] & 0x7fff > HALF_FLT_INF;
+        assert!(float.is_nan() == is_nan);
+        for mode in [ToNegInf, ToPosInf, ToNearest] {
+            assert!(from_float(float, mode) == halves[lane] | if is_nan { 0x200 } else { 0 });
+        }
+        kani::cover!(halves[lane] == 0x8001, "the smallest denormal, negative");
+        kani::cover!(is_nan && halves[lane] & 0x200 == 0, "a signalling NaN");
+    }
+
+    /// The directed modes give the two half floats next to a float, and the nearest is one of them.
+    #[kani::proof]
+    fn half_float_rounding() {
+        let v: f32 = kani::any();
+        kani::assume(!v.is_nan());
+        let [low, high, near] = [ToNegInf, ToPosInf, ToNearest].map(|mode| from_float(v, mode));
+        let float = |half: HalfFloat| to_float(UVec4::new(half.into(), 0, 0, 0)).get_x();
+        assert!(float(low) <= v && v <= float(high));
+        assert!(low.abs_diff(high) <= 1 && (near == low || near == high));
+        kani::cover!((low, near) == (HALF_FLT_MAX, HALF_FLT_INF));
+        kani::cover!(low == HALF_FLT_MAX && near == HALF_FLT_MAX && v > 65504.0);
+        kani::cover!(low == 0x8001 && high == 0x8000, "between the smallest denormal and zero");
+    }
+}
