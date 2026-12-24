@@ -39,6 +39,8 @@ pub struct Hair {
     scalp_to_head: Mat44,
     /// At first those of the settings.
     materials: Vec<Material>,
+    /// At first that of the settings.
+    pub(super) num_iterations_per_second: u32,
     /// Set when the buffer of render positions is not ours.
     pub(super) render_positions_to_float3: Option<RenderPositionsToFloat3>,
 
@@ -82,6 +84,7 @@ impl Hair {
     pub fn new(groom: Arc<HairBuffers>, position: RVec3, rotation: Quat, layer: ObjectLayer) -> Self {
         Self {
             materials: groom.settings.materials.clone(),
+            num_iterations_per_second: groom.settings.num_iterations_per_second,
             groom,
             previous_position: position,
             position,
@@ -163,6 +166,12 @@ impl Hair {
         }
         self.materials = materials;
         Ok(())
+    }
+
+    /// Replaces [`HairSettings::num_iterations_per_second`] for this hair, from the next update on, as
+    /// [`set_materials`](Self::set_materials).
+    pub fn set_num_iterations_per_second(&mut self, num_iterations_per_second: u32) {
+        self.num_iterations_per_second = num_iterations_per_second;
     }
 
     /// Moves the hair in the world. The next update sees the movement.
