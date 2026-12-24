@@ -62,6 +62,9 @@ mod draw_character;
 #[path = "golden/draw_constraints.rs"]
 mod draw_constraints;
 #[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_hair.rs"]
+mod draw_hair;
+#[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_logger.rs"]
 mod draw_logger;
 #[cfg(feature = "debug-renderer")]
@@ -70,6 +73,9 @@ mod draw_shapes;
 #[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_skeleton.rs"]
 mod draw_skeleton;
+#[cfg(feature = "debug-renderer")]
+#[path = "golden/draw_soft_body.rs"]
+mod draw_soft_body;
 #[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_step.rs"]
 mod draw_step;

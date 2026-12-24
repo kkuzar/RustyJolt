@@ -5,10 +5,11 @@
 
 //! C++: `BodyManager::Draw`.
 
+use crate::soft_body::{ESoftBodyConstraintColor, SoftBodyMotionProperties};
 use crate::*;
 use rustyjolt_debug::{DebugRenderer, DrawSwitches};
 use rustyjolt_geometry::AABox;
-use rustyjolt_math::{Color, Mat44, Vec3, std_max, std_min};
+use rustyjolt_math::{Color, Mat44, RMat44, Vec3, std_max, std_min};
 
 /// What the color of a shape says. C++: `BodyManager::EShapeColor`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub enum EShapeColor {
 }
 
 /// What [`PhysicsSystem::draw_bodies`] draws. C++: `BodyManager::DrawSettings`, and in `switches` the static members of
-/// the shapes. The settings for soft bodies are not ported.
+/// the shapes.
 #[derive(Clone, Copy, Debug)]
 pub struct BodyDrawSettings {
     /// Draw the support function of convex shapes.
@@ -55,6 +56,30 @@ pub struct BodyDrawSettings {
     pub draw_mass_and_inertia: bool,
     /// Draw what decides if a body can sleep.
     pub draw_sleep_stats: bool,
+    /// Draw the vertices of soft bodies.
+    pub draw_soft_body_vertices: bool,
+    /// Draw the velocities of the vertices of soft bodies.
+    pub draw_soft_body_vertex_velocities: bool,
+    /// Draw the edge constraints of soft bodies.
+    pub draw_soft_body_edge_constraints: bool,
+    /// Draw the bend constraints of soft bodies.
+    pub draw_soft_body_bend_constraints: bool,
+    /// Draw the volume constraints of soft bodies.
+    pub draw_soft_body_volume_constraints: bool,
+    /// Draw the skin constraints of soft bodies.
+    pub draw_soft_body_skin_constraints: bool,
+    /// Draw the long range attachment constraints of soft bodies.
+    pub draw_soft_body_lra_constraints: bool,
+    /// Draw the rods of soft bodies.
+    pub draw_soft_body_rods: bool,
+    /// Draw the orientation and the angular velocity of the rods of soft bodies.
+    pub draw_soft_body_rod_states: bool,
+    /// Draw the bend and twist constraints of the rods of soft bodies.
+    pub draw_soft_body_rod_bend_twist_constraints: bool,
+    /// Draw the predicted bounds of soft bodies.
+    pub draw_soft_body_predicted_bounds: bool,
+    /// The colors of the constraints of soft bodies.
+    pub draw_soft_body_constraint_color: ESoftBodyConstraintColor,
     /// The switches of the shapes.
     pub switches: DrawSwitches,
 }
@@ -74,6 +99,18 @@ impl Default for BodyDrawSettings {
             draw_velocity: false,
             draw_mass_and_inertia: false,
             draw_sleep_stats: false,
+            draw_soft_body_vertices: false,
+            draw_soft_body_vertex_velocities: false,
+            draw_soft_body_edge_constraints: false,
+            draw_soft_body_bend_constraints: false,
+            draw_soft_body_volume_constraints: false,
+            draw_soft_body_skin_constraints: false,
+            draw_soft_body_lra_constraints: false,
+            draw_soft_body_rods: false,
+            draw_soft_body_rod_states: false,
+            draw_soft_body_rod_bend_twist_constraints: false,
+            draw_soft_body_predicted_bounds: false,
+            draw_soft_body_constraint_color: ESoftBodyConstraintColor::ConstraintType,
             switches: DrawSwitches::default(),
         }
     }
@@ -183,6 +220,51 @@ fn draw_body(
     }
     if settings.draw_sleep_stats && body.is_dynamic() && body.is_active() {
         draw_sleep_stats(body, time_before_sleep, renderer);
+    }
+    if let Some(soft) = body.get_soft_body() {
+        draw_soft_body(&soft, body.get_center_of_mass_transform(), settings, renderer);
+    }
+}
+
+fn draw_soft_body(
+    soft: &SoftBodyMotionProperties,
+    com: RMat44,
+    settings: &BodyDrawSettings,
+    renderer: &(dyn DebugRenderer + 'static),
+) {
+    let color = settings.draw_soft_body_constraint_color;
+    if settings.draw_soft_body_vertices {
+        soft.draw_vertices(renderer, com);
+    }
+    if settings.draw_soft_body_vertex_velocities {
+        soft.draw_vertex_velocities(renderer, com);
+    }
+    if settings.draw_soft_body_edge_constraints {
+        soft.draw_edge_constraints(renderer, com, color);
+    }
+    if settings.draw_soft_body_rods {
+        soft.draw_rods(renderer, com, color);
+    }
+    if settings.draw_soft_body_rod_states {
+        soft.draw_rod_states(renderer, com, color);
+    }
+    if settings.draw_soft_body_rod_bend_twist_constraints {
+        soft.draw_rod_bend_twist_constraints(renderer, com, color);
+    }
+    if settings.draw_soft_body_bend_constraints {
+        soft.draw_bend_constraints(renderer, com, color);
+    }
+    if settings.draw_soft_body_volume_constraints {
+        soft.draw_volume_constraints(renderer, com, color);
+    }
+    if settings.draw_soft_body_skin_constraints {
+        soft.draw_skin_constraints(renderer, com, color);
+    }
+    if settings.draw_soft_body_lra_constraints {
+        soft.draw_lra_constraints(renderer, com, color);
+    }
+    if settings.draw_soft_body_predicted_bounds {
+        soft.draw_predicted_bounds(renderer, com);
     }
 }
 
