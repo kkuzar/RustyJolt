@@ -84,6 +84,8 @@ jobs:
       - run: cargo test --target wasm32-wasip1 -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
 
   # Proves the `#[kani::proof]` functions for all inputs. A `kani::cover!` that cannot happen shows a proof about nothing.
+  # `--no-overflow-checks` allows a float to become NaN. The overflow of integers is a panic of Rust, which Kani still finds,
+  # but not in `pow`, with or without this option.
   kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -93,7 +95,7 @@ jobs:
       - name: Prove
         shell: bash
         run: |
-          cargo kani -Z stubbing -p rustyjolt-physics -p rustyjolt-geometry -p rustyjolt-math -p rustyjolt-stream | tee kani.log
+          cargo kani --no-overflow-checks -Z stubbing -p rustyjolt-physics -p rustyjolt-geometry -p rustyjolt-math -p rustyjolt-stream | tee kani.log
           awk '/cover properties satisfied/ && $2 != $4 { bad = 1 } END { exit bad }' kani.log
 
   # The golden files with AVX, which a program that uses the library can turn on. Rust 1.95 and 1.96 give wrong

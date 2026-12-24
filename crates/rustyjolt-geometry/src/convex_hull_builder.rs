@@ -432,7 +432,8 @@ struct Coplanar {
 /// Rounding errors can make the faces inconsistent: an edge can have a neighbour that has another neighbour or that is
 /// deleted. C++ continues, and uses a null pointer or freed memory or never stops if it needs such an edge. Only then the
 /// functions here return `None`. The edges of a face always form a ring that belongs to no other face, and a face that is
-/// not removed has at least 3 edges, so every loop stops.
+/// not removed has at least 3 edges, so every loop stops. This is an argument that `tests/convex_hull_robustness.rs` tests,
+/// not a proof.
 struct Hull<'a> {
     positions: &'a [Vec3],
     /// All faces, also those that are removed
