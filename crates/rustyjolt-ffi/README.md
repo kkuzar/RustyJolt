@@ -12,8 +12,19 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 ## Rules
 
 - Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, `tests/world.rs` the second.
-- All threads can use a `World` at the same time. A call waits while a step runs.
-- The ID of a destroyed body gives the error `NoSuchBody`. After 256 bodies had the same place, an old ID can name a new body.
+- All threads can use a `World` at the same time. While a step runs, all calls wait, except `gravity` and `set_gravity`.
+- An ID of a destroyed body or of another world gives the error `NoSuchBody`. After 256 bodies had the same place, an old ID can name a new body.
+- Do not save IDs and do not compare them between runs: they contain the number of the world, so the same body has another ID in the next world or run. `state_hash` does not depend on it.
+- Numbers have limits, so that no product of them becomes infinite:
+
+| Value | Limit |
+|---|---|
+| Position | 1e12 m |
+| Velocity, gravity, the forces of a step or an impulse divided by the mass | 1e5 m/s, rad/s or m/s² |
+| Friction, restitution, gravity factor | 10 |
+| Radius, half extent | 1e-4 to 1e5 m |
+| Mass of a dynamic body | 1e9 kg |
+| `delta_time` | 1 s, and at least 1e-6 s for each collision step |
 
 ## `unsafe`
 
