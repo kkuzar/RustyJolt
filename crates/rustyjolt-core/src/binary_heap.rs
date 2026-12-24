@@ -5,6 +5,7 @@
 
 /// Adds the last element of `heap` to the max-heap that the other elements form.
 /// `less` returns true when its first argument is smaller than the second.
+// `proofs/lean/Sorting.lean` is a model of this code: change both.
 pub fn binary_heap_push<T>(heap: &mut [T], less: impl Fn(&T, &T) -> bool) {
     let mut current = heap.len().saturating_sub(1);
     while current > 0 {

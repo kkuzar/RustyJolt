@@ -8,6 +8,8 @@
 //! Every function follows the SSE4.1 code of Jolt, also on other CPUs. The names are those of Jolt in snake case,
 //! without the `s` prefix of static functions: `Vec3::sReplicate` is [`Vec3::replicate`]. C++ functions that
 //! load or store with a special alignment have no separate version here.
+//!
+//! Feature `double-precision`: [`RVec3`] and [`Real`] have `f64`.
 
 mod bvec16;
 mod color;

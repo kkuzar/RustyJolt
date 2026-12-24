@@ -1,0 +1,52 @@
+name: Proofs
+
+# The Lean models. The tests in ci.yml compare the Rust code with the vectors of the models.
+on:
+  pull_request:
+    paths:
+      - proofs/**
+      - crates/rustyjolt-core/src/binary_heap.rs
+      - crates/rustyjolt-core/src/fixed_size_free_list.rs
+      - crates/rustyjolt-core/src/insertion_sort.rs
+      - crates/rustyjolt-core/src/quick_sort.rs
+      - crates/rustyjolt-core/src/unordered_map.rs
+      - crates/rustyjolt-physics/src/island_builder.rs
+      - crates/rustyjolt-physics/src/large_island_splitter.rs
+      - .github/workflows/proofs.yml
+  push:
+    branches: [master]
+    paths:
+      - proofs/**
+      - crates/rustyjolt-core/src/binary_heap.rs
+      - crates/rustyjolt-core/src/fixed_size_free_list.rs
+      - crates/rustyjolt-core/src/insertion_sort.rs
+      - crates/rustyjolt-core/src/quick_sort.rs
+      - crates/rustyjolt-core/src/unordered_map.rs
+      - crates/rustyjolt-physics/src/island_builder.rs
+      - crates/rustyjolt-physics/src/large_island_splitter.rs
+      - .github/workflows/proofs.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ELAN: https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+      ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # elan downloads the version of Lean in proofs/lean/lean-toolchain
+      - run: |
+          curl -sSfL "$ELAN" -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: proofs/check.sh
