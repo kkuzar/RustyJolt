@@ -199,6 +199,18 @@ def randomBox (style : Nat) (r : Nat → Nat) : QuadTree.Box :=
   let size := fun i => (r i % 9 : Int)
   ⟨x - 100 - size 3, y - 100 - size 4, z - 100 - size 5, x - 100 + size 3, y - 100 + size 4, z - 100 + size 5⟩
 
+def opText : QuadTree.Op → String
+  | .add bodies => " ".intercalate ("+" :: bodies.map bodyBox)
+  | .move id box => s!"> {bodyBox (id, box)}"
+  | .remove id => s!"- {id}"
+  | .update full => s!"u {if full then 0 else 1}"
+where bodyBox := fun (id, box) => s!"{id}:{boxText box}"
+
+/-- 8 bodies in a tree of two levels. Then one leaves its own box but not that of its node, which must be marked. -/
+def movesInside : List QuadTree.Op :=
+  let box := fun x : Int => ⟨x, 0, 0, x + 1, 1, 1⟩
+  [.add ((List.range 8).map fun i => (i, box (10 * i))), .move 0 (box 5), .update false]
+
 /-- `case <bodies>`, then `+ <body>:<box> ...`, `> <body>:<box>` (a move), `- <body>`, `u <0 for a full rebuild>`,
 `? <box> <bodies that the query finds>` and `= <tree>`. -/
 def quadTrees : IO Unit := do
@@ -211,25 +223,16 @@ def quadTrees : IO Unit := do
       let bodies := (List.range n).map fun i => (i + r 0) % n
       let (inside, outside) := bodies.partition fun id => (w.boxOf id).isSome
       let box := fun i => randomBox style fun k => r (30 + 6 * i + k)
-      let bodyBox := fun (id, b) => s!"{id}:{boxText b}"
       let mut op : Option QuadTree.Op := none
       if step = 0 ∨ r 1 % 8 < 3 then
         let added := (outside.take (1 + r 2 % (n / 2))).map fun id => (id, box id)
-        if !added.isEmpty then
-          op := some (.add added)
-          printLine "+" (added.map bodyBox)
+        if !added.isEmpty then op := some (.add added)
       else if r 1 % 8 < 6 then
-        if let id :: _ := inside then
-          if r 1 % 8 = 3 then
-            op := some (.remove id)
-            IO.println s!"- {id}"
-          else
-            op := some (.move id (box id))
-            IO.println s!"> {bodyBox (id, box id)}"
+        if let id :: _ := inside then op := some (if r 1 % 8 = 3 then .remove id else .move id (box id))
       else
         op := some (.update (r 2 % 2 = 0))
-        IO.println s!"u {r 2 % 2}"
       if let some operation := op then
+        IO.println (opText operation)
         let next := QuadTree.step w operation
         let boxes := array next.boxOf n
         w := ⟨next.root, fun id => boxes.getD id none⟩
@@ -237,6 +240,11 @@ def quadTrees : IO Unit := do
       let q := { q with x0 := q.x0 - r 3 % 200, y1 := q.y1 + r 4 % 200, z0 := q.z0 - r 5 % 200 }
       printLine "?" (boxText q :: (QuadTree.query (fun b => decide (q.overlaps b)) w.root).map toString)
       if step % 6 = 5 then IO.println s!"= {treeText w.root}"
+  IO.println "case 8"
+  let mut w := QuadTree.new
+  for op in movesInside do
+    w := QuadTree.step w op
+    IO.println s!"{opText op}\n= {treeText w.root}"
 
 def main : List String → IO Unit
   | ["large_island_splitter"] => batches
