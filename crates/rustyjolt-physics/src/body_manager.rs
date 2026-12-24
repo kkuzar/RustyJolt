@@ -37,6 +37,8 @@ pub struct BodyManager {
     list: Mutex<BodyList>,
     /// The bodies with a contact cache that is not valid.
     changed: Mutex<Vec<BodyID>>,
+    /// The bodies whose collision group a step listener has changed.
+    regrouped: Mutex<Vec<BodyID>>,
     layer_interface: Arc<dyn BroadPhaseLayerInterface>,
 }
 
@@ -100,6 +102,7 @@ impl BodyManager {
                 sequence_numbers: vec![0; max_bodies as usize].into(),
             }),
             changed: Mutex::new(Vec::new()),
+            regrouped: Mutex::new(Vec::new()),
             layer_interface,
         }
     }
@@ -343,6 +346,13 @@ impl BodyManager {
         }
     }
 
+    /// Changes the collision group of a body in a step.
+    pub(crate) fn set_collision_group_in_step(&self, body: BodyStep, group: CollisionGroup) {
+        if *body.get_collision_group() != group && body.push_collision_group(group) {
+            self.regrouped.lock().unwrap_or_else(PoisonError::into_inner).push(body.get_id());
+        }
+    }
+
     /// The opposite, for all bodies. The step calls it.
     pub fn validate_contact_cache_for_all_bodies(&self) {
         let changed = take(&mut *self.changed.lock().unwrap_or_else(PoisonError::into_inner));
@@ -455,6 +465,11 @@ impl BodiesLock<'_> {
     /// See [`take_cold`](Self::take_cold).
     pub fn put_cold(&mut self, cold: ColdShards) {
         self.cold = cold;
+        for id in take(&mut *self.manager.regrouped.lock().unwrap_or_else(PoisonError::into_inner)) {
+            if let Some(body) = self.cold.get_mut(id.get_index()) {
+                body.collision_group.settle();
+            }
+        }
     }
 }
 

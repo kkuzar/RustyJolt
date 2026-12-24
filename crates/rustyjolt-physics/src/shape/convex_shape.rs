@@ -16,8 +16,10 @@ pub struct ConvexShape {
     /// The base class of C++.
     pub base: ShapeBase,
     /// The material, see [`Self::get_material`].
+    /// C++: `ConvexShape::SetMaterial`.
     pub material: Option<PhysicsMaterialRef>,
     /// The density in kg/m³.
+    /// C++: `ConvexShape::SetDensity`.
     pub density: f32,
 }
 
@@ -458,6 +460,7 @@ pub struct ConvexShapeSettings {
     /// The material, `None` for the default one.
     pub material: Option<PhysicsMaterialRef>,
     /// The density in kg/m³.
+    /// C++: `ConvexShapeSettings::SetDensity`.
     pub density: f32,
 }
 

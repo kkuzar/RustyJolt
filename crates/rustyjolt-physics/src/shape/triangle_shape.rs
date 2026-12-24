@@ -104,6 +104,7 @@ impl TriangleShape {
     }
 
     /// The vertices. C++ has a function for each one, `GetVertex1` to `GetVertex3`.
+    /// C++: `TriangleShape::GetVertex1`, `TriangleShape::GetVertex2`, `TriangleShape::GetVertex3`.
     pub fn get_vertices(&self) -> [Vec3; 3] {
         self.vertices
     }

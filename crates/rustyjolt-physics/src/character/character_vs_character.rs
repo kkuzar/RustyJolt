@@ -176,6 +176,12 @@ pub struct CharacterVsCharacterCollisionSimple {
 }
 
 impl CharacterVsCharacterCollisionSimple {
+    /// The characters to check against, in the order of [`add`](Self::add). C++:
+    /// `CharacterVsCharacterCollisionSimple::mCharacters`.
+    pub fn get_characters(&self) -> Arc<Vec<Arc<CharacterHandle>>> {
+        self.characters.read().unwrap().clone()
+    }
+
     /// Adds a character, see [`CharacterVirtual::get_handle`].
     pub fn add(&self, character: Arc<CharacterHandle>) {
         Arc::make_mut(&mut self.characters.write().unwrap()).push(character);

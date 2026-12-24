@@ -113,10 +113,10 @@ fn test_activate_in_step_listener() {
         fn on_step(&self, context: &StepListenerContext) {
             if context.is_first_step {
                 // Activate the body with a velocity in the first step
-                assert!(!context.is_active(self.0));
-                context.set_linear_velocity(self.0, self.1);
+                assert!(!context.body_interface().is_active(self.0));
+                context.body_interface().set_linear_velocity(self.0, self.1);
             }
-            assert!(context.is_active(self.0));
+            assert!(context.body_interface().is_active(self.0));
         }
     }
 

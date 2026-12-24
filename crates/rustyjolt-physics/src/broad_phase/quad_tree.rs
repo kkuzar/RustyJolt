@@ -564,7 +564,8 @@ impl QuadTree {
         debug_assert!(self.can_be_updated(), "call discard_old_tree first");
         self.changes.is_dirty.store(false, Relaxed);
         let root = self.get_root_node();
-        self.validate_tree(arrays, tracking, root, !full_rebuild);
+        // Step listeners run now: C++ compares no layer in this check
+        self.validate_tree(arrays, tracking, root, !full_rebuild, false);
 
         // Collect all bodies and the nodes that did not change
         let mut ids = Vec::with_capacity(self.changes.num_bodies.load(Relaxed) as usize);
@@ -624,7 +625,7 @@ impl QuadTree {
         self.roots[new_root_index as usize].store(state.root, Relaxed);
         // Release: a query that sees the new index sees the root and all its nodes
         self.root_index.store(new_root_index, Release);
-        self.validate_tree(arrays, tracking, state.root, !state.full_rebuild);
+        self.validate_tree(arrays, tracking, state.root, !state.full_rebuild, true);
     }
 
     /// Frees the new tree, after a panic in the step. Then the tree is as before the update. Not in C++.
@@ -1014,7 +1015,16 @@ impl QuadTree {
 
     /// In debug builds: the links, boxes and layers of a tree that no thread changes are correct.
     /// `check_bodies` is false in a full rebuild: then other threads can change bodies, and tell the tree later.
-    fn validate_tree(&self, arrays: &BodyArrays, tracking: &[Tracking], root: u32, check_bodies: bool) {
+    /// `check_layers` is false when a step listener can have changed the object layer of a body and not yet the
+    /// tracked one.
+    fn validate_tree(
+        &self,
+        arrays: &BodyArrays,
+        tracking: &[Tracking],
+        root: u32,
+        check_bodies: bool,
+        check_layers: bool,
+    ) {
         if !cfg!(all(debug_assertions, not(loom))) {
             return;
         }
@@ -1037,7 +1047,7 @@ impl QuadTree {
                     assert_eq!(self.get_body_location(tracking, id), (index, c));
                     if check_bodies {
                         let layer = tracking[id.get_index() as usize].object_layer();
-                        assert_eq!(layer, arrays.get_object_layer(id.get_index()));
+                        assert!(!check_layers || layer == arrays.get_object_layer(id.get_index()), "{id:?}");
                         assert!(bounds.contains_box(&child_bounds), "{id:?} moved without notify_bodies_aabb_changed");
                     }
                 }
@@ -1114,7 +1124,7 @@ mod tests {
 
         /// Each body is found at its place, and only if it is in the tree.
         fn check(&self, bodies: std::ops::Range<u32>) {
-            self.tree.validate_tree(&self.arrays, &self.tracking, self.tree.get_root_node(), true);
+            self.tree.validate_tree(&self.arrays, &self.tracking, self.tree.get_root_node(), true, true);
             assert_eq!(self.tree.has_bodies(), !bodies.is_empty());
             for b in 0..self.arrays.len() {
                 let mut hits = AllHitCollisionCollector::<BodyID, CollisionCollectorTraitsCollideShape>::default();

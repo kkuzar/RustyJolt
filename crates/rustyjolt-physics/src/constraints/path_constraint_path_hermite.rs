@@ -12,6 +12,7 @@ use std::io::{Result, Write};
 #[derive(Clone, Debug, Default)]
 pub struct PathConstraintPathHermite {
     /// See [`PathConstraintPath::is_looping`]. As in C++, the ObjectStream does not save it.
+    /// C++: `PathConstraintPath::SetIsLooping`.
     pub is_looping: bool,
     /// The points. A path needs at least 2, or 1 when it is a loop. With fewer, C++ reads outside of the array; here such a
     /// path is a point.
