@@ -11,7 +11,7 @@ use crate::soft_body::solver::ConstraintContext;
 use crate::soft_body::{CollidingBodies, SoftBodyMotionProperties, SoftBodyVertex};
 use crate::*;
 use rustyjolt_geometry::AABox;
-use rustyjolt_math::{Quat, RMat44, Vec3, Vec4, square, std_max, std_min};
+use rustyjolt_math::{Quat, RMat44, Vec3, square, std_max, std_min};
 
 /// What only the thread uses that ends an iteration.
 #[derive(Default)]
@@ -62,7 +62,7 @@ pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
         let shape = &mut serial.bodies.shapes[v.colliding_shape_index as usize];
         let contact_normal = v.collision_plane.get_normal();
         position += contact_normal * projected_distance;
-        positions.set(address, Vec4::from_vec3(position, v.inv_mass));
+        positions.set(address, position.into());
 
         // Friction as in section 3.6 of "Detailed Rigid Body Simulation with Extended Position Based Dynamics", Müller et
         // al., with a mass term that the paper does not have (https://github.com/matthias-research/pages/issues/29):

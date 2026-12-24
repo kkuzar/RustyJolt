@@ -63,7 +63,7 @@ struct Solver {
 
 /// The positions and the rotations of the rods.
 enum Storage {
-    Flat(Mutex<(Vec<Vec4>, Vec<Quat>)>),
+    Flat(Mutex<(Vec<Vec4>, Vec<f32>, Vec<Quat>)>),
     /// See [`Layout::chunk_len`](super::layout::Layout::chunk_len).
     Chunks(Box<[Mutex<Chunk>]>),
 }
@@ -178,10 +178,11 @@ impl SoftBodyUpdate {
     /// Before the first iteration.
     fn make_solver(&self) -> Solver {
         let motion = &*self.motion;
-        let positions = motion.vertices.iter().map(|v| Vec4::from_vec3(v.position, v.inv_mass));
+        let positions = motion.vertices.iter().map(|v| Vec4::from(v.position));
+        let inv_masses = motion.vertices.iter().map(|v| v.inv_mass);
         let rods = motion.rod_states.iter().map(|r| r.rotation);
         let storage = if self.is_flat {
-            Storage::Flat(Mutex::new((positions.collect(), rods.collect())))
+            Storage::Flat(Mutex::new((positions.collect(), inv_masses.collect(), rods.collect())))
         } else {
             let layout = &*motion.layout;
             let last = layout.rods.len() - 1;
@@ -193,12 +194,14 @@ impl SoftBodyUpdate {
                     }
                     Chunk {
                         positions: [Vec4::zero(); _],
+                        inv_masses: [0.0; _],
                         rods: rods.clone().skip(range.start).take(range.len()).collect(),
                     }
                 })
                 .collect();
-            for (position, &address) in positions.zip(&layout.address) {
-                chunks[(address >> 8) as usize].positions[address as usize % 256] = position;
+            for ((position, inv_mass), &address) in positions.zip(inv_masses).zip(&layout.address) {
+                let (chunk, slot) = (&mut chunks[(address >> 8) as usize], address as usize % 256);
+                (chunk.positions[slot], chunk.inv_masses[slot]) = (position, inv_mass);
             }
             Storage::Chunks(chunks.into_iter().map(Mutex::new).collect())
         };
@@ -231,8 +234,8 @@ impl SoftBodyUpdate {
         let serial = &mut lock(&solver.serial);
         match &solver.storage {
             Storage::Flat(flat) => {
-                let (positions, rods) = &mut *lock(flat);
-                self.run_alone_with(&mut Flat { positions, rods }, serial, next_iteration, is_last)
+                let (positions, inv_masses, rods) = &mut *lock(flat);
+                self.run_alone_with(&mut Flat { positions, inv_masses, rods }, serial, next_iteration, is_last)
             }
             Storage::Chunks(chunks) => {
                 let chunks = chunks.iter().map(lock).collect();
@@ -365,8 +368,8 @@ impl<F: Fn(SoftBodyMotionProperties, CollidingBodies)> Work for UpdateWork<'_, F
         let context = &update.context(next_iteration);
         match &update.solver().storage {
             Storage::Flat(flat) => {
-                let (positions, rods) = &mut *lock(flat);
-                process_group(context, group, &mut Flat { positions, rods });
+                let (positions, inv_masses, rods) = &mut *lock(flat);
+                process_group(context, group, &mut Flat { positions, inv_masses, rods });
             }
             Storage::Chunks(chunks) => {
                 let first_rod = update.motion.layout.rods[group as usize].start;
