@@ -12,6 +12,8 @@
 //! here are locked too, and no lock of this crate is held during a call of the trait. With several threads the order
 //! of the calls is not fixed, and the predefined shapes can be made twice when the first use comes from two threads:
 //! call `initialize` first to prevent this.
+//!
+//! Feature `double-precision`: positions have `f64`.
 
 mod batch;
 mod hash;

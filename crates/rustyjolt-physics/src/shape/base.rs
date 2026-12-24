@@ -513,7 +513,7 @@ macro_rules! shapes {
         /// It has all functions of [`CustomShape`]. A clone is the same shape.
         #[derive(Clone)]
         pub enum Shape {
-            $(#[doc = concat!("See [`", stringify!($name), "ShapeSettings`].")] $name(Arc<$type>),)*
+            $(#[doc = concat!("See [`", stringify!($name), "Shape`].")] $name(Arc<$type>),)*
             /// A shape of the application.
             Custom(CustomShapeRef),
         }
