@@ -144,8 +144,9 @@ impl Sample for CharacterSpaceShipTest {
         character.set_up(transform.get_axis_y());
         character.set_rotation(system, transform.get_quaternion());
 
-        // Draw character pre update (the sim is also drawn pre update)
-        draw_character_shape(context, character);
+        // Draw character pre update (the sim is also drawn pre update). The position already matches
+        // the new position of the ship
+        draw_character_shape(context, character.get_shape(), character.get_center_of_mass_transform());
 
         // Determine new character velocity
         let up = character.get_up();

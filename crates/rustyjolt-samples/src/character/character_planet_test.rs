@@ -153,7 +153,7 @@ impl Sample for CharacterPlanetTest {
         character.set_rotation(system, (Quat::from_to(old_up, up) * character.get_rotation()).normalized());
 
         // Draw character pre update (the sim is also drawn pre update)
-        draw_character_shape(context, character);
+        draw_character_shape(context, character.get_shape(), character.get_center_of_mass_transform());
 
         // Determine new character velocity
         let current_vertical_velocity = character.get_linear_velocity().dot(up) * up;

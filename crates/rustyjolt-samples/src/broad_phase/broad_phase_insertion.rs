@@ -87,7 +87,7 @@ impl Sample for BroadPhaseInsertionTest {
             broad_phase.remove_bodies(&mut bodies_to_add_or_remove);
         }
 
-        // Raycast before update
+        // Raycast before update. C++ also prints the number of hits before and after
         let ray = ray();
         let results_before = cast(broad_phase, &ray);
 

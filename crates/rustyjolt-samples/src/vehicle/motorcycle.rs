@@ -278,12 +278,15 @@ impl Sample for MotorcycleTest {
 
     fn settings(&mut self) -> Vec<Setting<'_>> {
         let mut settings = vec![self.base.setting()];
-        let mut add =
-            |name: &str, value| settings.push(Setting { name: name.into(), value: Value::Bool(value), restart: true });
-        add("Override Front Suspension Force Point", &mut self.override_front_suspension_force_point);
-        add("Override Rear Suspension Force Point", &mut self.override_rear_suspension_force_point);
-        add("Enable Lean Controller", &mut self.enable_lean_controller);
-        add("Override Gravity", &mut self.override_gravity);
+        // C++ reads the last two in each step. The force points need its button "Accept", here they restart the sample
+        // at once
+        let mut add = |name: &str, value, restart| {
+            settings.push(Setting { name: name.into(), value: Value::Bool(value), restart });
+        };
+        add("Override Front Suspension Force Point", &mut self.override_front_suspension_force_point, true);
+        add("Override Rear Suspension Force Point", &mut self.override_rear_suspension_force_point, true);
+        add("Enable Lean Controller", &mut self.enable_lean_controller, false);
+        add("Override Gravity", &mut self.override_gravity, false);
         settings
     }
 }

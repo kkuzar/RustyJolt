@@ -115,13 +115,11 @@ fn transform(translation: Vec3, rotation: Vec3) -> Mat44 {
         * Mat44::rotation_z(rotation.get_z())
 }
 
-#[allow(clippy::useless_conversion)]
 fn draw_box(context: &SampleContext, matrix: Mat44, b: &AABox, color: Color) {
     context.renderer.draw_box_transformed(RMat44::from(matrix), b, color, CastShadow::On, DrawMode::Solid);
 }
 
 /// The widened box of a convex radius.
-#[allow(clippy::useless_conversion)]
 fn draw_widened(context: &SampleContext, matrix: Mat44, b: &AABox, radius: f32, color: Color) {
     let mut widened = *b;
     widened.expand_by(Vec3::replicate(radius));
@@ -130,7 +128,6 @@ fn draw_widened(context: &SampleContext, matrix: Mat44, b: &AABox, radius: f32, 
     }
 }
 
-#[allow(clippy::useless_conversion)]
 fn draw_sphere(context: &SampleContext, center: Vec3, radius: f32, color: Color, wire: bool) {
     let center = RVec3::from(center);
     if wire {
@@ -141,7 +138,6 @@ fn draw_sphere(context: &SampleContext, center: Vec3, radius: f32, color: Color,
 }
 
 /// The points of the hit and the axis.
-#[allow(clippy::useless_conversion)]
 fn draw_result(context: &SampleContext, hit: Option<(Vec3, Vec3)>, translation_b: Vec3, v: Vec3) {
     if let Some((pa, pb)) = hit {
         context.renderer.draw_marker(RVec3::from(pa), Color::YELLOW, 2.0);

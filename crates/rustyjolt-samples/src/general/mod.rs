@@ -29,12 +29,15 @@ mod heavy_on_light;
 mod high_speed;
 mod island;
 mod kinematic;
+mod load_save_binary;
+mod load_save_scene;
 mod manifold_reduction;
 mod modify_mass;
 mod multithreaded;
 mod pyramid;
 mod restitution;
 mod sensor;
+mod shape_filter;
 mod sim_collide_body_vs_body;
 mod sim_shape_filter;
 mod simple;
@@ -186,13 +189,13 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "LoadSaveSceneTest",
         "Load/Save Scene",
-        Port::Missing,
+        Port::Equal(|| Box::<load_save_scene::LoadSaveSceneTest>::default()),
         "Tests the object stream serialization system by creating a number of shapes, storing them, loading them and then simulating them.",
     ),
     Entry::new(
         "LoadSaveBinaryTest",
         "Load/Save Binary",
-        Port::Missing,
+        Port::Equal(|| Box::<load_save_binary::LoadSaveBinaryTest>::default()),
         "Tests the binary serialization system by creating a number of shapes, storing them, loading them and then simulating them.",
     ),
     Entry::new(
@@ -267,7 +270,7 @@ pub(crate) const SAMPLES: &[Entry] = &[
     Entry::new(
         "ShapeFilterTest",
         "Shape Filter (Collision Detection)",
-        Port::Missing,
+        Port::Equal(|| Box::<shape_filter::ShapeFilterTest>::default()),
         "Demonstrates how to use a shape filter to filter out shapes during a collision query.",
     ),
     Entry::new(
