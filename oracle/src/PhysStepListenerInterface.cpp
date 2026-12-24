@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -36,6 +37,8 @@ public:
 
 constexpr int cNumBodies = 8;
 constexpr int cNumSteps = 24;
+/// Bodies apart from the others: one that sleeps and is activated, one that only the reset keeps awake, one that falls asleep
+constexpr int cNumResting = 3;
 constexpr float cDeltaTime = 1.0f / 60.0f;
 
 /// The numbers that a listener uses in a step
@@ -57,6 +60,7 @@ public:
 		PhysicsSettings settings = mSystem.GetPhysicsSettings();
 		settings.mStepListenersBatchSize = 1;
 		settings.mStepListenerBatchesPerJob = 1;
+		settings.mTimeBeforeSleep = 0.05f;
 		mSystem.SetPhysicsSettings(settings);
 		BodyInterface &bodies = mSystem.GetBodyInterface();
 		bodies.CreateAndAddBody(BodyCreationSettings(new BoxShape(Vec3(20, 1, 20)), RVec3(0, -1, 0), Quat::sIdentity(), EMotionType::Static, 0), EActivation::DontActivate);
@@ -67,6 +71,9 @@ public:
 			body.mAllowDynamicOrKinematic = true;
 			mBodies[i] = bodies.CreateAndAddBody(body, i % 3 == 0? EActivation::DontActivate : EActivation::Activate);
 		}
+
+		for (int i = 0; i < cNumResting; ++i)
+			mResting[i] = bodies.CreateAndAddBody(BodyCreationSettings(box, RVec3(Real(5 + 2 * i), 0.4f, 0), Quat::sIdentity(), EMotionType::Dynamic, 0), i == 0? EActivation::DontActivate : EActivation::Activate);
 
 		Ref<CharacterSettings> character = new CharacterSettings;
 		character->mShape = new CapsuleShape(0.5f, 0.3f);
@@ -108,9 +115,9 @@ public:
 	}
 
 	/// One operation on a body through the interface without locks
-	void		ChangeBody(BodyInterface &bi, BodyID inID, Script &ioScript, const PhysicsStepListenerContext &inContext)
+	void		ChangeBody(BodyInterface &bi, BodyID inID, BodyID inOther, Script &ioScript, const PhysicsStepListenerContext &inContext)
 	{
-		uint32 kind = ioScript.Next() % 24;
+		uint32 kind = ioScript.Next() % 26;
 		uint32 bits = ioScript.Next();
 		Vec3 v = ioScript.Value3(), w = ioScript.Value3();
 		EActivation activation = bits & 1? EActivation::Activate : EActivation::DontActivate;
@@ -148,6 +155,16 @@ public:
 		case 20:	bi.ApplyBuoyancyImpulse(inID, RVec3(0, 2, 0), Vec3::sAxisY(), 1.5f, 0.3f, 0.05f, v, inContext.mPhysicsSystem->GetGravity(), cDeltaTime); break;
 		case 21:	bi.SetLinearVelocity(inID, bi.GetPointVelocity(inID, com + v) + 0.5f * bi.GetLinearVelocity(inID) + 0.1f * Vec3(bi.GetWorldTransform(inID).GetTranslation() - com)); break;
 		case 22:	if (motion == EMotionType::Dynamic) bi.SetAngularVelocity(inID, bi.GetInverseInertia(inID).Multiply3x3(v) + 0.5f * bi.GetAngularVelocity(inID)); break;
+		case 23:	bi.SetCollisionGroup(inID, CollisionGroup(nullptr, bits % 5, bi.GetCollisionGroup(inID).GetGroupID() % 7)); break;
+		case 24:
+			{
+				DistanceConstraintSettings distance;
+				distance.mPoint1 = com;
+				distance.mPoint2 = com + v;
+				Ref<TwoBodyConstraint> constraint = bi.CreateConstraint(&distance, inID, inOther);
+				bi.SetLinearVelocity(inID, constraint->GetConstraintToBody2Matrix().GetTranslation());
+				break;
+			}
 		default:	bi.ActivateBodies(&inID, 1); break;
 		}
 	}
@@ -181,7 +198,7 @@ public:
 
 	void		ChangeRagdoll(Script &ioScript)
 	{
-		uint32 kind = ioScript.Next() % 8;
+		uint32 kind = ioScript.Next() % 9;
 		Vec3 v = ioScript.Value3();
 		switch (kind)
 		{
@@ -190,6 +207,7 @@ public:
 		case 2:		mRagdoll->SetLinearVelocity(v, false); break;
 		case 3:		mRagdoll->AddLinearVelocity(0.5f * v, false); break;
 		case 4:		mRagdoll->AddImpulse(100.0f * v, false); break;
+		case 8:		mRagdoll->SetGroupID(ioScript.Next() % 4, false); break;
 		case 5:
 			mRagdoll->GetPose(mPose, false);
 			mPose.SetRootOffset(mPose.GetRootOffset() + 0.05f * v);
@@ -219,7 +237,14 @@ public:
 		BodyInterface &bodies = inContext.mPhysicsSystem->GetBodyInterfaceNoLock();
 		for (int i = inListener * 4; i < inListener * 4 + 4; ++i)
 			if (script.Next() % 2 == 0)
-				ChangeBody(bodies, mBodies[i], script, inContext);
+				ChangeBody(bodies, mBodies[i], mBodies[i ^ 1], script, inContext);
+		if (inListener == 0)
+		{
+			// Just before each record, so that the body cannot fall asleep again
+			if (inStep % 6 == 5)
+				bodies.ActivateBody(mResting[0]);
+			bodies.ResetSleepTimer(mResting[1]);
+		}
 		if (inListener == 0)
 			ChangeCharacter(script);
 		else
@@ -234,9 +259,13 @@ public:
 			Quat rotation;
 			bodies.GetPositionAndRotation(inID, position, rotation);
 			o(position, rotation, bodies.GetLinearVelocity(inID), bodies.GetAngularVelocity(inID));
+			const CollisionGroup group = bodies.GetCollisionGroup(inID);
+			o(bodies.GetUserData(inID), group.GetGroupID(), group.GetSubGroupID());
 			o(uint32(bodies.IsActive(inID)) | uint32(bodies.GetMotionType(inID)) << 1 | uint32(bodies.GetObjectLayer(inID)) << 3);
 		};
 		for (BodyID id : mBodies)
+			record(id);
+		for (BodyID id : mResting)
 			record(id);
 		record(mCharacter->GetBodyID());
 		for (BodyID id : mRagdoll->GetBodyIDs())
@@ -247,6 +276,7 @@ public:
 	Layers		mLayers;
 	PhysicsSystem mSystem;
 	BodyID		mBodies[cNumBodies];
+	BodyID		mResting[cNumResting];
 	Ref<Character> mCharacter;
 	Ref<Ragdoll> mRagdoll;
 	SkeletonPose mPose;

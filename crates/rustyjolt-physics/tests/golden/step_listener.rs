@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex};
 
 const NUM_BODIES: usize = 8;
 const NUM_STEPS: u32 = 24;
+/// Bodies apart from the others: one that sleeps and is activated, one that only the reset keeps awake, one that falls
+/// asleep.
+const NUM_RESTING: usize = 3;
 const DELTA_TIME: f32 = 1.0 / 60.0;
 
 struct Layers;
@@ -64,14 +67,15 @@ impl Script {
 struct World {
     seed: u32,
     bodies: [BodyID; NUM_BODIES],
+    resting: [BodyID; NUM_RESTING],
     character: Mutex<Character>,
     ragdoll: Mutex<(Ragdoll, SkeletonPose)>,
 }
 
 /// One operation on a body through the interface without locks.
-fn change_body(context: &StepListenerContext, id: BodyID, script: &mut Script) {
+fn change_body(context: &StepListenerContext, id: BodyID, other: BodyID, script: &mut Script) {
     let bi = context.body_interface();
-    let kind = script.next() % 24;
+    let kind = script.next() % 26;
     let bits = script.next();
     let (v, w) = (script.value3(), script.value3());
     let activation = if bits & 1 != 0 { EActivation::Activate } else { EActivation::DontActivate };
@@ -134,6 +138,15 @@ fn change_body(context: &StepListenerContext, id: BodyID, script: &mut Script) {
             bi.set_angular_velocity(id, spin);
         }
         22 => {}
+        23 => {
+            let sub_group_id = bi.get_collision_group(id).group_id % 7;
+            bi.set_collision_group(id, CollisionGroup { group_filter: None, group_id: bits % 5, sub_group_id });
+        }
+        24 => {
+            let distance = DistanceConstraintSettings { point1: com, point2: com + v, ..Default::default() };
+            let constraint = bi.create_constraint(&distance, id, other).unwrap();
+            bi.set_linear_velocity(id, constraint.get_constraint_to_body2_matrix().get_translation());
+        }
         _ => bi.activate_bodies(&[id]),
     }
 }
@@ -166,7 +179,7 @@ fn change_character(context: &StepListenerContext, character: &mut Character, sc
 }
 
 fn change_ragdoll(context: &StepListenerContext, (ragdoll, pose): &mut (Ragdoll, SkeletonPose), script: &mut Script) {
-    let kind = script.next() % 8;
+    let kind = script.next() % 9;
     let v = script.value3();
     match kind {
         0 => ragdoll.activate(context),
@@ -174,6 +187,7 @@ fn change_ragdoll(context: &StepListenerContext, (ragdoll, pose): &mut (Ragdoll,
         2 => ragdoll.set_linear_velocity(context, v),
         3 => ragdoll.add_linear_velocity(context, 0.5 * v),
         4 => ragdoll.add_impulse(context, 100.0 * v),
+        8 => ragdoll.set_group_id(context, script.next() % 4),
         5 => {
             ragdoll.get_pose(context, pose);
             pose.root_offset += 0.05 * v;
@@ -205,10 +219,18 @@ impl PhysicsStepListener for Listener {
         let world = &self.world;
         let seed = world.seed.wrapping_add(step * 7919).wrapping_add(self.index as u32 * 104_729);
         let mut script = Script(seed);
-        for &id in &world.bodies[self.index * 4..][..4] {
+        for i in self.index * 4..self.index * 4 + 4 {
             if script.next().is_multiple_of(2) {
-                change_body(context, id, &mut script);
+                change_body(context, world.bodies[i], world.bodies[i ^ 1], &mut script);
             }
+        }
+        if self.index == 0 {
+            let bi = context.body_interface();
+            // Just before each record, so that the body cannot fall asleep again
+            if step % 6 == 5 {
+                bi.activate_body(world.resting[0]);
+            }
+            bi.reset_sleep_timer(world.resting[1]);
         }
         if self.index == 0 {
             change_character(context, &mut world.character.lock().unwrap(), &mut script);
@@ -229,7 +251,7 @@ fn record(system: &PhysicsSystem, world: &World, o: &mut Out) {
     let bi = system.get_body_interface();
     let ragdoll = world.ragdoll.lock().unwrap();
     let character = world.character.lock().unwrap();
-    let ids = world.bodies.iter().copied().chain([character.get_body_id()]);
+    let ids = world.bodies.iter().chain(&world.resting).copied().chain([character.get_body_id()]);
     for id in ids.chain(ragdoll.0.get_body_ids().iter().copied()) {
         let (position, rotation) = bi.get_position_and_rotation(id);
         put_position(o, position);
@@ -237,6 +259,10 @@ fn record(system: &PhysicsSystem, world: &World, o: &mut Out) {
         let (linear, angular) = bi.get_linear_and_angular_velocity(id);
         (0..3).for_each(|i| o.f32(linear[i]));
         (0..3).for_each(|i| o.f32(angular[i]));
+        o.u64(bi.get_user_data(id));
+        let group = bi.get_collision_group(id);
+        o.u32(group.group_id);
+        o.u32(group.sub_group_id);
         let layer = u32::from(bi.get_object_layer(id).0);
         o.u32(u32::from(bi.is_active(id)) | (bi.get_motion_type(id) as u32) << 1 | layer << 3);
     }
@@ -261,6 +287,12 @@ fn world(system: &Arc<PhysicsSystem>, seed: u32) -> World {
         let motion = if i == 5 { EMotionType::Kinematic } else { EMotionType::Dynamic };
         let activation = if i % 3 == 0 { EActivation::DontActivate } else { EActivation::Activate };
         add(cube.clone(), RVec3::new(x, y, 0.0), motion, (i % 4) as u16, activation)
+    });
+
+    let resting = std::array::from_fn(|i| {
+        let position = RVec3::new(Real::from((5 + 2 * i) as f32), Real::from(0.4_f32), 0.0);
+        let activation = if i == 0 { EActivation::DontActivate } else { EActivation::Activate };
+        add(cube.clone(), position, EMotionType::Dynamic, 0, activation)
     });
 
     let mut settings = CharacterSettings { layer: ObjectLayer(1), ..Default::default() };
@@ -297,7 +329,7 @@ fn world(system: &Arc<PhysicsSystem>, seed: u32) -> World {
     let mut pose = SkeletonPose::default();
     pose.set_skeleton(skeleton);
 
-    World { seed, bodies, character: Mutex::new(character), ragdoll: Mutex::new((ragdoll, pose)) }
+    World { seed, bodies, resting, character: Mutex::new(character), ragdoll: Mutex::new((ragdoll, pose)) }
 }
 
 fn run(seed: u32, jobs: &Arc<dyn JobSystem>) -> Out {
@@ -316,6 +348,7 @@ fn run(seed: u32, jobs: &Arc<dyn JobSystem>) -> Out {
     let settings = PhysicsSettings {
         step_listeners_batch_size: 1,
         step_listener_batches_per_job: 1,
+        time_before_sleep: 0.05,
         ..system.get_physics_settings()
     };
     system.set_physics_settings(settings);

@@ -258,22 +258,6 @@ impl<'a> BodyInterface<'a> {
         self.bodies.deactivate_bodies(self.locks().write_multi_for("BodyInterface::deactivate_bodies", ids).steps());
     }
 
-    /// Creates a constraint. An invalid ID is [`Body::fixed_to_world`]. `None` when a body does not exist or both are the
-    /// same.
-    pub fn create_constraint(
-        &self,
-        settings: &dyn TwoBodyConstraintSettings,
-        id1: BodyID,
-        id2: BodyID,
-    ) -> Option<Box<dyn TwoBodyConstraint>> {
-        let lock = self.locks().read_multi_for("BodyInterface::create_constraint", &[id1, id2]);
-        if id1 == id2 {
-            return None;
-        }
-        let body = |i, id: BodyID| if id.is_invalid() { Some(Body::fixed_to_world()) } else { lock.body(i) };
-        Some(settings.create(body(0, id1)?, body(1, id2)?))
-    }
-
     /// Changes the shape. `update_mass_properties` calculates mass and inertia from it. When the shape has no mass, the
     /// result is `Err` and the body did not change. A soft body keeps its shape.
     pub fn set_shape(
@@ -381,16 +365,12 @@ impl<'a> BodyInterface<'a> {
         });
     }
 
-    /// See [`BodyRef::get_motion_quality`].
+    /// See [`BodyRef::get_motion_quality`]. Not in a step listener: the step has the list of active bodies, and C++
+    /// asserts when the quality changes there.
     pub fn set_motion_quality(&self, id: BodyID, motion_quality: EMotionQuality) {
         self.write("BodyInterface::set_motion_quality", id, |_| {
             self.bodies.active_bodies().set_motion_quality(self.bodies.arrays(), id, motion_quality);
         });
-    }
-
-    /// See [`BodyRef::get_collision_group`].
-    pub fn set_collision_group(&self, id: BodyID, group: CollisionGroup) {
-        self.write("BodyInterface::set_collision_group", id, |body| body.set_collision_group(group));
     }
 }
 
@@ -401,8 +381,17 @@ impl<A: Access> BodyInterface<'_, A> {
     }
 
     /// Reads several bodies, all locked at the same time.
-    pub(crate) fn read_multi(&self, ids: &[BodyID], f: impl FnMut(usize, Option<BodyRef>)) {
-        self.access.read_multi(self.bodies, ids, f);
+    pub(crate) fn read_multi(&self, function: &str, ids: &[BodyID], f: impl FnMut(usize, Option<BodyRef>)) {
+        self.access.read_multi(self.bodies, function, ids, f);
+    }
+
+    pub(crate) fn set_collision_groups(
+        &self,
+        function: &str,
+        ids: &[BodyID],
+        f: impl Fn(&CollisionGroup) -> CollisionGroup,
+    ) {
+        self.access.set_collision_groups(self.bodies, function, ids, f);
     }
 
     fn write_step<R: Default>(&self, function: &str, id: BodyID, f: impl FnOnce(BodyStep) -> R) -> R {
@@ -890,5 +879,29 @@ impl<A: Access> BodyInterface<'_, A> {
         self.write_step("BodyInterface::invalidate_contact_cache", id, |body| {
             self.bodies.invalidate_contact_cache_for_body(body)
         });
+    }
+
+    /// See [`BodyRef::get_collision_group`].
+    pub fn set_collision_group(&self, id: BodyID, group: CollisionGroup) {
+        let function = "BodyInterface::set_collision_group";
+        self.access.set_collision_groups(self.bodies, function, &[id], |_| group.clone());
+    }
+
+    /// Creates a constraint. An invalid ID is [`Body::fixed_to_world`]. `None` when a body does not exist or both are the
+    /// same.
+    pub fn create_constraint(
+        &self,
+        settings: &dyn TwoBodyConstraintSettings,
+        id1: BodyID,
+        id2: BodyID,
+    ) -> Option<Box<dyn TwoBodyConstraint>> {
+        let function = "BodyInterface::create_constraint";
+        self.access.read_pair(self.bodies, function, [id1, id2], |[body1, body2]| {
+            if id1 == id2 {
+                return None;
+            }
+            let body = |id: BodyID, body| if id.is_invalid() { Some(Body::fixed_to_world()) } else { body };
+            Some(settings.create(body(id1, body1)?, body(id2, body2)?))
+        })
     }
 }

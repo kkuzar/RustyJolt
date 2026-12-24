@@ -118,7 +118,31 @@ mod sealed {
         ) -> R;
 
         /// Calls `f` for each ID, with all bodies locked at the same time.
-        fn read_multi(&self, manager: &BodyManager, ids: &[BodyID], f: impl FnMut(usize, Option<BodyRef>));
+        fn read_multi(
+            &self,
+            manager: &BodyManager,
+            function: &str,
+            ids: &[BodyID],
+            f: impl FnMut(usize, Option<BodyRef>),
+        );
+
+        /// Calls `f` with two bodies, both locked.
+        fn read_pair<R>(
+            &self,
+            manager: &BodyManager,
+            function: &str,
+            ids: [BodyID; 2],
+            f: impl FnOnce([Option<BodyRef>; 2]) -> R,
+        ) -> R;
+
+        /// Gives each body the group that `f` makes of its group, with all bodies locked at the same time.
+        fn set_collision_groups(
+            &self,
+            manager: &BodyManager,
+            function: &str,
+            ids: &[BodyID],
+            f: impl Fn(&CollisionGroup) -> CollisionGroup,
+        );
 
         fn write<R: Default>(
             &self,
@@ -155,9 +179,42 @@ mod sealed {
             manager.body_lock_interface().read_for(function, id).map_or(default, |lock| f(lock.body()))
         }
 
-        fn read_multi(&self, manager: &BodyManager, ids: &[BodyID], mut f: impl FnMut(usize, Option<BodyRef>)) {
-            let bodies = manager.body_lock_interface().read_multi(ids);
+        fn read_multi(
+            &self,
+            manager: &BodyManager,
+            function: &str,
+            ids: &[BodyID],
+            mut f: impl FnMut(usize, Option<BodyRef>),
+        ) {
+            let bodies = manager.body_lock_interface().read_multi_for(function, ids);
             (0..ids.len()).for_each(|i| f(i, bodies.body(i)));
+        }
+
+        fn read_pair<R>(
+            &self,
+            manager: &BodyManager,
+            function: &str,
+            ids: [BodyID; 2],
+            f: impl FnOnce([Option<BodyRef>; 2]) -> R,
+        ) -> R {
+            let bodies = manager.body_lock_interface().read_multi_for(function, &ids);
+            f([bodies.body(0), bodies.body(1)])
+        }
+
+        fn set_collision_groups(
+            &self,
+            manager: &BodyManager,
+            function: &str,
+            ids: &[BodyID],
+            f: impl Fn(&CollisionGroup) -> CollisionGroup,
+        ) {
+            let mut bodies = manager.body_lock_interface().write_multi_for(function, ids);
+            for i in 0..ids.len() {
+                if let Some(mut body) = bodies.body(i) {
+                    let group = f(body.as_ref().get_collision_group());
+                    body.set_collision_group(group);
+                }
+            }
         }
 
         fn write<R: Default>(
@@ -200,8 +257,36 @@ mod sealed {
             self.0.try_get(id).map_or(default, f)
         }
 
-        fn read_multi(&self, _manager: &BodyManager, ids: &[BodyID], mut f: impl FnMut(usize, Option<BodyRef>)) {
+        fn read_multi(
+            &self,
+            _manager: &BodyManager,
+            _function: &str,
+            ids: &[BodyID],
+            mut f: impl FnMut(usize, Option<BodyRef>),
+        ) {
             ids.iter().enumerate().for_each(|(i, &id)| f(i, self.0.try_get(id)));
+        }
+
+        fn read_pair<R>(
+            &self,
+            _manager: &BodyManager,
+            _function: &str,
+            ids: [BodyID; 2],
+            f: impl FnOnce([Option<BodyRef>; 2]) -> R,
+        ) -> R {
+            f(ids.map(|id| self.0.try_get(id)))
+        }
+
+        fn set_collision_groups(
+            &self,
+            manager: &BodyManager,
+            _function: &str,
+            ids: &[BodyID],
+            f: impl Fn(&CollisionGroup) -> CollisionGroup,
+        ) {
+            for body in ids.iter().filter_map(|&id| self.0.try_get(id)) {
+                manager.set_collision_group_in_step(BodyStep::for_listener(body), f(body.get_collision_group()));
+            }
         }
 
         fn write<R: Default>(
