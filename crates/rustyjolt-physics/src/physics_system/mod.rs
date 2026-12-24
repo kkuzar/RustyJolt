@@ -270,7 +270,7 @@ impl PhysicsSystem {
         process_body_pair::default_sim_collide_body_vs_body(
             body1,
             body2,
-            [center_of_mass_transform1, center_of_mass_transform2],
+            [&center_of_mass_transform1, &center_of_mass_transform2],
             settings,
             collector,
             shape_filter,
