@@ -28,6 +28,7 @@ pub(super) fn multiply_inverse_inertia(body: BodyStep, v: Lanes) -> Lanes {
 #[derive(Clone, Debug, Default)]
 pub struct IndependentAxisConstraintPart {
     /// `r1 x n1` and `ratio * r2 x n2`. As in C++, a static body keeps the old value.
+    /// It is 0 at the start. C++ does not write it for a static body, but reads it when it solves the velocities.
     r_x_n: [Lanes; 2],
     /// The same multiplied with the inverse inertia.
     inv_i_r_x_n: [Lanes; 2],

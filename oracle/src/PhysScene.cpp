@@ -604,6 +604,22 @@ bool sFinite(const PhysicsSystem &inSystem)
 	return finite;
 }
 
+/// SolveVelocityConstraint of a pulley also reads mR1xN1 or mRatioR2xN2 of a static body, which C++ never writes (see
+/// IndependentAxisConstraintPart.h). Its value does not matter unless it is a NaN or infinite. Here it is 0, as in Rust.
+bool sCreateBodies(const PhysicsScene &inScene, PhysicsSystem &ioSystem)
+{
+	static AllocateFunction allocate;
+	static AlignedAllocateFunction aligned_allocate;
+	allocate = Allocate;
+	aligned_allocate = AlignedAllocate;
+	Allocate = [](size_t inSize) { void *p = allocate(inSize); if (inSize == sizeof(PulleyConstraint)) memset(p, 0, inSize); return p; };
+	AlignedAllocate = [](size_t inSize, size_t inAlignment) { void *p = aligned_allocate(inSize, inAlignment); if (inSize == sizeof(PulleyConstraint)) memset(p, 0, inSize); return p; };
+	bool result = inScene.CreateBodies(&ioSystem);
+	Allocate = allocate;
+	AlignedAllocate = aligned_allocate;
+	return result;
+}
+
 /// As sSimulate
 void sMixedSimulate(In &i, Out &o)
 {
@@ -614,7 +630,7 @@ void sMixedSimulate(In &i, Out &o)
 	for (int round = 0; round < 2; ++round)
 	{
 		System system(32);
-		if (!scene->CreateBodies(&system.mSystem))
+		if (!sCreateBodies(*scene, system.mSystem))
 			abort();
 		system.Step(60);
 		bool finite = sFinite(system.mSystem);
