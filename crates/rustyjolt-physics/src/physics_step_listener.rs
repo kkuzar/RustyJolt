@@ -26,6 +26,7 @@ pub struct StepListenerContext<'a> {
     /// The gravity of the physics system.
     pub gravity: Vec3,
     active_bodies: &'a ActiveBodies,
+    body_interface: BodyInterface<'a, InStep<'a>>,
     constraints: &'a ConstraintList,
     layer_filters: LayerFilters<'a>,
 }
@@ -40,10 +41,11 @@ impl<'a> StepListenerContext<'a> {
         (delta_time, gravity): (f32, Vec3),
         (is_first_step, is_last_step): (bool, bool),
         active_bodies: &'a ActiveBodies,
+        body_interface: BodyInterface<'a, InStep<'a>>,
         constraints: &'a ConstraintList,
         layer_filters: LayerFilters<'a>,
     ) -> Self {
-        Self { step, delta_time, is_first_step, is_last_step, gravity, active_bodies, constraints, layer_filters }
+        Self { step, delta_time, is_first_step, is_last_step, gravity, active_bodies, body_interface, constraints, layer_filters }
     }
 
     /// See [`PhysicsSystem::get_default_broad_phase_layer_filter`].
@@ -85,6 +87,11 @@ impl<'a> StepListenerContext<'a> {
                 self.activate_bodies(&[id]);
             }
         }
+    }
+
+    /// The interface for this step: it takes no lock, and has only the functions that C++ allows in a listener.
+    pub fn body_interface(&self) -> BodyInterface<'a, InStep<'a>> {
+        self.body_interface
     }
 
     /// Changes a body without activating it, `None` when it does not exist. When two listeners change one body, the
