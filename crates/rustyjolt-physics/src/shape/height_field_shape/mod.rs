@@ -90,6 +90,11 @@ fn check_sizes(sample_count: u64, block_size: u32, bits: u32) -> std::result::Re
     if sample_count * sample_count * u64::from(bits) + 7 > u64::from(u32::MAX) {
         return error("HeightFieldShape: Sample count too high!");
     }
+    // The positions are in bits. They do not fit for the largest fields on 32-bit systems
+    let len: usize = buffer_sizes(sample_count as usize, block_size as usize, bits).iter().sum();
+    if len.checked_mul(8).is_none() {
+        return error("HeightFieldShape: Sample count too high!");
+    }
     Ok(())
 }
 
@@ -169,7 +174,7 @@ impl HeightFieldShape {
         if min_value <= max_value {
             shape.quantize(settings, min_value, scale)?;
             let squares = shape.sample_count as usize - 1;
-            shape.materials = RwLock::new(Materials::new(settings, squares, input_count - 1));
+            shape.materials = RwLock::new(Materials::new(settings, squares, input_count - 1)?);
         }
         Ok(shape)
     }
@@ -651,7 +656,7 @@ impl CustomShape for HeightFieldShape {
         let without_indices = materials.bits == 0 && materials.indices.is_empty();
         // More than 8 bits come from a large `materials_capacity`
         let with_indices = (1..=32).contains(&materials.bits)
-            && materials.indices.len() == Materials::indices_len(squares, materials.bits);
+            && Materials::indices_len(squares, materials.bits) == Ok(materials.indices.len());
         if !without_indices && !with_indices {
             return Err(invalid("Invalid material indices"));
         }

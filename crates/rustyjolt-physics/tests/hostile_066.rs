@@ -392,3 +392,20 @@ fn bad_values_in_a_file() {
     assert!(with_indices(485, 32).is_ok());
     assert!(with_indices(501, 33).is_err());
 }
+
+/// With 32 bits per material the size of the indices does not fit in the `usize` of a 32-bit system.
+#[test]
+fn material_indices_of_a_large_field() {
+    let mut bytes = saved(&HeightFieldShape::from_settings(&settings()).unwrap());
+    let sample_count = 33;
+    assert_eq!(bytes[sample_count..sample_count + 4], 12_u32.to_le_bytes());
+    bytes.truncate(sample_count);
+    bytes.extend([1 << 14, 2_u32].iter().flat_map(|v| v.to_le_bytes()));
+    bytes.extend([1, 0, 0, 0, 0]); // 1 bit per sample, and the range
+    bytes.extend([0, 32_u32].iter().flat_map(|v| v.to_le_bytes())); // No indices, but 32 bits for each
+    bytes.push(0);
+    assert!(restore(&bytes).is_err_and(|e| e.to_string().contains("material indices")));
+    // Here the heights do not fit either
+    bytes[sample_count..sample_count + 4].copy_from_slice(&(1_u32 << 15).to_le_bytes());
+    assert!(restore(&bytes).is_err());
+}

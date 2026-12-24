@@ -97,3 +97,11 @@ fn sin_cos_of_a_huge_angle() {
     let (sin, cos) = Vec4::replicate(1.0e10).sin_cos();
     assert_eq!((bits(sin), bits(cos)), ([0xff800000; 4], [0x7f800000; 4]));
 }
+
+#[test]
+fn nan_has_a_component_index() {
+    // C++ reads component 32 of the vector when no component is equal to the highest one
+    let v = Vec4::replicate(NAN);
+    assert!(v.get_highest_component_index() < 4 && v.get_lowest_component_index() < 4);
+    Quat::from(v).compress_unit_quat();
+}
