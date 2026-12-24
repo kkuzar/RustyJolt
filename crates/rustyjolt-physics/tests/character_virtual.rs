@@ -126,6 +126,21 @@ fn pair(system: &PhysicsSystem) -> (CharacterVirtual, CharacterVirtual, Arc<Char
     (a, b, list)
 }
 
+#[test]
+fn the_list_is_read_in_the_order_of_the_adds() {
+    let system = world();
+    let (a, b, list) = pair(&system);
+    let is = |read: &[Arc<CharacterHandle>], expected: &[&CharacterVirtual]| {
+        read.len() == expected.len() && read.iter().zip(expected).all(|(r, c)| Arc::ptr_eq(r, c.get_handle()))
+    };
+    assert!(is(&list.get_characters(), &[&a, &b]));
+    let before = list.get_characters();
+    list.remove(a.get_handle());
+    assert!(is(&list.get_characters(), &[&b]));
+    // What was read before does not change
+    assert!(is(&before, &[&a, &b]));
+}
+
 /// Also during a cast, which asks the listener while it goes through the list.
 #[test]
 fn a_callback_changes_the_list() {
