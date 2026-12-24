@@ -7,6 +7,8 @@
 
 mod body_pair_queue;
 mod ccd;
+#[cfg(feature = "debug-renderer")]
+mod draw;
 mod find_collisions;
 mod gravity;
 mod integrate;
@@ -99,6 +101,8 @@ pub(crate) struct Options {
     pub previous_step_delta_time: f32,
     pub sim_shape_filter: Option<Arc<dyn SimShapeFilter>>,
     pub sim_collide_body_vs_body: SimCollideBodyVsBody,
+    #[cfg(feature = "debug-renderer")]
+    pub debug_draw: Option<Arc<crate::draw::StepDraw>>,
     pub soft_body_contact_listener: Option<Arc<dyn SoftBodyContactListener>>,
     #[cfg(test)]
     pub before_job: Option<Arc<dyn Fn(u32, &'static str) + Send + Sync>>,
@@ -136,6 +140,8 @@ impl PhysicsSystem {
                     previous_step_delta_time: 0.0,
                     sim_shape_filter: None,
                     sim_collide_body_vs_body: Arc::new(Self::default_sim_collide_body_vs_body),
+                    #[cfg(feature = "debug-renderer")]
+                    debug_draw: None,
                     soft_body_contact_listener: None,
                     #[cfg(test)]
                     before_job: None,

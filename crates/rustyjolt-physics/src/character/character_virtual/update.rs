@@ -12,6 +12,8 @@ impl CharacterVirtual {
         if delta_time <= 0.0 {
             return;
         }
+        #[cfg(feature = "debug-renderer")]
+        self.draw_supporting_volume();
         self.tracked(|character| character.move_and_push(system, delta_time, gravity, filters));
     }
 

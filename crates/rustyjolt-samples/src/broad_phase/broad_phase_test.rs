@@ -8,9 +8,8 @@
 use crate::layers::{self, Layers};
 use crate::random::{Random, pow};
 use crate::{Error, SampleContext};
-use rustyjolt_debug::{CastShadow, DrawMode};
 use rustyjolt_geometry::AABox;
-use rustyjolt_math::{Color, Mat44, Quat, RVec3, Vec3};
+use rustyjolt_math::{Quat, RVec3, Vec3};
 use rustyjolt_physics::*;
 use std::sync::Arc;
 
@@ -56,15 +55,7 @@ impl BroadPhaseTest {
 
     /// C++: `BodyManager::Draw` with its default settings, for these bodies.
     pub fn draw(&self, context: &SampleContext) {
-        for id in self.manager.get_body_ids() {
-            let Some(lock) = self.manager.body_lock_interface().read(id) else { continue };
-            let body = lock.body();
-            if body.is_in_broad_phase() {
-                let color = Color::get_distinct_color(id.get_index() as usize);
-                let transform = body.get_center_of_mass_transform() * Mat44::scale(Vec3::one());
-                let bounds = body.get_shape().get_local_bounds();
-                context.renderer.draw_box_transformed(transform, &bounds, color, CastShadow::On, DrawMode::Solid);
-            }
-        }
+        let (settings, physics) = (BodyDrawSettings::default(), PhysicsSettings::default());
+        self.manager.draw(&settings, &physics, &*context.renderer, None);
     }
 }

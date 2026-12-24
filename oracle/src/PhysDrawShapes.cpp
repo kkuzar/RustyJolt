@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-#include "Oracle.h"
-#include <Jolt/Core/StreamWrapper.h>
+#include "DrawLogger.h"
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Collision/PhysicsMaterialSimple.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -22,60 +21,8 @@
 #include <Jolt/Physics/Collision/Shape/TaperedCapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/TriangleShape.h>
-#include <Jolt/Renderer/DebugRendererRecorder.h>
-#include <sstream>
 
 namespace { // Other files have types and functions with these names
-
-/// The minimum and maximum of NEON order -0 before 0, those of SSE do not
-void sNoNegativeZero(AABox &ioBox)
-{
-	ioBox.mMin += Vec3::sZero();
-	ioBox.mMax += Vec3::sZero();
-}
-
-/// A recorder, and beside its bytes what it does not record: the bounds and the LOD scale of a geometry
-class Logger : public DebugRenderer
-{
-public:
-	Logger()												{ Initialize(); Take(); mExtra.clear(); }
-
-	virtual void	DrawLine(RVec3Arg inFrom, RVec3Arg inTo, ColorArg inColor) override { mRecorder.DrawLine(inFrom, inTo, inColor); }
-	virtual void	DrawTriangle(RVec3Arg inV1, RVec3Arg inV2, RVec3Arg inV3, ColorArg inColor, ECastShadow inCastShadow) override { mRecorder.DrawTriangle(inV1, inV2, inV3, inColor, inCastShadow); }
-	virtual Batch	CreateTriangleBatch(const Triangle *inTriangles, int inTriangleCount) override { return Base().CreateTriangleBatch(inTriangles, inTriangleCount); }
-	virtual Batch	CreateTriangleBatch(const Vertex *inVertices, int inVertexCount, const uint32 *inIndices, int inIndexCount) override { return Base().CreateTriangleBatch(inVertices, inVertexCount, inIndices, inIndexCount); }
-	virtual void	DrawText3D(RVec3Arg inPosition, const string_view &inString, ColorArg inColor, float inHeight) override { mRecorder.DrawText3D(inPosition, inString, inColor, inHeight); }
-
-	virtual void	DrawGeometry(RMat44Arg inModelMatrix, const AABox &inWorldSpaceBounds, float inLODScaleSq, ColorArg inModelColor, const GeometryRef &inGeometry, ECullMode inCullMode, ECastShadow inCastShadow, EDrawMode inDrawMode) override
-	{
-		sNoNegativeZero(const_cast<Geometry *>(inGeometry.GetPtr())->mBounds);
-		AABox world = inWorldSpaceBounds;
-		sNoNegativeZero(world);
-		sPush(mExtra, world.mMin);
-		sPush(mExtra, world.mMax);
-		sPush(mExtra, inLODScaleSq);
-		mRecorder.DrawGeometry(inModelMatrix, inWorldSpaceBounds, inLODScaleSq, inModelColor, inGeometry, inCullMode, inCastShadow, inDrawMode);
-	}
-
-	std::string		Take()									{ std::string bytes = mData.str(); mData.str({}); return bytes; }
-
-	/// The end of a frame and what was drawn since the last call
-	void			Result(Out &o)
-	{
-		mRecorder.EndFrame();
-		std::string bytes = Take();
-		o(uint32(bytes.size()), uint64(HashBytes(bytes.data(), uint(bytes.size()))), uint64(HashBytes(mExtra.data(), uint(4 * mExtra.size()))));
-		mExtra.clear();
-	}
-
-private:
-	DebugRenderer &	Base()									{ return mRecorder; }
-
-	std::ostringstream		mData;
-	StreamOutWrapper		mStream { mData };
-	DebugRendererRecorder	mRecorder { mStream };
-	Words					mExtra;
-};
 
 Ref<PhysicsMaterial> sMaterial(In &i)
 {
@@ -114,10 +61,13 @@ Ref<Shape> sHeightField(In &i)
 	bool big = i.Int(0, 15) == 0;
 	int block = i.Int(2, 4);
 	int n = big? 66 : block * i.Int(2, 3);
+	bool empty = !big && i.Int(0, 3) == 0; // Without any collision
 	Array<float> samples;
 	for (int y = 0; y < n; ++y)
 		for (int x = 0; x < n; ++x)
-			if (big)
+			if (empty)
+				samples.push_back(HeightFieldShapeConstants::cNoCollisionValue);
+			else if (big)
 				samples.push_back((x * 5 + y * 3) % 17 == 0? HeightFieldShapeConstants::cNoCollisionValue : float((x * 7 + y * 13) % 11) * 0.1f);
 			else if (i.Int(0, 7) == 0)
 				samples.push_back(HeightFieldShapeConstants::cNoCollisionValue);
@@ -245,7 +195,7 @@ void sSwitches(uint32 inBits)
 	HeightFieldShape::sDrawTriangleOutlines = (inBits & 8) != 0;
 }
 
-void sDrawOnce(In &i, const Shape &inShape, RMat44Arg inMatrix, Vec3Arg inScale, Logger &ioRenderer)
+void sDrawOnce(In &i, const Shape &inShape, RMat44Arg inMatrix, Vec3Arg inScale, DrawLogger &ioRenderer)
 {
 	uint32 switches = uint32(i.Int(0, 15));
 	Color color(i.Bits());
@@ -261,7 +211,7 @@ void sDraw(In &i, Out &o)
 	Ref<Shape> shape = sShape(i);
 	Vec3 scale = sScale(i, *shape);
 	RMat44 matrix = sMatrix(i);
-	Logger renderer;
+	DrawLogger renderer;
 	for (int n = 0; n < 3; ++n)
 		sDrawOnce(i, *shape, matrix, scale, renderer);
 	renderer.Result(o);
@@ -274,6 +224,12 @@ void sDraw(In &i, Out &o)
 		Array<float> heights;
 		for (uint n = 0; n < block * block; ++n)
 			heights.push_back(i.Range(-0.2f, 0.2f));
+		bool empty = true;
+		for (uint y = 0; y < field.GetSampleCount(); ++y)
+			for (uint x = 0; x < field.GetSampleCount(); ++x)
+				empty &= field.IsNoCollision(x, y);
+		if (empty)
+			return; // SetHeights crashes without collision
 		TempAllocatorMalloc allocator;
 		field.SetHeights(0, 0, block, block, heights.data(), block, allocator);
 		sDrawOnce(i, *shape, matrix, scale, renderer);
@@ -302,7 +258,7 @@ void sMirrored(In &i, Out &o)
 	Vec3 scale(x, y, z);
 	sPush(i.mWords, scale);
 	RMat44 matrix = sMatrix(i);
-	Logger renderer;
+	DrawLogger renderer;
 	sDrawOnce(i, *shape, matrix, scale, renderer);
 	renderer.Result(o);
 }
@@ -314,8 +270,30 @@ void sSupport(In &i, Out &o)
 	RMat44 matrix = sMatrix(i);
 	Color color(i.Bits());
 	bool direction = i.Int(0, 3) == 0;
-	Logger renderer;
+	DrawLogger renderer;
 	shape->DrawGetSupportFunction(&renderer, matrix, scale, color, direction);
+	renderer.Result(o);
+	shape->DrawGetSupportingFace(&renderer, matrix, scale);
+	renderer.Result(o);
+}
+
+/// A scale that is not uniform reaches the children of a compound turned by a quarter
+void sTurned(In &i, Out &o)
+{
+	StaticCompoundShapeSettings settings;
+	for (int n = 0; n < 2; ++n)
+	{
+		Vec3 position = i.V3(-3, 3);
+		Quat rotation = i.Int(0, 1) == 0? Quat::sIdentity() : Quat(0, 0, 0.70710677f, 0.70710677f);
+		settings.AddShape(position, rotation, new BoxShape(i.V3(0.5f, 2)));
+	}
+	Ref<Shape> shape = settings.Create().Get();
+	Vec3 scale = i.V3(0.5f, 2);
+	RMat44 matrix = sMatrix(i);
+	DrawLogger renderer;
+	sDrawOnce(i, *shape, matrix, scale, renderer);
+	renderer.Result(o);
+	shape->DrawGetSupportFunction(&renderer, matrix, scale, Color::sWhite, false);
 	renderer.Result(o);
 	shape->DrawGetSupportingFace(&renderer, matrix, scale);
 	renderer.Result(o);
@@ -330,7 +308,7 @@ void sShrunk(In &i, Out &o)
 	Ref<Shape> shape = ConvexHullShapeSettings(points.data(), int(points.size()), radius).Create().Get();
 	Vec3 scale = sScale(i, *shape);
 	RMat44 matrix = sMatrix(i);
-	Logger renderer;
+	DrawLogger renderer;
 	static_cast<const ConvexHullShape &>(*shape).DrawShrunkShape(&renderer, matrix, scale);
 	renderer.Result(o);
 }
@@ -340,6 +318,7 @@ Register sRegister("phys.draw_shapes", {
 	{ "mirrored", sMirrored },
 	{ "support", sSupport },
 	{ "shrunk", sShrunk },
+	{ "turned", sTurned },
 });
 
 } // namespace

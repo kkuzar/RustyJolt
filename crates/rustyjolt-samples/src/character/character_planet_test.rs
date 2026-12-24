@@ -192,6 +192,7 @@ impl Sample for CharacterPlanetTest {
             object_layer: &object_layer,
             ..Default::default()
         };
+        character.set_debug_renderer(Some(context.renderer.clone()), params.draw_switches);
         character.extended_update(system, params.delta_time, gravity, &ExtendedUpdateSettings::default(), &filters);
     }
 

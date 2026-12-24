@@ -477,6 +477,7 @@ impl Sample for CharacterVirtualTest {
             ..Default::default()
         };
         let gravity = -up * system.get_gravity().length();
+        character.set_debug_renderer(Some(context.renderer.clone()), params.draw_switches);
         character.extended_update(system, params.delta_time, gravity, &update_settings, &filters);
 
         if cfg!(debug_assertions) {

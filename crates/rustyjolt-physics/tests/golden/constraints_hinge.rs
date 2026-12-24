@@ -81,7 +81,7 @@ pub fn frames(i: &mut In, offset: f32) -> (EConstraintSpace, [(RVec3, Vec3, Vec3
     (space, [(point1.into(), axis1, normal1), (point2.into(), axis2, normal2)])
 }
 
-struct Layers;
+pub(crate) struct Layers;
 
 impl BroadPhaseLayerInterface for Layers {
     fn get_num_broad_phase_layers(&self) -> u32 {
@@ -93,7 +93,7 @@ impl BroadPhaseLayerInterface for Layers {
     }
 }
 
-fn quat(i: &mut In) -> Quat {
+pub(crate) fn quat(i: &mut In) -> Quat {
     let [x, y, z, w] = i.f32s();
     Quat::new(x, y, z, w)
 }

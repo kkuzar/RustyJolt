@@ -4,15 +4,12 @@
 // SPDX-License-Identifier: MIT
 
 //! Compares a sample with the golden file of C++, `oracle/samples/golden/{f,d}/<class>.jsh`.
-//!
-//! The picture of the world is in the golden files too. It is not compared yet, because the bodies and constraints cannot
-//! draw themselves yet.
 
-use crate::{Create, Entry, KeyScript, Port, Runner, find};
+use crate::{Create, Entry, KeyScript, Port, Runner, SampleContext, find};
 use rustyjolt_core::{HASH_SEED, JobSystemThreadPool, hash_bytes};
 use rustyjolt_debug::{Command, DebugRenderer, DebugRendererRecorder};
 use rustyjolt_math::Vec3;
-use rustyjolt_physics::{EPhysicsUpdateError, PhysicsScene, StateRecorder};
+use rustyjolt_physics::{BodyDrawSettings, EPhysicsUpdateError, PhysicsScene, StateRecorder};
 use rustyjolt_stream::BinaryState;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,6 +18,8 @@ use std::sync::Arc;
 pub const NUM_FRAMES: u32 = 600;
 /// The frames that run with 4 threads.
 const NUM_FRAMES_THREADS: u32 = 120;
+/// The frames that share one hash of the picture.
+const PICTURE_FRAMES: u32 = 10;
 
 fn oracle_folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/samples")
@@ -42,6 +41,7 @@ pub fn run(
     create: Create,
     num_frames: u32,
     num_threads: usize,
+    with_world: bool,
     mut frame: impl FnMut(u32, &[u8], &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     let keys = keys()?;
@@ -49,7 +49,11 @@ pub fn run(
     let renderer = Arc::new(DebugRendererRecorder::new());
     let mut runner = Runner::new(create, pool.job_system(), renderer.clone()).map_err(|e| e.to_string())?;
     for index in 0..num_frames {
-        let error = runner.step(keys.at(index), |_| ());
+        let error = runner.step(keys.at(index), |context| {
+            if with_world {
+                draw_world(context);
+            }
+        });
         renderer.end_frame();
         (&*renderer as &dyn DebugRenderer).next_frame();
         let state = state(&runner, error).map_err(|e| format!("Cannot save the state: {e}"))?;
@@ -58,6 +62,14 @@ pub fn run(
         frame(index, &state, &drawing)?;
     }
     Ok(())
+}
+
+/// The bodies and constraints, as `SamplesApp` draws them with its default settings.
+fn draw_world(context: &SampleContext) {
+    let renderer = &*context.renderer;
+    context.system.draw_bodies(&BodyDrawSettings::default(), renderer, None);
+    context.system.draw_constraints(renderer);
+    context.system.draw_constraint_limits(renderer);
 }
 
 /// Removes the sign of zeros in the bounds of the meshes, because in C++ it is not the same on arm64 and x86.
@@ -125,8 +137,8 @@ fn state(runner: &Runner, error: EPhysicsUpdateError) -> std::io::Result<Vec<u8>
     Ok(stream.get_data().to_vec())
 }
 
-/// Compares a sample with its golden file: 600 frames with 1 thread, then the state of 120 frames with 4 threads. The
-/// error has the first frame that differs. A sample without code or without a golden file is an error too.
+/// Compares a sample with its golden file: 600 frames with 1 thread, the same with the bodies and constraints drawn
+/// too, then the state of 120 frames with 4 threads. The error has the first frame that differs. A sample without code or without a golden file is an error too.
 pub fn check(entry: &Entry) -> Result<(), String> {
     let (create, with_drawing) = match entry.port {
         Port::Equal(create) => (create, true),
@@ -137,7 +149,7 @@ pub fn check(entry: &Entry) -> Result<(), String> {
     let path = golden_folder().join(entry.class).with_extension("jsh");
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let (hashes, rest) = bytes.strip_prefix(b"JSH1").unwrap_or_default().as_chunks::<4>();
-    if hashes.len() != (2 * NUM_FRAMES + NUM_FRAMES / 10) as usize || !rest.is_empty() {
+    if hashes.len() != (2 * NUM_FRAMES + NUM_FRAMES / PICTURE_FRAMES) as usize || !rest.is_empty() {
         return Err(format!("{}: not a golden file", path.display()));
     }
     let compare = |what, index: u32, golden: u32, data: &[u8]| {
@@ -145,11 +157,27 @@ pub fn check(entry: &Entry) -> Result<(), String> {
         let golden = u32::from_le_bytes(hashes[golden as usize]);
         if hash == golden { Ok(()) } else { Err(format!("the {what} of frame {index} differs from C++")) }
     };
-    run(create, NUM_FRAMES, 1, |index, state, drawing| {
+    run(create, NUM_FRAMES, 1, false, |index, state, drawing| {
         compare("state", index, index, state)?;
         if with_drawing { compare("drawing", index, NUM_FRAMES + index, drawing) } else { Ok(()) }
     })?;
-    run(create, NUM_FRAMES_THREADS, 4, |index, state, _| compare("state with 4 threads", index, index, state))?;
+    if with_drawing {
+        // One hash for each ten frames, of their 8 byte hashes
+        let mut frames = Vec::new();
+        run(create, NUM_FRAMES, 1, true, |index, state, drawing| {
+            compare("state with the world drawn", index, index, state)?;
+            frames.extend(hash_bytes(drawing, HASH_SEED).to_le_bytes());
+            if frames.len() < 8 * PICTURE_FRAMES as usize {
+                return Ok(());
+            }
+            let first = index + 1 - PICTURE_FRAMES;
+            let golden = 2 * NUM_FRAMES + first / PICTURE_FRAMES;
+            let result = compare("picture of the world", first, golden, &frames);
+            frames.clear();
+            result
+        })?;
+    }
+    run(create, NUM_FRAMES_THREADS, 4, false, |index, state, _| compare("state with 4 threads", index, index, state))?;
     if NOT_REPEATABLE.contains(&entry.class) || !create().is_deterministic() {
         return Ok(());
     }

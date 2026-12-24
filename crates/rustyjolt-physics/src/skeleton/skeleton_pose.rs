@@ -9,7 +9,7 @@ use crate::{JointState, Skeleton};
 use rustyjolt_math::*;
 use std::sync::Arc;
 
-/// An instance of a skeleton: the pose that it is in. Without `Draw` of the debug renderer.
+/// An instance of a skeleton: the pose that it is in.
 #[derive(Clone, Debug, Default)]
 pub struct SkeletonPose {
     /// The skeleton, see [`set_skeleton`](Self::set_skeleton).

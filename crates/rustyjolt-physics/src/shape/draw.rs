@@ -42,37 +42,52 @@ pub(super) fn cull_mode(scale: Vec3) -> CullMode {
 
 /// The geometry that a shape keeps after it was drawn, for one renderer and one key of the switches. C++ keeps it for
 /// the first renderer only.
-pub(super) struct DrawCache<K, V>(Mutex<Option<(RendererId, K, V)>>);
+pub(super) struct DrawCache<K, V>(Mutex<Kept<K, V>>);
+
+/// The kept value and the number of calls to [`DrawCache::clear`].
+type Kept<K, V> = (u64, Option<(RendererId, K, V)>);
 
 impl<K, V> Default for DrawCache<K, V> {
     fn default() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new((0, None)))
     }
 }
 
 impl<K: Copy + PartialEq, V: Clone> DrawCache<K, V> {
-    fn lock(&self) -> MutexGuard<'_, Option<(RendererId, K, V)>> {
+    fn lock(&self) -> MutexGuard<'_, Kept<K, V>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The kept value, else that of `make`. Code of the renderer runs in `make` and in the drop of a value, so both
-    /// happen without the lock.
+    /// happen without the lock. A value that was made while the cache was cleared can be of old data, so it is not kept.
+    /// C++ has no such protection, there a shape must not change while it is drawn.
     pub(super) fn get(&self, renderer: &dyn DebugRenderer, key: K, make: impl FnOnce() -> V) -> V {
         let id = renderer.base().id();
-        if let Some((owner, old, value)) = &*self.lock()
-            && *owner == id
-            && *old == key
-        {
-            return value.clone();
-        }
+        let clears = {
+            let kept = self.lock();
+            if let Some((owner, old, value)) = &kept.1
+                && *owner == id
+                && *old == key
+            {
+                return value.clone();
+            }
+            kept.0
+        };
         let value = make();
-        let previous = self.lock().replace((id, key, value.clone()));
+        let previous = {
+            let mut kept = self.lock();
+            if kept.0 == clears { kept.1.replace((id, key, value.clone())) } else { None }
+        };
         drop(previous);
         value
     }
 
     pub(super) fn clear(&self) {
-        let previous = self.lock().take();
+        let previous = {
+            let mut kept = self.lock();
+            kept.0 += 1;
+            kept.1.take()
+        };
         drop(previous);
     }
 
@@ -144,6 +159,7 @@ pub(super) fn convex_supporting_face(
         let mut face = Face::default();
         get_face(direction, &mut face);
         if !face.is_empty() {
+            debug_assert!(face.len() >= 2, "A supporting face is nothing or at least an edge");
             let key: StaticArray<Vec3, 32> = face.iter().copied().collect();
             faces.try_emplace(key, Vec::new()).0.push(direction);
         }
@@ -392,5 +408,24 @@ fn draw_sub_shapes(
     for s in sub_shapes {
         let com = center_of_mass_transform * s.get_local_transform_no_scale(scale);
         s.get_shape().draw(renderer, com, s.transform_scale(scale), settings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustyjolt_debug::DebugRendererRecorder;
+
+    /// As `HeightFieldShape::set_heights` of another thread while the batches are made.
+    #[test]
+    fn a_value_from_before_a_clear_is_not_kept() {
+        let (cache, renderer) = (DrawCache::<bool, u32>::default(), DebugRendererRecorder::new());
+        let first = cache.get(&renderer, true, || {
+            cache.clear();
+            1
+        });
+        assert_eq!(first, 1);
+        assert_eq!(cache.get(&renderer, true, || 2), 2);
+        assert_eq!(cache.get(&renderer, true, || 3), 2);
     }
 }
