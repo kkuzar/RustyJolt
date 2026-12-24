@@ -58,19 +58,22 @@ impl StateRecorderFilter for () {}
 pub struct StateRecorder {
     data: Vec<u8>,
     position: usize,
+    eof: bool,
     /// While validating, all code passes the current value to `read_exact`. When the recorded bytes are different, the
     /// value gets them and `read_exact` returns an error that names the first one, where C++ stops the program.
     ///
     /// This is only possible with the full state in one part: [`EStateRecorderState::ALL`] and no filter.
+    /// C++: `StateRecorder::SetValidating`.
     pub is_validating: bool,
     /// A state can have several parts, with different bodies, constraints and contacts. Set this to false to restore all
     /// parts but the last.
+    /// C++: `StateRecorder::SetIsLastPart`.
     pub is_last_part: bool,
 }
 
 impl Default for StateRecorder {
     fn default() -> Self {
-        Self { data: Vec::new(), position: 0, is_validating: false, is_last_part: true }
+        Self { data: Vec::new(), position: 0, eof: false, is_validating: false, is_last_part: true }
     }
 }
 
@@ -78,12 +81,19 @@ impl StateRecorder {
     /// Reads from the first byte again.
     pub fn rewind(&mut self) {
         self.position = 0;
+        self.eof = false;
     }
 
     /// Removes all data. The flags do not change.
     pub fn clear(&mut self) {
         self.data.clear();
-        self.position = 0;
+        self.rewind();
+    }
+
+    /// If a read asked for more bytes than were left, since the last [`rewind`](Self::rewind). Reading exactly to the
+    /// end does not set it. C++: `StateRecorderImpl::IsEOF`.
+    pub fn is_eof(&self) -> bool {
+        self.eof
     }
 
     /// If the data of the two recorders is the same.
@@ -111,6 +121,7 @@ impl Write for StateRecorder {
 impl Read for StateRecorder {
     fn read(&mut self, bytes: &mut [u8]) -> Result<usize> {
         let length = bytes.len().min(self.data.len() - self.position);
+        self.eof |= length < bytes.len();
         self.read_exact(&mut bytes[..length])?;
         Ok(length)
     }
@@ -119,6 +130,7 @@ impl Read for StateRecorder {
         let start = self.position;
         let Some(recorded) = self.data[start..].get(..bytes.len()) else {
             self.position = self.data.len();
+            self.eof = true;
             return Err(ErrorKind::UnexpectedEof.into());
         };
         self.position += bytes.len();
@@ -136,5 +148,26 @@ impl Read for StateRecorder {
                 ),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn end_of_the_data() {
+        let mut recorder = StateRecorder::default();
+        recorder.write_all(&[1, 2]).unwrap();
+        recorder.read_exact(&mut [0; 2]).unwrap();
+        assert!(!recorder.is_eof());
+        assert_eq!(recorder.read(&mut [0]).unwrap(), 0);
+        assert!(recorder.is_eof());
+        recorder.rewind();
+        assert!(!recorder.is_eof());
+        assert!(recorder.read_exact(&mut [0; 3]).is_err());
+        assert!(recorder.is_eof());
+        recorder.clear();
+        assert!(!recorder.is_eof());
     }
 }
