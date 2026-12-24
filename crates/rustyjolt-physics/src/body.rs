@@ -1982,6 +1982,7 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
+    #[cfg_attr(panic = "abort", ignore = "catches a panic")]
     fn a_listener_cannot_move_a_body() {
         let body = create(&settings(EMotionType::Dynamic)).unwrap();
         let step = BodyStep::for_listener(body.as_ref());

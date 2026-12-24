@@ -362,6 +362,7 @@ fn ids_without_a_body_are_ignored() {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn calls_in_a_step_panic() {
     let world = World::new(5);
     let id = world.add();
@@ -401,6 +402,7 @@ impl BodyActivationListener for Caller {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn calls_in_an_activation_listener_panic() {
     let world = Arc::new(World::new(5));
     let caller = Arc::new(Caller { world: Arc::downgrade(&world), messages: Mutex::default() });
@@ -562,6 +564,7 @@ fn constraints() {
 
 /// The solver has a copy of the velocities of each body, so the same body twice would give a wrong result.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_constraint_with_the_same_body_twice_is_rejected() {
     let system = PhysicsSystem::new(PhysicsSystemSettings {
         max_bodies: 2,
@@ -584,7 +587,7 @@ fn a_constraint_with_the_same_body_twice_is_rejected() {
     let world = system.add_constraint(joint([BodyID::INVALID; 2]));
     let good = system.add_constraint(joint([id1, id2]));
     assert_eq!(system.get_constraints(), [world, good]);
-    let pool = JobSystemThreadPool::new(Some(1)).unwrap();
+    let pool = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(1))).unwrap();
     assert_eq!(system.update(0.01, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
     assert!(bi.get_position(id1)[1] < 0.0);
 }
@@ -616,6 +619,7 @@ fn activate_a_constraint_of_the_system() {
 
 /// The class of a constraint and its bodies, from outside and in a step listener.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_constraint_with_its_class_and_bodies() {
     struct Listener([ConstraintId; 2], Mutex<u32>);
 
@@ -668,7 +672,7 @@ fn a_constraint_with_its_class_and_bodies() {
 
     let listener = Arc::new(Listener(ids, Mutex::new(0)));
     system.add_step_listener(listener.clone());
-    let pool = JobSystemThreadPool::new(Some(1)).unwrap();
+    let pool = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(1))).unwrap();
     let jobs = pool.job_system();
     // Another thread can ask at the same time
     thread::scope(|threads| {
@@ -687,6 +691,7 @@ fn a_constraint_with_its_class_and_bodies() {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn add_a_body_twice() {
     let world = World::new(1);
     let id = world.add();
@@ -702,6 +707,7 @@ fn add_a_body_twice() {
 
 /// Each thread has its own bodies, and all use the same lists, locks and trees.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn several_threads() {
     let world = &World::new(64);
     // `optimize` must not run during a change

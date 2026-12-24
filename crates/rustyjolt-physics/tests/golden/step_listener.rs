@@ -374,7 +374,7 @@ fn step_listener() {
     let golden = Golden::load("phys.step_listener");
     let single: Arc<dyn JobSystem> = Arc::new(JobSystemSingleThreaded);
     // The pool stops its threads when it is dropped
-    let threads = JobSystemThreadPool::new(Some(3)).unwrap();
+    let threads = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(3))).unwrap();
     let pool = threads.job_system();
     for jobs in [single, pool] {
         golden.check("steps", |i, o| *o = run(i.u32(), &jobs));
