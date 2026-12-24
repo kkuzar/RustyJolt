@@ -49,6 +49,10 @@ impl Sample for MultithreadedTest {
         0.2
     }
 
+    fn is_deterministic(&self) -> bool {
+        false
+    }
+
     fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
         // Floor
         context.create_floor(200.0)?;
@@ -125,6 +129,8 @@ impl Shared {
         while !self.is_quitting() {
             if bodies.len() < MAX_OBJECTS {
                 let system = self.system.clone();
+                // C++ lends the engine of the thread to its jobs. Here a job owns what it uses, so each job has an engine with a
+                // seed from it. The numbers of this sample are not compared.
                 let mut job_random = Random::new(random.bits());
                 let body_id = self.execute(&mut random, "AddBody", move || {
                     let position = position(&mut job_random);

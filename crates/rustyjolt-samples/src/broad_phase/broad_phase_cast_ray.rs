@@ -28,7 +28,6 @@ pub fn cast(broad_phase: &BroadPhaseQuadTree, ray: &RayCast) -> Vec<BroadPhaseCa
 }
 
 /// Draws the hits of a ray.
-#[allow(clippy::useless_conversion)]
 pub fn draw_hits(context: &SampleContext, ray: &RayCast, hits: &[BroadPhaseCastResult]) {
     for hit in hits {
         context.renderer.draw_marker(RVec3::from(ray.get_point_on_ray(hit.fraction)), Color::GREEN, 10.0);
@@ -36,7 +35,6 @@ pub fn draw_hits(context: &SampleContext, ray: &RayCast, hits: &[BroadPhaseCastR
 }
 
 /// Draws the ray.
-#[allow(clippy::useless_conversion)]
 pub fn draw_ray(context: &SampleContext, ray: &RayCast) {
     let (from, to) = (RVec3::from(ray.origin), RVec3::from(ray.origin + ray.direction));
     context.renderer.draw_line(from, to, Color::RED);

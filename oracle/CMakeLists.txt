@@ -41,3 +41,9 @@ target_compile_options(jolt-oracle PRIVATE -ffp-contract=off -fno-rtti)
 target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
 # Only for Samples.cpp
 set_source_files_properties(src/Samples.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/samples/include;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/Samples;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/TestFramework")
+
+# The C++ side of `rustyjolt-perf --bin hair`. Only built on request: cmake --build target/oracle-f --target hair-speed
+add_executable(hair-speed EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/speed/Hair.cpp)
+target_link_libraries(hair-speed PRIVATE Jolt)
+target_compile_options(hair-speed PRIVATE -ffp-contract=off -fno-rtti)
+target_include_directories(hair-speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)

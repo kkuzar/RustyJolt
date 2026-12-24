@@ -384,6 +384,13 @@ private:
 			ioBodies.AddForce(id, GetVec3(ioLine));
 		else if (command == "position")
 			ioBodies.SetPosition(id, GetRVec3(ioLine), EActivation::Activate);
+		else if (command == "motion")
+		{
+			std::string motion = Get<std::string>(ioLine);
+			if (motion != "static" && motion != "kinematic" && motion != "dynamic")
+				Fail(ioLine);
+			ioBodies.SetMotionType(id, motion == "static"? EMotionType::Static : motion == "kinematic"? EMotionType::Kinematic : EMotionType::Dynamic, EActivation::Activate);
+		}
 		else if (command == "move_kinematic")
 		{
 			RVec3 position = GetRVec3(ioLine);

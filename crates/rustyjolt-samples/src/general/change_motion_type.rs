@@ -16,7 +16,7 @@ pub struct ChangeMotionTypeTest {
 }
 
 impl ChangeMotionTypeTest {
-    fn update_motion_type(&self, context: &mut SampleContext) {
+    fn update_motion_type(&self, context: &SampleContext) {
         use EMotionType::{Dynamic, Kinematic, Static};
         let cycle = [
             (Dynamic, "Dynamic"),
@@ -79,7 +79,9 @@ impl Sample for ChangeMotionTypeTest {
         self.time.save_binary_state(stream)
     }
 
-    fn restore_state(&mut self, _: &SampleContext, stream: &mut StateRecorder) -> std::io::Result<()> {
-        self.time.restore_binary_state(&mut StreamIn::without_factory(stream))
+    fn restore_state(&mut self, context: &SampleContext, stream: &mut StateRecorder) -> std::io::Result<()> {
+        self.time.restore_binary_state(&mut StreamIn::without_factory(stream))?;
+        self.update_motion_type(context);
+        Ok(())
     }
 }

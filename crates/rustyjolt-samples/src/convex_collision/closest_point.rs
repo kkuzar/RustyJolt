@@ -18,7 +18,6 @@ impl Sample for ClosestPointTest {
     }
 
     fn pre_physics_update(&mut self, context: &mut SampleContext, params: &PreUpdateParams) {
-        #[allow(clippy::useless_conversion)]
         let pos = Vec3::from(params.camera.pos);
         let v = |x: i32, y: i32, z: i32| Vec3::new(x as f32, y as f32, z as f32);
 
@@ -48,18 +47,15 @@ impl Sample for ClosestPointTest {
     }
 }
 
-#[allow(clippy::useless_conversion)]
 fn line(context: &SampleContext, a: Vec3, b: Vec3) {
     context.renderer.draw_line(RVec3::from(a), RVec3::from(b), Color::WHITE);
 }
 
-#[allow(clippy::useless_conversion)]
 fn triangle(context: &SampleContext, a: Vec3, b: Vec3, c: Vec3) {
     context.renderer.draw_triangle([a, b, c].map(RVec3::from), Color::GREY, CastShadow::Off);
 }
 
 /// The closest point and the corners of its feature.
-#[allow(clippy::useless_conversion)]
 fn markers(context: &SampleContext, closest: Vec3, set: u32, corners: &[Vec3]) {
     context.renderer.draw_marker(RVec3::from(closest), Color::RED, 0.1);
     for (i, &corner) in corners.iter().enumerate() {
@@ -69,12 +65,10 @@ fn markers(context: &SampleContext, closest: Vec3, set: u32, corners: &[Vec3]) {
     }
 }
 
-#[allow(clippy::useless_conversion)]
 fn barycentric(context: &SampleContext, point: Vec3) {
     context.renderer.draw_wire_sphere(RVec3::from(point), 0.05, Color::GREEN, 3);
 }
 
-#[allow(clippy::useless_conversion)]
 fn names(context: &SampleContext, corners: &[Vec3]) {
     for (&corner, name) in corners.iter().zip(["a", "b", "c", "d"]) {
         context.renderer.draw_text_3d(RVec3::from(corner), name, Color::WHITE, 0.5);
