@@ -13,7 +13,6 @@
 #![cfg_attr(not(feature = "double-precision"), expect(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use crate::*;
-use contact_constraint::*;
 use rustyjolt_core::{
     quick_sort,
     sync::{AtomicU32, Ordering::Relaxed},
@@ -776,7 +775,7 @@ mod tests {
         let vectors: Vec<_> =
             (0..128).map(|i| Vec3::new(VALUES[i % 5], VALUES[i / 5 % 5], VALUES[i / 25 % 5])).collect();
         let bits = |v: Vec3| [0, 1, 2].map(|k| v[k].to_bits());
-        for (n, p) in vectors.chunks_exact(4).enumerate() {
+        for (n, p) in vectors.as_chunks::<4>().0.iter().enumerate() {
             let [x, y, z, _] = Lanes::transpose([p[0].into(), p[1].into(), p[2].into(), p[3].into()]);
             let points = [x, y, z];
             for &v in &vectors {

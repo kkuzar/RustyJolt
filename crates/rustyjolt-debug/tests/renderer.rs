@@ -49,7 +49,10 @@ impl DebugRenderer for Renderer {
     }
 
     fn create_indexed_batch(&self, _: &[Vertex], _: &[u32]) -> Batch {
-        assert!(self.panics.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_err(), "the renderer panics");
+        // `try_update` needs Rust 1.95, the oldest supported version is 1.93
+        #[allow(deprecated)]
+        let left = self.panics.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1));
+        assert!(left.is_err(), "the renderer panics");
         if let Some(barrier) = self.barrier.get() {
             barrier.wait();
         }
