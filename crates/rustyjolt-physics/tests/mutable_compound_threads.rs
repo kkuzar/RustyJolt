@@ -13,6 +13,7 @@ const NUM_SPHERES: usize = 9;
 
 /// Each query sees all children at one position, or all at the other one.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn a_query_sees_the_shape_before_or_after_an_edit() {
     let (one, sphere) = (Quat::identity(), Shape::from(SphereShape::new(1.0, None).unwrap()));
     let mut settings = MutableCompoundShapeSettings::default();

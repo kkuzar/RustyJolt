@@ -11,6 +11,7 @@ use rustyjolt_physics::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn queries_during_edits() {
     let settings = HeightFieldShapeSettings {
         min_height_value: -1.0,

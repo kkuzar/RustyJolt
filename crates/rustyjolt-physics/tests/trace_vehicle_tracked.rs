@@ -82,3 +82,8 @@ fn only_the_wheels_on_the_floor_brake() {
     let impulse = max_brake_torque / WheelSettingsBase::default().radius * delta_time;
     assert_eq!(brake_impulses.unwrap(), [impulse, 0.0, impulse, 0.0]);
 }
+
+#[test]
+fn tanks() {
+    check("Tanks");
+}

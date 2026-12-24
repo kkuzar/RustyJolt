@@ -143,7 +143,7 @@ fn draw(i: &mut In, o: &mut Out, kind: Kind) {
     let id = system.add_constraint(Box::new(vehicle));
     system.add_step_listener(Arc::new(VehicleStepListener(id)));
 
-    let pool = JobSystemThreadPool::new(Some(1)).unwrap();
+    let pool = JobSystemThreadPool::new(Some(rustyjolt_testkit::workers(1))).unwrap();
     let jobs = pool.job_system();
     for _ in 0..i.i32() {
         assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);

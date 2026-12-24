@@ -5,7 +5,7 @@
 
 //! Worker threads that take jobs from one queue.
 
-use crate::job_system::{JobHandle, JobSystem, lock};
+use crate::job_system::{JobHandle, JobSystem, NUM_TRIES, lock, pause};
 use crate::sync::{RwLock, thread, thread::Thread};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -54,13 +54,21 @@ impl Pool {
     fn execute_jobs(&self) {
         let me = thread::current();
         let mut queue = lock(&self.queue);
+        let mut tries = 0;
         while !queue.quit {
             if let Some(job) = queue.jobs.pop_front() {
                 drop(queue);
                 job.execute();
                 drop(job);
                 queue = lock(&self.queue);
+                tries = 0;
+            } else if tries != NUM_TRIES {
+                tries += 1;
+                drop(queue);
+                pause();
+                queue = lock(&self.queue);
             } else {
+                tries = 0;
                 queue.sleepers.push(me.clone());
                 drop(queue);
                 thread::park();

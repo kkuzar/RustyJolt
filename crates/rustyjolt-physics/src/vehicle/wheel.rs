@@ -142,6 +142,8 @@ pub(crate) fn point_velocity(chassis: BodyRef, [linear, angular]: [Lanes; 2], wh
 /// The state of a wheel that all controllers share. A controller has its own data for each wheel, with the same index.
 pub struct Wheel {
     pub(crate) settings: Arc<dyn WheelSettings>,
+    /// That of the settings. The solver needs it often, and `base` is a dynamic call.
+    pub(crate) radius: f32,
     /// Invalid without contact.
     pub(crate) contact_body: BodyID,
     pub(crate) contact_sub_shape: SubShapeID,
@@ -177,6 +179,7 @@ impl Wheel {
         debug_assert!(s.suspension_spring.frequency > 0.0 && s.suspension_spring.damping >= 0.0);
         Self {
             suspension_length: s.suspension_max_length,
+            radius: s.radius,
             settings,
             contact_body: BodyID::INVALID,
             contact_sub_shape: Default::default(),

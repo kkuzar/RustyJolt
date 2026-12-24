@@ -71,6 +71,18 @@ pub enum CreateRagdollError {
     AdditionalConstraint(usize),
 }
 
+impl std::fmt::Display for CreateRagdollError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Bodies(error) => write!(f, "body: {error}"),
+            Self::Hierarchy => f.write_str("a part has no joint to its parent, or the parent is not before it"),
+            Self::AdditionalConstraint(index) => write!(f, "additional constraint {index} is not valid"),
+        }
+    }
+}
+
+impl std::error::Error for CreateRagdollError {}
+
 impl RagdollSettings {
     /// The parent of a joint, -1 when it has none or there is no such joint.
     pub(crate) fn parent_of(&self, joint: usize) -> i32 {

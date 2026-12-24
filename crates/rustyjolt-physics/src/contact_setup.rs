@@ -89,9 +89,10 @@ fn contact_parts(r: [&Points; 2], i: &[Points; 2], effective_mass: Lanes, bias: 
 
 impl ContactSetup<'_> {
     /// Calculates the parts of a contact, for the solver and for the position phase. One of the bodies is dynamic.
-    /// `rotations` are the matrices of the rotations of the bodies. `contact` can have old values, and this sets all but its
-    /// sort key and its handle.
-    pub(crate) fn create(
+    /// `A` and `B` are their motion types. `rotations` are the matrices of the rotations of the bodies. `contact` can have
+    /// old values, and this sets all but its sort key and its handle.
+    #[inline(always)]
+    pub(crate) fn create<const A: u8, const B: u8>(
         &self,
         contact: &mut Contact,
         bodies: [BodyRef; 2],
@@ -101,9 +102,8 @@ impl ContactSetup<'_> {
         friction_lambdas: [f32; 3],
         settings: &ContactSettings,
     ) {
-        let kind = bodies[0].get_motion_type() as u8 * 3 + bodies[1].get_motion_type() as u8;
-        contact.kind = kind;
-        dispatch!(kind, create(self, contact, bodies, rotations, normal, points, friction_lambdas, settings));
+        contact.kind = A * 3 + B;
+        create::<A, B>(self, contact, bodies, rotations, normal, points, friction_lambdas, settings);
     }
 
     /// The velocity along the normal that the contact must have, with restitution. C++
@@ -150,7 +150,7 @@ impl ContactSetup<'_> {
     }
 }
 
-#[inline(never)]
+#[inline(always)]
 fn create<const A: u8, const B: u8>(
     setup: &ContactSetup,
     c: &mut Contact,
@@ -329,7 +329,16 @@ mod tests {
         let points = ContactSetupPoints { num_points, r: [r; 2], penetration, local: [r; 2], lambdas };
         let settings = ContactSettings { combined_friction, ..ContactSettings::default() };
         let (rotations, bodies) = ([Mat44::identity().into(); 2], bodies.map(Body::as_ref));
-        setup.create(contact, bodies, &rotations, Vec3::axis_y(), &points, [5.0, 6.0, 7.0], &settings);
+        let (normal, lambdas) = (Vec3::axis_y(), [5.0, 6.0, 7.0]);
+        match bodies.map(BodyRef::is_dynamic) {
+            [true, true] => {
+                setup.create::<DYNAMIC, DYNAMIC>(contact, bodies, &rotations, normal, &points, lambdas, &settings)
+            }
+            [true, false] => {
+                setup.create::<DYNAMIC, STATIC>(contact, bodies, &rotations, normal, &points, lambdas, &settings)
+            }
+            _ => setup.create::<STATIC, DYNAMIC>(contact, bodies, &rotations, normal, &points, lambdas, &settings),
+        }
     }
 
     /// `max(0, -penetration / delta_time)` of C++ is 0 for NaN.

@@ -354,6 +354,7 @@ fn activation_and_motors() {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn an_add_in_a_callback_changes_nothing() {
     let system = scene::system([16, 16, 16]);
     let settings = Arc::new(ragdoll_settings(&[-1, 0]));

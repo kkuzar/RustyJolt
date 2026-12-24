@@ -90,6 +90,7 @@ fn parallel(f: impl Fn(u32, Range<u32>) + Sync) {
 
 /// Each thread adds, removes and moves its own bodies. A walk through the whole tree must always find these.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn changes_and_queries() {
     let world = World::new();
     let is_inside: Vec<_> = (0..BODIES).map(|_| AtomicBool::new(false)).collect();
@@ -135,6 +136,7 @@ fn changes_and_queries() {
 
 /// All threads make boxes larger in the same few nodes: no change is lost.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn many_threads_move_all_bodies() {
     let world = World::new();
     let random = &mut Random::default();
@@ -170,6 +172,7 @@ impl Drop for Stop<'_> {
 /// Queries during updates find all bodies once. The nodes of an old tree are free only after all queries on it, as with
 /// the two locks of the broad phase.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn queries_during_updates() {
     let world = World::new();
     let random = &mut Random::default();

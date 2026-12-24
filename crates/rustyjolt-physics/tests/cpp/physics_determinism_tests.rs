@@ -124,6 +124,7 @@ fn test_grid_of_boxes_constrained() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn the_context_has_its_threads() {
     let c = PhysicsTestContext::with_limits(1.0 / 60.0, 1, 15, [1024, 4096, 1024]);
     threads::check_threads(&c.jobs, 16);

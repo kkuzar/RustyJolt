@@ -120,6 +120,7 @@ fn full_and_wrong_custom_ids() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn number_of_locks() {
     let threads = thread::available_parallelism().unwrap().get();
     assert_eq!(manager(1, 0).shards().len(), (2 * threads).next_power_of_two().min(64));
@@ -188,6 +189,7 @@ fn activating_calls(bodies: &BodyManager) -> Calls<'_> {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn locking_calls_in_a_step_panic() {
     let (bodies, other) = (manager(10, 1), manager(10, 1));
     let scope = bodies.lock_context().enter_step();
@@ -233,6 +235,7 @@ impl BodyActivationListener for Caller {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn locking_calls_in_an_activation_listener_panic() {
     let bodies = Arc::new(manager(10, 1));
     let ids = add(&bodies, 3);
@@ -264,6 +267,7 @@ fn locking_calls_in_an_activation_listener_panic() {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn wrong_order_of_locks() {
     use EPhysicsLockTypes::*;
     const ORDER: [EPhysicsLockTypes; 6] =
@@ -323,6 +327,7 @@ impl BodyActivationListener for Counter {
 
 /// Jobs of a step activate and deactivate, and others read the list.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn activation_from_several_threads() {
     let bodies = manager(64, 4);
     let ids = add(&bodies, 64);
@@ -358,6 +363,7 @@ fn activation_from_several_threads() {
 
 /// Each thread has its own bodies, and all use the same few locks.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn bodies_from_several_threads() {
     let bodies = manager(40, 2);
     thread::scope(|threads| {
@@ -510,6 +516,7 @@ fn activation_resets_the_sleep_timer() {
 
 /// The active list and the broad phase never have an old ID.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_body_in_the_world_is_not_removed() {
     let bodies = manager(2, 1);
     let ids = add(&bodies, 2);

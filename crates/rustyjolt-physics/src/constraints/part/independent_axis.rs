@@ -4,24 +4,33 @@
 // SPDX-License-Identifier: MIT
 
 use crate::*;
-use rustyjolt_math::{Quat, Vec3, clamp, square};
+use rustyjolt_math::{Vec3, clamp, square};
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::{Result, Write};
 
 /// [`BodyRef::multiply_world_space_inverse_inertia_by_vector`] with the present rotation
 #[inline(always)]
 pub(super) fn multiply_inverse_inertia(body: BodyStep, v: Lanes) -> Lanes {
+    multiply_inverse_inertia_with(body, &inertia_rotation(body), v)
+}
+
+/// The rotation from the space of the diagonal of the inertia to the world.
+#[inline(always)]
+pub(crate) fn inertia_rotation(body: BodyStep) -> Columns {
+    let rotation = body.get_inertia().get_rotation().get_xyzw();
+    Columns::rotation(body.get_rotation_lanes().multiply_quat(rotation.into()))
+}
+
+/// As [`multiply_inverse_inertia`], with the present [`inertia_rotation`].
+#[inline(always)]
+pub(super) fn multiply_inverse_inertia_with(body: BodyStep, rotation: &Columns, v: Lanes) -> Lanes {
     debug_assert!(body.is_dynamic());
     if body.get_allowed_dofs_unchecked().0 & 56 != 56 {
         return body.multiply_world_space_inverse_inertia_by_vector(body.get_rotation(), v.into()).into();
     }
-    let inertia = body.get_inertia();
-    let rotation = Lanes::from(body.get_rotation().get_xyzw()).multiply_quat(inertia.get_rotation().get_xyzw().into());
-    let [x, y, z, w] = rotation.to_array();
-    let rotation = Columns::rotation(Quat::new(x, y, z, w));
     let [x, y, z] = rotation.0.map(Lanes::to_array);
     let transposed = Columns([0, 1, 2].map(|i| Lanes::new(x[i], y[i], z[i], 0.0)));
-    rotation.multiply_3x3(Lanes::from(inertia.get_inverse_diagonal()) * transposed.multiply_3x3(v))
+    rotation.multiply_3x3(Lanes::from(body.get_inertia().get_inverse_diagonal()) * transposed.multiply_3x3(v))
 }
 
 /// Links the movement of body 1 along `n1` to that of body 2 along `n2`. As in C++, a kinematic body counts with its mass.

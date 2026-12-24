@@ -70,6 +70,22 @@ pub enum CreateBodyError {
     SoftBody(SoftBodyError),
 }
 
+impl std::fmt::Display for CreateBodyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Full => f.write_str("the maximum number of bodies is reached"),
+            Self::InvalidID => f.write_str("the body ID is not valid or in use"),
+            Self::Shape(error) => write!(f, "shape: {error}"),
+            Self::Mass(text) => f.write_str(text),
+            Self::NotFinite => f.write_str("a number is not finite, or the rotation is not normalized"),
+            Self::OutOfNodes => OutOfNodes.fmt(f),
+            Self::SoftBody(error) => write!(f, "soft body: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for CreateBodyError {}
+
 /// `R * D * R^-1` with the diagonal `D`.
 fn rotated_inertia(rotation: Mat44, diagonal: Vec3) -> Mat44 {
     let scaled = Mat44::new(
@@ -1966,6 +1982,7 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
+    #[cfg_attr(panic = "abort", ignore = "catches a panic")]
     fn a_listener_cannot_move_a_body() {
         let body = create(&settings(EMotionType::Dynamic)).unwrap();
         let step = BodyStep::for_listener(body.as_ref());
