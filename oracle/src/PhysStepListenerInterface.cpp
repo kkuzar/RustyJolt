@@ -115,7 +115,7 @@ public:
 	}
 
 	/// One operation on a body through the interface without locks
-	void		ChangeBody(BodyInterface &bi, BodyID inID, BodyID inOther, Script &ioScript, const PhysicsStepListenerContext &inContext)
+	void		ChangeBody(BodyInterface &bi, BodyID inID, BodyID inOther, Script &ioScript, const PhysicsStepListenerContext &inContext, bool inMaySense)
 	{
 		uint32 kind = ioScript.Next() % 26;
 		uint32 bits = ioScript.Next();
@@ -151,7 +151,7 @@ public:
 		case 16:	bi.SetObjectLayer(inID, ObjectLayer(bi.GetObjectLayer(inID) ^ 2)); break;
 		case 17:	bi.SetFriction(inID, abs(v.GetX())); bi.SetRestitution(inID, abs(v.GetY())); bi.SetGravityFactor(inID, v.GetZ()); break;
 		case 18:	bi.SetMaxLinearVelocity(inID, 1.0f + abs(v.GetX())); bi.SetMaxAngularVelocity(inID, 1.0f + abs(v.GetY())); break;
-		case 19:	bi.SetIsSensor(inID, (bits & 14) == 0); bi.SetUseManifoldReduction(inID, (bits & 2) != 0); bi.SetUserData(inID, bits); bi.InvalidateContactCache(inID); break;
+		case 19:	if (inMaySense) bi.SetIsSensor(inID, (bits & 14) == 0); bi.SetUseManifoldReduction(inID, (bits & 2) != 0); bi.SetUserData(inID, bits); bi.InvalidateContactCache(inID); break;
 		case 20:	bi.ApplyBuoyancyImpulse(inID, RVec3(0, 2, 0), Vec3::sAxisY(), 1.5f, 0.3f, 0.05f, v, inContext.mPhysicsSystem->GetGravity(), cDeltaTime); break;
 		case 21:	bi.SetLinearVelocity(inID, bi.GetPointVelocity(inID, com + v) + 0.5f * bi.GetLinearVelocity(inID) + 0.1f * Vec3(bi.GetWorldTransform(inID).GetTranslation() - com)); break;
 		case 22:	if (motion == EMotionType::Dynamic) bi.SetAngularVelocity(inID, bi.GetInverseInertia(inID).Multiply3x3(v) + 0.5f * bi.GetAngularVelocity(inID)); break;
@@ -237,7 +237,8 @@ public:
 		BodyInterface &bodies = inContext.mPhysicsSystem->GetBodyInterfaceNoLock();
 		for (int i = inListener * 4; i < inListener * 4 + 4; ++i)
 			if (script.Next() % 2 == 0)
-				ChangeBody(bodies, mBodies[i], mBodies[i ^ 1], script, inContext);
+				// The queries of the character in listener 0 skip sensors: only that listener changes what is one
+				ChangeBody(bodies, mBodies[i], mBodies[i ^ 1], script, inContext, inListener == 0);
 		if (inListener == 0)
 		{
 			// Just before each record, so that the body cannot fall asleep again

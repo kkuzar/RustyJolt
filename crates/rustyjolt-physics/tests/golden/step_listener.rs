@@ -73,7 +73,7 @@ struct World {
 }
 
 /// One operation on a body through the interface without locks.
-fn change_body(context: &StepListenerContext, id: BodyID, other: BodyID, script: &mut Script) {
+fn change_body(context: &StepListenerContext, id: BodyID, other: BodyID, script: &mut Script, may_sense: bool) {
     let bi = context.body_interface();
     let kind = script.next() % 26;
     let bits = script.next();
@@ -118,7 +118,9 @@ fn change_body(context: &StepListenerContext, id: BodyID, other: BodyID, script:
             bi.set_max_angular_velocity(id, 1.0 + v[1].abs());
         }
         19 => {
-            bi.set_is_sensor(id, bits & 14 == 0);
+            if may_sense {
+                bi.set_is_sensor(id, bits & 14 == 0);
+            }
             bi.set_use_manifold_reduction(id, bits & 2 != 0);
             bi.set_user_data(id, bits.into());
             bi.invalidate_contact_cache(id);
@@ -221,7 +223,8 @@ impl PhysicsStepListener for Listener {
         let mut script = Script(seed);
         for i in self.index * 4..self.index * 4 + 4 {
             if script.next().is_multiple_of(2) {
-                change_body(context, world.bodies[i], world.bodies[i ^ 1], &mut script);
+                // The queries of the character in listener 0 skip sensors: only that listener changes what is one
+                change_body(context, world.bodies[i], world.bodies[i ^ 1], &mut script, self.index == 0);
             }
         }
         if self.index == 0 {
