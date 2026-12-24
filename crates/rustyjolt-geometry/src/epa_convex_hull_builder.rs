@@ -488,3 +488,182 @@ impl EPAConvexHullBuilder {
         self.edges.len() >= 3
     }
 }
+
+/// The float code only decides which triangles face a point, which go to the queue and which comes first. These tests
+/// choose the answers themselves, also those that only a NaN gives. They are not a proof: `all_small_hulls` tries all
+/// answers only for the first 3 points, larger hulls are random, and the queue gets all new triangles or those that the
+/// float code gives for the positions. Kani needs too long for a hull.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustyjolt_testkit::Random;
+
+    /// Gives a number below its argument.
+    type Choose<'a> = &'a mut dyn FnMut(usize) -> usize;
+    /// Chooses the triangles that a point faces: this one and others of the hull.
+    type Facing<'a> = &'a dyn Fn(Choose, &EPAConvexHullBuilder, u8) -> [bool; MAX_TRIANGLES];
+
+    /// Each edge of the hull and its neighbour have the same corners and point to each other. No triangle is in the queue
+    /// twice, or in the queue and free.
+    fn check(hull: &EPAConvexHullBuilder) {
+        let used = usize::from(hull.high_watermark);
+        assert!(hull.triangles[..used].iter().any(|triangle| !triangle.removed));
+        for (t, triangle) in hull.triangles[..used].iter().enumerate().filter(|(_, triangle)| !triangle.removed) {
+            for (i, edge) in triangle.edge.iter().enumerate() {
+                let neighbour = &hull.triangles[usize::from(edge.neighbour_triangle.unwrap())];
+                let back = neighbour.edge[usize::from(edge.neighbour_edge)];
+                assert!(!neighbour.removed);
+                assert_eq!((back.neighbour_triangle, usize::from(back.neighbour_edge)), (Some(t as u8), i));
+                assert_eq!(back.start_idx, triangle.edge[(i + 1) % 3].start_idx);
+            }
+        }
+        let mut seen = [false; MAX_TRIANGLES];
+        let mut next_free = hull.next_free;
+        while let Some(t) = next_free {
+            assert!(!std::mem::replace(&mut seen[usize::from(t)], true));
+            next_free = hull.triangles[usize::from(t)].next_free;
+        }
+        for &(_, t) in hull.triangle_queue.iter() {
+            assert!(!std::mem::replace(&mut seen[usize::from(t)], true) && hull.triangles[usize::from(t)].in_queue);
+        }
+    }
+
+    /// Does what the loops of `expand_polytope` do. Returns the number of points when the hull refuses one.
+    fn add_points(
+        hull: &mut EPAConvexHullBuilder,
+        positions: &[SupportPoint; MAX_POINTS],
+        num_points: usize,
+        choose: Choose,
+        is_facing: Facing,
+    ) -> usize {
+        hull.initialize(0, 1, 2, positions);
+        let queue_all = choose(2) == 0;
+        // The triangle of the queue is free after the point, as in the first loop, or after the next one, as in the main
+        // loop, or it stays in the queue, as for the first points
+        let (free_now, stays) = [(true, false), (false, false), (false, true)][choose(3)];
+        let mut last = None;
+        let mut idx = 3;
+        while idx < num_points && hull.has_next_triangle() {
+            let end = hull.triangle_queue.len() - 1;
+            let next = choose(end + 1);
+            hull.triangle_queue.swap(next, end);
+            let (_, t) = hull.triangle_queue[end];
+            let removed = hull.triangles[usize::from(t)].removed;
+            if removed || !stays {
+                hull.triangle_queue.pop();
+            }
+            if removed {
+                hull.free_triangle(t);
+                continue;
+            }
+            if !free_now
+                && !stays
+                && let Some(last) = last.replace(t)
+            {
+                hull.free_triangle(last);
+            }
+            let facing = is_facing(choose, hull, t);
+            for (triangle, facing) in hull.triangles.iter_mut().zip(facing) {
+                let side = if facing { 1.0 } else { -1.0 };
+                (triangle.normal, triangle.centroid) = (Vec3::new(side, 0.0, 0.0), positions[idx].y - Vec3::axis_x());
+            }
+            if !hull.add_point(t, idx as u8, f32::MAX, positions) {
+                return idx;
+            }
+            if free_now {
+                hull.free_triangle(t);
+            }
+            if queue_all {
+                for i in 0..hull.new_triangles.len() {
+                    let new = hull.new_triangles[i];
+                    if !hull.triangles[usize::from(new)].in_queue {
+                        hull.push_queue(new);
+                    }
+                }
+            }
+            check(hull);
+            idx += 1;
+        }
+        idx
+    }
+
+    fn positions(random: &mut Random) -> [SupportPoint; MAX_POINTS] {
+        std::array::from_fn(|_| {
+            let mut v = || random.range(-1.0, 1.0);
+            SupportPoint { y: Vec3::new(v(), v(), v()), ..Default::default() }
+        })
+    }
+
+    /// Tries all choices for the first 3 points.
+    #[test]
+    fn all_small_hulls() {
+        let positions = positions(&mut Random::default());
+        let mut hull = EPAConvexHullBuilder::default();
+        // The choices of this run with their numbers of possibilities, as the digits of a number that counts up
+        let mut choices: Vec<(usize, usize)> = Vec::new();
+        let (mut num_runs, mut num_complete) = (0, 0);
+        loop {
+            let mut place = 0;
+            let mut choose = |n| {
+                if place == choices.len() {
+                    choices.push((0, n));
+                }
+                place += 1;
+                choices[place - 1].0
+            };
+            let any = |choose: Choose, hull: &EPAConvexHullBuilder, t: u8| {
+                let used = usize::from(hull.high_watermark);
+                std::array::from_fn(|i| i == usize::from(t) || i < used && !hull.triangles[i].removed && choose(2) == 1)
+            };
+            num_complete += u32::from(add_points(&mut hull, &positions, 6, &mut choose, &any) == 6);
+            num_runs += 1;
+            while choices.last().is_some_and(|&(choice, n)| choice + 1 == n) {
+                choices.pop();
+            }
+            let Some((choice, _)) = choices.last_mut() else { break };
+            *choice += 1;
+        }
+        println!("{num_runs} runs, {num_complete} with all points");
+        assert!(num_runs > 10_000 && num_complete > 1_000);
+    }
+
+    /// Large hulls, until all triangles are in use.
+    #[test]
+    fn random_large_hulls() {
+        let mut random = Random::new(3);
+        let mut hull = EPAConvexHullBuilder::default();
+        let (mut most_points, mut num_full, mut most_edges) = (0, 0, 0);
+        for i in 0..5_000 {
+            let positions = positions(&mut random);
+            let most_facing = [2, 4, 8, 250][i % 4];
+            // Neighbours of neighbours. A new corner keeps the edge of the hole in one piece; without one, it can break.
+            let patch = |choose: Choose, hull: &EPAConvexHullBuilder, t: u8| {
+                // All triangles: this fills the stack of `find_edge`
+                if choose(100) == 0 {
+                    return [true; MAX_TRIANGLES];
+                }
+                let (mut facing, mut corners) = ([false; MAX_TRIANGLES], [false; MAX_POINTS]);
+                let mut patch = vec![t];
+                facing[usize::from(t)] = true;
+                hull.triangles[usize::from(t)].edge.iter().for_each(|e| corners[usize::from(e.start_idx)] = true);
+                for _ in 1..1 + choose(most_facing) {
+                    let from = &hull.triangles[usize::from(patch[choose(patch.len())])].edge[choose(3)];
+                    let neighbour = from.neighbour_triangle.unwrap();
+                    let edges = &hull.triangles[usize::from(neighbour)].edge;
+                    let corner = usize::from(edges[usize::from((from.neighbour_edge + 2) % 3)].start_idx);
+                    if !facing[usize::from(neighbour)] && (!corners[corner] || choose(200) == 0) {
+                        (facing[usize::from(neighbour)], corners[corner]) = (true, true);
+                        patch.push(neighbour);
+                    }
+                }
+                facing
+            };
+            let mut choose = |n| random.bits() as usize % n;
+            most_points = most_points.max(add_points(&mut hull, &positions, MAX_POINTS, &mut choose, &patch));
+            most_edges = most_edges.max(hull.edges.len());
+            num_full += u32::from(hull.high_watermark == 256 && hull.next_free.is_none());
+        }
+        println!("up to {most_points} points, {most_edges} edges, {num_full} times all triangles in use");
+        assert!(most_points > 100 && num_full > 0);
+    }
+}

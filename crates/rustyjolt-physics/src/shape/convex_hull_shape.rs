@@ -1068,7 +1068,7 @@ impl HullTriangles<'_> {
             let v0 = position(face[0]);
             let triangles = face[1 + self.current_triangle..].windows(2);
             let num_triangles_in_face = triangles.len();
-            let out = vertices[3 * total_num_triangles..3 * max_triangles].chunks_exact_mut(3);
+            let out = vertices[3 * total_num_triangles..3 * max_triangles].as_chunks_mut::<3>().0.iter_mut();
             let num_triangles = std::cmp::min(num_triangles_in_face, out.len());
             for (out, v) in zip(out, triangles) {
                 let (v1, v2) = if self.is_inside_out { (v[1], v[0]) } else { (v[0], v[1]) };

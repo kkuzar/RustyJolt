@@ -82,7 +82,9 @@ fn golden_grid_and_planes() {
             ("gShapeIndices", &indices),
         ];
         let shader = ("HairCalculateCollisionPlanes", 64);
-        for element in run(&system, shader, groups, &context, &reads, ("gCollisionPlanes", &output)).chunks_exact(5) {
+        for element in
+            run(&system, shader, groups, &context, &reads, ("gCollisionPlanes", &output)).as_chunks::<5>().0.iter()
+        {
             let value = HairCollisionPlane::read(element);
             o.f32s(&[value.plane.x, value.plane.y, value.plane.z, value.plane.w]);
             o.u32(value.shape_index);

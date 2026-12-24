@@ -28,6 +28,7 @@ fn parallel<R: Send>(f: impl Fn(u32) -> R + Sync) -> Vec<R> {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn free_list_objects_have_one_owner() {
     const FREE: u32 = u32::MAX;
     // Fewer objects than the threads want
@@ -70,6 +71,7 @@ fn free_list_objects_have_one_owner() {
 }
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn hash_map_keeps_every_entry() {
     const KEYS: u32 = 4000;
     let hash = |key: u32| u64::from(key).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;

@@ -3,10 +3,13 @@
 -- SPDX-FileCopyrightText: 2026 kuzar
 -- SPDX-License-Identifier: MIT
 
+import Constraints
 import FreeList
 import HashTable
 import LargeIslandSplitter
+import QuadTree
 import Sorting
+import TriangleTree
 import UnionFind
 
 /-! `Vectors.lean <name>` prints the file with this name in `proofs/vectors`, for the tests `lean_vectors.rs`. -/
@@ -177,10 +180,197 @@ def freeLists : IO Unit := do
         used := used.erase index
         IO.println s!"- {index}"
 
+def boxText (b : QuadTree.Box) : String := s!"{b.x0},{b.y0},{b.z0},{b.x1},{b.y1},{b.z1}"
+
+/-- The 4 children of a node with their boxes, `*` for a changed node and `-` for no child. -/
+def treeText : QuadTree.Tree → String
+  | .empty => "-"
+  | .body id => toString id
+  | .node changed box child =>
+    let children := QuadTree.order.reverse.map fun i =>
+      let text := treeText (child i)
+      if text = "-" ∧ box i = QuadTree.nothing then text else s!"{boxText (box i)}:{text}"
+    s!"({if changed then "*" else ""}{" ".intercalate children})"
+
+/-- Boxes anywhere, with only few different centers, or in a row in which each distance is twice the one before. -/
+def randomBox (style : Nat) (r : Nat → Nat) : QuadTree.Box :=
+  let (x, y, z) := match style with
+    | 0 => (r 0 % 200, r 1 % 200, r 2 % 200)
+    | 1 => (r 0 % 3 * 10, r 1 % 2 * 10, 0)
+    | _ => (2 ^ (r 0 % 20), 0, 0)
+  let size := fun i => (r i % 9 : Int)
+  ⟨x - 100 - size 3, y - 100 - size 4, z - 100 - size 5, x - 100 + size 3, y - 100 + size 4, z - 100 + size 5⟩
+
+def opText : QuadTree.Op → String
+  | .add bodies => " ".intercalate ("+" :: bodies.map bodyBox)
+  | .move id box => s!"> {bodyBox (id, box)}"
+  | .remove id => s!"- {id}"
+  | .update full => s!"u {if full then 0 else 1}"
+where bodyBox := fun (id, box) => s!"{id}:{boxText box}"
+
+/-- 8 bodies in a tree of two levels. Then one leaves its own box but not that of its node, which must be marked. -/
+def movesInside : List QuadTree.Op :=
+  let box := fun x : Int => ⟨x, 0, 0, x + 1, 1, 1⟩
+  [.add ((List.range 8).map fun i => (i, box (10 * i))), .move 0 (box 5), .update false]
+
+/-- `case <bodies>`, then `+ <body>:<box> ...`, `> <body>:<box>` (a move), `- <body>`, `u <0 for a full rebuild>`,
+`? <box> <bodies that the query finds>` and `= <tree>`. -/
+def quadTrees : IO Unit := do
+  for (n, numSteps, style, seed) in [(3, 30, 0, 1), (12, 50, 1, 2), (40, 60, 0, 3), (40, 40, 2, 4), (70, 30, 1, 5)] do
+    IO.println s!"case {n}"
+    let numbers := (randoms 65536 (30 * numSteps + 6 * n * numSteps) seed).toArray
+    let mut w := QuadTree.new
+    for step in List.range numSteps do
+      let r := fun i => numbers.getD ((30 + 6 * n) * step + i) 0
+      let bodies := (List.range n).map fun i => (i + r 0) % n
+      let (inside, outside) := bodies.partition fun id => (w.boxOf id).isSome
+      let box := fun i => randomBox style fun k => r (30 + 6 * i + k)
+      let mut op : Option QuadTree.Op := none
+      if step = 0 ∨ r 1 % 8 < 3 then
+        let added := (outside.take (1 + r 2 % (n / 2))).map fun id => (id, box id)
+        if !added.isEmpty then op := some (.add added)
+      else if r 1 % 8 < 6 then
+        if let id :: _ := inside then op := some (if r 1 % 8 = 3 then .remove id else .move id (box id))
+      else
+        op := some (.update (r 2 % 2 = 0))
+      if let some operation := op then
+        IO.println (opText operation)
+        let next := QuadTree.step w operation
+        let boxes := array next.boxOf n
+        w := ⟨next.root, fun id => boxes.getD id none⟩
+      let q := box 0
+      let q := { q with x0 := q.x0 - r 3 % 200, y1 := q.y1 + r 4 % 200, z0 := q.z0 - r 5 % 200 }
+      printLine "?" (boxText q :: (QuadTree.query (fun b => decide (q.overlaps b)) w.root).map toString)
+      if step % 6 = 5 then IO.println s!"= {treeText w.root}"
+  IO.println "case 8"
+  let mut w := QuadTree.new
+  for op in movesInside do
+    w := QuadTree.step w op
+    IO.println s!"{opText op}\n= {treeText w.root}"
+
+open Constraints in
+/-- * `steps <defaults> | <overrides of each object> = <solver steps>`, always for the velocity and the position
+* `axis <bodies> <r1> <r2> <axis> <dt> <bias> <c> <stiffness> <damping>`, with `r1` and `r2` in world space
+* `point <bodies> <r1> <r2>`, in the space of the bodies
+* `warm <ratio> = <total> <v1> <w1> <v2> <w2>` and `solve <limits of an axis> = <the same>`
+All but the steps are billionths. The bodies: the inverse mass, the diagonal of the inverse inertia, and both velocities
+for each. Body 1 is turned by the quaternion (3/5, 0, 0, 4/5), body 2 by (0, 0, 5/13, 12/13). An inverse mass of 0 is a
+static body, or a kinematic one if it moves. -/
+def constraints : IO Unit := do
+  for seed in List.range 12 do
+    let (velocity, position) := (seed % 5 * 3, (seed + 2) % 4)
+    let overrides := ((randoms 12 (seed % 7) seed).map (· - 2)).zip ((randoms 9 (seed % 7) (seed + 50)).map (· - 3))
+    let steps := [solverSteps velocity (overrides.map (·.1)), solverSteps position (overrides.map (·.2))]
+    IO.println s!"steps {velocity} {position} | {words (overrides.flatMap fun (v, p) => [v, p])} = {words steps}"
+  let numbers := fun l : List Rat => " ".intercalate (l.map fun x => toString (x * 10 ^ 9).floor)
+  let vector := fun a : V3 => [a.x, a.y, a.z]
+  let velocities := fun v : Velocities => vector v.v1 ++ vector v.w1 ++ vector v.v2 ++ vector v.w2
+  let turn1 : M3 := ⟨⟨1, 0, 0⟩, ⟨0, 7 / 25, 24 / 25⟩, ⟨0, -24 / 25, 7 / 25⟩⟩
+  let turn2 : M3 := ⟨⟨119 / 169, 120 / 169, 0⟩, ⟨-120 / 169, 119 / 169, 0⟩, ⟨0, 0, 1⟩⟩
+  for i in List.range 24 do
+    let random := (randoms 65536 64 (100 + i)).toArray
+    let small := fun k => ((random.getD k 0 % 65 : Nat) : Rat) / 16 - 2
+    let positive := fun k => ((random.getD k 0 % 8 + 1 : Nat) : Rat) / 8
+    let v3 := fun k => (⟨small k, small (k + 1), small (k + 2)⟩ : V3)
+    let zero : V3 := ⟨0, 0, 0⟩
+    let (static1, static2) := (i % 8 == 5, i % 8 == 3)
+    let (fixed1, fixed2) := (static1 || i % 8 == 7, static2 || i % 8 == 6)
+    let m1 := if fixed1 then 0 else positive 0
+    let m2 := if fixed2 then 0 else positive 1
+    let d1 : V3 := if fixed1 then zero else ⟨positive 2, positive 3, positive 4⟩
+    let d2 : V3 := if fixed2 then zero else ⟨positive 5, positive 6, positive 7⟩
+    let start : Velocities :=
+      ⟨if static1 then zero else v3 8, if static1 then zero else v3 11,
+        if static2 then zero else v3 14, if static2 then zero else v3 17⟩
+    let (r1, r2) := (v3 20, v3 23)
+    let b1 : Body := ⟨m1, (turn1.mul (diagonal d1)).mul turn1.transposed⟩
+    let b2 : Body := ⟨m2, (turn2.mul (diagonal d2)).mul turn2.transposed⟩
+    let bodies := [m1, m2] ++ vector d1 ++ vector d2 ++ velocities start
+    let axis : V3 := [⟨0, 1, 0⟩, ⟨3 / 5, 4 / 5, 0⟩, ⟨2 / 3, -1 / 3, 2 / 3⟩].getD (i % 3) zero
+    let (dt, bias, c) := ((1 : Rat) / 64, small 26, small 27 / 8)
+    let (stiffness, damping) := ((if i % 4 = 2 then 100 * positive 28 else 0), (if 2 ≤ i % 4 then positive 29 else 0))
+    let part := axisPart b1 b2 r1 r2 axis (if i % 4 < 2 then hard bias else soft dt bias c stiffness damping)
+    IO.println s!"axis {numbers (bodies ++ vector r1 ++ vector r2 ++ vector axis ++ [dt, bias, c, stiffness, damping])}"
+    let mut state : State := ⟨0, start⟩
+    for k in List.range 6 do
+      if k = 3 then
+        state := part.warmStart state (3 / 4)
+        IO.println s!"warm {numbers [3 / 4]} = {numbers (state.total :: velocities state.velocities)}"
+      else
+        let limits := if (i + k) % 3 = 0 then (0, positive (30 + k)) else if (i + k) % 3 = 1 then (-1 / 2, 1 / 4)
+          else (-1000, 1000)
+        state := part.solve state limits
+        IO.println s!"solve {numbers [limits.1, limits.2]} = {numbers (state.total :: velocities state.velocities)}"
+    IO.println s!"point {numbers (bodies ++ vector r1 ++ vector r2)}"
+    let part := pointPart b1 b2 (turn1.transform r1) (turn2.transform r2)
+    let mut point : PointState := ⟨zero, start⟩
+    for k in List.range 3 do
+      point := if k = 1 then part.warmStart point (3 / 4) else part.solve point
+      let name := if k = 1 then s!"warm {numbers [3 / 4]}" else "solve"
+      IO.println s!"{name} = {numbers (vector point.total ++ velocities point.velocities)}"
+
+/-- The corners of a triangle: anywhere, all the same, far away, or in a row in which each distance is twice the one before. -/
+def corners (style i : Nat) (r : Nat → Nat) : List (Int × Int × Int) :=
+  let small := fun k => (r k % 19 : Int)
+  match style with
+  | 0 => [0, 3, 6].map fun k => (r 9 % 200 - 100 + small k, r 10 % 200 - 100 + small (k + 1), r 11 % 200 - 100 + small (k + 2))
+  | 1 => [(5, -1, 0), (8, 1, 0), (8, 0, 0)] -- f32 rounds the mean of 13 such centroids up, so all go to the left
+  | 2 => [0, 3, 6].map fun k => (r k % 60000 - 30000, r (k + 1) % 60000 - 30000, r (k + 2) % 60000 - 30000)
+  | _ => [(2 ^ i, 0, 0), (2 ^ i, 1, 0), (2 ^ i, 0, 1)]
+
+/-- `find_split_mean`. `sum` gives 3 times the centroid of a triangle. -/
+def meanSplit (sum : Nat → Fin 3 → Int) (l : List Nat) : Option (Nat → Bool) :=
+  let n : Int := l.length
+  let total := fun d => (l.map (sum · d)).sum
+  let deviation := fun d => n * (l.map fun i => sum i d ^ 2).sum - total d ^ 2
+  let (x, y, z) := (deviation 0, deviation 1, deviation 2)
+  let d : Fin 3 := if x > y then if z > x then 2 else 0 else if z > y then 2 else 1
+  let total := total d
+  some fun i => decide (n * sum i d < total)
+
+/-- All visits of a walk that skips nothing: a node with its place on the stack and the boxes of its children, or a leaf. -/
+def visitTexts (place : Nat) : TriangleTree.Quad → List String
+  | .absent => []
+  | .leaf l => [words l]
+  | .node box child =>
+    s!"{place}: {" ".intercalate (TriangleTree.kids.map fun k => boxText (box k))}" ::
+      TriangleTree.kids.reverse.flatMap fun k => visitTexts (place + k.val) (child k)
+
+/-- `case <triangles per leaf> <the 9 coordinates of each triangle>`, then `= <visits>` and
+`? <box> <triangles of each leaf that the query visits>`. If only some centroids were on the mean, the rounding of f32
+would decide where they go: no list here has that. -/
+def triangleTrees : IO Unit := do
+  for (most, n, style, seed) in
+      [(1, 1, 0, 1), (1, 5, 0, 2), (4, 60, 0, 3), (1, 45, 0, 4), (8, 130, 0, 5), (2, 13, 1, 6), (3, 50, 2, 7), (1, 16, 3, 8)] do
+    let numbers := (randoms 65536 (12 * n + 60) seed).toArray
+    let triangles := (List.range n).toArray.map fun i => corners style i fun k => numbers.getD (12 * i + k) 0
+    let axis := fun (d : Fin 3) (v : Int × Int × Int) => [v.1, v.2.1, v.2.2].getD d.val 0
+    let values := fun i d => (triangles.getD i []).map (axis d)
+    let boxes := (List.range n).toArray.map fun i =>
+      let low := fun d => (values i d).foldl min 1000000
+      let high := fun d => (values i d).foldl max (-1000000)
+      (⟨low 0, low 1, low 2, high 0, high 1, high 2⟩ : QuadTree.Box)
+    let boxOf := fun i => boxes.getD i TriangleTree.nothing
+    let texts := triangles.toList.map fun t => ",".intercalate (t.map fun v => s!"{v.1},{v.2.1},{v.2.2}")
+    printLine "case" (toString most :: texts)
+    let some tree := TriangleTree.tree (meanSplit fun i d => (values i d).sum) most boxOf TriangleTree.packHalf n
+      | throw (.userError "too deep")
+    IO.println s!"= {"|".intercalate (visitTexts 0 tree)}"
+    for q in List.range 10 do
+      let r := fun k => (numbers.getD (12 * n + 6 * q + k) 0 : Int)
+      let scale : Int := if style < 2 then 1 else 200
+      let q : QuadTree.Box := ⟨(r 0 % 200 - 120) * scale, (r 1 % 200 - 150) * scale, (r 2 % 200 - 150) * scale,
+        (r 0 % 200 - 120 + r 3 % 90) * scale, (r 1 % 200 - 150 + r 4 % 200) * scale, (r 2 % 200 - 150 + r 5 % 200) * scale⟩
+      let found := TriangleTree.walk (TriangleTree.hits fun b => decide (q.overlaps b)) tree
+      IO.println s!"? {boxText q} {"|".intercalate (found.map words)}"
+
 def main : List String → IO Unit
   | ["large_island_splitter"] => batches
   | ["islands"] => islands
+  | ["quad_tree"] => quadTrees
+  | ["constraints"] => constraints
   | ["sorts"] => sorts
   | ["hash_table"] => hashTables
   | ["free_list"] => freeLists
+  | ["triangle_tree"] => triangleTrees
   | _ => throw (.userError "usage: Vectors.lean <name of a file in proofs/vectors>")

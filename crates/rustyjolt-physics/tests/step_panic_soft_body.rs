@@ -55,6 +55,7 @@ impl SoftBodyContactListener for Bomb {
 }
 
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn the_world_works_after_a_panic() {
     for num_threads in [1, 2, 4, 13] {
         let jobs = scene::jobs(num_threads);
@@ -103,6 +104,7 @@ fn the_world_works_after_a_panic() {
 
 /// In a debug build an assertion can fail then. The other threads must not wait for the job that panics.
 #[test]
+#[cfg_attr(panic = "abort", ignore = "catches a panic")]
 fn a_body_that_explodes() {
     let cloth = |bend_type| {
         let mut settings = SoftBodySharedSettings::default();

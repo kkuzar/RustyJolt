@@ -496,18 +496,21 @@ fn update_on_threads(system: &PhysicsSystem, id: BodyID, other: BodyID, delta_ti
     };
     let settings = &PhysicsSettings::default();
     let lock = locks.read(id).unwrap();
+    // wasm32-wasip1 has no threads: the calling one does all the work there
+    let num_threads = rustyjolt_testkit::workers(num_threads).max(1);
     let start = Barrier::new(num_threads);
-    std::thread::scope(|scope| {
-        for _ in 0..num_threads {
-            scope.spawn(|| {
-                start.wait();
-                let body = BodyStep::new(lock.body());
-                while update.parallel_update(body, None, None, settings) != EStatus::Done {
-                    std::thread::yield_now();
-                }
-            });
+    let work = || {
+        start.wait();
+        let body = BodyStep::new(lock.body());
+        while update.parallel_update(body, None, None, settings) != EStatus::Done {
+            std::thread::yield_now();
         }
-    });
+    };
+    if cfg!(target_family = "wasm") {
+        work();
+    } else {
+        std::thread::scope(|scope| (0..num_threads).for_each(|_| _ = scope.spawn(work)));
+    }
     drop(lock);
     let bi = system.get_body_interface();
     for &(body, linear, angular) in update.get_velocity_changes() {
@@ -582,6 +585,7 @@ impl SoftBodyContactListener for Panics {
 
 /// The other threads do not wait for a lock, and the body can be used again.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "needs threads")]
 fn a_panic_in_the_listener() {
     let large = Large {
         num_x: 24,

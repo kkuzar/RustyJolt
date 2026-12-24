@@ -67,10 +67,15 @@ pub const fn radians_to_degrees(v: f32) -> f32 {
     v * (180.0 / JPH_PI)
 }
 
-/// Converts an angle in radians to the range [-pi, pi]. The number of steps grows with `v`, and like in C++ the
-/// loop does not end when `v` is so large that subtracting 2 pi does not change it.
+/// Converts an angle in radians to the range [-pi, pi]. The number of steps grows with `v`.
+///
+/// Above 2^27 (and for infinity) the result is 0: subtracting 2 pi does not change such a number, so the loop of C++
+/// does not end. Such a value can come from damaged saved data.
 #[inline(always)]
 pub fn center_angle_around_zero(mut v: f32) -> f32 {
+    if v.abs() > 134_217_728.0 {
+        return 0.0;
+    }
     while v < -JPH_PI {
         v += 2.0 * JPH_PI;
     }
@@ -138,4 +143,21 @@ pub fn find_root(a: f32, b: f32, c: f32) -> (usize, f32, f32) {
     let q = (b + sign(b) * det.sqrt()) / -2.0;
     let x1 = q / a;
     if det == 0.0 || q == 0.0 { (1, x1, x1) } else { (2, x1, c / q) }
+}
+
+/// Run by `cargo kani -p rustyjolt-math`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// The assertion in the function is true for a few turns in both directions.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn center_angle() {
+        let v: f32 = kani::any();
+        kani::assume(v.abs() <= 7.0 * JPH_PI);
+        let angle = center_angle_around_zero(v);
+        assert!(v.abs() > JPH_PI || angle == v);
+        kani::cover!(v < -6.0 * JPH_PI && angle < 0.0);
+    }
 }

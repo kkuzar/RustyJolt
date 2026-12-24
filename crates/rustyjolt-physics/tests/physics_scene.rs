@@ -217,7 +217,7 @@ fn object_stream() {
             assert!(without.register(all.find(name).unwrap()));
         }
         let error = read_object_complete::<PhysicsScene>(&file, &without).err().unwrap();
-        assert_eq!(error.to_string(), "Class PinSettings is not ported yet");
+        assert_eq!(error.to_string(), "Class PinSettings is not in the factory");
         // As C++
         let read: Arc<PhysicsScene> = read_object(&file, &without).unwrap();
         assert!(read.constraints.iter().all(|c| c.settings.is_none()));

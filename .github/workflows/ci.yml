@@ -27,6 +27,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --features double-precision -- -D warnings
       - run: cargo clippy -p rustyjolt-physics --all-targets --features object-layer-32 -- -D warnings
+      - run: cargo clippy -p rustyjolt --all-targets --features debug-renderer,object-layer-32 -- -D warnings
       - run: cargo xtask manifest --check
       - name: Minimum supported Rust version
         run: rustup toolchain install 1.93 --profile minimal && cargo +1.93 check --workspace
@@ -58,7 +59,34 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core -p rustyjolt-compute -p rustyjolt-physics --test 'loom*'
 
+  # The same results as C++ in wasm, in single precision. Tests that need threads or a panic that comes back are
+  # ignored there.
+  wasm:
+    strategy:
+      fail-fast: false
+      matrix:
+        simd: ['', '-C target-feature=+simd128']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS: -C link-arg=-zstack-size=8388608 ${{ matrix.simd }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install wasmtime
+        run: |
+          rustup target add wasm32-wasip1
+          name=wasmtime-v52.0.1-x86_64-linux
+          curl -sSfLo /tmp/wasmtime.tar.xz https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.1/$name.tar.xz
+          echo "d9ba28a44c5eef07c6ca9290264433087895a601aef48ba7ea37d92922fdca9b  /tmp/wasmtime.tar.xz" | sha256sum -c
+          tar -xf /tmp/wasmtime.tar.xz -C /tmp
+          # A test drops a chain of 5000 shapes, which needs more than the default stack
+          echo "CARGO_TARGET_WASM32_WASIP1_RUNNER=/tmp/$name/wasmtime run -W max-wasm-stack=8388608 --dir=$GITHUB_WORKSPACE --dir=." >> "$GITHUB_ENV"
+      - run: cargo test --target wasm32-wasip1 -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
+
   # Proves the `#[kani::proof]` functions for all inputs. A `kani::cover!` that cannot happen shows a proof about nothing.
+  # `--no-overflow-checks` allows a float to become NaN. The overflow of integers is a panic of Rust, which Kani still finds,
+  # but not in `pow`, with or without this option.
   kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -68,8 +96,22 @@ jobs:
       - name: Prove
         shell: bash
         run: |
-          cargo kani -p rustyjolt-physics -p rustyjolt-geometry | tee kani.log
+          cargo kani --no-overflow-checks -Z stubbing -p rustyjolt-physics -p rustyjolt-geometry -p rustyjolt-math -p rustyjolt-stream | tee kani.log
           awk '/cover properties satisfied/ && $2 != $4 { bad = 1 } END { exit bad }' kani.log
+
+  # The golden files with AVX, which a program that uses the library can turn on. Rust 1.95 and 1.96 give wrong
+  # results with this setting; with target-cpu=x86-64-v3 (AVX2) they do not, so that setting would not show the fault.
+  golden-avx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: -C target-feature=+avx
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --release -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-physics --test golden
+      - name: The examples, here because this job is the fastest
+        run: for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed
   # golden files are made again and must be the same.
