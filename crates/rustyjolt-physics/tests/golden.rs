@@ -82,6 +82,8 @@ mod draw_step;
 #[cfg(feature = "debug-renderer")]
 #[path = "golden/draw_vehicles.rs"]
 mod draw_vehicles;
+#[path = "golden/golden_gaps.rs"]
+mod golden_gaps;
 #[path = "golden/height_field.rs"]
 mod height_field;
 #[path = "golden/height_field_query.rs"]
