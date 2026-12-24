@@ -16,10 +16,13 @@ pub struct VehicleCollisionTesterFilters {
     /// The layer of the wheel: the default filters of this layer apply where no filter is set.
     pub object_layer: ObjectLayer,
     /// Replaces the default broad phase layer filter.
+    /// C++: `VehicleCollisionTester::SetBroadPhaseLayerFilter`.
     pub broad_phase_layer: Option<Arc<dyn BroadPhaseLayerFilter + Send + Sync>>,
     /// Replaces the default object layer filter.
+    /// C++: `VehicleCollisionTester::SetObjectLayerFilter`.
     pub object_layers: Option<Arc<dyn ObjectLayerFilter + Send + Sync>>,
     /// Replaces the default, which ignores the vehicle body.
+    /// C++: `VehicleCollisionTester::SetBodyFilter`.
     pub body: Option<Arc<dyn BodyFilter + Send + Sync>>,
 }
 
