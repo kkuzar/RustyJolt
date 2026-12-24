@@ -264,7 +264,8 @@ theorem twist_inside {l : AxisLimits} (ordered : l.sinMin ≤ l.sinMax) (h : l.s
   | locked => simp [AxisLimits.Allows, clampTwist, hs]
   | limited => simpa [AxisLimits.Allows, clampTwist, hs] using clampOne_inside id ordered 0 q.x q.w
 
-/-- A swing inside the limits does not change and gives no bits. -/
+/-- A swing inside the limits does not change and gives no bits. For the cone, both maxima must be above 0: Lean has
+`y / 0 = 0`, the code does not. -/
 theorem swing_unchanged (root : Rat → Rat) {ly lz : AxisLimits} {q : Q4} (axis : q.x = 0) (unit : q.Unit)
     (positive : 0 ≤ q.w) (inside : SwingAllowed ly lz q) : clampSwing root ly lz q = (q, 0) := by
   obtain ⟨x, y, z, w⟩ := q
@@ -331,7 +332,7 @@ theorem cone_near_the_edge (root : Rat → Rat) {ly lz : AxisLimits} (hy : ly.st
 theorem cone_can_stay_outside :
     let l : AxisLimits := ⟨.limited, -3 / 5, 4 / 5, 3 / 5, 4 / 5⟩
     let r := (clampSwing id l l ⟨0, 10 / 63, 50 / 63, 37 / 63⟩).1
-    1 < ellipse l.sinMax l.sinMax r.y r.z := by
+    1 < ellipse l.sinMax l.sinMax r.y r.z ∧ ellipse l.sinMax l.sinMax r.y r.z < 1 + 1 / 1000000 := by
   decide +kernel
 
 /-- "The clamp goes to the nearest limit" is false: with limits of 0 and 180 degrees, about -74 degrees goes to 180, which is
