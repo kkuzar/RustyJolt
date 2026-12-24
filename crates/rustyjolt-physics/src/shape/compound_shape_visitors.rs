@@ -298,7 +298,7 @@ pub(super) struct CollideShapeVisitor<'a, 'c, const COMPOUND_IS_1: bool> {
 }
 
 impl<'a, 'c, const COMPOUND_IS_1: bool> CollideShapeVisitor<'a, 'c, COMPOUND_IS_1> {
-    #[inline(always)]
+    #[inline(always)] // For speed: otherwise the visitor is built and copied for each pair
     pub(super) fn new(
         data: &CompoundData,
         compound: Collider<'a>,
