@@ -175,7 +175,7 @@ fn quad_trees_are_equal_to_the_model() {
         }
         num_cases += 1;
     }
-    assert_eq!((num_cases, num_trees), (5, 34));
+    assert_eq!((num_cases, num_trees), (6, 37));
 }
 
 struct Layers;
