@@ -20,6 +20,7 @@ use rustyjolt_geometry::{
 use rustyjolt_math::{Float3, Mat44, Quat, UVec4, Vec3, Vec4};
 use rustyjolt_stream::{BinaryState, StreamIn};
 use std::io::{Result, Write};
+use std::num::NonZeroU32;
 
 /// The bits of the index of a triangle in its block. C++ calls it `NumTriangleBits`.
 const NUM_TRIANGLE_BITS: u32 = 3;
@@ -58,21 +59,22 @@ fn find_active_edges(settings: &MeshShapeSettings) -> Vec<IndexedTriangle> {
         return triangles;
     }
 
-    // The number of triangles of each edge and the first two of them, each as `triangle * 4 + edge`, which fits because
-    // the map has fewer than 2^31 buckets. Small entries: the map has 4 to 8 per triangle.
-    let mut edges = UnorderedMap::<u64, (u32, [u32; 2])>::default();
+    // For each edge 1 + the number of triangles, and the first two of them, each as `triangle * 4 + edge`, which fits
+    // because the map has fewer than 2^31 buckets. Small entries: the map has 4 to 8 per triangle. It is never 0, so that
+    // an empty bucket needs no extra word.
+    let mut edges = UnorderedMap::<u64, (NonZeroU32, [u32; 2])>::default();
     edges.reserve(triangles.len() * 3);
     for (t, triangle) in triangles.iter_mut().enumerate() {
         for edge in 0..3 {
             let (a, b) = (u64::from(triangle.idx[edge]), u64::from(triangle.idx[(edge + 1) % 3]));
-            let (count, users) = edges.try_emplace(a.min(b) << 32 | a.max(b), (0, [0; 2])).0;
-            if let Some(user) = users.get_mut(*count as usize) {
+            let (count, users) = edges.try_emplace(a.min(b) << 32 | a.max(b), (NonZeroU32::MIN, [0; 2])).0;
+            if let Some(user) = users.get_mut(count.get() as usize - 1) {
                 *user = (t * 4 + edge) as u32;
-                *count += 1;
+                *count = count.saturating_add(1);
             } else {
                 // 3 or more triangles share the edge, so it is active
                 triangle.material_index |= 1 << (edge as u32 + FLAGS_MATERIAL_BITS);
-                *count = 3;
+                *count = NonZeroU32::MIN.saturating_add(3);
             }
         }
     }
@@ -86,7 +88,7 @@ fn find_active_edges(settings: &MeshShapeSettings) -> Vec<IndexedTriangle> {
                 [0, 1, 2].map(|i| Vec3::from(settings.triangle_vertices[triangles[t].idx[(edge + i) % 3] as usize]));
             (v[0], v[1], Plane::from_points_ccw(v[0], v[1], v[2]).get_normal())
         };
-        let num_active = match count {
+        let num_active = match count.get() - 1 {
             1 => 1,
             2 => {
                 let ((e1, e2, normal1), (_, _, normal2)) = (side(users[0]), side(users[1]));
