@@ -29,7 +29,7 @@ impl MortonCode {
     }
 }
 
-/// Run by `cargo kani -p rustyjolt-geometry`.
+/// Run by `cargo kani -Z stubbing -p rustyjolt-geometry`.
 #[cfg(kani)]
 mod proofs {
     use super::*;
