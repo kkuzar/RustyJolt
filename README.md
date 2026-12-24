@@ -6,7 +6,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 - There is no release. Nothing is on crates.io. The API can change.
 - The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
-- Not there yet: bindings for other languages, a window with graphics, a GPU backend for compute shaders.
+- Not there yet: most of the bindings for other languages ([a first part for Swift](crates/rustyjolt-ffi/README.md) works), a window with graphics, a GPU backend for compute shaders.
 - Rust 1.93 or newer.
 - On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
@@ -30,6 +30,7 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
 | `rustyjolt-stream` | Saving and loading |
 | `rustyjolt-debug` | The debug renderer interface |
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
+| `rustyjolt-ffi` | The interface for other languages. Swift works; it has worlds, bodies and three shapes |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
 
 ## Tests and samples
@@ -47,7 +48,7 @@ The samples have no window. `check` compares one with C++, and `dump` writes the
 
 ## Goals
 
-- No `unsafe` in our code. The physics core depends only on `std` and the crate `wide`.
+- No `unsafe` in our code. Only the macros of UniFFI write some, into `rustyjolt-ffi`. The physics core depends only on `std` and the crate `wide`.
 - Bit-equal results to Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`, in single and double precision.
 - All Jolt unit tests and samples pass (the goal; `tests/manifest.txt` lists the tests).
 
