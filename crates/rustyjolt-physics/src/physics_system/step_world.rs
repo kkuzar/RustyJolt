@@ -73,7 +73,6 @@ impl StepWorld {
             self.context(),
             (self.step_delta_time, self.options.gravity),
             (step.is_first, step.is_last),
-            self.active_bodies(),
             BodyInterface::in_step(&self.shared.bodies, &*self.shared.broad_phase, self.bodies()),
             &self.constraints,
             (&*self.shared.object_vs_broad_phase_layer_filter, &*self.shared.object_layer_pair_filter),
