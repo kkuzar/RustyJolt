@@ -6,7 +6,7 @@
 private let (x, y) = (Vec3(x: 1), Vec3(y: 1))
 
 private func makeRagdoll(_ i: Int) throws -> RagdollSettings {
-    func at(_ x: Double, _ y: Double) -> RVec3 { RVec3(x: x + 2 * Double(i), y: y + 1) }
+    func at(_ x: Double, _ y: Double) -> RVec3 { RVec3(x: x + [0, 1.1875, 4, 5.1875][i], y: y + 1) }
     func part(_ size: Vec3, _ center: RVec3, _ joint: RagdollJoint? = nil) throws -> RagdollPart {
         RagdollPart(body: BodySettings(
             shape: try Shape.box(halfExtent: size, convexRadius: 0.03125), motionType: .dynamic, objectLayer: 1,
@@ -22,7 +22,7 @@ private func makeRagdoll(_ i: Int) throws -> RagdollSettings {
             frame1: ConstraintFrame(point: point, axis: x, normal: y), limits: Limits(min: 0, max: 2))))
     }
     let (arm, leg) = (Vec3(x: 0.1875, y: 0.0625, z: 0.0625), Vec3(x: 0.0625, y: 0.1875, z: 0.0625))
-    return RagdollSettings(parts: [
+    var parts = [
         try part(Vec3(x: 0.1875, y: 0.125, z: 0.125), at(0, 1)),
         try part(Vec3(x: 0.1875, y: 0.25, z: 0.125), at(0, 1.375), ball(0, at(0, 1.125), y)),
         try part(Vec3(x: 0.125, y: 0.125, z: 0.125), at(0, 1.75), ball(1, at(0, 1.625), y)),
@@ -32,7 +32,17 @@ private func makeRagdoll(_ i: Int) throws -> RagdollSettings {
         try part(leg, at(0.125, 0.3125), knee(5, at(0.125, 0.5))),
         try part(leg, at(-0.125, 0.6875), ball(0, at(-0.125, 0.875), Vec3(y: -1))),
         try part(leg, at(-0.125, 0.3125), knee(7, at(-0.125, 0.5))),
-    ], group: UInt32(i))
+    ]
+    if i == 0 {
+        let pairs = [(2, 1), (3, 1), (4, 1), (5, 0), (6, 5), (7, 0), (8, 7)].map {
+            SubGroupPair(subGroup1: $0, subGroup2: $1)
+        }
+        let filter = try GroupFilter(numSubGroups: 9, ignoredPairs: pairs)
+        for i in 0..<9 {
+            parts[i].body.collisionGroup = CollisionGroup(filter: filter, group: 7, subGroup: UInt32(i))
+        }
+    }
+    return RagdollSettings(parts: parts, group: [0, 1, 2, 2][i], isStabilized: i != 1)
 }
 
 func ragdolls(numThreads: UInt32) throws -> World {

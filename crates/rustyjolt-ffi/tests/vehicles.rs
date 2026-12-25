@@ -12,22 +12,26 @@ mod scene_hashes;
 use common::*;
 use rustyjolt_ffi::*;
 
+fn curve(points: [(f32, f32); 3]) -> Vec<CurvePoint> {
+    points.map(|(x, y)| CurvePoint { x, y }).into()
+}
+
 fn wheel(x: f32, z: f32, max_steer_angle: f32) -> WheelSettings {
     WheelSettings {
         position: vec3(x, -0.125, z),
-        suspension_direction: None,
-        suspension_min_length: 0.3,
-        suspension_max_length: 0.5,
-        suspension_spring: None,
-        radius: 0.3,
-        width: 0.1,
+        suspension_direction: (max_steer_angle > 0.0).then_some(vec3(0.0, -0.96, 0.28)),
+        suspension_min_length: 0.25,
+        suspension_max_length: 0.55,
+        suspension_spring: Some(Spring { mode: SpringMode::Frequency, stiffness: 2.0, damping: 0.7 }),
+        radius: 0.35,
+        width: 0.15,
         max_steer_angle,
-        inertia: 0.9,
-        angular_damping: 0.2,
-        max_brake_torque: 1500.0,
-        max_hand_brake_torque: if max_steer_angle > 0.0 { 0.0 } else { 4000.0 },
-        longitudinal_friction: vec![],
-        lateral_friction: vec![],
+        inertia: 1.1,
+        angular_damping: 0.3,
+        max_brake_torque: 1000.0,
+        max_hand_brake_torque: if max_steer_angle > 0.0 { 0.0 } else { 5000.0 },
+        longitudinal_friction: curve([(0.0, 0.0), (0.1, 1.4), (0.3, 1.1)]),
+        lateral_friction: curve([(0.0, 0.0), (4.0, 1.3), (25.0, 1.0)]),
     }
 }
 
@@ -35,15 +39,40 @@ fn differential(left_wheel: Option<u32>, right_wheel: Option<u32>, engine_torque
     Differential {
         left_wheel,
         right_wheel,
-        ratio: 3.42,
-        left_right_split: 0.5,
-        limited_slip_ratio: 1.4,
+        ratio: 3.2,
+        left_right_split: 0.4,
+        limited_slip_ratio: 1.05,
         engine_torque_ratio,
     }
 }
 
+fn engine(max_torque: f32, max_rpm: f32) -> Option<EngineSettings> {
+    let torque_curve = curve([(0.0, 0.7), (0.6, 1.0), (1.0, 0.9)]);
+    Some(EngineSettings { max_torque, min_rpm: 900.0, max_rpm, torque_curve, inertia: 0.6, angular_damping: 0.3 })
+}
+
+fn transmission(shift_up_rpm: f32) -> Option<TransmissionSettings> {
+    Some(TransmissionSettings {
+        is_manual: false,
+        gear_ratios: vec![2.5, 1.6, 1.1, 0.8],
+        reverse_gear_ratios: vec![-2.8, -1.5],
+        switch_time: 0.4,
+        clutch_release_time: 0.25,
+        switch_latency: 0.6,
+        shift_up_rpm,
+        shift_down_rpm: 1800.0,
+        clutch_strength: 12.0,
+    })
+}
+
 fn drive(differentials: Vec<Differential>) -> WheelDrive {
-    WheelDrive { differentials, limited_slip_ratio: 1.4, engine: None, transmission: None, lean: None }
+    WheelDrive {
+        differentials,
+        limited_slip_ratio: 1.02,
+        engine: engine(450.0, 5500.0),
+        transmission: transmission(3000.0),
+        lean: None,
+    }
 }
 
 fn vehicle(body: u64, wheels: Vec<WheelSettings>, drive: VehicleDrive, wheel_test: WheelTest) -> VehicleSettings {
@@ -51,18 +80,18 @@ fn vehicle(body: u64, wheels: Vec<WheelSettings>, drive: VehicleDrive, wheel_tes
 }
 
 fn car(body: u64) -> VehicleSettings {
-    let drive = drive(vec![differential(Some(0), Some(1), 0.5), differential(Some(2), Some(3), 0.5)]);
+    let drive = drive(vec![differential(Some(0), Some(1), 0.375), differential(Some(2), Some(3), 0.625)]);
     let wheels = [(1.0, 1.5, 0.5), (-1.0, 1.5, 0.5), (1.0, -1.5, 0.0), (-1.0, -1.5, 0.0)];
     let wheels = wheels.map(|(x, z, max_steer_angle)| wheel(x, z, max_steer_angle)).into();
     VehicleSettings {
-        anti_roll_bars: vec![AntiRollBar { left_wheel: 0, right_wheel: 1, stiffness: 1000.0 }],
-        max_tilt: Some(1.0),
+        anti_roll_bars: vec![AntiRollBar { left_wheel: 0, right_wheel: 1, stiffness: 1500.0 }],
+        max_tilt: Some(0.00390625),
         ..vehicle(body, wheels, VehicleDrive::Wheels(drive), WheelTest::Cylinder)
     }
 }
 
 fn motorcycle(body: u64) -> VehicleSettings {
-    let lean = Some(LeanSettings { max_angle: 0.7853982, stiffness: 5000.0, damping: 200.0, smoothing: 0.8 });
+    let lean = Some(LeanSettings { max_angle: 0.125, stiffness: 4500.0, damping: 220.0, smoothing: 0.7 });
     let drive = WheelDrive { lean, ..drive(vec![differential(None, Some(1), 1.0)]) };
     let wheels = vec![wheel(0.0, 0.75, 0.5), wheel(0.0, -0.75, 0.0)];
     vehicle(body, wheels, VehicleDrive::Wheels(drive), WheelTest::Sphere { radius: 0.05 })
@@ -72,18 +101,23 @@ fn track(first: u32) -> TrackSettings {
     TrackSettings {
         driven_wheel: first,
         wheels: (first..first + 4).collect(),
-        inertia: 10.0,
-        angular_damping: 0.5,
-        max_brake_torque: 15000.0,
-        ratio: 6.0,
-        longitudinal_friction: 4.0,
-        lateral_friction: 2.0,
+        inertia: 12.0,
+        angular_damping: 0.6,
+        max_brake_torque: 12000.0,
+        ratio: 5.5,
+        longitudinal_friction: 3.5,
+        lateral_friction: 1.8,
     }
 }
 
 fn tank(body: u64) -> VehicleSettings {
     let wheels = [1.0, -1.0].into_iter().flat_map(|x| [1.5, 0.5, -0.5, -1.5].map(|z| wheel(x, z, 0.0)));
-    let drive = TrackDrive { left: track(0), right: track(4), engine: None, transmission: None };
+    let drive = TrackDrive {
+        left: track(0),
+        right: track(4),
+        engine: engine(550.0, 4500.0),
+        transmission: transmission(2500.0),
+    };
     vehicle(body, wheels.collect(), VehicleDrive::Tracks(drive), WheelTest::Ray)
 }
 
@@ -113,9 +147,9 @@ fn scene(num_threads: u32) -> (World, [u64; 3], [u64; 3]) {
 }
 
 fn start(world: &World, [car, motorcycle, tank]: [u64; 3]) {
-    world.set_driver_input(car, input(1.0, 0.5)).unwrap();
+    world.set_driver_input(car, DriverInput { brake: 0.0625, hand_brake: 0.03125, ..input(1.0, 0.5) }).unwrap();
     world.set_driver_input(motorcycle, input(0.5, -0.25)).unwrap();
-    world.set_driver_input(tank, DriverInput { right_track: 0.5, ..input(1.0, 0.0) }).unwrap();
+    world.set_driver_input(tank, DriverInput { right_track: 0.5, ..input(-1.0, 0.0) }).unwrap();
 }
 
 #[test]
@@ -140,8 +174,8 @@ fn they_drive_and_stop() {
         let state = world.vehicle_state(vehicle).unwrap();
         assert!(state.gear == 0 && state.engine_rpm > 400.0, "{state:?}");
         for wheel in &state.wheels {
-            assert!((0.25..0.32).contains(&wheel.position.y) && wheel.contact_body.is_some(), "{wheel:?}");
-            assert!((0.29..0.5).contains(&wheel.suspension_length));
+            assert!((0.3..0.37).contains(&wheel.position.y) && wheel.contact_body.is_some(), "{wheel:?}");
+            assert!((0.24..0.55).contains(&wheel.suspension_length));
         }
         // They wake up with the input
         world.deactivate_body(body).unwrap();
@@ -154,7 +188,9 @@ fn they_drive_and_stop() {
     };
     for (body, vehicle) in bodies.into_iter().zip(vehicles) {
         let state = world.vehicle_state(vehicle).unwrap();
-        assert!(speed(body) > 1.0 && state.gear > 0 && state.wheels[1].angular_velocity > 1.0, "{state:?}");
+        let forward = if vehicle == vehicles[2] { -1.0 } else { 1.0 };
+        let is_driving = state.gear as f32 * forward > 0.0 && state.wheels[1].angular_velocity * forward > 1.0;
+        assert!(speed(body) > 1.0 && is_driving, "{state:?}");
         assert!(world.body_state(body).unwrap().position.y > 0.4);
         world.set_driver_input(vehicle, DriverInput { brake: 1.0, ..input(0.0, 0.0) }).unwrap();
     }
@@ -183,6 +219,56 @@ fn they_drive_and_stop() {
     world.remove_constraint(vehicles[2]).unwrap();
     world.destroy_body(bodies[2]).unwrap();
     run(&world, 1);
+}
+
+/// The axle of a wheel in the world, to the left of it.
+fn axle(state: &VehicleState, wheel: usize) -> [f32; 3] {
+    let Quat { x, y, z, w } = state.wheels[wheel].rotation;
+    [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y)]
+}
+
+#[test]
+fn steering_and_brakes() {
+    let (world, bodies, [car, _, tank_id]) = scene(1);
+    for wheel in world.vehicle_state(car).unwrap().wheels {
+        let Quat { x, y, z, w } = wheel.rotation;
+        assert!([x, y, z, w - 1.0].iter().all(|v| v.abs() < 1.0e-6), "{:?}", wheel.rotation);
+    }
+    // To the right: forward turns to -X, and the left end of the axle forward
+    world.set_driver_input(car, input(0.0, 1.0)).unwrap();
+    run(&world, 1);
+    let state = world.vehicle_state(car).unwrap();
+    assert!(axle(&state, 0)[2] > 0.4 && axle(&state, 2)[2].abs() < 0.01, "{state:?}");
+
+    world.set_driver_input(car, input(1.0, 0.0)).unwrap();
+    run(&world, 180);
+    // Only the rear wheels have a hand brake, and it is stronger
+    world.set_driver_input(car, DriverInput { hand_brake: 1.0, ..input(0.0, 0.0) }).unwrap();
+    run(&world, 20);
+    let speeds: Vec<_> = world.vehicle_state(car).unwrap().wheels.iter().map(|w| w.angular_velocity).collect();
+    assert!(speeds[0] > 1.0 && speeds[1] > 1.0 && speeds[2] == 0.0 && speeds[3] == 0.0, "{speeds:?}");
+
+    // Without a torque the brake of a tank does nothing
+    world.remove_constraint(tank_id).unwrap();
+    let mut weak = tank(bodies[2]);
+    let VehicleDrive::Tracks(tracks) = &mut weak.drive else { unreachable!() };
+    (tracks.left.max_brake_torque, tracks.right.max_brake_torque) = (0.0, 0.0);
+    let weak = world.add_vehicle(weak).unwrap();
+    world.set_driver_input(weak, input(1.0, 0.0)).unwrap();
+    run(&world, 180);
+    let speed = || world.body_state(bodies[2]).unwrap().linear_velocity.z;
+    let before = speed();
+    world.set_driver_input(weak, DriverInput { brake: 1.0, ..input(0.0, 0.0) }).unwrap();
+    run(&world, 20);
+    assert!(before > 1.0 && speed() > 0.8 * before, "{before} {}", speed());
+
+    // Each change of the input wakes it up, but not the same input
+    let is_active = || world.body_state(bodies[0]).unwrap().is_active;
+    for (hand_brake, expected) in [(1.0, false), (0.0, true), (0.0, false)] {
+        world.deactivate_body(bodies[0]).unwrap();
+        world.set_driver_input(car, DriverInput { hand_brake, ..input(0.0, 0.0) }).unwrap();
+        assert_eq!(is_active(), expected);
+    }
 }
 
 #[test]
@@ -265,10 +351,12 @@ fn wrong_input() {
         change(s, &|drive| drive.engine = Some(EngineSettings { max_rpm: 500.0, ..engine.clone() }))
     });
     // The default gear box shifts at 4000
-    refuse("max_rpm", &|s| change(s, &|drive| drive.engine = Some(engine.clone())));
-    refuse("sum", &|s| change(s, &|drive| drive.differentials[0].engine_torque_ratio = 0.6));
+    refuse("max_rpm", &|s| {
+        change(s, &|drive| (drive.engine, drive.transmission) = (Some(engine.clone()), None));
+    });
+    refuse("sum", &|s| change(s, &|drive| drive.differentials[0].engine_torque_ratio = 0.5));
     refuse("sum", &|s| change(s, &|drive| drive.differentials[0].engine_torque_ratio = f32::NAN));
-    let no_wheel = differential(None, None, 0.5);
+    let no_wheel = differential(None, None, 0.375);
     refuse("no wheel", &|s| change(s, &|drive| drive.differentials[0] = no_wheel));
     refuse("two diff", &|s| change(s, &|drive| drive.differentials[1].left_wheel = Some(0)));
     refuse("differential 0", &|s| change(s, &|drive| drive.differentials[0].left_wheel = Some(4)));
@@ -301,7 +389,7 @@ fn wrong_input() {
     let kinematic = create(&world, shape(), MotionType::Kinematic, point(0.0, 50.0, 0.0));
     world.add_body(kinematic, false).unwrap();
     is_wrong(kinematic, None);
-    // The wheels are 1.5 m from a body of 1 cm
+    // The wheels are 1.5 m from a body of 4 cm
     is_wrong(add_body(&world, vec3(0.02, 0.02, 0.02), 50.0), None);
     assert_ne!(world.state_hash(), hash); // The three new bodies
 
