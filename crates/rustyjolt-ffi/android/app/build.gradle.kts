@@ -20,4 +20,4 @@ android {
     sourceSets["main"].kotlin.directories.add("$out/scenes")
 }
 
-dependencies { implementation("rustyjolt:rustyjolt:0.0.0") }
+dependencies { implementation("rustyjolt:rustyjolt:0.1.0") }

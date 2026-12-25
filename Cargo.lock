@@ -1868,7 +1868,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustyjolt"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-compute",
  "rustyjolt-core",
@@ -1881,7 +1881,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-compute"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "loom",
  "rustyjolt-core",
@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-compute-wgpu"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "pollster",
  "rustyjolt-compute",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "loom",
  "rustyjolt-testkit",
@@ -1914,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-debug"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-core",
  "rustyjolt-geometry",
@@ -1925,7 +1925,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-ffi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt",
  "uniffi",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-geometry"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-core",
  "rustyjolt-math",
@@ -1943,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-math"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-core",
  "rustyjolt-testkit",
@@ -1952,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-perf"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-compute",
  "rustyjolt-core",
@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-physics"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "loom",
  "rustyjolt-compute",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-samples"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-compute",
  "rustyjolt-core",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-stream"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-core",
  "rustyjolt-math",
@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-testbed"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "rustyjolt-testkit"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "scoped-tls"
@@ -3259,7 +3259,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rustyjolt-testkit",
 ]

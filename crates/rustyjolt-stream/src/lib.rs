@@ -14,9 +14,8 @@
 //!
 //! **Files can be hostile.** Do not reserve memory for a length from a stream: add the elements one by one, as `Vec`
 //! and `String` do here. An enum returns an error for an unknown number. Objects in objects use the stack:
-//! [`restore_object`] limits them with [`StreamIn::nested`], and `Shape::sRestoreWithChildren` must do the same. That
-//! one must also limit the longest chain of `Arc`s: a shape can refer to one that was already read, and dropping a long
-//! chain uses the stack too.
+//! [`restore_object`] limits them with [`StreamIn::nested`]. `Shape::restore_with_children` also limits the longest chain
+//! of shapes in shapes: a shape can refer to one that was already read, and dropping a long chain uses the stack too.
 //!
 //! **Values.** [`BinaryState`] is `SaveBinaryState` and `RestoreBinaryState`, also for numbers, vectors and arrays.
 //! [`binary_state!`] implements it for the fields of a struct; a base class is a field. Where C++ writes a whole struct
@@ -30,7 +29,7 @@
 //!
 //! **Shapes** are created by sub type and not by hash. The application adds its own (`User1`) with
 //! [`Factory::register_sub_type`]. **Vehicles:** `VehicleConstraintSettings::RestoreBinaryState` of C++
-//! cannot restore a new object (null wheels), so that PR must return an error or define which wheels it creates.
+//! cannot restore a new object (null wheels). Here it finds the class of the wheels, but only those of Jolt.
 //!
 //! **ObjectStream.** [`write_object`] and [`read_object`] are for files that must survive changes of the classes: the
 //! file declares the attributes. [`rtti!`] lists them, and each member is an [`Attribute`]: numbers, vectors, strings,
