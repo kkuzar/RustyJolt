@@ -1,0 +1,182 @@
+<!doctype html>
+<!-- RustyJolt (https://github.com/kkuzar/RustyJolt) -->
+<!-- SPDX-FileCopyrightText: 2026 kuzar -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustyJolt: Jolt Physics in pure Rust</title>
+<meta name="description" content="A pure Rust port of Jolt Physics. It gives the same results as the C++ library, bit for bit.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='14' r='11' fill='%23b0481c'/%3E%3Crect x='2' y='27' width='28' height='4' fill='%23647382'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: light dark; --bg: #f4f6f8; --ink: #18222e; --soft: #546475; --rust: #a4431a; --panel: #e6ebf0; }
+@media (prefers-color-scheme: dark) { :root { --bg: #141b23; --ink: #e5ebf1; --soft: #9dadbd; --rust: #f0915a; --panel: #1e2833; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1.0625rem/1.6 system-ui, sans-serif; }
+header, main, footer { max-width: 68rem; margin: 0 auto; padding: 0 1.25rem; }
+a { color: var(--rust); text-underline-offset: 0.2em; }
+:focus-visible { outline: 3px solid var(--rust); outline-offset: 2px; }
+header { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: center; padding-top: 1rem; }
+header .mark { margin-right: auto; display: flex; gap: 0.5rem; align-items: center; color: var(--ink); font-weight: 700; text-decoration: none; }
+h1 { font-size: clamp(3rem, 11vw, 5.5rem); line-height: 1; letter-spacing: -0.04em; margin: 0 0 1rem; }
+h2 { font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.015em; margin: 0 0 1rem; }
+p { max-width: 38rem; margin: 0 0 1rem; }
+section { padding: 3.5rem 0 0; }
+.hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr)); gap: 2rem 3rem; align-items: end; }
+.lead { font-size: 1.35rem; line-height: 1.45; }
+figure { margin: 0; }
+figure svg { display: block; width: 100%; height: auto; fill: none; stroke: var(--ink); stroke-width: 1.5; }
+figure .ball { fill: var(--rust); stroke: none; }
+figure rect { fill: var(--soft); stroke: none; }
+figcaption, small { color: var(--soft); font-size: 0.875rem; line-height: 1.5; }
+figcaption { margin-top: 0.75rem; }
+pre { margin: 0; padding: 1rem 1.25rem; background: var(--panel); overflow-x: auto; font: 0.875rem/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+pre code { font-size: inherit; }
+.install { display: flex; margin: 1.5rem 0 0.5rem; background: var(--panel); }
+.install pre { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+button { border: 0; background: var(--rust); color: var(--bg); font: 600 0.9rem system-ui, sans-serif; padding: 0 1.1rem; min-width: 5.5rem; cursor: pointer; }
+ul { margin: 0; padding-left: 1.1rem; }
+.can { columns: 24rem 2; column-gap: 3rem; }
+li { margin-bottom: 0.4rem; break-inside: avoid; }
+dl { display: grid; grid-template-columns: minmax(9rem, 14rem) 1fr; margin: 0; }
+dt, dd { margin: 0; padding: 0.8rem 0; border-top: 1px solid var(--panel); }
+dt { font-weight: 700; padding-right: 1rem; }
+@media (max-width: 34rem) { dl { display: block; } dd { border: 0; padding-top: 0; } dt { padding-bottom: 0.25rem; } }
+footer { padding-top: 3.5rem; padding-bottom: 2rem; color: var(--soft); font-size: 0.875rem; }
+</style>
+</head>
+<body>
+<header>
+  <a class="mark" href="./">
+    <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="14" r="11" fill="var(--rust)"/><rect x="2" y="27" width="28" height="4" fill="var(--soft)"/></svg>
+    RustyJolt
+  </a>
+  <a href="guide/">Guide</a>
+  <a href="api/">API</a>
+  <a href="https://github.com/kkuzar/RustyJolt">GitHub</a>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <h1>RustyJolt</h1>
+      <p class="lead">A pure Rust port of <a href="https://github.com/jrouwe/JoltPhysics">Jolt Physics</a> by Jorrit Rouwe, for games and simulations, with the same results as the C++ library, bit for bit.</p>
+      <div class="install">
+        <pre><code id="install">cargo add rustyjolt --git https://github.com/kkuzar/RustyJolt --tag v0.1.0</code></pre>
+        <button type="button" id="copy" aria-live="polite">Copy</button>
+      </div>
+      <small>You need Rust 1.93 or newer. Version 0.1.0 is on GitHub, not on crates.io, and the API can change.</small>
+    </div>
+    <figure>
+      <svg viewBox="0 0 472 270" role="img" aria-label="A sphere falls to a floor. One outline for each step, from left to right.">
+        <circle cx="56" cy="62.0" r="50" opacity="0.20"/>
+        <circle cx="80" cy="70.6" r="50" opacity="0.24"/>
+        <circle cx="104" cy="79.5" r="50" opacity="0.28"/>
+        <circle cx="128" cy="88.6" r="50" opacity="0.31"/>
+        <circle cx="152" cy="98.0" r="50" opacity="0.35"/>
+        <circle cx="176" cy="107.6" r="50" opacity="0.39"/>
+        <circle cx="200" cy="117.6" r="50" opacity="0.42"/>
+        <circle cx="224" cy="127.8" r="50" opacity="0.46"/>
+        <circle cx="248" cy="138.2" r="50" opacity="0.50"/>
+        <circle cx="272" cy="148.9" r="50" opacity="0.54"/>
+        <circle cx="296" cy="159.9" r="50" opacity="0.57"/>
+        <circle cx="320" cy="171.1" r="50" opacity="0.61"/>
+        <circle cx="344" cy="182.6" r="50" opacity="0.65"/>
+        <circle cx="368" cy="194.4" r="50" opacity="0.69"/>
+        <circle cx="392" cy="206.4" r="50" opacity="0.73"/>
+        <circle cx="416" cy="212.0" r="50" class="ball"/>
+        <rect x="0" y="262" width="472" height="6"/>
+      </svg>
+      <figcaption>The sphere of the <code>hello_world</code> example: radius 0.5, it starts at a height of 2 and moves down at 5. One outline for each step of 1/60 s, from left to right.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>Make a world, add bodies, step it</h2>
+    <p>These lines are from <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/hello_world.rs">hello_world.rs</a>. The full file also defines the collision layers and makes the job system and the <code>PhysicsSystem</code>.</p>
+<pre><code>let bodies = system.get_body_interface();
+let shape = BoxShape::new(Vec3::new(100.0, 1.0, 100.0), DEFAULT_CONVEX_RADIUS, None).unwrap();
+let position = RVec3::new(0.0, -1.0, 0.0);
+let floor = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Static, NON_MOVING);
+let floor = bodies.create_and_add_body(&amp;floor, EActivation::DontActivate).unwrap();
+
+let shape = SphereShape::new(0.5, None).unwrap();
+let position = RVec3::new(0.0, 2.0, 0.0);
+let sphere = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Dynamic, MOVING);
+let sphere = bodies.create_and_add_body(&amp;sphere, EActivation::Activate).unwrap();
+bodies.set_linear_velocity(sphere, Vec3::new(0.0, -5.0, 0.0));
+
+system.optimize_broad_phase().unwrap();
+
+while bodies.is_active(sphere) {
+    // …
+    assert_eq!(system.update(1.0 / 60.0, 1, &amp;jobs), EPhysicsUpdateError::NONE);
+}</code></pre>
+  </section>
+
+  <section>
+    <h2>What it can do</h2>
+    <ul class="can">
+      <li>Shapes, rigid bodies and constraints</li>
+      <li>Ragdolls, characters and vehicles</li>
+      <li>Soft bodies and hair</li>
+      <li>Single or double precision positions</li>
+      <li>Save and restore a state</li>
+      <li>Draw and record with the debug renderer</li>
+      <li>Run hair on the GPU with <code>wgpu</code>. Its results are close to those of the CPU, but not bit-equal</li>
+      <li>Use it from Swift, and from Kotlin (experimental). Some parts, for example hair, are not there yet</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Facts</h2>
+    <dl>
+      <dt>Same results</dt>
+      <dd>Equal bits to Jolt built with <code>CROSS_PLATFORM_DETERMINISTIC=ON</code>, in single and double precision.</dd>
+      <dt>Tests of Jolt</dt>
+      <dd>689 of 694 unit tests are ported. The other 5 test C++ allocators or the floating point mode, which RustyJolt does not have.</dd>
+      <dt>Samples of Jolt</dt>
+      <dd>All 145 are ported. The state of 144 is compared with C++ after each frame, and <code>MultithreadedTest</code> has its own test.</dd>
+      <dt>Speed</dt>
+      <dd>Slower than C++. With one thread a step takes 1.00 to 1.45 times as long, and with 8 threads up to 1.49 times. The target is at most 1.10. Measured on Ubuntu 24.04 runners of GitHub on 24 December 2026: see the <a href="guide/benchmarks.html">benchmarks</a>.</dd>
+      <dt>Safety</dt>
+      <dd>No <code>unsafe</code> in our code. Only the macros of UniFFI write some, into <code>rustyjolt-ffi</code>. The physics crates depend only on <code>std</code> and the crate <code>wide</code>.</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>Where to go</h2>
+    <dl>
+      <dt><a href="guide/">Guide</a></dt>
+      <dd>From the first world to vehicles, soft bodies and performance.</dd>
+      <dt><a href="api/">API</a></dt>
+      <dd>The documentation of the Rust crates.</dd>
+      <dt><a href="https://github.com/kkuzar/RustyJolt/releases/latest">Downloads</a></dt>
+      <dd>The latest release on GitHub.</dd>
+      <dt><a href="guide/bindings.html">Swift and Kotlin</a></dt>
+      <dd>The interface for other languages.</dd>
+      <dt><a href="https://github.com/kkuzar/RustyJolt#samples">Samples</a></dt>
+      <dd>A window that shows the samples of Jolt, and plays recordings.</dd>
+      <dt><a href="https://github.com/kkuzar/RustyJolt">GitHub</a></dt>
+      <dd>The source code and the issues.</dd>
+    </dl>
+  </section>
+</main>
+<footer>MIT licence, as Jolt Physics.</footer>
+<script>
+const button = document.getElementById("copy");
+button.onclick = async () => {
+  const code = document.getElementById("install");
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+    button.textContent = "Copied";
+  } catch {
+    getSelection().selectAllChildren(code);
+    button.textContent = "Selected";
+  }
+  setTimeout(() => button.textContent = "Copy", 2000);
+};
+</script>
+</body>
+</html>
