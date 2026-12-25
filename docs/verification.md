@@ -16,15 +16,15 @@ The compiler forbids `unsafe` in all crates of this repository. One exception is
 
 | Part | Compared with C++ | Proved or model checked | Not covered by a proof |
 |---|---|---|---|
-| Vectors, matrices, trigonometry | `math.*` | Kani: half floats, compressed unit vectors, `sort4` | Most functions, square roots |
+| Vectors, matrices, trigonometry | `math.*` | Kani: half floats, compressed unit vectors, `sort4`, `center_angle_around_zero` up to 7π | Most functions, square roots |
 | Sorts, binary heap | `core.sort` | Lean, for an order without NaN: the sorts order and lose nothing, one push and one pop of the heap are right | The Rust code itself, repeated pops |
 | Hash table | `core.hash_table` | Lean, with a fixed number of buckets: behaves as a simple map | The Rust code itself, growing and rehash, the order of iteration |
 | Free list, lock-free hash map | `core.lock_free` | Lean: free list with one thread. loom: both | Lean covers no threads |
 | Job system | | loom: sleep and wake-up | More than a few jobs |
 | Streams, ObjectStream | `core.stream`, `core.object_stream` | Kani: a short list from any bytes | Strings, ObjectStream, `StateRecorder` |
-| GJK | `geom.gjk`, `geom.closest_point` | Kani, with any values for the float results: one step of `intersects` and `get_closest_points` ends or gets nearer, and the first 5 steps of all 4 loops stay in their arrays | Whether the answer is right. Later steps of the two casts: only an argument, and a fixed limit of steps |
+| GJK | `geom.gjk`, `geom.closest_point` | Kani, with any values for the float results: one step of `intersects` and `get_closest_points` ends or gets nearer, and the first 5 steps of all 4 loops stay in their arrays. The closest point of a line, triangle or tetrahedron names only points that exist | Whether the answer is right. Later steps of the two casts: only an argument, and a fixed limit of steps |
 | EPA, convex hull builder | `geom.epa`, `geom.convex_hull` | | Everything: only tests, also with random hulls |
-| Triangle tree of a mesh | `geom.triangle_tree`, `phys.mesh` | Lean, for a new mesh and any split: each triangle in one leaf, boxes contain what is below, the stack of 128 is enough, a box query misses no leaf. Kani: packing of nodes and triangles, any bytes in a leaf | How the split is chosen, trees from saved bytes, rounded vertices in a leaf, float tests of rays and casts |
+| Triangle tree of a mesh | `geom.triangle_tree`, `phys.mesh` | Lean, for a new mesh and any split: each triangle in one leaf, boxes contain what is below, the stack of 128 is enough, a box query misses no leaf. Kani: packing of nodes and triangles, any bytes in a leaf, the order of the children by their distance | How the split is chosen, trees from saved bytes, rounded vertices in a leaf, float tests of rays and casts |
 | Height field | `phys.height_field*` | Kani: packing, places in the buffer, sub shape IDs of fields up to 256 x 256 samples | Sub shape IDs of larger fields |
 | Body and sub shape IDs | `physics.body_ids` | Kani: packing | |
 | Broad phase quad tree | `physics.quad_tree*`, `physics.broad_phase` | Lean: boxes contain what is below, box queries miss nothing. loom: changes and queries together | Rays, casts and `find_colliding_pairs`. loom: a query while a box changes only in a tree of one node. Lean covers no threads, rounding or NaN |
@@ -36,7 +36,7 @@ The compiler forbids `unsafe` in all crates of this repository. One exception is
 | Soft bodies | `phys.soft_body*` | loom: states of the update | The solver |
 | Characters | `phys.character*` | loom: the lock of the shared state | The solver |
 | Vehicles, ragdolls, hair, all other shapes | `phys.*` | | Everything |
-| Ray, box, plane and triangle tests | `geom.*` | | Everything |
+| Ray, box, plane and triangle tests, Morton codes | `geom.*` | Kani: the bits of a Morton code | Everything else |
 | Bodies, motion, filters, collision dispatch, manifolds | `physics.*`, `phys.manifold` | | Everything |
 | Debug renderer and recorder | `debug.*`, `phys.draw_*` | | Everything |
 | CPU backend for compute shaders | `compute.math` | loom: its locks | The shaders: `phys.hair_shaders*` compares them |

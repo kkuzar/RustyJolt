@@ -40,6 +40,8 @@ You need Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
 
 On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
+CI runs the tests on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64), and those of the engine also on Android (x86-64, in an emulator) and in WebAssembly (`wasm32-wasip1`). For iOS, Android on arm64 and `wasm32-unknown-unknown`, CI only checks that the library compiles.
+
 ## Use
 
 Make a world, add bodies and call `update` for each frame. The documentation of the crate starts with a complete example:
@@ -84,7 +86,7 @@ You need Rust: `rustup` installs the right version by itself. Start with the qui
 | `make test-loom` | The orders of the threads in the lock-free code | |
 | `make test-swift` | The interface for Swift | macOS with Xcode |
 | `make test-kotlin` | The interface for Kotlin | kotlinc and Java |
-| `crates/rustyjolt-ffi/android/test.sh` | An app with the AAR for Android | Linux with the Android SDK and NDK, and a running emulator or device |
+| `crates/rustyjolt-ffi/android/test.sh` | An app with the AAR for Android | Linux with JDK 17, the Android SDK and NDK, and a running emulator or device |
 | `make lint` | Format, `clippy`, that no ported C++ test is lost, and the rules of the interface for other languages | |
 
 `make` lists all commands. Without `make`, copy the command from the [Makefile](Makefile): `make test` is only
@@ -99,6 +101,8 @@ To run one test, give a part of its name: `cargo test -p rustyjolt-physics hinge
 A window shows the samples with a menu and most keys of the C++ samples. It starts with `HelloWorld`, `Pyramid`, or the class of a sample. The menu starts another one, and has its settings and the drawing options. C++ hides the menu at the start, here Esc hides it: then the mouse looks around. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. `HairTest` needs files that its error names, and `LoadSnapshotTest` the file `snapshot.bin`, which "Take Snapshot" writes in the current folder. This crate needs Rust 1.95:
 
     make window SCENE=Pyramid
+
+The window can also drag bodies, go back to earlier frames and run all samples one after the other. With the feature `profile`, the key T writes `profile.json`: how long the parts of the next step take. Open it with https://ui.perfetto.dev.
 
 The command `samples` needs no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
 
