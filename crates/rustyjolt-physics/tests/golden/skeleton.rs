@@ -46,7 +46,7 @@ fn text(object: &impl SerializableObject) -> Vec<u8> {
 }
 
 fn load<T: SerializableObject + HasRTTI + Clone>(name: &str) -> T {
-    let path = format!("{}/../../legacy/Assets/Human/{name}.tof", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../third_party/JoltPhysics/Assets/Human/{name}.tof", env!("CARGO_MANIFEST_DIR"));
     let mut factory = Factory::default();
     assert!(factory.register(T::RTTI));
     Arc::unwrap_or_clone(read_object::<T>(&std::fs::read(path).unwrap(), &factory).unwrap())

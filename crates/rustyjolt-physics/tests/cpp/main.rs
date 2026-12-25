@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The C++ unit tests of `legacy/UnitTests/Physics`.
+//! The C++ unit tests of `third_party/JoltPhysics/UnitTests/Physics`.
 
 mod active_edges_tests;
 mod broad_phase_tests;

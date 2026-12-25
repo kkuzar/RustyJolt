@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 kuzar
 # SPDX-License-Identifier: MIT
 
-# The C++ side of oracle/speed/run.py: Jolt's PerformanceTest, built against legacy/ as Jolt ships it (Distribution),
+# The C++ side of oracle/speed/run.py: Jolt's PerformanceTest, built against third_party/JoltPhysics/ as Jolt ships it (Distribution),
 # deterministic. -DINTERPROCEDURAL_OPTIMIZATION=OFF builds it without link time optimization.
 cmake_minimum_required(VERSION 3.23)
 project(speed CXX)
@@ -16,8 +16,8 @@ foreach(OPTION GENERATE_DEBUG_SYMBOLS ENABLE_INSTALL JPH_USE_DX12 JPH_USE_VK JPH
 	set(${OPTION} OFF CACHE BOOL "" FORCE)
 endforeach()
 
-set(LEGACY ${CMAKE_CURRENT_SOURCE_DIR}/../../legacy)
-add_subdirectory(${LEGACY}/Build jolt)
+set(JOLT_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/JoltPhysics)
+add_subdirectory(${JOLT_SOURCE}/Build jolt)
 
 # PerformanceTest with two changes, made on copies in the build folder:
 # it also runs a file of oracle/scenes (-s=<path>.scene), and LargeMesh stops at a mesh of n = 2000.
@@ -29,7 +29,7 @@ function(replace VARIABLE FROM TO)
 	set(${VARIABLE} "${RESULT}" PARENT_SCOPE)
 endfunction()
 
-file(READ ${LEGACY}/PerformanceTest/PerformanceTest.cpp MAIN)
+file(READ ${JOLT_SOURCE}/PerformanceTest/PerformanceTest.cpp MAIN)
 replace(MAIN "#include \"LargeMeshScene.h\"" "#include \"LargeMeshScene.h\"\n#include <SceneFile.h>")
 replace(MAIN "unique_ptr<PerformanceTestScene> scene;"
 	"unique_ptr<PerformanceTestScene> scene;\n\tSceneFile *scene_file = nullptr;\n\tconst char *scene_path = nullptr;")
@@ -41,17 +41,17 @@ replace(MAIN "physics_system.Update(cDeltaTime, 1,"
 	"physics_system.Update(scene_file != nullptr? scene_file->mDeltaTime : cDeltaTime, scene_file != nullptr? scene_file->mCollisionSteps : 1,")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/src/PerformanceTest.cpp "${MAIN}")
 
-file(READ ${LEGACY}/PerformanceTest/LargeMeshScene.h LARGE_MESH)
+file(READ ${JOLT_SOURCE}/PerformanceTest/LargeMeshScene.h LARGE_MESH)
 replace(LARGE_MESH "for (int i = 1; ; ++i)" "for (int i = 4; i <= 4; ++i)")
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/src/LargeMeshScene.h "${LARGE_MESH}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-	${LEGACY}/PerformanceTest/PerformanceTest.cpp ${LEGACY}/PerformanceTest/LargeMeshScene.h)
+	${JOLT_SOURCE}/PerformanceTest/PerformanceTest.cpp ${JOLT_SOURCE}/PerformanceTest/LargeMeshScene.h)
 
 add_executable(speed ${CMAKE_CURRENT_BINARY_DIR}/src/PerformanceTest.cpp)
 target_link_libraries(speed PRIVATE Jolt)
 target_compile_options(speed PRIVATE -ffp-contract=off -fno-rtti)
-target_include_directories(speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LEGACY} ${LEGACY}/PerformanceTest)
+target_include_directories(speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${JOLT_SOURCE} ${JOLT_SOURCE}/PerformanceTest)
 if(INTERPROCEDURAL_OPTIMIZATION)
 	set_property(TARGET speed PROPERTY INTERPROCEDURAL_OPTIMIZATION ON)
 endif()

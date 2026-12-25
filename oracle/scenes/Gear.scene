@@ -1,4 +1,4 @@
-# Pairs of gears: that of GearConstraintTest in legacy/Samples, one on a kinematic frame, one without the hinges, and three in a
+# Pairs of gears: that of GearConstraintTest in third_party/JoltPhysics/Samples, one on a kinematic frame, one without the hinges, and three in a
 # row with a ratio below 0, a large one, and hinges that change and go away. The gears are boxes that do not touch.
 steps 90
 add dynamic box 0.5 0.05 0.5 0.05  0 3 0  rotation 0.70710678 0 0 0.70710678

@@ -178,7 +178,7 @@ impl VehicleTest {
     }
 }
 
-/// A scene of `legacy/Assets`, all static.
+/// A scene of `third_party/JoltPhysics/Assets`, all static.
 fn load_scene(context: &SampleContext, name: &str) -> Result<(), Error> {
     let mut factory = Factory::default();
     for rtti in [

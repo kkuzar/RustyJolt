@@ -17,17 +17,17 @@ foreach(OPTION INTERPROCEDURAL_OPTIMIZATION GENERATE_DEBUG_SYMBOLS ENABLE_INSTAL
 	set(${OPTION} OFF CACHE BOOL "" FORCE)
 endforeach()
 get_filename_component(REPOSITORY ${CMAKE_CURRENT_SOURCE_DIR}/../.. ABSOLUTE)
-set(LEGACY ${REPOSITORY}/legacy)
-add_subdirectory(${LEGACY}/Build jolt)
+set(JOLT_SOURCE ${REPOSITORY}/third_party/JoltPhysics)
+add_subdirectory(${JOLT_SOURCE}/Build jolt)
 # The strands that are simulated must not depend on the standard library, see the header
-set_source_files_properties(${LEGACY}/Jolt/Physics/Hair/HairSettings.cpp TARGET_DIRECTORY Jolt PROPERTIES
+set_source_files_properties(${JOLT_SOURCE}/Jolt/Physics/Hair/HairSettings.cpp TARGET_DIRECTORY Jolt PROPERTIES
 	COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/LibcxxShuffle.h" SKIP_PRECOMPILE_HEADERS ON)
 
 # Without a golden file, for the reason in README.md
 set(EXCLUDED MultithreadedTest)
 
 # The list of the samples comes from the C++ program, so that none can be missing
-file(STRINGS ${LEGACY}/Samples/SamplesApp.cpp DECLARATIONS REGEX "^JPH_DECLARE_RTTI_FOR_FACTORY")
+file(STRINGS ${JOLT_SOURCE}/Samples/SamplesApp.cpp DECLARATIONS REGEX "^JPH_DECLARE_RTTI_FOR_FACTORY")
 set(REGISTRY "")
 set(NAMES "")
 foreach(DECLARATION ${DECLARATIONS})
@@ -40,13 +40,13 @@ endforeach()
 file(CONFIGURE OUTPUT include/Registry.inc CONTENT "${REGISTRY}")
 file(CONFIGURE OUTPUT samples.txt CONTENT "${NAMES}")
 
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS ${LEGACY}/Samples/Tests/*.cpp ${LEGACY}/Samples/Utils/*.cpp)
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS ${JOLT_SOURCE}/Samples/Tests/*.cpp ${JOLT_SOURCE}/Samples/Utils/*.cpp)
 list(FILTER SOURCES EXCLUDE REGEX "/MultithreadedTest.cpp")
-add_executable(jolt-samples Main.cpp ${SOURCES} ${LEGACY}/TestFramework/External/Perlin.cpp ${LEGACY}/TestFramework/Utils/ReadData.cpp)
+add_executable(jolt-samples Main.cpp ${SOURCES} ${JOLT_SOURCE}/TestFramework/External/Perlin.cpp ${JOLT_SOURCE}/TestFramework/Utils/ReadData.cpp)
 target_link_libraries(jolt-samples PRIVATE Jolt)
 # As in ../CMakeLists.txt. The samples are not free of warnings without the flags of their own build
 target_compile_options(jolt-samples PRIVATE -ffp-contract=off -fno-rtti -w)
 target_compile_definitions(jolt-samples PRIVATE REPOSITORY="${REPOSITORY}/")
 # `include` has the replacement for TestFramework.h, so it comes first
-target_include_directories(jolt-samples PRIVATE include ${CMAKE_CURRENT_BINARY_DIR}/include ${LEGACY}/Samples ${LEGACY}/TestFramework ${LEGACY})
+target_include_directories(jolt-samples PRIVATE include ${CMAKE_CURRENT_BINARY_DIR}/include ${JOLT_SOURCE}/Samples ${JOLT_SOURCE}/TestFramework ${JOLT_SOURCE})
 target_precompile_headers(jolt-samples PRIVATE Portable.h)

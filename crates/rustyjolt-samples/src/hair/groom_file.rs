@@ -26,7 +26,7 @@ const HAS_POINTS: u32 = 0b10;
 /// The largest file of the page has 60 MB.
 const MAX_FILE_SIZE: u64 = 256 << 20;
 
-/// The folder that replaces `legacy/Assets` for the test files.
+/// The folder that replaces `third_party/JoltPhysics/Assets` for the test files.
 static FOLDER: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// What `HairTest` reads of a file.
@@ -152,7 +152,7 @@ fn test_groom(groom: usize) -> Vec<u8> {
 }
 
 /// Writes the test grooms into `folder` and makes `HairTest` read them there, in place of the models in
-/// `legacy/Assets`.
+/// `third_party/JoltPhysics/Assets`.
 pub(crate) fn use_test_grooms(folder: &Path) -> std::io::Result<()> {
     for (index, groom) in GROOMS.iter().enumerate() {
         std::fs::write(folder.join(format!("w{groom}.hair")), test_groom(index))?;

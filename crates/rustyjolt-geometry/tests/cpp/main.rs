@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The C++ unit tests of `legacy/UnitTests/Geometry`.
+//! The C++ unit tests of `third_party/JoltPhysics/UnitTests/Geometry`.
 
 mod clip_poly_tests;
 mod closest_point_tests;

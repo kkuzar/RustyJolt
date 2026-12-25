@@ -1,4 +1,4 @@
-# legacy/PerformanceTest/PyramidScene.h with the hashes of legacy/.github/workflows/determinism_check.yml
+# third_party/JoltPhysics/PerformanceTest/PyramidScene.h with the hashes of third_party/JoltPhysics/.github/workflows/determinism_check.yml
 steps 500
 hashes
 expect 0x393698641b478d29 0x8bc7889888e7ad1b

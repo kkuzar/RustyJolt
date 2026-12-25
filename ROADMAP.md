@@ -35,4 +35,4 @@ What can come after 0.1.0. Nothing here has a date, and the order can change.
 
 ## Jolt
 
-- Follow new versions of Jolt. `legacy/` has the C++ code that this version is compared with, commit `44fbfa7b`.
+- Follow each official release of Jolt. [docs/new-jolt-version.md](docs/new-jolt-version.md) has the steps, and a workflow looks for new releases once a week. This version is compared with commit `44fbfa7b`, which is 51 commits after v5.7.0.

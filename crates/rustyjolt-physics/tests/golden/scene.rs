@@ -557,7 +557,7 @@ fn physics_scene() {
 
 /// The words of `sTerrain` of the oracle.
 fn terrain(name: &str, factory: &Factory) -> Vec<u32> {
-    let path = format!("{}/../../legacy/Assets/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../third_party/JoltPhysics/Assets/{name}", env!("CARGO_MANIFEST_DIR"));
     let loaded: Arc<PhysicsScene> = read_object_complete(&std::fs::read(path).unwrap(), factory).unwrap();
     let mut scene = Arc::unwrap_or_clone(loaded);
     let mut words = Vec::new();

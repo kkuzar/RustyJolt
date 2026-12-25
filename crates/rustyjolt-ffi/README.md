@@ -14,6 +14,16 @@ This writes the Swift or Kotlin files to `target/swift` or `target/kotlin`, buil
 
 The first makes two zip files in `target/swift-package`: the Swift packages `RustyJolt` and `RustyJoltDouble` for macOS, iOS and the iOS simulator, with a readme and an example. The second uses them in a new project. Start the workflow `Bindings` by hand to do both on GitHub. Nothing is published.
 
+## Libraries of a release
+
+A release on GitHub has, for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows (x86-64) and for each precision, an archive with the dynamic and the static library and the Swift and Kotlin files that belong to them. It also has the Swift packages, the AARs and `SHA256SUMS.txt`.
+
+**These libraries are this crate: the interface of UniFFI for Swift and Kotlin. They are not a hand-made C API.** Their C symbols are those that UniFFI generates, and they can change with each version. Rust programs do not need them.
+
+The `README.txt` of each archive names the system libraries that the static library needs (`rustc --print native-static-libs`), and the oldest glibc (Linux) or macOS. The files for macOS x86-64 are cross-compiled and never run.
+
+[release.sh](release.sh) writes and tests these files. The workflow `release.yml` calls it for a tag `v*`, or by hand with the name of a tag.
+
 ## Rules
 
 - Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, the tests of the crate the second.

@@ -41,8 +41,8 @@ timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" !
     { tail -n 50 /tmp/emulator.log; exit 1; }
 
 # The crate folders are the working directories of the tests
-for folder in crates/*/ legacy/Jolt oracle; do adb shell -n mkdir -p "$root/$folder"; done
-for folder in golden legacy/Assets legacy/Jolt/Shaders oracle/scenes; do adb push "$folder" "$root/$folder" >/dev/null; done
+for folder in crates/*/ third_party/JoltPhysics/Jolt oracle; do adb shell -n mkdir -p "$root/$folder"; done
+for folder in golden third_party/JoltPhysics/Assets third_party/JoltPhysics/Jolt/Shaders oracle/scenes; do adb push "$folder" "$root/$folder" >/dev/null; done
 
 rustup target add x86_64-linux-android
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android34-clang

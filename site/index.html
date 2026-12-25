@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RustyJolt physics engine</title>
+<meta name="claude:search" content="Home page of RustyJolt, a pure Rust port of the Jolt Physics engine for games and simulations. A ball breaks a wall of bricks in 3D, played from a real simulation, with play, slow motion and a time slider. It shows how to install and use the library, what it can do, its measured speed against C++ and its limits. In English and Chinese, with a language switch. Rust-orange and white page.">
+<meta name="description" content="A pure Rust port of Jolt Physics. It gives the same results as the C++ library, bit for bit.">
+<meta property="og:title" content="RustyJolt: Jolt Physics in pure Rust">
+<meta property="og:url" content="https://kkuzar.github.io/RustyJolt/">
+<!-- RustyJolt (https://github.com/kkuzar/RustyJolt) -->
+<!-- SPDX-FileCopyrightText: 2026 kuzar -->
+<!-- SPDX-License-Identifier: MIT -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='14' r='11' fill='%23c2410c'/%3E%3Crect x='2' y='27' width='28' height='4' fill='%23647382'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d161d);--ink:light-dark(#0f1c26,#edf3f7);--dim:light-dark(#4c5d6a,#a5b6c2);--rule:light-dark(#ccd7de,#25394a);--rust:light-dark(#c2410c,#a8380b);--steel:light-dark(#dde7ed,#152532);--code:light-dark(#eff4f7,#132029);--bar:light-dark(#c2410c,#f0763a);--dark:#0f1c26}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Archivo,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;overflow-x:clip}
+:root[data-l=en] [lang=zh],:root[data-l=zh] [lang=en]:not(html){display:none}
+.band{padding:clamp(36px,5vw,76px) max(5vw,16px)}.band>*{max-width:1240px;margin-inline:auto}
+a{color:inherit;text-underline-offset:3px}:focus-visible{outline:3px solid currentColor;outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:4px 22px;align-items:center;padding:10px max(5vw,16px)}
+header b{font-size:21px;font-weight:800;font-stretch:115%;margin-right:auto;display:flex;gap:10px;align-items:center}
+header a{padding:10px 0;text-decoration:none}header a:hover{text-decoration:underline}
+button{font:inherit;font-weight:600;color:inherit;background:none;border:2px solid currentColor;border-radius:4px;min-height:44px;min-width:44px;padding:0 14px;cursor:pointer}
+.sw button:hover,.sw button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.sw{display:flex}.sw button+button{margin-left:-2px}
+h1{font-size:clamp(36px,4.7vw,60px);line-height:1.02;font-weight:800;font-stretch:118%;margin:0 0 18px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:clamp(26px,3vw,38px);line-height:1.1;font-weight:800;font-stretch:112%;margin:0 0 16px;letter-spacing:-.015em;text-wrap:balance}
+h3{font-size:18px;font-weight:800;margin:0 0 6px}
+p{margin:0 0 14px;max-width:66ch}
+.hero{position:relative;background:var(--rust);color:#fff;display:grid;align-content:space-between;min-height:min(720px,86vh);padding:clamp(28px,4vw,60px) max(5vw,16px) 18px}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab}
+.hero .say{position:relative;max-width:470px;pointer-events:none}.say>*{pointer-events:auto}.say p{font-size:18.5px}
+.play{position:relative;display:flex;gap:12px;align-items:center;margin-top:28px;font-variant-numeric:tabular-nums}
+.play input{flex:1;max-width:520px;height:44px;accent-color:#fff;margin:0 0 0 auto}.play output{width:4em}.play button{background:var(--rust)}
+.play button[aria-pressed=true]{background:#fff;color:var(--dark)}
+.note{color:var(--dim);font-size:15px}.hero .note{position:relative;color:#fff;margin:6px 0 0;max-width:none}
+.cmd{display:flex;align-items:stretch;background:var(--dark);color:#edf3f7;border-radius:4px;margin:0 0 10px}.cmd code{flex:1;padding:12px 14px;font-size:14px;overflow-wrap:anywhere}.cmd button{border:0;border-left:1px solid #fff3;border-radius:0 4px 4px 0;font-size:14px}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}p code,li code,td code,dd code{font-size:.88em;overflow-wrap:anywhere}
+pre{margin:0;background:var(--code);padding:16px 18px;border-radius:4px;font-size:13px;line-height:1.65;overflow-x:auto}
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:28px 52px;align-items:center}
+.steel{background:var(--steel)}.steel pre{background:var(--bg)}
+.key{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}.key b{display:block;font-size:clamp(30px,4.4vw,56px);line-height:1.05;font-weight:800;font-stretch:112%;letter-spacing:-.03em;white-space:nowrap}.key span{color:var(--dim)}
+.can{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 40px;margin-top:26px}.can p{margin:0;color:var(--dim)}.can a{text-decoration-thickness:2px}
+figure{margin:0}figure svg{display:block;width:100%;height:auto;fill:none;stroke:var(--ink);stroke-width:1.5}figure .on{fill:var(--bar);stroke:none}
+figcaption{color:var(--dim);font-size:15px;margin-top:12px}
+.bar{display:grid;grid-template-columns:10em minmax(0,1fr);gap:12px;align-items:center;margin-bottom:6px;font-size:15px}
+.bar i{display:flex;align-items:center;font-style:normal;gap:8px}.bar i::before{content:"";height:20px;width:calc((100% - 4em)*var(--w));background:var(--bar);border-radius:0 4px 4px 0;flex:none}.bar.cpp i::before{background:var(--dim)}.bar.cpp{font-weight:800}
+dl{display:grid;grid-template-columns:minmax(8rem,15rem) minmax(0,1fr);margin:0}dt,dd{margin:0;padding:12px 0;border-top:1px solid var(--rule)}dt{font-weight:800;padding-right:16px}
+footer{background:var(--dark);color:#edf3f7}footer p{margin:0}
+@media(max-width:900px){.hero{min-height:0}.hero .say{max-width:none}.hero canvas{order:1;position:relative;inset:auto;width:calc(100% + 2*max(5vw,16px));margin-inline:calc(-1*max(5vw,16px));height:auto;aspect-ratio:1.15}.two{grid-template-columns:minmax(0,1fr)}.can{grid-template-columns:repeat(2,minmax(0,1fr))}.key{grid-template-columns:repeat(2,minmax(0,1fr))}.play{margin-top:8px}.hero>div:last-child{order:2}}
+@media(max-width:560px){.can{grid-template-columns:minmax(0,1fr)}dl{display:block}dd{border:0;padding-top:0}dt{padding-bottom:2px}.bar{grid-template-columns:8.6em minmax(0,1fr);font-size:14px}header a{font-size:15px}.play input{min-width:60px}}
+</style>
+<script>
+{let l;try{l=localStorage.rustyjoltLang}catch{}const r=document.documentElement;r.dataset.l=l||(/^zh/i.test(navigator.language)?'zh':'en');r.lang=r.dataset.l}
+</script>
+</head>
+<body>
+<header>
+<b><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="14" r="11" fill="var(--bar)"/><rect x="2" y="27" width="28" height="4" fill="var(--dim)"/></svg>RustyJolt</b>
+<a href="https://kkuzar.github.io/RustyJolt/guide/"><span lang="en">Guide</span><span lang="zh">指南</span></a>
+<a href="https://kkuzar.github.io/RustyJolt/api/">API</a>
+<a href="https://github.com/kkuzar/RustyJolt/releases/latest"><span lang="en">Download</span><span lang="zh">下载</span></a>
+<a href="https://github.com/kkuzar/RustyJolt">GitHub</a>
+<div class="sw" role="group" aria-label="Language / 语言"><button id="en" type="button">EN</button><button id="zh" type="button">中文</button></div>
+</header>
+<main>
+<div class="hero">
+<canvas id="scene" role="img" aria-label="A ball breaks a wall of bricks / 一个球撞倒一堵砖墙"></canvas>
+<div class="say">
+<h1><span lang="en">Jolt Physics, in pure Rust</span><span lang="zh">纯 Rust 写的 Jolt 物理引擎</span></h1>
+<p lang="en">Rigid bodies, characters, vehicles and soft bodies for games and simulations. The results are the same as those of the C++ library, bit for bit.</p>
+<p lang="zh">用于游戏和模拟：刚体、角色、车辆和软体。结果和 C++ 版本的每一位都相同。</p>
+<div class="cmd"><code>cargo add rustyjolt --git https://github.com/kkuzar/RustyJolt --tag v0.1.0</code><button class="cp" type="button"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
+</div>
+<div>
+<div class="play"><button id="play" type="button" aria-label="Play or pause / 播放或暂停">▶</button><button id="slow" type="button" aria-pressed="false"><span lang="en">Slow</span><span lang="zh">慢放</span></button><output id="time">0.00 s</output><input id="at" type="range" min="0" step="any" aria-label="Time / 时间"></div>
+<p class="note"><span lang="en">64 bricks and a ball, computed by RustyJolt with <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/site_scene.rs">this example</a>. Drag to turn the view.</span><span lang="zh">64 块砖和一个球，由 RustyJolt 用<a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/site_scene.rs">这个例子</a>计算。拖动可以转动视角。</span></p>
+</div>
+</div>
+
+<section class="band">
+<div class="key">
+<div><b>689 / 694</b><span lang="en">unit tests of Jolt are ported. The other 5 test C++ allocators or the floating point mode</span><span lang="zh">个 Jolt 单元测试已移植。另外 5 个只测 C++ 的内存分配器或浮点模式</span></div>
+<div><b>145 / 145</b><span lang="en">samples of Jolt run. For 144, the state is compared with C++ after each frame</span><span lang="zh">个 Jolt 示例能运行。其中 144 个每一帧都和 C++ 比较</span></div>
+<div><b>0 unsafe</b><span lang="en">in our code. Only the macros of UniFFI write some, in the crate for Swift and Kotlin</span><span lang="zh">我们的代码里没有。只有 Swift 和 Kotlin 的部分由 UniFFI 的宏生成一些</span></div>
+<div><b>1</b><span lang="en">direct dependency of the physics crates: <code>wide</code>, for SIMD</span><span lang="zh">个直接依赖：物理部分只用 <code>wide</code>（SIMD）</span></div>
+</div>
+</section>
+
+<section class="band steel">
+<div class="two">
+<div>
+<h2><span lang="en">Make a world, add bodies, step it</span><span lang="zh">建一个世界，放入物体，一步一步计算</span></h2>
+<p><span lang="en">From <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/hello_world.rs">hello_world.rs</a>. The full file also makes the floor, defines the collision layers and makes the job system and the <code>PhysicsSystem</code>.</span><span lang="zh">来自 <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/hello_world.rs">hello_world.rs</a>。完整的文件还创建地面、定义碰撞层，并创建任务系统和 <code>PhysicsSystem</code>。</span></p>
+<pre><code>let bodies = system.get_body_interface();
+let shape = SphereShape::new(0.5, None).unwrap();
+let sphere = BodyCreationSettings::new(
+    shape,
+    RVec3::new(0.0, 2.0, 0.0),
+    Quat::identity(),
+    EMotionType::Dynamic,
+    MOVING,
+);
+let sphere = bodies
+    .create_and_add_body(&amp;sphere, EActivation::Activate)
+    .unwrap();
+bodies.set_linear_velocity(sphere, Vec3::new(0.0, -5.0, 0.0));
+
+while bodies.is_active(sphere) {
+    // …
+    let error = system.update(1.0 / 60.0, 1, &amp;jobs);
+    assert_eq!(error, EPhysicsUpdateError::NONE);
+}</code></pre>
+</div>
+<figure>
+<svg id="fall" viewBox="0 0 472 270" role="img" aria-label="A sphere falls to a floor / 一个球落到地面"></svg>
+<figcaption><span lang="en">The sphere of this example: one outline for each step of 1/60 s, from left to right.</span><span lang="zh">这个例子里的球：每个圆是一步（1/60 秒），从左到右。</span></figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band">
+<h2><span lang="en">What it can do</span><span lang="zh">它能做什么</span></h2>
+<div class="can" id="can"></div>
+</section>
+
+<section class="band steel">
+<div class="two">
+<div>
+<h2><span lang="en">It is slower than C++</span><span lang="zh">它比 C++ 慢</span></h2>
+<p><span lang="en">The time of a step against C++, with one thread on x86-64. On arm64 it is 1.00 to 1.29. With 8 threads the slowest scene is 1.49 on x86-64. The target is at most 1.10.</span><span lang="zh">一步的时间和 C++ 比较，x86-64，一个线程。arm64 上是 1.00 到 1.29。用 8 个线程时，x86-64 上最慢的场景是 1.49。目标是不超过 1.10。</span></p>
+<p class="note"><span lang="en">Measured on Ubuntu 24.04 runners of GitHub on 24 December 2026. <a href="https://kkuzar.github.io/RustyJolt/guide/benchmarks.html">All numbers and the method</a>.</span><span lang="zh">2026 年 12 月 24 日在 GitHub 的 Ubuntu 24.04 机器上测量。<a href="https://kkuzar.github.io/RustyJolt/guide/benchmarks.html">全部数字和方法</a>。</span></p>
+</div>
+<div id="speed"></div>
+</div>
+</section>
+
+<section class="band">
+<h2><span lang="en">Start here</span><span lang="zh">从这里开始</span></h2>
+<dl>
+<dt><a href="https://kkuzar.github.io/RustyJolt/guide/"><span lang="en">Guide</span><span lang="zh">指南</span></a></dt>
+<dd><span lang="en">From the first world to vehicles, soft bodies and performance.</span><span lang="zh">从第一个世界到车辆、软体和性能（英文）。</span></dd>
+<dt><a href="https://kkuzar.github.io/RustyJolt/api/">API</a></dt>
+<dd><span lang="en">Each type and function of the Rust crates.</span><span lang="zh">Rust 库的每个类型和函数（英文）。</span></dd>
+<dt><a href="https://kkuzar.github.io/RustyJolt/guide/migration.html"><span lang="en">Coming from C++</span><span lang="zh">从 C++ 迁移</span></a></dt>
+<dd><span lang="en">The names are those of Jolt, and the page lists what is different.</span><span lang="zh">名字和 Jolt 一样。这一页列出不同的地方。</span></dd>
+<dt><a href="https://kkuzar.github.io/RustyJolt/guide/bindings.html">Swift, Kotlin</a></dt>
+<dd><span lang="en">Bindings made with UniFFI. Kotlin is experimental, and some parts, for example hair, are not there yet.</span><span lang="zh">用 UniFFI 生成的接口。Kotlin 是实验性的，有些部分（例如头发）还没有。</span></dd>
+<dt><a href="https://github.com/kkuzar/RustyJolt/releases/latest"><span lang="en">Downloads</span><span lang="zh">下载</span></a></dt>
+<dd><span lang="en">Static and dynamic libraries for Linux, macOS and Windows.</span><span lang="zh">Linux、macOS 和 Windows 的静态库和动态库。</span></dd>
+</dl>
+</section>
+
+<section class="band steel">
+<h2><span lang="en">Limits you must know</span><span lang="zh">你必须知道的限制</span></h2>
+<dl>
+<dt><span lang="en">Version 0.1.0</span><span lang="zh">版本 0.1.0</span></dt>
+<dd><span lang="en">The API can change. The library is on GitHub, not on crates.io, and needs Rust 1.93 or newer.</span><span lang="zh">接口还会变。它在 GitHub 上，不在 crates.io 上，需要 Rust 1.93 或更新版本。</span></dd>
+<dt><span lang="en">Equal bits</span><span lang="zh">逐位相同</span></dt>
+<dd><span lang="en">The comparison is with Jolt built with <code>CROSS_PLATFORM_DETERMINISTIC=ON</code>, in single and double precision.</span><span lang="zh">比较的对象是用 <code>CROSS_PLATFORM_DETERMINISTIC=ON</code> 编译的 Jolt，单精度和双精度都比较。</span></dd>
+<dt><span lang="en">Hair on the GPU</span><span lang="zh">GPU 上的头发</span></dt>
+<dd><span lang="en">The results are close to those of the CPU, but not bit-equal.</span><span lang="zh">结果和 CPU 接近，但不是逐位相同。</span></dd>
+</dl>
+</section>
+</main>
+<footer class="band"><p><span lang="en">MIT licence. A port of <a href="https://github.com/jrouwe/JoltPhysics">Jolt Physics</a> by Jorrit Rouwe.</span><span lang="zh">MIT 许可证。移植自 Jorrit Rouwe 的 <a href="https://github.com/jrouwe/JoltPhysics">Jolt Physics</a>。</span></p></footer>
+<script src="scene.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),root=document.documentElement;
+const both=(en,zh)=>`<span lang="en">${en}</span><span lang="zh">${zh}</span>`,guide='https://kkuzar.github.io/RustyJolt/guide/';
+$('can').innerHTML=[['bodies','Rigid bodies','刚体','Static, kinematic and dynamic. Bodies that rest go to sleep.','静态、运动学和动态。静止的物体会休眠。'],
+['shapes','Shapes','形状','Boxes, spheres, capsules, convex hulls, meshes, height fields and compounds.','盒子、球、胶囊、凸包、网格、高度场和组合。'],
+['constraints','Constraints','约束','Hinges, sliders, cones, springs, motors, gears and paths.','铰链、滑块、锥形、弹簧、马达、齿轮和路径。'],
+['characters','Characters','角色','Walk on slopes and stairs, push bodies, change shape.','走斜坡和楼梯，推物体，改变形状。'],
+['vehicles','Vehicles','车辆','Cars, motorcycles and tanks, with engine, gears and tyres.','汽车、摩托车和坦克，有发动机、变速箱和轮胎。'],
+['ragdolls','Ragdolls','布娃娃','Follow an animation with motors, or fall.','用马达跟随动画，或者倒下。'],
+['soft-bodies','Soft bodies','软体','Cloth and volumes that collide with rigid bodies.','布和有体积的软体，能和刚体碰撞。'],
+['queries','Queries','查询','Cast rays and shapes, and find what overlaps.','射线、形状投射和重叠检查。'],
+['saving','Save and repeat','保存和重现','Save the state, go back, and get the same bits again.','保存状态，回到过去，再次得到相同的结果。']]
+.map(([page,en,zh,a,b])=>`<div><h3><a href="${guide+page}.html">${both(en,zh)}</a></h3><p>${both(a,b)}</p></div>`).join('');
+// BENCHMARKS.md, one thread, x86-64
+const speed=[['C++',1],['Cloth',1.06],['SoftMany',1.08],['CharacterVirtual',1.12],['Pyramid',1.15],['Tanks',1.2],['MeshTerrain',1.21],['HeightFieldTerrain',1.24],['HighSpeed',1.24],['LargeMesh',1.27],['ConvexVsMesh',1.29],['Cars',1.3],['Ragdoll',1.45]];
+$('speed').innerHTML=speed.map(([n,v])=>`<div class="bar${n==='C++'?' cpp':''}"><span>${n}</span><i style="--w:${v/1.45}">${v.toFixed(2)}</i></div>`).join('');
+const falls=[62,70.6,79.5,88.6,98,107.6,117.6,127.8,138.2,148.9,159.9,171.1,182.6,194.4,206.4,212];
+$('fall').innerHTML=falls.map((y,i)=>`<circle cx="${56+24*i}" cy="${y}" r="50"/>`).join('')+'<rect x="0" y="262" width="472" height="6" fill="var(--dim)" stroke="none"/>';
+const rings=[...$('fall').querySelectorAll('circle')];
+const fall=n=>rings.forEach((c,i)=>{c.style.opacity=i>n?0:i===n?1:.2+i*.035;c.classList.toggle('on',i===n)});
+
+// The scene: scene.js has the position and the rotation of each body for each frame
+const bytes=Uint8Array.from(atob(SCENE.data),c=>c.charCodeAt(0)),view=new DataView(bytes.buffer),count=SCENE.bricks+1,end=(SCENE.frames-1)/30;
+const pose=(frame,body)=>{const o=(frame*count+body)*10;return [0,2,4].map(i=>view.getInt16(o+i,true)/500).concat([6,7,8,9].map(i=>view.getInt8(o+i)/127))};
+const canvas=$('scene'),gl=canvas.getContext('webgl',{alpha:true,antialias:true,stencil:true});
+let turn=0,draw=()=>{};
+if(gl){
+const shader=(type,text)=>{const s=gl.createShader(type);gl.shaderSource(s,text);gl.compileShader(s);return s},program=gl.createProgram();
+gl.attachShader(program,shader(gl.VERTEX_SHADER,`attribute vec3 p,n;uniform mat4 m;uniform vec3 at,size;uniform vec4 q;uniform float flat_;varying vec3 normal;varying float far;
+vec3 rot(vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+void main(){vec3 w=rot(p*size)+at;normal=rot(n);if(flat_>.5){w.xz+=vec2(.45,-.35)*w.y;w.y=0.;}gl_Position=m*vec4(w,1.);far=gl_Position.w;}`));
+gl.attachShader(program,shader(gl.FRAGMENT_SHADER,`precision highp float;varying vec3 normal;varying float far;uniform vec4 color;uniform float flat_;
+void main(){float fade=1.-smoothstep(26.,46.,far);float light=flat_>.5?1.:.72+.4*clamp(dot(normalize(normal),normalize(vec3(-.45,1.,.75))),-.6,1.);float a=color.a*fade;gl_FragColor=vec4(color.rgb*light*a,a);}`));
+gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+const uniform=n=>gl.getUniformLocation(program,n),u={m:uniform('m'),at:uniform('at'),size:uniform('size'),q:uniform('q'),flat:uniform('flat_'),color:uniform('color')};
+const box=[],ball=[],axes=[[0,1,2],[1,2,0],[2,0,1]];
+for(const [a,b,c] of axes)for(const s of [-1,1])for(const [i,j] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]){const p=[],n=[0,0,0];p[a]=s;p[b]=i;p[c]=j;n[a]=s;box.push(...p,...n)}
+const on=(i,j)=>{const a=i/32*2*Math.PI,b=j/16*Math.PI;return [Math.sin(b)*Math.cos(a),Math.cos(b),Math.sin(b)*Math.sin(a)]};
+for(let i=0;i<32;i++)for(let j=0;j<16;j++)for(const [x,y] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]){const p=on(i+x,j+y);ball.push(...p,...p)}
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([...box,...ball]),gl.STATIC_DRAW);
+['p','n'].forEach((name,i)=>{const l=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,3,gl.FLOAT,false,24,12*i)});
+gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.stencilOp(gl.KEEP,gl.KEEP,gl.INCR);
+const sub=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],unit=a=>a.map(x=>x/Math.hypot(...a)),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+draw=t=>{
+const scale=Math.min(devicePixelRatio||1,2),w=canvas.clientWidth*scale|0,h=canvas.clientHeight*scale|0;if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT|gl.STENCIL_BUFFER_BIT);
+// On a wide page the text is on the left, so the picture moves to the right
+const wide=innerWidth>900,aim=[0,1.4,-1],angle=.55+turn,eye=[aim[0]+15*Math.sin(angle),6.2,aim[2]+15*Math.cos(angle)],z=unit(sub(eye,aim)),x=unit(cross([0,1,0],z)),y=cross(z,x);
+const f=wide?2.3:2.9*Math.min(1,w/h),g=f*h/w,shift=wide?.36:0,near=.5,range=90,A=(range+near)/(near-range),B=2*range*near/(near-range),e=[-dot(x,eye),-dot(y,eye),-dot(z,eye)];
+const column=(a,b,c)=>[g*a-shift*c,f*b,A*c,-c];
+gl.uniformMatrix4fv(u.m,false,[...column(x[0],y[0],z[0]),...column(x[1],y[1],z[1]),...column(x[2],y[2],z[2]),g*e[0]-shift*e[2],f*e[1],A*e[2]+B,-e[2]]);
+const k=Math.min(t*30,SCENE.frames-1.001),i=k|0,s=k-i,poses=[];
+for(let b=0;b<count;b++){const p=pose(i,b),r=pose(i+1,b),sign=p[3]*r[3]+p[4]*r[4]+p[5]*r[5]+p[6]*r[6]<0?-1:1,v=p.map((a,j)=>a+(r[j]*(j>2?sign:1)-a)*s);poses.push([v.slice(0,3),unit(v.slice(3))])}
+const all=flat=>poses.forEach(([at,q],b)=>{const isBall=b===SCENE.bricks;gl.uniform3fv(u.at,at);gl.uniform4fv(u.q,q);gl.uniform3fv(u.size,isBall?[SCENE.radius,SCENE.radius,SCENE.radius]:SCENE.half);
+gl.uniform4fv(u.color,flat?[.12,.03,0,.38]:isBall?[.1,.17,.23,1]:(b+(b>>3))%2?[1,.95,.9,1]:[1,.8,.66,1]);gl.drawArrays(gl.TRIANGLES,isBall?36:0,isBall?3072:36)});
+// Shadows first. The stencil draws each point of them once
+gl.disable(gl.DEPTH_TEST);gl.enable(gl.STENCIL_TEST);gl.stencilFunc(gl.EQUAL,0,255);gl.uniform1f(u.flat,1);all(true);
+gl.disable(gl.STENCIL_TEST);gl.enable(gl.DEPTH_TEST);gl.uniform1f(u.flat,0);all(false)};
+}else canvas.hidden=true;
+
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let t=calm?1.1:0,last=0,on=!calm,slow=false,seen=true,wait=0,next;
+$('at').max=end;
+const show=()=>{$('at').value=t;$('time').textContent=t.toFixed(2)+' s';draw(t)};
+const tick=now=>{const d=Math.min(now-last,100)/1e3;last=now;if(!on||!seen)return;wait+=d;t+=d*(slow?.2:1);if(t>=end+1.5)t=0;show2();fall(Math.min(wait*8%24|0,15));next=requestAnimationFrame(tick)};
+const show2=()=>{const real=t;t=Math.min(t,end);show();t=real};
+const start=()=>{cancelAnimationFrame(next);next=requestAnimationFrame(n=>{last=n;tick(n)})},label=()=>$('play').textContent=on?'❚❚':'▶';
+$('play').onclick=()=>{on=!on;if(on&&t>=end)t=0;label();if(on)start()};
+$('slow').onclick=()=>{slow=!slow;$('slow').setAttribute('aria-pressed',slow)};
+$('at').oninput=e=>{on=false;label();t=+e.target.value;show()};
+let from=null;canvas.onpointerdown=e=>{from=e.clientX;canvas.setPointerCapture(e.pointerId)};canvas.onpointermove=e=>{if(from===null)return;turn-=(e.clientX-from)*.006;from=e.clientX;if(!on)show2()};canvas.onpointerup=canvas.onpointercancel=()=>from=null;
+const size=new ResizeObserver(()=>{if(!on)show2()});size.observe(canvas);
+// Nothing moves while the page is hidden or no picture is in sight
+const sights=new Set,sight=new IntersectionObserver(l=>{for(const e of l)sights[e.isIntersecting?'add':'delete'](e.target);const was=seen;seen=sights.size>0;if(on&&seen&&!was)start()});sight.observe(canvas);sight.observe($('fall'));
+fall(15);label();show();if(on)start();
+
+const lang=l=>{root.dataset.l=l;root.lang=l;for(const b of ['en','zh'])$(b).setAttribute('aria-pressed',b===l);try{localStorage.rustyjoltLang=l}catch{}};
+$('en').onclick=()=>lang('en');$('zh').onclick=()=>lang('zh');lang(root.dataset.l);
+document.addEventListener('click',e=>{const b=e.target.closest('.cp');if(!b)return;const c=b.previousElementSibling,h=b.innerHTML,done=s=>{b.textContent=s;setTimeout(()=>b.innerHTML=h,1500)};
+navigator.clipboard?navigator.clipboard.writeText(c.textContent).then(()=>done('✓'),()=>getSelection().selectAllChildren(c)):getSelection().selectAllChildren(c)});
+}
+</script>
+</body>
+</html>

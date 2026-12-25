@@ -11,9 +11,9 @@ use rustyjolt_physics::*;
 use rustyjolt_stream::{Factory, HasRTTI, SerializableObject, read_object_complete};
 use std::sync::Arc;
 
-/// Reads an object stream of `legacy/Assets`.
+/// Reads an object stream of `third_party/JoltPhysics/Assets`.
 fn read<T: HasRTTI + SerializableObject>(file: &str) -> Arc<T> {
-    let path = format!("{}/../../legacy/Assets/{file}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../third_party/JoltPhysics/Assets/{file}", env!("CARGO_MANIFEST_DIR"));
     let mut factory = Factory::default();
     for rtti in [
         T::RTTI,

@@ -3,12 +3,16 @@
 [![CI](https://github.com/kkuzar/RustyJolt/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/kkuzar/RustyJolt/actions/workflows/ci.yml)
 [![Proofs](https://github.com/kkuzar/RustyJolt/actions/workflows/proofs.yml/badge.svg?branch=master)](docs/verification.md)
 [![Bindings](https://github.com/kkuzar/RustyJolt/actions/workflows/bindings.yml/badge.svg?branch=master)](crates/rustyjolt-ffi/README.md)
+[![Docs](https://img.shields.io/badge/docs-guide%20and%20API-blue)](https://kkuzar.github.io/RustyJolt/)
+[![Release](https://img.shields.io/github/v/release/kkuzar/RustyJolt)](https://github.com/kkuzar/RustyJolt/releases/latest)
 [![Android](https://github.com/kkuzar/RustyJolt/actions/workflows/android.yml/badge.svg?branch=master)](https://github.com/kkuzar/RustyJolt/actions/workflows/android.yml)
 [![Rust version](https://img.shields.io/badge/rust-1.93%2B-orange)](Cargo.toml)
 [![Unsafe code](https://img.shields.io/badge/unsafe-forbidden-success)](docs/verification.md)
 [![Licence](https://img.shields.io/github/license/kkuzar/RustyJolt)](LICENSE)
 
 A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwe, for games and simulations. It gives the same results as the C++ library, bit for bit.
+
+Read the [guide](https://kkuzar.github.io/RustyJolt/guide/) and the [API documentation](https://kkuzar.github.io/RustyJolt/api/).
 
 | What | State |
 |---|---|
@@ -73,15 +77,16 @@ If you know Jolt, read [docs/migration.md](docs/migration.md).
 
 ## Test
 
-You need Rust: `rustup` installs the right version by itself. Start with the quick test, then run all tests:
+You need Rust: `rustup` installs the right version by itself. The tests, the samples and the window read files of Jolt, which is a submodule. Get it once, start with the quick test, then run all tests:
 
+    git submodule update --init
     make test-quick
     make test
 
 | Command | What it tests | Needs |
 |---|---|---|
 | `make test-quick` | The physics engine, in single precision | |
-| `make test` | All tests of the workspace, in single and then in double precision. The results of C++ are in `golden/`, so it needs no C++ | A graphics adapter. On Linux without one, install `mesa-vulkan-drivers` |
+| `make test` | All tests of the workspace, in single and then in double precision. The results of C++ are in `golden/`, so it builds no C++ | A graphics adapter. On Linux without one, install `mesa-vulkan-drivers` |
 | `make test-cpp` | Builds the C++ Jolt and compares the engine with it on new inputs, in single precision | `cmake` 3.23 or newer, `ninja` and `clang` |
 | `make test-loom` | The orders of the threads in the lock-free code | |
 | `make test-swift` | The interface for Swift | macOS with Xcode |
@@ -125,7 +130,7 @@ In your own program, turn on the feature `debug-renderer` and draw with a `Debug
 - **Proofs.** Some parts have proofs with Lean or Kani, or a model check with loom. [docs/verification.md](docs/verification.md) says what is proved, what is only tested and what is not covered.
 - **The list of tests.** `tests/manifest.txt` has the number of ported tests. A lost test fails CI.
 
-`legacy/` holds the original C++ source, unchanged. It is the reference that every Rust module is compared with.
+`third_party/JoltPhysics` is a submodule: the original C++ source at commit `44fbfa7b`. It is the reference that every Rust module is compared with. The tests, the samples and the window need it, the engine does not.
 
 ## Licence
 

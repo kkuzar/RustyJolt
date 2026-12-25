@@ -264,7 +264,7 @@ static void sTerrain(In &i, Out &o)
 	static std::vector<TerrainMesh> meshes;
 	if (meshes.empty())
 	{
-		std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../../legacy/Assets/terrain1.bof", std::ios::binary);
+		std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../../third_party/JoltPhysics/Assets/terrain1.bof", std::ios::binary);
 		std::string bytes((std::istreambuf_iterator<char>(file)), {});
 		std::istringstream stream(bytes);
 		if (!ObjectStreamIn::sReadObject(stream, scene))

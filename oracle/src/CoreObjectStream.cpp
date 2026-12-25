@@ -13,7 +13,7 @@
 JPH_CLANG_SUPPRESS_WARNING("-Winvalid-offsetof")
 JPH_GCC_SUPPRESS_WARNING("-Winvalid-offsetof")
 
-// The classes of legacy/UnitTests/ObjectStream/ObjectStreamTest.cpp
+// The classes of third_party/JoltPhysics/UnitTests/ObjectStream/ObjectStreamTest.cpp
 enum TestEnum { A, B, C };
 
 class TestSerializableBase : public RefTarget<TestSerializableBase>
