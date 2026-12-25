@@ -72,8 +72,8 @@ func constraints(numThreads: UInt32) throws -> World {
 
 let scenes = [("helloWorld", helloWorld), ("pile", pile), ("constraints", constraints), ("vehicles", vehicles),
     ("ragdolls", ragdolls)]
-// The hash of `testArrays`, the three of `testShapes` and the two of `testCharacters` have no entry in `scenes`
-check(CommandLine.arguments.count == scenes.count + 7, "give the hashes of all scenes")
+// The hash of `testArrays`, the three of `testShapes` and the two of `testCharacters` and `testSoftBodies` have no entry in `scenes`
+check(CommandLine.arguments.count == scenes.count + 9, "give the hashes of all scenes")
 for (name, scene) in scenes {
     for numThreads: UInt32 in [1, 4] {
         let world = try scene(numThreads)
@@ -89,6 +89,7 @@ for (name, scene) in scenes {
 
 try testShapes()
 try testCharacters()
+try testSoftBodies()
 try testArrays()
 try testEvents()
 try testListener()

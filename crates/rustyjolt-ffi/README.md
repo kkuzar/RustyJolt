@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener, queries, characters and `state_hash`. Soft bodies are not there yet.
+It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Hair is not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -40,10 +40,19 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Constraint: limits, targets, points of a path | 1e4 m, a path 1e3 m |
 | Constraint: `stiffness`, `damping` of a spring | 0, or 0.01 to 1e3 (frequency) or 1e12 (the other modes) |
 | Constraint: ratio of a gear or a rack, of a pulley | 1e-3 to 1e3, 0.01 to 100 |
+| Soft body: vertices | 100000, at most 1000 m from the origin on each axis at the start |
+| Soft body: mass of a vertex | 1e-6 to 1e6 kg, or 0 to pin it |
+| Soft body: entries of `faces`, `edges` or `volumes` | 1.6 million each |
+| Soft body: vertices that constraints connect to one vertex | 256. Long range attachments do not count |
+| Soft body: vertices × (connections of a vertex)², vertices × separate pieces | 1e8 each, or `SoftBodySharedSettings` takes minutes. A vertex without a constraint is a piece |
+| Soft body: distance of connected vertices | at least 1e-4 m |
+| Soft body: compliance, pressure × volume | 1e6 m/N, 1e6 J |
+| Soft body: acceleration of a vertex by the forces of a step or by the pressure at the start | 1e5 m/s². Each vertex gets an equal part of a force |
+| Soft body: `vertex_radius`, `num_iterations` | 0 to 10 m, 1 to 100 |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
-In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift. A release build has no such checks, and goes on without NaN.
+In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift. A release build has no such checks, and goes on without NaN. The exception is a soft body: see its section.
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
 
@@ -71,6 +80,8 @@ For many bodies use one call with an array, not one call for each body. An array
 | `set_transforms`, `move_kinematic` | ID, position, rotation | 36 or 48 |
 | `set_velocities` | ID, linear velocity, angular velocity | 32 |
 | `add_forces` | ID, force | 20 |
+| `soft_body_vertices`, `set_soft_body_vertices` | Position, velocity: relative to the body, and always `f32` | 24 |
+| `set_soft_body_masses` | Mass | 4 |
 
 `create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. Only after a panic in the engine, which would be a bug, the first bodies of the list can stay. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
@@ -124,6 +135,7 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 
 - A direction has the length of the ray: there are no hits after its end. The fraction is 0 at the origin and 1 at the end.
 - The hits are sorted: the closest or deepest first, and equal ones by the ID and the sub shape. So they are equal with each number of threads.
+- As in Jolt, `cast_ray` and `cast_shape` can miss the closest hit and give one a bit farther away, about once in 20000 random scenes. The functions with `_all` find it.
 - Queries find sensors too. Give sensors their own object layer, and leave it out with a `QueryFilter`.
 - `QueryFilter` selects object layers, and bodies to ignore. An ignored body can already be destroyed.
 - A ray hits both sides of a triangle, and the normal is always that of the front. `cast_shape` and `collide_shape` hit only its front.
@@ -170,6 +182,35 @@ try world.step(deltaTime: deltaTime)
 - After a step up or down in a sensor, `ground.body` can be the sensor until the next update.
 - `set_ignored_bodies` is for a body that the character carries. It is not possible yet to change `up` or `max_strength`.
 
+## Soft bodies
+
+A soft body has vertices with a mass, and constraints between them. Its faces collide.
+
+```swift
+let settings = try SoftBodySharedSettings(
+    vertices: vertices, faces: faces,
+    constraints: FaceConstraints(compliance: 1e-5, bendType: .distance, bendCompliance: 1e-3, longRangeAttachment: .none))
+let cloth = try world.createSoftBody(settings: SoftBodySettings(shared: settings, objectLayer: 1, position: position))
+try world.addBody(id: cloth)
+
+// For each frame
+let state = try world.bodyState(id: cloth)
+let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntries`, relative to `state`
+```
+
+- `FaceConstraints` makes the edges from the faces. Without it a body has only the `edges` and `volumes` that you give, for example a rope. `SoftBodySharedSettings.cube` is jelly.
+- Many bodies can share the settings: to make them is slow, because it sorts the constraints for several threads.
+- A vertex with a mass of 0 is pinned. It moves only with its velocity, and goes through other bodies. For a long cloth with pinned vertices use a long range attachment, or it stretches. It needs faces: `edges` do not count for it, so a rope cannot have it.
+- Only a closed body can have a pressure, as a balloon. The front of its faces must be outside. "Closed" is checked only by the sum of the normals of all faces. When the pressure is too high for the mass, make a very light balloon heavier.
+- `vertex_radius` keeps the vertices away from other bodies, so that a cloth is not in them when you draw it.
+- `add_body`, `remove_body`, `destroy_body`, `body_state`, `set_position_and_rotation`, `add_force` and queries work as for other bodies. `active_soft_bodies` has the ones that move, and `active_bodies` does not.
+- The vertices give the velocity of the body. So `set_velocity` and `add_impulse` only wake it up: use `set_soft_body_vertices`.
+- Soft bodies do not collide with each other, and there are no contact events for them and no calls of the contact listener.
+- `state_hash` has the positions and velocities of the vertices, but not their masses and not the pressure.
+- As in Jolt, a soft body can break: a vertex goes very far away, or its numbers become NaN. The release build does not stop this. In random scenes with normal values and rigid bodies that hit the cloth, a vertex was more than 1 km away in about 1 of 240 scenes. NaN came in about 1 of 10000, mostly with `BendType.dihedral`. It is about 70 times more often with a `delta_time` up to 1 s, so use steps of 1/60 s, and more often with velocities of 1e5 m/s or a new mass or pressure while it moves.
+- NaN does not stay in the soft body. In about 1 of 4 scenes with NaN, a rigid body that touched it had NaN too, and sometimes a character. Such a body can also disturb collisions and queries of others. When it matters, look at the position and velocity in `body_state` after each step. Destroy the soft body when it is NaN or far away, and each body and character that has NaN.
+- Skinned vertices, rods and own bend constraints are not possible yet.
+
 ## Events
 
 `take_events` gives what happened since the last call: contacts added and removed, bodies that woke up or went to sleep, and with `persisted_events` also contacts that stay. The list has the contacts first and then the bodies, sorted by IDs and sub shapes. The events of one contact or one body are in the order in which they happened. So the list is equal with each number of threads.
@@ -189,6 +230,8 @@ try world.step(deltaTime: deltaTime)
 - When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 2 is farther from the axis or the path than about 80 times the size of body 1.
 - Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next collision step starts from 0 again.
 - These two checks run before each collision step for each enabled constraint with a body that is awake. With an enabled constraint, a step in which all bodies sleep is a full step, as with a step listener in Jolt. So when you change the time of the step while they sleep, the first step after that can be a little different from Jolt without a listener.
+- A joint between two bodies with different locked moves can be soft. More `num_velocity_steps` make it stiffer.
+- `PathRotation.followsPath` does not turn body 2 around an axis that both bodies lock.
 - To lock a door, use `set_limits` with 0 and 0.
 - With debug assertions, the engine can panic when a cone or swing-twist constraint is turned by exactly 180°, except for an error of about 1e-21, as in Jolt. A release build has no problem with it.
 
@@ -201,9 +244,10 @@ What `add_constraint` refuses, and why:
 | A dynamic box smaller than about 1 cm as body 1 of a slider or a path | The precision of `f32` is not sufficient when the points move apart. Exchange the bodies |
 | A dynamic body with an extremely small inertia, less than about 3e-12 kg m²: for example a needle of 3 mm and 1 mm | A product becomes infinite |
 | A ratio of a pulley that is not from 0.01 to 100 | Several pulleys make the error of a position larger by this ratio, until it is NaN |
+| A soft body | Jolt cannot do it. Pin a vertex with a mass of 0 and move it with its velocity |
 | `is_local` without the second frame or point | The first one is relative to body 1, so it is wrong for body 2 |
 | A force of a motor that cannot be 0 | It would push also when it is at its target |
-| A body with one or two locked turns in a fixed, slider or path constraint, or in a six-DOF constraint without a free rotation | Not supported yet. All turns locked works, as for a character |
+| A path that turns around one axis (`AroundTangent`, `AroundNormal`, `AroundBinormal`), when one or two turns are locked for both bodies | It would not hold its axis. Use another `rotation_type` |
 | A hinge of bodies with one or two locked turns, except exactly along the only free one, as in a 2D game | Not supported yet: it would not hold its axis |
 | Two perpendicular axes of a hinge | The direction in which they come together is not defined |
 | Limits of a hinge or slider without 0, and at the creation both 0 without a spring | The position at the start is 0. Use a fixed constraint for the second, or `set_limits` later |
@@ -217,6 +261,7 @@ What `add_constraint` refuses, and why:
 
 - In the space of the body, forward is +Z, up is +Y, **left is +X and right is -X**: this is for `left_wheel`, `left_right_split`, the tracks and `DriverInput.right`. The wheels are not bodies: `vehicle_state` tells where to draw them.
 - `WheelTest::Ray` and `Sphere` need gravity along -Y. No wheel test looks at collision groups.
+- Different from Jolt: wheels ignore soft bodies. They stand on the ground below a cloth, and only the chassis touches it.
 - `set_driver_input` stays until the next call, and a change of it wakes the body up. `set_gear` is for a manual gear box.
 - The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient. For example, a motorcycle whose only shape is a frame of 6 x 10 cm. It also refuses a body that cannot turn on any axis, such as that of a character. Give the chassis its `mass`, and lower its center with `Shape.offsetCenterOfMass`, so that it does not roll over.
 - A motorcycle is a vehicle with two wheels and `lean`. The damping of the lean, multiplied by the time of a collision step, must be less than about 0.8 times the inertia of the body around Z, else the motorcycle spins. The default of Jolt, 1000, needs 21 kg m² with 1/60 s: for a box of 300 kg, 50 cm wide and 60 cm high, use 700 or less.
