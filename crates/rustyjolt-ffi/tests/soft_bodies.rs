@@ -328,6 +328,18 @@ fn as_other_bodies() {
     let place = [id.to_le_bytes().to_vec(), origin, floats(&[[0.0, 0.0, 0.0, 1.0]])].concat();
     let result = world.move_kinematic(&place, 0.1);
     assert!(matches!(&result, Err(JoltError::InvalidArgument { text }) if text.contains("soft")), "{result:?}");
+    let constraint = ConstraintSettings {
+        kind: ConstraintKind::Point(PointSettings { point1: rvec3(5.0, 4.0, 0.0), point2: None }),
+        body1: None,
+        body2: Some(id),
+        is_local: false,
+        is_enabled: true,
+        priority: 0,
+        num_velocity_steps: 0,
+        num_position_steps: 0,
+    };
+    let result = world.add_constraint(constraint);
+    assert!(matches!(&result, Err(JoltError::InvalidArgument { text }) if text.contains("soft")), "{result:?}");
     // It falls and sleeps, and says so
     let mut slept = false;
     for _ in 0..2000 {

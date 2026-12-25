@@ -104,7 +104,7 @@ fn same_hash_as_the_engine() {
     for num_threads in [1, 4] {
         assert_eq!(scene_hashes::hashes(num_threads), expected);
         let num_threads = num_threads as u32;
-        assert_eq!([("helloWorld", hello_world(num_threads)), ("pile", pile(num_threads))], expected);
+        assert_eq!([("helloWorld", hello_world(num_threads)), ("pile", pile(num_threads))], expected[..2]);
     }
 }
 
