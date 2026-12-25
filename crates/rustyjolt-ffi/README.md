@@ -24,6 +24,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Friction, restitution, gravity factor | 10 |
 | Radius, half extent | 1e-4 to 1e5 m |
 | Mass of a dynamic body | 1e9 kg |
+| Length of a dynamic rod | about 1000 times its thickness |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
 
 ## `unsafe`

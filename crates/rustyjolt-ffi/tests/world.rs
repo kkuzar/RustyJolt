@@ -219,14 +219,17 @@ fn corners_of_the_limits() {
         Shape::sphere(1.0e5),
         Shape::new_box(vec3(1.0e-4, 1.0e-4, 1.0e-4), 1.0e-4),
         Shape::new_box(vec3(1.0e-4, 1.0e5, 1.0e-4), 0.0),
-        Shape::new_box(vec3(100.0, 1.0e-4, 1.0e5), 0.0),
+        Shape::new_box(vec3(1.0e-4, 0.1, 1.0e-4), 0.0),
+        Shape::new_box(vec3(4.9, 5.0e3, 4.9), 0.05),
+        Shape::new_box(vec3(200.0, 1.0e-4, 1.0e5), 0.0),
         Shape::new_box(vec3(49.0, 49.0, 49.0), 0.05),
         Shape::new_box(vec3(1.0e5, 1.0e5, 1.0e5), 0.05),
         Shape::capsule(1.0e5, 1.0e-4),
+        Shape::capsule(0.1, 1.0e-4),
         Shape::capsule(1.0e-4, 62.0),
     ]
     .map(|shape| Arc::new(shape.unwrap()));
-    let heights = [1.0e-4, 62.0, 1.0e5, 1.0e-4, 1.0e5, 1.0e-4, 49.0, 1.0e5, 1.0e5, 62.0];
+    let heights = [1.0e-4, 62.0, 1.0e5, 1.0e-4, 1.0e5, 0.1, 5.0e3, 1.0e-4, 49.0, 1.0e5, 1.0e5, 0.1, 62.0];
     let max = 1.0e5;
     let mut num_dynamic = 0;
     for case in 0..64 {
@@ -276,7 +279,7 @@ fn corners_of_the_limits() {
             }
         }
     }
-    assert_eq!(num_dynamic, 64 * 8, "the others are too heavy");
+    assert_eq!(num_dynamic, 64 * 9, "the others are too heavy or too long");
 }
 
 /// An ID of one world is no body in another.

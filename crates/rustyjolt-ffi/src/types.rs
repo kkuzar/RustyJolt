@@ -22,6 +22,9 @@ pub(crate) const MAX_SPEED: f64 = 1.0e5;
 pub(crate) const MAX_FACTOR: f32 = 10.0;
 /// For the mass of a dynamic body (kg).
 pub(crate) const MAX_MASS: f32 = 1.0e9;
+/// For the moments of inertia of a dynamic body. The error of an `f32` (1e-7) times this ratio must stay below 1, or the
+/// solver gets a negative mass.
+pub(crate) const MAX_INERTIA_RATIO: f32 = 2.0e6;
 /// For radii and half extents (m).
 const SIZES: RangeInclusive<f32> = 1.0e-4..=1.0e5;
 
@@ -234,7 +237,8 @@ pub struct WorldSettings {
 pub struct BodySettings {
     /// Many bodies can have the same shape.
     pub shape: Arc<Shape>,
-    /// How it moves. A dynamic body has a mass of at most 1e9 kg; the density is 1000 kg/m³.
+    /// How it moves. A dynamic body has a mass of at most 1e9 kg (the density is 1000 kg/m³) and
+    /// is less than about 1000 times longer than thick.
     pub motion_type: MotionType,
     /// The index in [`WorldSettings::broad_phase_layers`].
     pub object_layer: u16,
