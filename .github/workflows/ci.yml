@@ -44,10 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025]
-        # Single precision, double precision, object layers of 32 bits
+        # Single precision, double precision, object layers of 32 bits. `golden-avx` tests the testbed.
         args:
-          - --workspace
-          - --workspace --features double-precision
+          - --workspace --exclude rustyjolt-testbed
+          - --workspace --exclude rustyjolt-testbed --features double-precision
           - -p rustyjolt-physics --features object-layer-32
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -94,18 +94,20 @@ jobs:
       - run: cargo test --target wasm32-wasip1 -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
 
   # The type check of the libraries for systems that no other job builds for. `rustyjolt` depends on all of them.
+  # And of the window, because no job builds it on macOS or Windows.
   targets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: rustup target add aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown
+      - run: rustup target add aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown aarch64-apple-darwin x86_64-pc-windows-msvc
       - name: Check
         run: |
           for target in aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown; do
             cargo check --target $target -p rustyjolt --features debug-renderer
           done
+          cargo check --target aarch64-apple-darwin --target x86_64-pc-windows-msvc -p rustyjolt-testbed
 
   # Proves the `#[kani::proof]` functions for all inputs. A `kani::cover!` that cannot happen shows a proof about nothing.
   # `--no-overflow-checks` allows a float to become NaN. The overflow of integers is a panic of Rust, which Kani still finds,
@@ -135,6 +137,11 @@ jobs:
       - run: cargo test --release -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-physics --test golden
       - name: The examples, here because this job is the fastest
         run: for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
+      - name: The pictures of the testbed, drawn by the CPU
+        run: |
+          sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+          cargo test --release -p rustyjolt-testbed
+          cargo test --release -p rustyjolt-testbed --features double-precision
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed
   # golden files are made again and must be the same.
@@ -144,10 +151,11 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
         features: ['', double-precision]
-        # Two parts that are all of the workspace. The samples turn `debug-renderer` of the physics on, so it stays on.
+        # Two parts, which are the workspace without the testbed. The samples turn `debug-renderer` of the physics on, so it
+        # stays on.
         packages:
           - -p rustyjolt-physics --features debug-renderer
-          - --workspace --exclude rustyjolt-physics
+          - --workspace --exclude rustyjolt-physics --exclude rustyjolt-testbed
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
