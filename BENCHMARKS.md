@@ -8,7 +8,7 @@ C++ here is Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`.
 
 | Check | Result |
 |---|---|
-| Unit tests of Jolt | 685 of 694 are ported. 4 need a GPU and are not ported yet. 5 test C++ allocators or the floating point mode, which RustyJolt does not have |
+| Unit tests of Jolt | 689 of 694 are ported. The other 5 test C++ allocators or the floating point mode, which RustyJolt does not have |
 | Samples of Jolt | All 145 are ported. For 144, a hash of the full state is compared with C++ after each of 600 frames. `MultithreadedTest` depends on the timing of its threads and has its own test |
 | Scenes on this page | After the last step, a hash of the positions and rotations of all bodies (without the vertices of soft bodies) is the same in C++ and Rust, with 1 and 8 threads, on arm64 and x86-64 |
 
