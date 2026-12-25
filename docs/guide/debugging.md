@@ -8,7 +8,10 @@ The functions of this page need features:
 cargo add rustyjolt --git https://github.com/kkuzar/RustyJolt --tag v0.1.0 --features debug-renderer,profile
 ```
 
-First run your program in a debug build. The engine then checks what it gets, and stops with a message for many mistakes. To find where a function that locks was called wrongly, read the panic: it has the name of the function.
+First run your program in a debug build. The engine then checks what it gets, and stops with a message for many mistakes. If you call a function at a place where it cannot lock, it panics, also in a release build:
+
+- In a callback, or in the closure of `with_constraint`, the message has the name of the function.
+- While you hold a body lock, the message has the names of the two locks, for example `PerBody`. A backtrace (`RUST_BACKTRACE=1`) shows the function.
 
 ## Drawing
 
@@ -225,10 +228,12 @@ for _ in 0..3 {
 # }
 ```
 
-To look at it, clone the [repository](https://github.com/kkuzar/RustyJolt) and start the viewer there:
+To look at it, clone the [repository](https://github.com/kkuzar/RustyJolt) with its submodule, and start the viewer there. The viewer uses shaders of Jolt, which are in the submodule:
 
 ```sh
-cargo run --release -p rustyjolt-testbed -- view run.jor
+git clone --recurse-submodules https://github.com/kkuzar/RustyJolt
+cd RustyJolt
+cargo run --release -p rustyjolt-testbed -- view /path/to/run.jor
 ```
 
 - The viewer needs Rust 1.95 or newer.

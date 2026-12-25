@@ -489,7 +489,7 @@ assert_eq!(bodies.get_friction(floor), 0.9);
 ```
 
 - Hold a lock for a short time. It also locks other bodies.
-- While you hold a lock, do not call another function that locks, also not one of the `BodyInterface` or a query: it panics.
+- While you hold a lock, do not call another function that locks, also not one of the `BodyInterface` or a narrow phase query: it panics.
 - For several bodies use [`BodyLockInterface::read_multi`](../api/rustyjolt_physics/struct.BodyLockInterface.html#method.read_multi) or [`BodyLockInterface::write_multi`](../api/rustyjolt_physics/struct.BodyLockInterface.html#method.write_multi).
 
 ## More

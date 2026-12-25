@@ -73,10 +73,13 @@ for i in 0..240 {
     // The engine moves the character, but you decide its velocity
     character.update_ground_velocity(&system);
     let falling = character.get_linear_velocity()[1];
-    let mut velocity = if character.get_ground_state() == EGroundState::OnGround && falling < 0.1 {
+    let ground = character.get_ground_velocity();
+    // Not faster up than the ground: right after a jump it still touches the ground
+    let is_on_ground = character.get_ground_state() == EGroundState::OnGround && falling - ground[1] < 0.1;
+    let mut velocity = if is_on_ground {
         // The velocity of the ground makes it ride on platforms
         let up = if jump { 4.0 } else { 0.0 };
-        character.get_ground_velocity() + Vec3::new(0.0, up, 0.0)
+        ground + Vec3::new(0.0, up, 0.0)
     } else {
         Vec3::new(0.0, falling, 0.0)
     };
@@ -108,6 +111,93 @@ The virtual character is not part of the world: `update` does not move it, and [
 | `OnSteepGround` | The slope is steeper than `max_slope_angle` | Let it fall, and do not let it walk up |
 | `NotSupported` | It touches something that does not hold it | Let it fall |
 | `InAir` | It touches nothing | Let it fall |
+
+Always compare the velocity with that of the ground. On a lift that goes up, the character moves up too, but it stands and can jump:
+
+```rust
+# use rustyjolt::core::{JobSystem, JobSystemSingleThreaded};
+# use rustyjolt::math::{Quat, RVec3, Vec3};
+# use rustyjolt::physics::*;
+# use std::sync::Arc;
+#
+# const NON_MOVING: ObjectLayer = ObjectLayer(0);
+# const MOVING: ObjectLayer = ObjectLayer(1);
+#
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let mut pairs = ObjectLayerPairFilterTable::new(2);
+# pairs.enable_collision(NON_MOVING, MOVING);
+# pairs.enable_collision(MOVING, MOVING);
+# let mut layers = BroadPhaseLayerInterfaceTable::new(2, 2);
+# layers.map_object_to_broad_phase_layer(NON_MOVING, BroadPhaseLayer(0));
+# layers.map_object_to_broad_phase_layer(MOVING, BroadPhaseLayer(1));
+# let system = PhysicsSystem::new(PhysicsSystemSettings {
+#     max_bodies: 1024,
+#     num_body_mutexes: 0,
+#     max_body_pairs: 1024,
+#     max_contact_constraints: 1024,
+#     object_vs_broad_phase_layer_filter: Arc::new(ObjectVsBroadPhaseLayerFilterTable::new(&layers, 2, &pairs, 2)),
+#     broad_phase_layer_interface: Arc::new(layers),
+#     object_layer_pair_filter: Arc::new(pairs),
+# })?;
+# let bodies = system.get_body_interface();
+# let jobs: Arc<dyn JobSystem> = Arc::new(JobSystemSingleThreaded);
+# let step = |seconds: f32| {
+#     for _ in 0..(seconds * 60.0) as u32 {
+#         assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
+#     }
+# };
+#
+# // The floor: its top is at height 0
+# let shape = BoxShape::new(Vec3::new(100.0, 1.0, 100.0), DEFAULT_CONVEX_RADIUS, None)?;
+# let position = RVec3::new(0.0, -1.0, 0.0);
+# let floor = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Static, NON_MOVING);
+# let floor = bodies.create_and_add_body(&floor, EActivation::DontActivate)?;
+const STEP: f32 = 1.0 / 60.0;
+
+// A lift that goes up with 2 m/s. Its top is at 1.1 m.
+let shape = BoxShape::new(Vec3::new(2.0, 0.1, 2.0), DEFAULT_CONVEX_RADIUS, None)?;
+let position = RVec3::new(0.0, 1.0, 0.0);
+let lift = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Kinematic, MOVING);
+let lift = bodies.create_and_add_body(&lift, EActivation::Activate)?;
+bodies.set_linear_velocity(lift, Vec3::new(0.0, 2.0, 0.0));
+
+# let capsule = CapsuleShape::new(0.675, 0.3, None)?;
+# let shape = RotatedTranslatedShape::new(Vec3::new(0.0, 0.975, 0.0), Quat::identity(), capsule.into())?;
+# let settings = CharacterVirtualSettings {
+#     base: CharacterBaseSettings { shape: Some(shape.into()), ..Default::default() },
+#     ..Default::default()
+# };
+let start = RVec3::new(0.0, 1.12, 0.0);
+let mut character = CharacterVirtual::new(&settings, start, Quat::identity(), 0, &system)?;
+let gravity = system.get_gravity();
+let height_above_lift =
+    |character: &CharacterVirtual| (character.get_position()[1] - bodies.get_position(lift)[1]) as f32 - 0.1;
+
+let mut highest = 0.0_f32;
+for i in 0..120 {
+    character.update_ground_velocity(&system);
+    let falling = character.get_linear_velocity()[1];
+    let ground = character.get_ground_velocity();
+    let is_on_ground = character.get_ground_state() == EGroundState::OnGround && falling - ground[1] < 0.1;
+    let mut velocity = if is_on_ground {
+        let up = if i == 60 { 4.0 } else { 0.0 }; // One jump
+        ground + Vec3::new(0.0, up, 0.0)
+    } else {
+        Vec3::new(0.0, falling, 0.0)
+    };
+    velocity += gravity * STEP;
+    character.set_linear_velocity(velocity);
+    let (update, filters) = (ExtendedUpdateSettings::default(), CharacterFilters::default());
+    character.extended_update(&system, STEP, gravity, &update, &filters);
+    system.update(STEP, 1, &jobs);
+    highest = highest.max(height_above_lift(&character));
+}
+assert!(highest > 0.6 && highest < 1.0); // It jumped from the lift
+assert!(height_above_lift(&character).abs() < 0.1); // And stands on it again
+character.destroy(&system);
+# Ok(())
+# }
+```
 
 ## Settings
 
@@ -182,7 +272,9 @@ let ceiling = BodyCreationSettings::new(shape, position, Quat::identity(), EMoti
 bodies.create_and_add_body(&ceiling, EActivation::DontActivate)?;
 
 let settings = CharacterVirtualSettings {
-    base: CharacterBaseSettings { shape: Some(crouching), ..Default::default() },
+    base: CharacterBaseSettings { shape: Some(crouching.clone()), ..Default::default() },
+    inner_body_shape: Some(crouching), // The body that rays see
+    inner_body_layer: MOVING,
     ..Default::default()
 };
 let mut character = CharacterVirtual::new(&settings, RVec3::zero(), Quat::identity(), 0, &system)?;
@@ -190,6 +282,15 @@ let mut character = CharacterVirtual::new(&settings, RVec3::zero(), Quat::identi
 // It must not be deeper in the ceiling than 5 cm
 let has_room = character.set_shape(&system, &standing, 0.05, &CharacterFilters::default());
 assert!(!has_room); // The shape did not change
+
+// Beside the ceiling there is room. The inner body has its own shape: change it too.
+character.set_position(&system, RVec3::new(4.0, 0.0, 0.0));
+if character.set_shape(&system, &standing, 0.05, &CharacterFilters::default()) {
+    character.set_inner_body_shape(&system, &standing);
+}
+let ray = RRayCast { origin: RVec3::new(4.0, 1.5, -2.0), direction: Vec3::new(0.0, 0.0, 4.0) };
+let hit = system.get_narrow_phase_query().cast_ray(&ray, 1.0, &(), &(), &());
+assert_eq!(hit.expect("it hits the head").body_id, character.get_inner_body_id());
 character.destroy(&system);
 # Ok(())
 # }
@@ -199,7 +300,7 @@ character.destroy(&system);
 
 A virtual character is not a body, so rays, sensors and other bodies do not see it.
 
-- Set `inner_body_shape` and `inner_body_layer`. Then a kinematic body follows the character. Rays and sensors find it, and dynamic bodies cannot go through it. [`CharacterVirtual::get_inner_body_id`](../api/rustyjolt_physics/struct.CharacterVirtual.html#method.get_inner_body_id) gives its ID.
+- Set `inner_body_shape` and `inner_body_layer`. Then a kinematic body follows the character. Rays and sensors find it, and dynamic bodies cannot go through it. [`CharacterVirtual::get_inner_body_id`](../api/rustyjolt_physics/struct.CharacterVirtual.html#method.get_inner_body_id) gives its ID. [`CharacterVirtual::set_shape`](../api/rustyjolt_physics/struct.CharacterVirtual.html#method.set_shape) does not change this body: call [`CharacterVirtual::set_inner_body_shape`](../api/rustyjolt_physics/struct.CharacterVirtual.html#method.set_inner_body_shape) after it.
 - Virtual characters do not see each other. Give all of them one [`CharacterVsCharacterCollisionSimple`](../api/rustyjolt_physics/struct.CharacterVsCharacterCollisionSimple.html): `collision.add(character.get_handle().clone())`, then [`CharacterVirtual::set_character_vs_character_collision`](../api/rustyjolt_physics/struct.CharacterVirtual.html#method.set_character_vs_character_collision).
 - With [`CharacterFilters`](../api/rustyjolt_physics/struct.CharacterFilters.html) you choose what the character collides with. The default is everything, also bodies in layers that do not collide with players. For the rules of a layer, use [`PhysicsSystem::get_default_broad_phase_layer_filter`](../api/rustyjolt_physics/struct.PhysicsSystem.html#method.get_default_broad_phase_layer_filter) and [`PhysicsSystem::get_default_layer_filter`](../api/rustyjolt_physics/struct.PhysicsSystem.html#method.get_default_layer_filter).
 - A [`CharacterContactListener`](../api/rustyjolt_physics/trait.CharacterContactListener.html) gets calls for its contacts and can change them, for example so that the character cannot be pushed.

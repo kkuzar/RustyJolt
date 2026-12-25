@@ -84,7 +84,15 @@ assert!(one_thread.is_equal(&four_threads));
 | Choose limits that are never full | Which contacts are lost is not fixed. Look at the result of `update` |
 | Do not enable CPU features such as `-C target-cpu=x86-64-v3` | Equal results are not promised for them yet |
 
-If a client joins later, it cannot create the bodies in the same order. Then use [`BodyInterface::create_body_with_id`](../api/rustyjolt_physics/struct.BodyInterface.html#method.create_body_with_id) with the ID of the server, and restore the state after that. For virtual characters set the `id` in the settings.
+### A computer that joins later
+
+It cannot repeat the old calls, so it builds the present world and then restores the state of the server. For this:
+
+- All computers create all bodies with [`BodyInterface::create_body_with_id`](../api/rustyjolt_physics/struct.BodyInterface.html#method.create_body_with_id) from the start, with IDs that the server chooses. Do not call `create_body` in such a world: which ID it takes depends on the bodies that were destroyed before, and that is not in the state.
+- The server keeps the settings from which it created each body and each constraint, and sends them. Do not use [`BodyRef::get_body_creation_settings`](../api/rustyjolt_physics/struct.BodyRef.html#method.get_body_creation_settings) for this: it calculates the mass back from its inverse, and the simulation is then not equal bit for bit. If you change a body later, for example its friction, keep that too: it is not in the state.
+- The new computer adds the constraints in the present order of the server, which [`PhysicsSystem::get_constraints`](../api/rustyjolt_physics/struct.PhysicsSystem.html#method.get_constraints) gives. The state has the constraints by their place in this list, and [`PhysicsSystem::remove_constraint`](../api/rustyjolt_physics/struct.PhysicsSystem.html#method.remove_constraint) moves the last one to the free place. So the order in which you added them is not sufficient. The order of the bodies is free.
+- Give the points of a constraint relative to the bodies (`EConstraintSpace::LocalToBodyCOM`), because the bodies are at another place when the new computer creates it.
+- For virtual characters, set the `id` in the settings.
 
 ## What in your code breaks it
 

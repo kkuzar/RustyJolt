@@ -115,7 +115,7 @@ Do not forget these three parts. Without them the car falls on its body or does 
 
 | Parameter | Range | Meaning |
 |---|---|---|
-| `forward` | -1 to 1 | Throttle. A negative value drives backward |
+| `forward` | -1 to 1 | Throttle. A negative value drives backward. With a manual gear box from 0 to 1: the gear decides the direction |
 | `right` | -1 to 1 | Steering, 1 is right |
 | `brake` | 0 to 1 | All wheels |
 | `hand_brake` | 0 to 1 | Each wheel brakes with its `max_hand_brake_torque`. Set that to 0 for the front wheels |
@@ -163,7 +163,96 @@ Use [`MotorcycleControllerSettings`](../api/rustyjolt_physics/struct.MotorcycleC
 - One differential with `left_wheel: -1` and `right_wheel: 1`.
 - Set `max_pitch_roll_angle`, for example to 60 degrees.
 - Use [`VehicleCollisionTesterCastCylinder`](../api/rustyjolt_physics/struct.VehicleCollisionTesterCastCylinder.html).
-- [`MotorcycleController`](../api/rustyjolt_physics/struct.MotorcycleController.html) has the input functions of the car in its `base`.
+- For the input, ask for a [`MotorcycleController`](../api/rustyjolt_physics/struct.MotorcycleController.html). It has all functions of the [`WheeledVehicleController`](../api/rustyjolt_physics/struct.WheeledVehicleController.html), but it is another class: a request for a `WheeledVehicleController` gives `None`.
+
+```rust
+# use rustyjolt::core::{JobSystem, JobSystemSingleThreaded};
+# use rustyjolt::math::{Quat, RVec3, Vec3};
+# use rustyjolt::physics::*;
+# use std::sync::Arc;
+#
+# const NON_MOVING: ObjectLayer = ObjectLayer(0);
+# const MOVING: ObjectLayer = ObjectLayer(1);
+#
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let mut pairs = ObjectLayerPairFilterTable::new(2);
+# pairs.enable_collision(NON_MOVING, MOVING);
+# pairs.enable_collision(MOVING, MOVING);
+# let mut layers = BroadPhaseLayerInterfaceTable::new(2, 2);
+# layers.map_object_to_broad_phase_layer(NON_MOVING, BroadPhaseLayer(0));
+# layers.map_object_to_broad_phase_layer(MOVING, BroadPhaseLayer(1));
+# let system = PhysicsSystem::new(PhysicsSystemSettings {
+#     max_bodies: 1024,
+#     num_body_mutexes: 0,
+#     max_body_pairs: 1024,
+#     max_contact_constraints: 1024,
+#     object_vs_broad_phase_layer_filter: Arc::new(ObjectVsBroadPhaseLayerFilterTable::new(&layers, 2, &pairs, 2)),
+#     broad_phase_layer_interface: Arc::new(layers),
+#     object_layer_pair_filter: Arc::new(pairs),
+# })?;
+# let bodies = system.get_body_interface();
+# let jobs: Arc<dyn JobSystem> = Arc::new(JobSystemSingleThreaded);
+# let step = |seconds: f32| {
+#     for _ in 0..(seconds * 60.0) as u32 {
+#         assert_eq!(system.update(1.0 / 60.0, 1, &jobs), EPhysicsUpdateError::NONE);
+#     }
+# };
+#
+# // The floor: its top is at height 0
+# let shape = BoxShape::new(Vec3::new(100.0, 1.0, 100.0), DEFAULT_CONVEX_RADIUS, None)?;
+# let position = RVec3::new(0.0, -1.0, 0.0);
+# let floor = BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Static, NON_MOVING);
+# let floor = bodies.create_and_add_body(&floor, EActivation::DontActivate)?;
+use rustyjolt::math::{degrees_to_radians, tan};
+
+let shape = BoxShape::new(Vec3::new(0.2, 0.3, 0.4), DEFAULT_CONVEX_RADIUS, None)?;
+let shape = OffsetCenterOfMassShape::new(shape.into(), Vec3::new(0.0, -0.3, 0.0))?;
+let start = RVec3::new(0.0, 1.0, 0.0);
+let mut body = BodyCreationSettings::new(shape, start, Quat::identity(), EMotionType::Dynamic, MOVING);
+body.override_mass_properties = EOverrideMassProperties::CalculateInertia;
+body.mass_properties_override.mass = 240.0;
+let motorcycle = bodies.create_and_add_body(&body, EActivation::Activate)?;
+
+let wheel = |z: f32, max_steer_angle: f32, slope: f32| {
+    let mut wheel = WheelSettingsWV::default();
+    wheel.base.position = Vec3::new(0.0, -0.27, z);
+    wheel.base.radius = 0.31;
+    wheel.base.width = 0.05;
+    wheel.base.suspension_direction = Vec3::new(0.0, -1.0, slope).normalized();
+    wheel.max_steer_angle = max_steer_angle;
+    Some(Arc::new(wheel) as Arc<dyn WheelSettings>)
+};
+let angle = degrees_to_radians(30.0); // The front fork leans forward
+let mut controller = MotorcycleControllerSettings::default();
+controller.base.engine.max_torque = 150.0;
+controller.base.differentials =
+    vec![VehicleDifferentialSettings { left_wheel: -1, right_wheel: 1, ..Default::default() }];
+let settings = VehicleConstraintSettings {
+    wheels: vec![wheel(0.75, angle, tan(angle)), wheel(-0.75, 0.0, 0.0)],
+    max_pitch_roll_angle: degrees_to_radians(60.0),
+    controller: Some(Arc::new(controller)),
+    ..Default::default()
+};
+let mut vehicle = {
+    let lock = system.get_body_lock_interface().read(motorcycle).expect("it exists");
+    VehicleConstraint::new(lock.body(), &settings)?
+};
+vehicle.set_vehicle_collision_tester(Arc::new(VehicleCollisionTesterCastCylinder::new(MOVING, 1.0)?));
+let vehicle = system.add_constraint(Box::new(vehicle));
+system.add_step_listener(Arc::new(VehicleStepListener(vehicle)));
+
+system.with_constraint_as(vehicle, |vehicle: &mut VehicleConstraint| {
+    assert!(vehicle.get_controller_as_mut::<WheeledVehicleController>().is_none());
+    let controller = vehicle.get_controller_as_mut::<MotorcycleController>();
+    controller.expect("it is a motorcycle").set_driver_input(1.0, 0.0, 0.0, 0.0);
+});
+step(3.0);
+assert!(bodies.get_position(motorcycle)[2] > 5.0);
+let up = bodies.get_rotation(motorcycle) * Vec3::axis_y();
+assert!(up[1] > 0.9); // It did not fall over
+# Ok(())
+# }
+```
 
 The sample [`motorcycle.rs`](https://github.com/kkuzar/RustyJolt/blob/v0.1.0/crates/rustyjolt-samples/src/vehicle/motorcycle.rs) has values that work.
 

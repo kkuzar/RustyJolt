@@ -376,10 +376,9 @@ assert!(query.cast_ray(&ray, 1.0, &(), &(), &Team(3)).is_none());
 - Queries find sensors. Leave them out with an object layer.
 - `cast_ray` treats convex shapes as solid: a ray that starts inside has a hit at fraction 0. It also hits the back of triangles. `cast_ray_all` does not, unless you change its [`RayCastSettings`](../api/rustyjolt_physics/struct.RayCastSettings.html).
 - `cast_shape` and `collide_shape` ignore the back of triangles. [`ShapeCastSettings`](../api/rustyjolt_physics/struct.ShapeCastSettings.html) and [`CollideShapeSettings`](../api/rustyjolt_physics/struct.CollideShapeSettings.html) can change this.
-- `cast_ray` stops early where it can. In rare cases it gives a hit that is a little farther away than the closest one. `cast_ray_all` with a sort finds the closest one.
-- Many threads can query at the same time. During a step in another thread, a query waits until the step ends.
+- Many threads can query at the same time. During a step in another thread, a narrow phase query waits until the step ends. A broad phase query does not wait.
 - In a callback of a step, use the query of the context: see [Events](events.md#what-is-allowed).
-- A thread that holds a body lock cannot start a query: it panics.
+- A thread that holds a body lock cannot start a narrow phase query: it panics. A broad phase query is possible, because it does not lock bodies.
 
 ## More
 
