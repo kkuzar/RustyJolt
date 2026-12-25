@@ -227,8 +227,8 @@ impl Shape {
 
     /// Terrain: a grid of `sample_count * sample_count` heights (`f32`), row by row. Sample `x` of row `z` is at
     /// `offset + scale * (x, height, z)`, which is at most 1e5 m from the origin on each axis. The largest finite `f32` is a
-    /// hole: the triangles at this sample are missing. At least 4 samples in a row; a power of 2 is best. A height has 8 bits in each block of 2 * 2 squares. Not for
-    /// dynamic bodies and sensors.
+    /// hole: the triangles at this sample are missing. At least 4 samples in a row; a power of 2 is best. A height has 8
+    /// bits in each block of 2 * 2 squares. Not for dynamic bodies and sensors.
     #[uniffi::constructor]
     pub fn height_field(sample_count: u32, samples: &[u8], offset: Vec3, scale: Vec3) -> Result<Self> {
         let max = *SIZES.end();

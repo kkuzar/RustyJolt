@@ -711,6 +711,49 @@ fn busy_in_a_listener() {
     walker.update(DELTA_TIME).unwrap();
 }
 
+/// A box hangs on each character. The rope stays at its place when the character ducks, and ends with it.
+#[test]
+fn constraint_of_a_character() {
+    let world = world(1);
+    let (low, high) = (capsule(0.2), capsule(0.5));
+    let base = |x| CharacterBaseSettings { shape: high.clone(), ..base(x, 5.0, 0.0) };
+    let settings = CharacterVirtualSettings { inner_body_layer: Some(1), ..virtual_settings(base(0.0)) };
+    let walker = CharacterVirtual::new(world.clone(), settings).unwrap();
+    let character = body_character(&world, base(5.0)).unwrap();
+    let ids = [walker.inner_body_id().unwrap().unwrap(), character.body_id().unwrap()];
+    let ropes = [0, 1].map(|i| {
+        let point1 = rvec3(5.0 * i as f64, 5.0, 0.0);
+        let hanging = add(&world, body(box_shape(0.1, 0.1, 0.1), MotionType::Dynamic, RVec3 { y: 3.0, ..point1 }));
+        let kind = ConstraintKind::Point(PointSettings { point1, point2: None });
+        let settings = ConstraintSettings {
+            kind,
+            body1: Some(ids[i]),
+            body2: Some(hanging),
+            is_local: false,
+            is_enabled: true,
+            priority: 0,
+            num_velocity_steps: 0,
+            num_position_steps: 0,
+        };
+        (world.add_constraint(settings).unwrap(), hanging)
+    });
+    world.set_gravity(Vec3::default()).unwrap();
+    assert_eq!(walker.set_shape(low.clone(), 0.03), Ok(true));
+    assert_eq!(character.set_shape(low, 0.03), Ok(true));
+    (0..30).for_each(|_| world.step(DELTA_TIME, 1).unwrap());
+    for (i, (_, hanging)) in ropes.into_iter().enumerate() {
+        let position = world.body_state(hanging).unwrap().position;
+        assert!((position.y - 3.0).abs() < 1.0e-3 && (position.x - 5.0 * i as f64).abs() < 1.0e-3, "{position:?}");
+    }
+    drop((walker, character));
+    for ((rope, hanging), id) in ropes.into_iter().zip(ids) {
+        assert_eq!(world.constraint_state(rope), Err(JoltError::NoSuchConstraint));
+        assert_eq!(world.body_state(id), Err(JoltError::NoSuchBody));
+        world.remove_body(hanging).unwrap();
+        world.destroy_body(hanging).unwrap();
+    }
+}
+
 /// Two threads use one character, and others step: nothing hangs or panics, and each call works or gives `Busy`.
 #[test]
 fn several_threads() {

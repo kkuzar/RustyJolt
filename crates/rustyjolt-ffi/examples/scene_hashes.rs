@@ -71,20 +71,215 @@ fn pile() -> PhysicsSystem {
     system
 }
 
+/// Each kind of constraint, most with a motor, in a row of its own with 2 boxes.
+fn constraints() -> PhysicsSystem {
+    let system = world(100.0);
+    let shape = BoxShape::new(Vec3::new(0.5, 0.25, 0.375), 0.05, None).unwrap().into();
+    let rows: [[BodyID; 2]; 12] = std::array::from_fn(|i| {
+        let z = 4.0 * f32::from(i as u8) as rustyjolt::math::Real;
+        let bodies = [0.0, 2.0].map(|x| add(&system, &shape, RVec3::new(x, 6.0, z)));
+        system.get_body_interface().set_linear_velocity(bodies[0], Vec3::new(1.0, 2.0, 3.0));
+        bodies
+    });
+    let point =
+        |row: usize, x: f32, y: f32| RVec3::new(x as _, y as _, 4.0 * f32::from(row as u8) as rustyjolt::math::Real);
+    let (x, y, z) = (Vec3::axis_x(), Vec3::axis_y(), Vec3::axis_z());
+    let join = |settings: &dyn TwoBodyConstraintSettings, body1: Option<BodyID>, body2: BodyID| {
+        let ids = [body1.unwrap_or(BodyID::INVALID), body2];
+        let lock = system.get_body_lock_interface().read_multi(&ids);
+        let world = body1.is_none().then(Body::fixed_to_world);
+        let constraint = settings.create(world.or_else(|| lock.body(0)).unwrap(), lock.body(1).unwrap());
+        drop(lock);
+        system.add_constraint(constraint)
+    };
+
+    join(&FixedConstraintSettings { auto_detect_point: true, ..Default::default() }, Some(rows[0][0]), rows[0][1]);
+
+    let p = point(1, 1.0, 6.0);
+    join(&PointConstraintSettings { point1: p, point2: p, ..Default::default() }, Some(rows[1][0]), rows[1][1]);
+
+    let distance = DistanceConstraintSettings {
+        point1: point(2, 0.0, 6.0),
+        point2: point(2, 2.0, 6.0),
+        min_distance: 1.0,
+        max_distance: 1.5,
+        limits_spring_settings: SpringSettings::new(ESpringMode::FrequencyAndDamping, 2.0, 0.5),
+        ..Default::default()
+    };
+    join(&distance, Some(rows[2][0]), rows[2][1]);
+
+    let p = point(3, 0.0, 7.0);
+    let cone = ConeConstraintSettings {
+        point1: p,
+        twist_axis1: y,
+        point2: p,
+        twist_axis2: y,
+        half_cone_angle: 0.5,
+        ..Default::default()
+    };
+    join(&cone, None, rows[3][0]);
+
+    let hinge = |p: RVec3| HingeConstraintSettings {
+        point1: p,
+        hinge_axis1: z,
+        normal_axis1: y,
+        point2: p,
+        hinge_axis2: z,
+        normal_axis2: y,
+        ..Default::default()
+    };
+    let turn = |id: ConstraintId, velocity: f32| {
+        let run = |hinge: &mut HingeConstraint| {
+            hinge.set_target_angular_velocity(velocity);
+            hinge.set_motor_state(EMotorState::Velocity);
+        };
+        system.with_constraint_as(id, run).unwrap();
+    };
+    let mut strong_hinge = hinge(point(4, 0.0, 6.5));
+    strong_hinge.motor_settings.set_torque_limits(-10_000.0, 10_000.0);
+    turn(join(&strong_hinge, None, rows[4][0]), 2.0);
+
+    let slider = |p: RVec3| SliderConstraintSettings {
+        point1: p,
+        slider_axis1: x,
+        normal_axis1: y,
+        point2: p,
+        slider_axis2: x,
+        normal_axis2: y,
+        ..Default::default()
+    };
+    let limited = SliderConstraintSettings { limits_min: -1.0, limits_max: 2.0, ..slider(point(5, 0.0, 6.0)) };
+    let id = join(&limited, None, rows[5][0]);
+    let run = |slider: &mut SliderConstraint| {
+        slider.set_target_position(1.5);
+        slider.set_motor_state(EMotorState::Position);
+    };
+    system.with_constraint_as(id, run).unwrap();
+
+    let p = point(6, 0.0, 7.0);
+    let swing_twist = SwingTwistConstraintSettings {
+        position1: p,
+        twist_axis1: y,
+        plane_axis1: x,
+        position2: p,
+        twist_axis2: y,
+        plane_axis2: x,
+        normal_half_cone_angle: 0.5,
+        plane_half_cone_angle: 0.25,
+        twist_min_angle: -0.5,
+        twist_max_angle: 0.5,
+        max_friction_torque: 1.0,
+        ..Default::default()
+    };
+    let id = join(&swing_twist, None, rows[6][0]);
+    let run = |swing_twist: &mut SwingTwistConstraint| swing_twist.set_swing_motor_state(EMotorState::Position);
+    system.with_constraint_as(id, run).unwrap();
+
+    let p = point(7, 0.0, 6.0);
+    let six_dof = SixDOFConstraintSettings {
+        position1: p,
+        position2: p,
+        limit_min: [-f32::MAX, 0.0, -1.0, -0.5, 0.0, -0.5],
+        limit_max: [f32::MAX, 0.0, 1.0, 0.5, 0.0, 0.5],
+        ..Default::default()
+    };
+    let id = join(&six_dof, None, rows[7][0]);
+    let run = |six_dof: &mut SixDOFConstraint| {
+        six_dof.set_target_velocity_cs(Vec3::new(1.0, 0.0, 0.0));
+        six_dof.set_motor_state(EAxis::TranslationX, EMotorState::Velocity);
+    };
+    system.with_constraint_as(id, run).unwrap();
+
+    let mut path = PathConstraintPathHermite::default();
+    for (px, py) in [(0.0, 0.0), (3.0, 1.0), (6.0, 0.0)] {
+        path.add_point(Vec3::new(px, py, 0.0), 3.0 * x, y);
+    }
+    let path = PathConstraintSettings {
+        path: Some(Arc::new(path)),
+        path_position: Vec3::new(0.0, 6.0, 32.0),
+        rotation_constraint_type: EPathRotationConstraintType::ConstrainToPath,
+        ..Default::default()
+    };
+    let id = join(&path, None, rows[8][0]);
+    let run = |path: &mut PathConstraint| {
+        path.set_target_velocity(1.0);
+        path.set_position_motor_state(EMotorState::Velocity);
+    };
+    system.with_constraint_as(id, run).unwrap();
+
+    let pulley = PulleyConstraintSettings {
+        body_point1: point(9, 0.0, 6.0),
+        fixed_point1: point(9, 0.0, 9.0),
+        body_point2: point(9, 2.0, 6.0),
+        fixed_point2: point(9, 2.0, 9.0),
+        ratio: 2.0,
+        ..Default::default()
+    };
+    join(&pulley, Some(rows[9][0]), rows[9][1]);
+
+    let hinges = [0, 1].map(|i| join(&hinge(point(10, 2.0 * f32::from(i as u8), 6.0)), None, rows[10][i]));
+    turn(hinges[0], 2.0);
+    let id = join(
+        &GearConstraintSettings { hinge_axis1: z, hinge_axis2: z, ratio: 2.0, ..Default::default() },
+        Some(rows[10][0]),
+        rows[10][1],
+    );
+    let [hinge1, hinge2] = hinges.map(|id| system.with_constraint_as(id, |c: &mut HingeConstraint| c.get_reference()));
+    system.with_constraint_as(id, |c: &mut GearConstraint| c.set_constraints(hinge1.unwrap(), hinge2.unwrap()));
+
+    let wheel = join(&hinge(point(11, 0.0, 6.0)), None, rows[11][0]);
+    turn(wheel, 1.0);
+    let rail = join(&slider(point(11, 2.0, 6.0)), None, rows[11][1]);
+    let id = join(
+        &RackAndPinionConstraintSettings { hinge_axis: z, slider_axis: x, ratio: 2.0, ..Default::default() },
+        Some(rows[11][0]),
+        rows[11][1],
+    );
+    let wheel = system.with_constraint_as(wheel, |c: &mut HingeConstraint| c.get_reference()).unwrap();
+    let rail = system.with_constraint_as(rail, |c: &mut SliderConstraint| c.get_reference()).unwrap();
+    system.with_constraint_as(id, |c: &mut RackAndPinionConstraint| c.set_constraints(wheel, rail)).unwrap();
+    system
+}
+
 /// The names of the scenes and the hashes.
-pub fn hashes(num_threads: usize) -> [(&'static str, u64); 2] {
+pub fn hashes(num_threads: usize) -> [(&'static str, u64); 3] {
     let pool = JobSystemThreadPool::new(Some(num_threads - 1)).unwrap();
-    let scenes: [(_, fn() -> PhysicsSystem); 2] = [("helloWorld", hello_world), ("pile", pile)];
+    let scenes: [(_, fn() -> PhysicsSystem); 3] =
+        [("helloWorld", hello_world), ("pile", pile), ("constraints", constraints)];
     scenes.map(|(name, scene)| {
         let system = scene();
         system.optimize_broad_phase().unwrap();
         for _ in 0..600 {
             assert_eq!(system.update(1.0 / 60.0, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
         }
-        let mut state = StateRecorder::default();
-        system.save_state(&mut state, EStateRecorderState::ALL, None).unwrap();
-        (name, hash_bytes(state.get_data(), 0xcbf2_9ce4_8422_2325))
+        (name, state_hash(&system))
     })
+}
+
+fn state_hash(system: &PhysicsSystem) -> u64 {
+    let mut state = StateRecorder::default();
+    system.save_state(&mut state, EStateRecorderState::ALL, None).unwrap();
+    hash_bytes(state.get_data(), 0xcbf2_9ce4_8422_2325)
+}
+
+/// The hash of the constraints after 100 steps, 10 steps in which all sleep, and 100 steps.
+pub fn hash_after_sleep() -> u64 {
+    let pool = JobSystemThreadPool::new(Some(0)).unwrap();
+    let system = constraints();
+    system.optimize_broad_phase().unwrap();
+    let update = |num_steps| {
+        for _ in 0..num_steps {
+            assert_eq!(system.update(1.0 / 60.0, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
+        }
+    };
+    update(100);
+    let mut ids = system.get_active_bodies(EBodyType::RigidBody);
+    rustyjolt::core::quick_sort(&mut ids, |a, b| a < b);
+    ids.iter().for_each(|&id| system.get_body_interface().deactivate_body(id));
+    update(10);
+    ids.iter().for_each(|&id| system.get_body_interface().activate_body(id));
+    update(100);
+    state_hash(&system)
 }
 
 /// The hash of the bytes of `World::active_bodies` for the pile after 100 steps. The upper half of the IDs is not in it,
