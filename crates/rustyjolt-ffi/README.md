@@ -1,6 +1,6 @@
 # rustyjolt-ffi
 
-The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Swift, and Kotlin on the JVM, are tested. Kotlin is experimental, and on Android it is not tested yet.
+The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Swift, and Kotlin on the JVM, are tested. Kotlin is experimental. On Android it is tested in an emulator with x86-64, not on an arm64 device.
 
 It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Hair is not there yet.
 
@@ -185,6 +185,7 @@ try world.step(deltaTime: deltaTime)
 - A character keeps its `World`. For equal runs, make and update the characters in the same order. `state_hash` of the world does not have a `CharacterVirtual`, which has its own. That one can differ between processors while the character stands on something so thin that `ground.normal` is 0.
 - There is no listener for the contacts of a character: `contacts` gives those at the end of the update. After `set_shape` and `set_position_and_rotation` it has no sensors until the next update.
 - After a step up or down in a sensor, `ground.body` can be the sensor until the next update.
+- As in Jolt, a `CharacterVirtual` that touches a soft body with a pinned vertex (mass 0) can make NaN, if its velocity against the soft body is exactly 0. This is extremely rare.
 - `set_ignored_bodies` is for a body that the character carries. It is not possible yet to change `up` or `max_strength`.
 
 ## Soft bodies
@@ -285,7 +286,7 @@ What `add_constraint` refuses, and why:
 
 Only for decisions inside the step: refuse a contact, or change its friction, bounce, masses or surface velocity. `set_contact_listener` takes the object layers that need it, and all other contacts do not call it.
 
-- Several threads call it at the same time, and the step waits. A call costs about 5 µs in Swift and 14 µs in Kotlin, so 1000 contacts cost some ms.
+- Several threads call it at the same time, and the step waits. A call costs about 5 µs in Swift and 12 µs in Kotlin, so 1000 contacts cost some ms.
 - It must not use a `World`: that gives `Busy`.
 - **It must not wait for another thread that uses the same `World`. Then the step never ends, and nothing can find it.**
 - For equal runs it must give the same answer for the same contact.
@@ -297,10 +298,7 @@ Only for decisions inside the step: refuse a contact, or change its friction, bo
 
 ## Kotlin
 
-**This is experimental. Do not use it in a product yet:** UniFFI 0.32 can read memory that is already free, and then the program crashes or damages its data. There are two ways:
-
-- The garbage collector can free an object while it is an argument or in a record that is an argument, if nothing uses the object later. `BodySettings(Shape.sphere(0.5f), ...)` has this problem ([issue 3103](https://github.com/mozilla/uniffi-rs/issues/3103), corrected in UniFFI 0.33). Keep the object and use it after the call, as `use` does in the example below.
-- Never give a closed object to a function or a record. There is no check ([issue 3034](https://github.com/mozilla/uniffi-rs/issues/3034), also in 0.33). `destroy` of a record closes the objects in it, also when other records use them.
+**This is experimental**, because one mistake can crash the program or damage its data: never give a closed object to a function or a record. UniFFI 0.33 does not check it ([issue 3034](https://github.com/mozilla/uniffi-rs/issues/3034)). `destroy` of a record closes the objects in it, also when other records use them.
 
 The program needs three things: the library, which is `librustyjolt_ffi.so` on Linux, the generated `rustyjolt.kt` with `arrays.kt`, and the jar of [JNA](https://github.com/java-native-access/jna) 5.12 or newer. [kotlin/test.sh](kotlin/test.sh) shows the commands.
 
@@ -317,9 +315,25 @@ World(settings).use { world ->
 
 - `close` frees an object, and `use` calls it. Without it the garbage collector does this, but it does not know how large a `World` is. A function of a closed object gives an `IllegalStateException`. A `Shape` can be closed when the bodies have it.
 - The errors are the classes of `JoltException`.
-- A call costs about 10 µs: 1000 `bodyState` take 9 ms, and `activeBodyEntries` for 1000 bodies 0.3 ms. So use the arrays.
-- Without `arrays.kt`: an array that you give is a direct `ByteBuffer`, little endian, with its position at 0. With another position UniFFI 0.32 reads the wrong bytes. Call `Reference.reachabilityFence(buffer)` after the function, or the garbage collector can free the buffer too early. An array that you get is a `ByteArray`.
-- A contact listener can throw an `Exception`, which gives `JoltException.Callback`. It must not throw an `Error`, such as that of `TODO()`: UniFFI does not catch it, and then `validate` refuses the contact without an error of `step`. After one in `adjust`, `step` gives an error that does not name it.
+- On the JVM a call costs 0.4 µs with only numbers, and 3 to 30 µs with records: 1000 `bodyState` take 3 ms, and `activeBodyEntries` for 1000 bodies 0.2 ms. So use the arrays.
+- Without `arrays.kt`: an array that you give is a direct `ByteBuffer`, little endian, from its position to its limit. Call `Reference.reachabilityFence(buffer)` after the function, or the garbage collector can free the buffer too early. An array that you get is a `ByteArray`.
+- What a contact listener throws gives `JoltException.Callback`.
+
+### Android
+
+[android/build.sh](android/build.sh) writes an AAR for `arm64-v8a` and `x86_64` into `target/android/maven`, with the library, `rustyjolt.kt`, `arrays.kt` and the rules for R8. The texts of the licences are in `target/android`. Nothing is published. It needs Linux with the Android SDK and NDK. In the project of your app:
+
+```kotlin
+// settings.gradle.kts, in dependencyResolutionManagement
+repositories { google(); mavenCentral(); maven("<RustyJolt>/target/android/maven") }
+// build.gradle.kts of the app
+dependencies { implementation("rustyjolt:rustyjolt:0.0.0") }
+```
+
+- The lowest version is Android 9 (API 28), because older ones do not have `Reference.reachabilityFence`.
+- [android/test.sh](android/test.sh) runs the scenes of `kotlin/main.kt` in an app with this AAR and compares their hashes with Rust. It needs a running emulator or device.
+- With `--features double-precision` both scripts use double precision.
+- In the emulator, 1000 `bodyState` take 3 to 5 ms in a release build. A debug build is slower.
 
 ## `unsafe`
 
@@ -330,6 +344,6 @@ RustyJolt has no `unsafe` code of its own, and `forbid(unsafe_code)` is on in th
 This crate is MIT. UniFFI has the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/) (MPL-2.0), and its code is in the library that you build. In short, and not as legal advice:
 
 - Your own code can keep its licence, also when it is closed.
-- When you give the library or an app with it to others, tell them that it has UniFFI under MPL-2.0, and where its source is: <https://github.com/mozilla/uniffi-rs>, version 0.32.2. The notice file of your app is the place for this, next to the MIT texts of RustyJolt and the licences of the other crates.
+- When you give the library or an app with it to others, tell them that it has UniFFI under MPL-2.0, and where its source is: <https://github.com/mozilla/uniffi-rs>, version 0.33.0. The notice file of your app is the place for this, next to the MIT texts of RustyJolt and the licences of the other crates.
 - When you change the files of UniFFI itself, publish the changed files under MPL-2.0. RustyJolt does not change them.
 - With Kotlin your program also has JNA, which has the licences LGPL-2.1-or-later and Apache-2.0: you can select one.

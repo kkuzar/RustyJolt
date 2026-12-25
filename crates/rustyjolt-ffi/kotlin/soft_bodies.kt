@@ -13,7 +13,7 @@ fun grid(n: Int, spacing: Float, firstMass: Float, mass: Float, constraints: Fac
         val below = i + n
         listOf(i, below, below + 1, i, below + 1, i + 1)
     }
-    return SoftBodySharedSettings.of(vertices, faces.toIntArray(), constraints = constraints).kept()
+    return SoftBodySharedSettings.of(vertices, faces.toIntArray(), constraints = constraints)
 }
 
 fun addSoftBodies(world: World): List<ULong> {
@@ -32,14 +32,14 @@ fun addSoftBodies(world: World): List<ULong> {
         corners, squares.flatMap { (a, b, c, d) -> listOf(a, b, c, a, c, d) }.toIntArray(),
         constraints = FaceConstraints(
             compliance = 1e-4f, shearCompliance = 1e-4f, bendType = BendType.NONE,
-            longRangeAttachment = LongRangeAttachment.NONE)).kept()
+            longRangeAttachment = LongRangeAttachment.NONE))
 
     val rope = SoftBodySharedSettings.of(
         List(12) { MassPoint(vec(x = 0.25 * it), if (it == 0) 0f else 0.5f) },
-        edges = List(11) { SoftBodyEdge(it, it + 1, 1e-5f) }).kept()
+        edges = List(11) { SoftBodyEdge(it, it + 1, 1e-5f) })
     val tetrahedron = SoftBodySharedSettings.of(
         listOf(vec(), vec(x = 1), vec(y = 1), vec(z = 1)).map { MassPoint(it, 1f) },
-        edges = List(3) { SoftBodyEdge(0, it + 1, 1e-3f) }, volumes = listOf(SoftBodyVolume(0, 1, 2, 3, 1e-4f))).kept()
+        edges = List(3) { SoftBodyEdge(0, it + 1, 1e-3f) }, volumes = listOf(SoftBodyVolume(0, 1, 2, 3, 1e-4f)))
 
     return listOf(
         SoftBodySettings(
@@ -50,7 +50,7 @@ fun addSoftBodies(world: World): List<ULong> {
         SoftBodySettings(
             ball, objectLayer = 1u, position = place(-5, 2), numIterations = 8u, restitution = 0.5f, pressure = 250f),
         SoftBodySettings(
-            SoftBodySharedSettings.cube(gridSize = 4u, gridSpacing = 0.25f).kept(), objectLayer = 1u,
+            SoftBodySharedSettings.cube(gridSize = 4u, gridSpacing = 0.25f), objectLayer = 1u,
             position = place(-5, 4, 0.25), gravityFactor = 1.25f, facesDoubleSided = true),
         SoftBodySettings(rope, objectLayer = 1u, position = place(0, 4, 5)),
         SoftBodySettings(tetrahedron, objectLayer = 1u, position = place(-10, 2)),
@@ -61,7 +61,7 @@ fun testSoftBodies() {
     for (numThreads in listOf(1u, 4u)) {
         val world = makeWorld(numThreads, floorSize = 50f)
         val sphere = world.createBody(BodySettings(
-            Shape.sphere(1f).kept(), MotionType.STATIC, objectLayer = 0u, position = place(y = 1)))
+            Shape.sphere(1f), MotionType.STATIC, objectLayer = 0u, position = place(y = 1)))
         world.addBody(sphere, activate = false)
         val ids = addSoftBodies(world)
         world.optimizeBroadPhase()
@@ -85,6 +85,6 @@ fun testSoftBodies() {
         world.close()
     }
     isInvalid("an edge without a length") {
-        SoftBodySharedSettings.of(List(2) { MassPoint(vec(), 1f) }, edges = listOf(SoftBodyEdge(0, 1, 0f))).kept()
+        SoftBodySharedSettings.of(List(2) { MassPoint(vec(), 1f) }, edges = listOf(SoftBodyEdge(0, 1, 0f)))
     }
 }

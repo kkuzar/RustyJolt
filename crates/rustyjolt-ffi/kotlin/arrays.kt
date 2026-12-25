@@ -62,7 +62,7 @@ private inline fun <R> withBuffers(vararg buffers: ByteBuffer, call: () -> R): R
     Reference.reachabilityFence(buffers)
 }
 
-/** The buffer must be direct. UniFFI 0.32 reads `remaining()` bytes from its start, so its position must be 0. */
+/** The native code reads only a direct buffer, from its position to its limit. */
 private fun <T> List<T>.bytes(size: Int, write: ByteBuffer.(T) -> Unit): ByteBuffer {
     val buffer = ByteBuffer.allocateDirect(this.size * size).order(ByteOrder.LITTLE_ENDIAN)
     for (entry in this) buffer.write(entry)
