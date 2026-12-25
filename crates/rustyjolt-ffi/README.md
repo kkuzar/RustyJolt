@@ -40,7 +40,7 @@ A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a
 | `TooManyBodies` | `max_bodies` is reached, or the broad phase is full |
 | `StepIncomplete` | The step is done, but `max_body_pairs` or `max_contact_constraints` was too low |
 | `Busy` | A contact listener used a `World` |
-| `Callback` | The step is done, but the contact listener gave an error or a wrong number |
+| `Callback` | The step is done, but the contact listener gave an error or a wrong answer. It also has the flags of `StepIncomplete`, or 0 |
 | `System` | The system gave no thread |
 
 ## Arrays
@@ -55,13 +55,17 @@ For many bodies use one call with an array, not one call for each body. An array
 | `set_velocities` | ID, linear velocity, angular velocity | 32 |
 | `add_forces` | ID, force | 20 |
 
-`create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes.
+`create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
 In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays.
 
 ## Events
 
-`take_events` gives what happened since the last call: contacts added and removed, bodies that woke up or went to sleep, and with `persisted_events` also contacts that stay. The list is sorted by kind, IDs and sub shapes, so it is equal with each number of threads. Call it after each step: the next step drops the events of the last one.
+`take_events` gives what happened since the last call: contacts added and removed, bodies that woke up or went to sleep, and with `persisted_events` also contacts that stay. The list has the contacts first and then the bodies, sorted by IDs and sub shapes. The events of one contact or one body are in the order in which they happened. So the list is equal with each number of threads.
+
+- Call it after each step: the next step drops the events of the last one.
+- It does not wait for a step in another thread, and then gives only a part of its events.
+- An event can name a body that was destroyed after it.
 
 ## Contact listener
 
@@ -71,7 +75,10 @@ Only for decisions inside the step: refuse a contact, or change its friction, bo
 - It must not use a `World`: that gives `Busy`.
 - **It must not wait for another thread that uses the same `World`. Then the step never ends, and nothing can find it.**
 - For equal runs it must give the same answer for the same contact.
-- After an error or a wrong number the contact gets the normal settings. The step goes on, and at its end `step` gives `Callback` with the first error.
+- After an error or a wrong answer the contact gets the normal settings. The step goes on, and at its end `step` gives `Callback` with one of the errors. With several threads this can be another one in each run.
+- A mass scale of 0, an infinite mass, is an error. In Jolt it is allowed if a pair of bodies always gets the same scales. But when a listener changes its answer, a small body between two large ones can get an infinite velocity, and we cannot check that. Use 0.1 for the heavy body and 10 for the other one: then it is 100 times heavier in this contact.
+- It can make a contact a sensor, but it cannot make a sensor collide.
+- `set_contact_listener` does not wait for a step in another thread, which can still call the old listener.
 - A listener that keeps the `World` is never freed. Remove it at the end with an empty `set_contact_listener`.
 
 ## `unsafe`

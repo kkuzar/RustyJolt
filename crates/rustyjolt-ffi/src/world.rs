@@ -214,11 +214,11 @@ impl World {
         }
         let system = self.system()?;
         self.events.begin_step();
-        let result = system.update(delta_time, collision_steps, &self.jobs);
-        self.events.end_step()?;
-        match result {
-            EPhysicsUpdateError::NONE => Ok(()),
-            EPhysicsUpdateError(flags) => Err(JoltError::StepIncomplete { flags }),
+        let EPhysicsUpdateError(flags) = system.update(delta_time, collision_steps, &self.jobs);
+        match self.events.end_step() {
+            Some(text) => Err(JoltError::Callback { text, flags }),
+            None if flags != 0 => Err(JoltError::StepIncomplete { flags }),
+            None => Ok(()),
         }
     }
 
@@ -344,16 +344,18 @@ impl World {
         })
     }
 
-    /// What happened since the last call: contacts and bodies that woke up or went to sleep. The order is by kind, IDs and
-    /// sub shapes, and is the same with each number of threads. Call it after each step: the next step drops the events of
-    /// the last one.
+    /// What happened since the last call: contacts, then bodies that woke up or went to sleep. The order is by IDs and sub
+    /// shapes, and the events of one contact or one body are in the order in which they happened. It is the same with each
+    /// number of threads. An event can name a body that was destroyed after it. Call it after each step: the next step
+    /// drops the events of the last one. It does not wait for a step in another thread, and then gives only a part.
     pub fn take_events(&self) -> Result<Vec<Event>> {
         self.system()?;
         Ok(self.events.take())
     }
 
     /// Sets the listener for contacts where at least one body is in one of these object layers. Without a listener the old
-    /// one is removed. A listener that keeps this `World` alive is never freed: remove it at the end.
+    /// one is removed. A listener that keeps this `World` alive is never freed: remove it at the end. It does not wait for
+    /// a step in another thread, which can still call the old one.
     #[uniffi::method(default(object_layers = []))]
     pub fn set_contact_listener(
         &self,

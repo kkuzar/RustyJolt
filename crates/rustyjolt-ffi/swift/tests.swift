@@ -120,7 +120,7 @@ func testListener() throws {
         for _ in 0..<100 {
             do {
                 try world.step(deltaTime: 1.0 / 60.0)
-            } catch JoltError.Callback(let text) {
+            } catch JoltError.Callback(let text, _) {
                 errors.append(text)
             }
         }
