@@ -264,7 +264,10 @@ fn corners_of_the_limits() {
                 for id in ids.into_iter().flatten() {
                     // Powers of 2, from above the limit to the greatest force and impulse that are allowed
                     let pushes =
-                        || (80..=157).rev().map(|i| f32::from_bits(i << 23) * sign(4)).map(|f| vec3(f, -f.abs(), f));
+                        || (80..=175).rev().map(|i| f32::from_bits(i << 23) * sign(4)).map(|f| vec3(f, -f.abs(), f));
+                    let too_much = pushes().next().unwrap();
+                    let is_refused = world.add_force(id, too_much).is_err() && world.add_impulse(id, too_much).is_err();
+                    assert!(is_refused || Some(id) == ids[2], "only the kinematic body has no limit");
                     assert!(pushes().any(|f| world.add_force(id, f).is_ok()));
                     assert!(pushes().any(|f| world.add_impulse(id, f).is_ok()));
                 }

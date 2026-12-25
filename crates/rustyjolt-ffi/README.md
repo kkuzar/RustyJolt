@@ -27,6 +27,8 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Length of a dynamic rod | about 1000 times its thickness |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
 
+A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
+
 ## `unsafe`
 
 RustyJolt has no `unsafe` code of its own, and `forbid(unsafe_code)` is on in this crate too. But the macros of UniFFI write `unsafe` code into this crate, because no other language can call Rust without it. The compiler does not report code of such macros. So for this crate, and only for this one, you also trust UniFFI. The physics crates do not use it.
