@@ -21,32 +21,32 @@ fun testMesh(): Shape {
             }
         }
     }
-    return Shape.mesh(vertices, indices.toIntArray())
+    return Shape.mesh(vertices, indices.toIntArray()).kept()
 }
 
 fun testShapesOfBodies(): List<Shape> {
     val hull = Shape.convexHull(listOf(
         vec(x = -0.5), vec(x = 0.5), vec(y = -0.75), vec(y = 0.75), vec(z = -0.5), vec(z = 0.5),
-        vec(0.375, 0.375, 0.375)))
-    val box = Shape.box(vec(0.5, 0.25, 0.375))
-    val capsule = Shape.capsule(0.5f, 0.25f)
-    val cylinder = Shape.cylinder(0.5f, 0.25f)
+        vec(0.375, 0.375, 0.375))).kept()
+    val box = Shape.box(vec(0.5, 0.25, 0.375)).kept()
+    val capsule = Shape.capsule(0.5f, 0.25f).kept()
+    val cylinder = Shape.cylinder(0.5f, 0.25f).kept()
     return listOf(
-        Shape.sphere(0.5f),
+        Shape.sphere(0.5f).kept(),
         box,
         capsule,
         cylinder,
-        Shape.taperedCapsule(0.5f, topRadius = 0.25f, bottomRadius = 0.375f),
-        Shape.taperedCylinder(0.5f, topRadius = 0.25f, bottomRadius = 0.5f),
-        Shape.taperedCylinder(0.5f, topRadius = 0f, bottomRadius = 0.5f),
+        Shape.taperedCapsule(0.5f, topRadius = 0.25f, bottomRadius = 0.375f).kept(),
+        Shape.taperedCylinder(0.5f, topRadius = 0.25f, bottomRadius = 0.5f).kept(),
+        Shape.taperedCylinder(0.5f, topRadius = 0f, bottomRadius = 0.5f).kept(),
         hull,
         Shape.compound(listOf(
-            ChildShape(Shape.box(vec(0.5, 0.125, 0.125))),
-            ChildShape(Shape.sphere(0.25f), position = vec(0.5, 0.25)),
-            ChildShape(cylinder, position = vec(x = -0.5), rotation = rotated))),
-        Shape.scaled(hull, vec(1, -1.5, 0.5)),
-        Shape.moved(capsule, position = vec(x = 0.25), rotation = rotated),
-        Shape.offsetCenterOfMass(box, vec(y = -0.125)),
+            ChildShape(Shape.box(vec(0.5, 0.125, 0.125)).kept()),
+            ChildShape(Shape.sphere(0.25f).kept(), position = vec(0.5, 0.25)),
+            ChildShape(cylinder, position = vec(x = -0.5), rotation = rotated))).kept(),
+        Shape.scaled(hull, vec(1, -1.5, 0.5)).kept(),
+        Shape.moved(capsule, position = vec(x = 0.25), rotation = rotated).kept(),
+        Shape.offsetCenterOfMass(box, vec(y = -0.125)).kept(),
     )
 }
 
@@ -59,10 +59,10 @@ fun shapeScene(numThreads: UInt): World {
     val samples = FloatArray(256) { (3 * (it % 16) + 5 * (it / 16)) % 4 * 0.25f }
     samples[3 * 16 + 3] = Float.MAX_VALUE
     ground(testMesh(), 0)
-    ground(Shape.heightField(16u, samples, offset = vec(-8, 0, -8), scale = vec(1, 1, 1)), 30)
-    ground(Shape.plane(vec(y = 1), halfExtent = 12f), -30)
+    ground(Shape.heightField(16u, samples, offset = vec(-8, 0, -8), scale = vec(1, 1, 1)).kept(), 30)
+    ground(Shape.plane(vec(y = 1), halfExtent = 12f).kept(), -30)
     val triangle = world.createBody(BodySettings(
-        Shape.triangle(vec(x = -2, z = -2), vec(x = -2, z = 2), vec(x = 2)), MotionType.KINEMATIC, objectLayer = 1u,
+        Shape.triangle(vec(x = -2, z = -2), vec(x = -2, z = 2), vec(x = 2)).kept(), MotionType.KINEMATIC, objectLayer = 1u,
         position = place(y = 3)))
     world.addBody(triangle)
     world.setVelocity(triangle, linear = vec(x = 0.25), angular = vec())
@@ -118,7 +118,7 @@ fun testShapes() {
             val hit = entry ?: RayEntry(0u, 0u, 0f, vec())
             rays.add(hit.id.toUInt(), hit.subShape, hit.fraction, hit.normal.x, hit.normal.y, hit.normal.z)
             val one = world.castRay(ray.origin, ray.direction)
-            check((one?.id ?: 0uL) == hit.id && (one?.fraction ?: 0f) == hit.fraction) { "castRays and castRay" }
+            check(one?.id == entry?.id && one?.fraction == entry?.fraction) { "castRays and castRay" }
         }
         val shape = testShapesOfBodies()[8]
         for (i in 0..<64) {
@@ -146,8 +146,8 @@ fun testShapes() {
     val mesh = testMesh()
     val saved = mesh.save()
     check(Shape.load(saved).save().contentEquals(saved)) { "save and load" }
-    isInvalid("damaged") { Shape.load(saved.copyOf(saved.size - 1)) }
-    isInvalid("an index") { Shape.mesh(listOf(vec(), vec(x = 1), vec(y = 1)), intArrayOf(0, 1, 3)) }
+    isInvalid("damaged") { Shape.load(saved.copyOf(saved.size - 1)).kept() }
+    isInvalid("an index") { Shape.mesh(listOf(vec(), vec(x = 1), vec(y = 1)), intArrayOf(0, 1, 3)).kept() }
     isInvalid("a dynamic mesh") { add(makeWorld(1u, floorSize = 10f), mesh, place()) }
 }
 

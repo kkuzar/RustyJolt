@@ -170,7 +170,7 @@ fun time(runs: Int = 200, body: () -> Unit): Double =
 /** Only prints: the times depend on the machine. */
 fun printTimes() {
     val world = makeWorld(1u, floorSize = 100f)
-    val shape = Shape.sphere(0.5f)
+    val shape = Shape.sphere(0.5f).kept()
     val ids = world.createAndAddBodies(List(1000) {
         BodySettings(
             shape, MotionType.DYNAMIC, objectLayer = 1u, position = place(it % 32 * 2, 0.49, it / 32 * 2),
