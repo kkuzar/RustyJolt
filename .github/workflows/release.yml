@@ -1,0 +1,79 @@
+name: Release
+
+# Attaches the libraries of crates/rustyjolt-ffi to the release of a tag, see crates/rustyjolt-ffi/release.sh.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag, for example v0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+# No cache of Rust: a release is built from the source only.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: linux-x86_64, os: ubuntu-24.04 }
+          - { build: linux-aarch64, os: ubuntu-24.04-arm }
+          - { build: macos-aarch64, os: macos-26 }
+          - { build: macos-x86_64, os: macos-26 } # Cross-compiled, never run
+          - { build: windows-x86_64, os: windows-2025 }
+          - { build: swift, os: macos-26 }
+          - { build: android, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      # With CRLF, bash cannot run the scripts
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "refs/tags/${{ env.TAG }}", persist-credentials: false }
+      - name: Check the version and build
+        shell: bash
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          crates/rustyjolt-ffi/release.sh check "$TAG"
+          crates/rustyjolt-ffi/release.sh "$BUILD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.build }}
+          path: target/release-files/*
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: files, merge-multiple: true }
+      - name: Attach to the release
+        working-directory: files
+        run: |
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --title "RustyJolt ${TAG#v}" --generate-notes
+          gh release upload "$TAG" --clobber -- *
