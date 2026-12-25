@@ -10,7 +10,8 @@ use rustyjolt::math::{Quat, RVec3, Vec3};
 use rustyjolt::physics::*;
 use std::sync::Arc;
 
-fn world(floor_size: f32) -> PhysicsSystem {
+/// A world with a floor of `floor_size`.
+pub fn world(floor_size: f32) -> PhysicsSystem {
     let (still, moving) = (ObjectLayer(0), ObjectLayer(1));
     let mut layers = BroadPhaseLayerInterfaceTable::new(2, 2);
     layers.map_object_to_broad_phase_layer(moving, BroadPhaseLayer(1));
@@ -35,7 +36,8 @@ fn world(floor_size: f32) -> PhysicsSystem {
     system
 }
 
-fn add(system: &PhysicsSystem, shape: &Shape, position: RVec3) -> BodyID {
+/// Adds a dynamic body.
+pub fn add(system: &PhysicsSystem, shape: &Shape, position: RVec3) -> BodyID {
     let body =
         BodyCreationSettings::new(shape.clone(), position, Quat::identity(), EMotionType::Dynamic, ObjectLayer(1));
     system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap()
