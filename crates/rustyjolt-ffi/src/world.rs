@@ -4,11 +4,13 @@
 
 //! The world and its bodies.
 
+use crate::events::{ContactListener, Event, Events, check_not_in_listener};
 use crate::types::*;
 use rustyjolt::core::{JobSystem, JobSystemThreadPool, hash_bytes};
+use rustyjolt::math;
 use rustyjolt::physics::*;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The seed of FNV-1a.
 const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
@@ -16,14 +18,16 @@ const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 /// The number of the next world. Not from `rustyjolt::core::sync`: a `static` cannot have an atomic of loom.
 static NEXT_WORLD: AtomicU32 = AtomicU32::new(1);
 
-/// Bodies that collide. All threads can use it at the same time. While a step runs, all calls wait, except `gravity` and
-/// `set_gravity`.
+/// Bodies that collide. All threads can use it at the same time. While a step runs, all calls wait, except `gravity`,
+/// `set_gravity`, `take_events` and `set_contact_listener`.
 ///
 /// The ID of a body has the number of its world, so another world does not know it. An ID names another body only after 256
 /// bodies had the same place. Do not save IDs: the next run or world gives others.
 #[derive(uniffi::Object)]
 pub struct World {
-    system: PhysicsSystem,
+    /// Use [`World::system`].
+    engine: PhysicsSystem,
+    events: Arc<Events>,
     jobs: Arc<dyn JobSystem>,
     /// It has the threads.
     _pool: JobSystemThreadPool,
@@ -36,136 +40,66 @@ pub struct World {
 
 impl World {
     /// The ID in the engine, if a body of this world can have it: the highest bit is only for the broad phase.
-    fn body_id(&self, id: u64) -> Result<BodyID> {
+    pub(crate) fn body_id(&self, id: u64) -> Result<BodyID> {
         let is_valid = (id >> 32) as u32 == self.number && id as u32 & BodyID::BROAD_PHASE_BIT == 0;
         if is_valid { Ok(BodyID::new(id as u32)) } else { Err(JoltError::NoSuchBody) }
     }
 
-    /// Changes a body that exists.
-    fn change<R>(&self, id: u64, f: impl FnOnce(BodyInterface, BodyID) -> Result<R>) -> Result<R> {
-        let id = self.body_id(id)?;
-        let _changes = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.system.get_body_lock_interface().read(id).is_none() {
-            return Err(JoltError::NoSuchBody);
-        }
-        f(self.system.get_body_interface(), id)
+    /// The engine, but not in a contact listener.
+    pub(crate) fn system(&self) -> Result<&PhysicsSystem> {
+        check_not_in_listener()?;
+        Ok(&self.engine)
     }
 
-    /// Adds a force or an impulse. `old` has the forces that the next step already has.
-    fn push(
+    /// Changes bodies that exist. First it checks all of them, so an error changes nothing.
+    pub(crate) fn change<T>(
         &self,
-        id: u64,
-        push: Vec3,
-        old: impl FnOnce(BodyRef) -> rustyjolt::math::Vec3,
-        f: impl FnOnce(BodyInterface, BodyID, rustyjolt::math::Vec3),
+        changes: &[(u64, T)],
+        check: impl Fn(BodyRef, &T) -> Result<()>,
+        apply: impl Fn(BodyInterface, BodyID, &T) -> Result<()>,
     ) -> Result<()> {
-        let push = push.checked(f32::MAX.into(), "the force or impulse")?;
-        self.change(id, |bodies, id| {
-            let lock = self.system.get_body_lock_interface().read(id).ok_or(JoltError::NoSuchBody)?;
-            let body = lock.body();
+        let system = self.system()?;
+        let ids = changes.iter().map(|&(id, _)| self.body_id(id)).collect::<Result<Vec<_>>>()?;
+        let _changes = self.lock_changes();
+        let lock = system.get_body_lock_interface().read_multi(&ids);
+        for (i, (_, change)) in changes.iter().enumerate() {
+            check(lock.body(i).ok_or(JoltError::NoSuchBody)?, change)?;
+        }
+        drop(lock);
+        changes.iter().zip(ids).try_for_each(|((_, change), id)| apply(system.get_body_interface(), id, change))
+    }
+
+    pub(crate) fn lock_changes(&self) -> MutexGuard<'_, ()> {
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds forces or impulses. `old` has the forces that the next step already has.
+    pub(crate) fn push(
+        &self,
+        pushes: &[(u64, math::Vec3)],
+        old: impl Fn(BodyRef) -> math::Vec3,
+        f: impl Fn(BodyInterface, BodyID, math::Vec3),
+    ) -> Result<()> {
+        let check = |body: BodyRef, &push: &math::Vec3| {
             if body.is_dynamic() {
                 let change = (old(body) + push) * body.get_inverse_mass();
                 Vec3::from(change).checked(MAX_SPEED, "the sum of the forces or the impulse, divided by the mass")?;
             }
-            drop(lock);
+            Ok(())
+        };
+        self.change(pushes, check, |bodies, id, &push| {
             f(bodies, id, push);
             Ok(())
         })
     }
-}
 
-fn activation(activate: bool) -> EActivation {
-    if activate { EActivation::Activate } else { EActivation::DontActivate }
-}
-
-#[uniffi::export]
-impl World {
-    /// An empty world with the gravity of the earth.
-    #[uniffi::constructor]
-    pub fn new(settings: WorldSettings) -> Result<Self> {
-        let layers = &settings.broad_phase_layers;
-        let num_layers = layers.len() as u32;
-        check((1..=1024).contains(&layers.len()), "broad_phase_layers has 0 or more than 1024 layers")?;
-        check(layers.iter().all(|&l| l < 254), "a broad phase layer is above 253")?;
-        check(settings.num_threads <= 64, "num_threads is above 64")?;
-        check((1..=1_000_000).contains(&settings.max_bodies), "max_bodies is 0 or above 1000000")?;
-        check(settings.max_body_pairs <= 1_000_000, "max_body_pairs is above 1000000")?;
-        check(settings.max_contact_constraints <= 250_000, "max_contact_constraints is above 250000")?;
-
-        let num_broad_phase_layers = layers.iter().fold(0, |n, &l| n.max(u32::from(l) + 1));
-        let mut interface = BroadPhaseLayerInterfaceTable::new(num_layers, num_broad_phase_layers);
-        for (&broad_phase_layer, layer) in layers.iter().zip(0..) {
-            interface.map_object_to_broad_phase_layer(ObjectLayer(layer), BroadPhaseLayer(broad_phase_layer as u8));
-        }
-        let mut pairs = ObjectLayerPairFilterTable::new(num_layers);
-        for &LayerPair { layer1, layer2 } in &settings.colliding_layers {
-            check(u32::from(layer1.max(layer2)) < num_layers, "colliding_layers has a layer that does not exist")?;
-            pairs.enable_collision(ObjectLayer(layer1), ObjectLayer(layer2));
-        }
-        let filter = ObjectVsBroadPhaseLayerFilterTable::new(&interface, num_broad_phase_layers, &pairs, num_layers);
-
-        let system = PhysicsSystem::new(PhysicsSystemSettings {
-            max_bodies: settings.max_bodies,
-            num_body_mutexes: 0,
-            max_body_pairs: settings.max_body_pairs,
-            max_contact_constraints: settings.max_contact_constraints,
-            broad_phase_layer_interface: Arc::new(interface),
-            object_vs_broad_phase_layer_filter: Arc::new(filter),
-            object_layer_pair_filter: Arc::new(pairs),
-        })
-        .map_err(invalid)?;
-        // The thread that calls `step` works too
-        let pool = JobSystemThreadPool::new(settings.num_threads.checked_sub(1).map(|n| n as usize))?;
-        Ok(Self {
-            system,
-            jobs: pool.job_system(),
-            _pool: pool,
-            number: NEXT_WORLD.fetch_add(1, Ordering::Relaxed),
-            num_object_layers: layers.len(),
-            changes: Mutex::default(),
-        })
+    pub(crate) fn push_forces(&self, forces: &[(u64, math::Vec3)]) -> Result<()> {
+        let add = |bodies: BodyInterface, id, force| bodies.add_force(id, force, EActivation::Activate);
+        self.push(forces, |body| body.get_accumulated_force(), add)
     }
 
-    /// Simulates `delta_time` seconds, at most 1, in 1 to 64 equal steps. Use one for each 1/60 of a second. A step has at
-    /// least 1e-6 seconds; a `delta_time` of 0 moves nothing.
-    #[uniffi::method(default(collision_steps = 1))]
-    pub fn step(&self, delta_time: f32, collision_steps: u32) -> Result<()> {
-        check((1..=64).contains(&collision_steps), "collision_steps is not from 1 to 64")?;
-        if delta_time != 0.0 {
-            check_range(delta_time, 1.0e-6 * collision_steps as f32..=1.0, "delta_time")?;
-        }
-        match self.system.update(delta_time, collision_steps, &self.jobs) {
-            EPhysicsUpdateError::NONE => Ok(()),
-            EPhysicsUpdateError(flags) => Err(JoltError::StepIncomplete { flags }),
-        }
-    }
-
-    /// Makes the search for collisions faster after many bodies were added. It is slow: not for each step.
-    pub fn optimize_broad_phase(&self) -> Result<()> {
-        self.system.optimize_broad_phase().map_err(|_| JoltError::TooManyBodies)
-    }
-
-    /// In m/s².
-    pub fn gravity(&self) -> Result<Vec3> {
-        Ok(self.system.get_gravity().into())
-    }
-
-    /// In m/s², at most 1e5. Bodies that sleep do not wake up.
-    pub fn set_gravity(&self, gravity: Vec3) -> Result<()> {
-        self.system.set_gravity(gravity.checked(MAX_SPEED, "gravity")?);
-        Ok(())
-    }
-
-    /// A number for the whole state of the simulation. The same calls give the same number on each system and with each
-    /// number of threads.
-    pub fn state_hash(&self) -> Result<u64> {
-        let mut recorder = StateRecorder::default();
-        self.system.save_state(&mut recorder, EStateRecorderState::ALL, None)?;
-        Ok(hash_bytes(recorder.get_data(), HASH_SEED))
-    }
-
-    /// Creates a body and returns its ID. It is not in the world before [`Self::add_body`].
-    pub fn create_body(&self, settings: BodySettings) -> Result<u64> {
+    /// Checks the settings of a new body, and gives its velocities.
+    pub(crate) fn check_body(&self, settings: BodySettings) -> Result<(BodyCreationSettings, [math::Vec3; 2])> {
         check(usize::from(settings.object_layer) < self.num_object_layers, "the object layer does not exist")?;
         let mut body = BodyCreationSettings::new(
             settings.shape.0.clone(),
@@ -190,26 +124,147 @@ impl World {
             let is_rod = [x, y, z].iter().any(|i| i * MAX_INERTIA_RATIO < x + y + z);
             check(!is_rod, "a dynamic body is about 1000 times longer than thick")?;
         }
-        let bodies = self.system.get_body_interface();
-        let id = bodies.create_body(&body)?;
+        Ok((body, [linear_velocity, angular_velocity]))
+    }
+
+    pub(crate) fn new_body(&self, body: &(BodyCreationSettings, [math::Vec3; 2])) -> Result<BodyID> {
+        let bodies = self.system()?.get_body_interface();
+        let id = bodies.create_body(&body.0)?;
         // Not in the settings: they do not lower the velocity of a kinematic body to its maximum
-        bodies.set_linear_and_angular_velocity(id, linear_velocity, angular_velocity);
-        Ok(u64::from(self.number) << 32 | u64::from(id.get_index_and_sequence_number()))
+        bodies.set_linear_and_angular_velocity(id, body.1[0], body.1[1]);
+        Ok(id)
+    }
+
+    /// The opposite of [`body_id`](Self::body_id).
+    pub(crate) fn user_id(&self, id: BodyID) -> u64 {
+        u64::from(self.number) << 32 | u64::from(id.get_index_and_sequence_number())
+    }
+}
+
+/// For a change that is allowed for all bodies.
+pub(crate) fn any_body<T>(_: BodyRef, _: &T) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn activation(activate: bool) -> EActivation {
+    if activate { EActivation::Activate } else { EActivation::DontActivate }
+}
+
+#[uniffi::export]
+impl World {
+    /// An empty world with the gravity of the earth.
+    #[uniffi::constructor]
+    pub fn new(settings: WorldSettings) -> Result<Self> {
+        check_not_in_listener()?;
+        let layers = &settings.broad_phase_layers;
+        let num_layers = layers.len() as u32;
+        check((1..=1024).contains(&layers.len()), "broad_phase_layers has 0 or more than 1024 layers")?;
+        check(layers.iter().all(|&l| l < 254), "a broad phase layer is above 253")?;
+        check(settings.num_threads <= 64, "num_threads is above 64")?;
+        check((1..=1_000_000).contains(&settings.max_bodies), "max_bodies is 0 or above 1000000")?;
+        check(settings.max_body_pairs <= 1_000_000, "max_body_pairs is above 1000000")?;
+        check(settings.max_contact_constraints <= 250_000, "max_contact_constraints is above 250000")?;
+
+        let num_broad_phase_layers = layers.iter().fold(0, |n, &l| n.max(u32::from(l) + 1));
+        let mut interface = BroadPhaseLayerInterfaceTable::new(num_layers, num_broad_phase_layers);
+        for (&broad_phase_layer, layer) in layers.iter().zip(0..) {
+            interface.map_object_to_broad_phase_layer(ObjectLayer(layer), BroadPhaseLayer(broad_phase_layer as u8));
+        }
+        let mut pairs = ObjectLayerPairFilterTable::new(num_layers);
+        for &LayerPair { layer1, layer2 } in &settings.colliding_layers {
+            check(u32::from(layer1.max(layer2)) < num_layers, "colliding_layers has a layer that does not exist")?;
+            pairs.enable_collision(ObjectLayer(layer1), ObjectLayer(layer2));
+        }
+        let filter = ObjectVsBroadPhaseLayerFilterTable::new(&interface, num_broad_phase_layers, &pairs, num_layers);
+
+        let number = NEXT_WORLD.fetch_add(1, Ordering::Relaxed);
+        let events = Arc::new(Events::new(number, settings.persisted_events));
+        let engine = PhysicsSystem::new(PhysicsSystemSettings {
+            max_bodies: settings.max_bodies,
+            num_body_mutexes: 0,
+            max_body_pairs: settings.max_body_pairs,
+            max_contact_constraints: settings.max_contact_constraints,
+            broad_phase_layer_interface: Arc::new(interface),
+            object_vs_broad_phase_layer_filter: Arc::new(filter),
+            object_layer_pair_filter: Arc::new(pairs),
+        })
+        .map_err(invalid)?;
+        engine.set_contact_listener(Some(events.clone()));
+        engine.set_body_activation_listener(Some(events.clone()));
+        // The thread that calls `step` works too
+        let pool = JobSystemThreadPool::new(settings.num_threads.checked_sub(1).map(|n| n as usize))?;
+        Ok(Self {
+            engine,
+            events,
+            jobs: pool.job_system(),
+            _pool: pool,
+            number,
+            num_object_layers: layers.len(),
+            changes: Mutex::default(),
+        })
+    }
+
+    /// Simulates `delta_time` seconds, at most 1, in 1 to 64 equal steps. Use one for each 1/60 of a second. A step has at
+    /// least 1e-6 seconds; a `delta_time` of 0 moves nothing.
+    #[uniffi::method(default(collision_steps = 1))]
+    pub fn step(&self, delta_time: f32, collision_steps: u32) -> Result<()> {
+        check((1..=64).contains(&collision_steps), "collision_steps is not from 1 to 64")?;
+        if delta_time != 0.0 {
+            check_range(delta_time, 1.0e-6 * collision_steps as f32..=1.0, "delta_time")?;
+        }
+        let system = self.system()?;
+        self.events.begin_step();
+        let EPhysicsUpdateError(flags) = system.update(delta_time, collision_steps, &self.jobs);
+        match self.events.end_step() {
+            Some(text) => Err(JoltError::Callback { text, flags }),
+            None if flags != 0 => Err(JoltError::StepIncomplete { flags }),
+            None => Ok(()),
+        }
+    }
+
+    /// Makes the search for collisions faster after many bodies were added. It is slow: not for each step.
+    pub fn optimize_broad_phase(&self) -> Result<()> {
+        self.system()?.optimize_broad_phase().map_err(|_| JoltError::TooManyBodies)
+    }
+
+    /// In m/s².
+    pub fn gravity(&self) -> Result<Vec3> {
+        Ok(self.system()?.get_gravity().into())
+    }
+
+    /// In m/s², at most 1e5. Bodies that sleep do not wake up.
+    pub fn set_gravity(&self, gravity: Vec3) -> Result<()> {
+        self.system()?.set_gravity(gravity.checked(MAX_SPEED, "gravity")?);
+        Ok(())
+    }
+
+    /// A number for the whole state of the simulation. The same calls give the same number on each system and with each
+    /// number of threads.
+    pub fn state_hash(&self) -> Result<u64> {
+        let mut recorder = StateRecorder::default();
+        self.system()?.save_state(&mut recorder, EStateRecorderState::ALL, None)?;
+        Ok(hash_bytes(recorder.get_data(), HASH_SEED))
+    }
+
+    /// Creates a body and returns its ID. It is not in the world before [`Self::add_body`].
+    pub fn create_body(&self, settings: BodySettings) -> Result<u64> {
+        let body = self.check_body(settings)?;
+        Ok(self.user_id(self.new_body(&body)?))
     }
 
     /// Puts a body into the world.
     #[uniffi::method(default(activate = true))]
     pub fn add_body(&self, id: u64, activate: bool) -> Result<()> {
-        self.change(id, |bodies, id| {
-            check(!bodies.is_added(id), "the body is already in the world")?;
+        let is_free = |body: BodyRef, _: &()| check(!body.is_in_broad_phase(), "the body is already in the world");
+        self.change(&[(id, ())], is_free, |bodies, id, _| {
             bodies.add_body(id, activation(activate)).map_err(|_| JoltError::TooManyBodies)
         })
     }
 
     /// Takes a body out of the world. It keeps its ID and can come back.
     pub fn remove_body(&self, id: u64) -> Result<()> {
-        self.change(id, |bodies, id| {
-            check(bodies.is_added(id), "the body is not in the world")?;
+        let is_added = |body: BodyRef, _: &()| check(body.is_in_broad_phase(), "the body is not in the world");
+        self.change(&[(id, ())], is_added, |bodies, id, _| {
             bodies.remove_body(id);
             Ok(())
         })
@@ -217,8 +272,8 @@ impl World {
 
     /// Frees a body, which must not be in the world.
     pub fn destroy_body(&self, id: u64) -> Result<()> {
-        self.change(id, |bodies, id| {
-            check(!bodies.is_added(id), "remove the body from the world first")?;
+        let is_free = |body: BodyRef, _: &()| check(!body.is_in_broad_phase(), "remove the body from the world first");
+        self.change(&[(id, ())], is_free, |bodies, id, _| {
             bodies.destroy_body(id);
             Ok(())
         })
@@ -226,7 +281,7 @@ impl World {
 
     /// What the body is doing.
     pub fn body_state(&self, id: u64) -> Result<BodyState> {
-        let lock = self.system.get_body_lock_interface().read(self.body_id(id)?).ok_or(JoltError::NoSuchBody)?;
+        let lock = self.system()?.get_body_lock_interface().read(self.body_id(id)?).ok_or(JoltError::NoSuchBody)?;
         let body = lock.body();
         Ok(BodyState {
             position: body.get_position().into(),
@@ -243,7 +298,7 @@ impl World {
     #[uniffi::method(default(activate = true))]
     pub fn set_position_and_rotation(&self, id: u64, position: RVec3, rotation: Quat, activate: bool) -> Result<()> {
         let (position, rotation) = (position.checked("position")?, rotation.checked()?);
-        self.change(id, |bodies, id| {
+        self.change(&[(id, ())], any_body, |bodies, id, _| {
             bodies.set_position_and_rotation(id, position, rotation, activation(activate));
             Ok(())
         })
@@ -253,7 +308,7 @@ impl World {
     /// ignores it. A velocity that is not 0 wakes the body up.
     pub fn set_velocity(&self, id: u64, linear: Vec3, angular: Vec3) -> Result<()> {
         let (linear, angular) = (linear.checked(MAX_SPEED, "linear")?, angular.checked(MAX_SPEED, "angular")?);
-        self.change(id, |bodies, id| {
+        self.change(&[(id, ())], any_body, |bodies, id, _| {
             bodies.set_linear_and_angular_velocity(id, linear, angular);
             Ok(())
         })
@@ -262,19 +317,20 @@ impl World {
     /// Adds a force (N) at the center of mass for the next step in which the body moves, and wakes the body up. Only
     /// dynamic bodies use it. All forces of a step give at most 1e5 m/s².
     pub fn add_force(&self, id: u64, force: Vec3) -> Result<()> {
-        let add = |bodies: BodyInterface, id, force| bodies.add_force(id, force, EActivation::Activate);
-        self.push(id, force, |body| body.get_accumulated_force(), add)
+        let force = force.checked(f32::MAX.into(), "the force")?;
+        self.push_forces(&[(id, force)])
     }
 
     /// Changes the velocity at once by an impulse (N s) at the center of mass, and wakes the body up. Only dynamic bodies
     /// use it. It gives at most 1e5 m/s.
     pub fn add_impulse(&self, id: u64, impulse: Vec3) -> Result<()> {
-        self.push(id, impulse, |_| rustyjolt::math::Vec3::zero(), |bodies, id, impulse| bodies.add_impulse(id, impulse))
+        let impulse = impulse.checked(f32::MAX.into(), "the impulse")?;
+        self.push(&[(id, impulse)], |_| math::Vec3::zero(), |bodies, id, impulse| bodies.add_impulse(id, impulse))
     }
 
     /// Wakes a body up.
     pub fn activate_body(&self, id: u64) -> Result<()> {
-        self.change(id, |bodies, id| {
+        self.change(&[(id, ())], any_body, |bodies, id, _| {
             bodies.activate_body(id);
             Ok(())
         })
@@ -282,9 +338,36 @@ impl World {
 
     /// Stops a body and lets it sleep.
     pub fn deactivate_body(&self, id: u64) -> Result<()> {
-        self.change(id, |bodies, id| {
+        self.change(&[(id, ())], any_body, |bodies, id, _| {
             bodies.deactivate_body(id);
             Ok(())
         })
+    }
+
+    /// What happened since the last call: contacts, then bodies that woke up or went to sleep. The order is by IDs and sub
+    /// shapes, and the events of one contact or one body are in the order in which they happened. It is the same with each
+    /// number of threads. An event can name a body that does not exist any more. Call it after each step: the next step
+    /// drops the events of the last one. It does not wait for a step in another thread, and then gives only a part.
+    pub fn take_events(&self) -> Result<Vec<Event>> {
+        self.system()?;
+        Ok(self.events.take())
+    }
+
+    /// Sets the listener for contacts where at least one body is in one of these object layers. Without a listener the old
+    /// one is removed. A listener that keeps this `World` alive is never freed: remove it at the end. It does not wait for
+    /// a step in another thread, which can still call the old one.
+    #[uniffi::method(default(object_layers = []))]
+    pub fn set_contact_listener(
+        &self,
+        listener: Option<Arc<dyn ContactListener>>,
+        object_layers: Vec<u16>,
+    ) -> Result<()> {
+        self.system()?;
+        let mut is_wanted = vec![false; self.num_object_layers];
+        for layer in object_layers {
+            *is_wanted.get_mut(usize::from(layer)).ok_or_else(|| invalid("an object layer does not exist"))? = true;
+        }
+        self.events.set_listener(listener.map(|listener| (listener, is_wanted)));
+        Ok(())
     }
 }
