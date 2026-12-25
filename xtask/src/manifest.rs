@@ -88,7 +88,7 @@ fn status() -> Result<Status, String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("no workspace root")?;
 
     let mut paths = Vec::new();
-    files(&root.join("legacy/UnitTests"), "cpp", &mut paths)?;
+    files(&root.join("third_party/JoltPhysics/UnitTests"), "cpp", &mut paths)?;
     let mut cpp = BTreeSet::new();
     for path in paths {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();

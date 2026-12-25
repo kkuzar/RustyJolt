@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The C++ tests of `legacy/UnitTests/Compute`. Those of the GPU are in `rustyjolt-compute-wgpu`.
+//! The C++ tests of `third_party/JoltPhysics/UnitTests/Compute`. Those of the GPU are in `rustyjolt-compute-wgpu`.
 
 mod compute_tests;
 mod run_tests;

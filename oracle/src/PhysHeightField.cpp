@@ -251,7 +251,7 @@ void sAsset(In &i, Out &o)
 	constexpr int n = 1024;
 	static const std::vector<float> samples = []() {
 		std::vector<float> data(n * n);
-		std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../../legacy/Assets/heightfield1.bin", std::ios::binary);
+		std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../../third_party/JoltPhysics/Assets/heightfield1.bin", std::ios::binary);
 		if (!file.read(reinterpret_cast<char *>(data.data()), std::streamsize(data.size() * sizeof(float))))
 		{
 			fprintf(stderr, "heightfield1.bin is missing\n");

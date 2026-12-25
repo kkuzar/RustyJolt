@@ -1,6 +1,6 @@
 # RustyJolt
 
-A Rust port of Jolt Physics. The C++ source in `legacy/` is the specification: do not change it.
+A Rust port of Jolt Physics. The C++ source in `third_party/JoltPhysics/` is the specification: do not change it.
 
 ## Commands
 

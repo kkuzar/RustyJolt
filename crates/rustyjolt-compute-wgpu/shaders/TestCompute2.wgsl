@@ -1,4 +1,4 @@
-// Made by `cargo xtask wgsl` with slangc 2026.24.2 from legacy/Jolt/Shaders/TestCompute2.hlsl. Do not change it.
+// Made by `cargo xtask wgsl` with slangc 2026.24.2 from third_party/JoltPhysics/Jolt/Shaders/TestCompute2.hlsl. Do not change it.
 // Jolt Physics Library (https://github.com/jrouwe/JoltPhysics)
 // SPDX-FileCopyrightText: 2026 Jorrit Rouwe
 // SPDX-License-Identifier: MIT

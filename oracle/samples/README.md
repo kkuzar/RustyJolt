@@ -1,6 +1,6 @@
 # The C++ samples as reference
 
-`jolt-samples` compiles the samples of `legacy/Samples` without a change and runs them without a window. `oracle/samples.sh` builds it in both precisions and writes `oracle/samples/golden/{f,d}/<class>.jsh`. Golden files come only from this script. The Rust port of a sample must give the same hashes.
+`jolt-samples` compiles the samples of `third_party/JoltPhysics/Samples` without a change and runs them without a window. `oracle/samples.sh` builds it in both precisions and writes `oracle/samples/golden/{f,d}/<class>.jsh`. Golden files come only from this script. The Rust port of a sample must give the same hashes.
 
     oracle/samples.sh                              # all, about 5 minutes with 4 processes
     oracle/samples.sh /tmp/golden StackTest        # some, into another folder

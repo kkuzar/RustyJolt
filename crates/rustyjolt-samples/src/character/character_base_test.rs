@@ -910,7 +910,7 @@ pub(super) fn draw_padded_character(context: &SampleContext, shape: &Shape, padd
     }
 }
 
-/// A scene of `legacy/Assets`, all static.
+/// A scene of `third_party/JoltPhysics/Assets`, all static.
 fn load_scene(context: &SampleContext, name: &str) -> std::result::Result<(), Error> {
     let mut factory = Factory::default();
     for rtti in [

@@ -12,7 +12,7 @@ use std::process::Command;
 /// Runs a scene with 4 threads and compares its hash with that of C++, for single and double precision.
 fn check(scene: &str, steps: u32, hashes: [&str; 2]) {
     let hash = hashes[usize::from(cfg!(feature = "double-precision"))];
-    // As legacy/.github/workflows/determinism_check.yml
+    // As third_party/JoltPhysics/.github/workflows/determinism_check.yml
     let quality = if scene == "CharacterVirtual" { "Discrete" } else { "LinearCast" };
     let output = Command::new(env!("CARGO_BIN_EXE_rustyjolt-perf"))
         .args([&format!("-s={scene}"), "-t=4", &format!("-q={quality}")])
@@ -33,14 +33,14 @@ fn check_scene(scene: &str, debug: (u32, [&str; 2]), release: [&str; 2]) {
 
 #[test]
 fn convex_vs_mesh() {
-    // 500 steps: legacy/.github/workflows/determinism_check.yml
+    // 500 steps: third_party/JoltPhysics/.github/workflows/determinism_check.yml
     let release = ["0xa3c7ea66d984748b", "0xd086c94dd2ffcf9"];
     check_scene("ConvexVsMesh", (100, ["0x8de6b31052442bd0", "0xf51ef364a0b6a2e6"]), release);
 }
 
 #[test]
 fn high_speed() {
-    // 500 steps: legacy/.github/workflows/determinism_check.yml
+    // 500 steps: third_party/JoltPhysics/.github/workflows/determinism_check.yml
     let release = ["0xa97041874c6cc529", "0x671dd307677948c0"];
     check_scene("HighSpeed", (20, ["0xdebbc53b2ef56dfa", "0x20801f5e4fe04152"]), release);
 }
@@ -62,14 +62,14 @@ fn large_mesh() {
 
 #[test]
 fn ragdoll() {
-    // 500 steps: legacy/.github/workflows/determinism_check.yml
+    // 500 steps: third_party/JoltPhysics/.github/workflows/determinism_check.yml
     let release = ["0xc1238c2304dda19", "0x3567084826df4c15"];
     check_scene("Ragdoll", (30, ["0x505af9ef4effd198", "0x63696962bb2f1842"]), release);
 }
 
 #[test]
 fn character_virtual() {
-    // 500 steps: legacy/.github/workflows/determinism_check.yml
+    // 500 steps: third_party/JoltPhysics/.github/workflows/determinism_check.yml
     let release = ["0xf32f89985ee2bd80", "0x29959eb211cb7e43"];
     check_scene("CharacterVirtual", (100, ["0xa866ae2d978246b6", "0x9a9013a299be26db"]), release);
 }

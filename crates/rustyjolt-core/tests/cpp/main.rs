@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The C++ tests of `legacy/UnitTests/Core`, with the same assertions.
+//! The C++ tests of `third_party/JoltPhysics/UnitTests/Core`, with the same assertions.
 
 mod array_test;
 mod binary_heap_test;

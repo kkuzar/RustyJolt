@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! `legacy/UnitTests/Core/JobSystemTest.cpp`, panics, shutdown and a small copy of the jobs of a physics step.
+//! `third_party/JoltPhysics/UnitTests/Core/JobSystemTest.cpp`, panics, shutdown and a small copy of the jobs of a physics step.
 //!
 //! wasm32-wasip1 has no threads and no panic that comes back: tests that need one of these are ignored there, and the
 //! pool has no workers.

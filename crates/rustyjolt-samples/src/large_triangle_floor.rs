@@ -78,7 +78,7 @@ mod tests {
     /// Compares the numbers with `Test.cpp`.
     #[test]
     fn has_the_triangles_of_c_plus_plus() {
-        let source = include_str!("../../../legacy/Samples/Tests/Test.cpp");
+        let source = include_str!("../../../third_party/JoltPhysics/Samples/Tests/Test.cpp");
         let list = source.split_once("TriangleList triangles = {").unwrap().1.split_once("};").unwrap().0;
         let numbers = list.split(|c| "(), \t\r\n".contains(c)).filter_map(|word| word.strip_suffix('f'));
         let cpp: Vec<f32> = numbers.map(|number| number.parse().unwrap()).collect();

@@ -46,7 +46,7 @@ pub fn factory() -> Factory {
     factory
 }
 
-/// Reads a skeleton or an animation of `legacy/Assets/Human`.
+/// Reads a skeleton or an animation of `third_party/JoltPhysics/Assets/Human`.
 pub fn read_human<T: 'static>(name: &str) -> Result<Arc<T>, Error> {
     Ok(read_object_complete(&read_asset(&format!("Human/{name}.tof"))?, &factory())?)
 }

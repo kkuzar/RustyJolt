@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The C++ tests of `legacy/UnitTests/Math`, with the same assertions and tolerances.
+//! The C++ tests of `third_party/JoltPhysics/UnitTests/Math`, with the same assertions and tolerances.
 
 mod bvec16_tests;
 mod common;

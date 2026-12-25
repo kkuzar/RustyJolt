@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The classes of `legacy/UnitTests/ObjectStream/ObjectStreamTest.cpp`.
+//! The classes of `third_party/JoltPhysics/UnitTests/ObjectStream/ObjectStreamTest.cpp`.
 
 #![allow(dead_code)] // No test file uses all
 

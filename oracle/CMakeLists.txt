@@ -21,7 +21,7 @@ foreach(OPTION INTERPROCEDURAL_OPTIMIZATION GENERATE_DEBUG_SYMBOLS ENABLE_INSTAL
 	set(${OPTION} OFF CACHE BOOL "" FORCE)
 endforeach()
 add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/src/ToInt.h)
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../legacy/Build jolt)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/JoltPhysics/Build jolt)
 
 file(GLOB ORACLE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 file(GLOB DRAW_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/PhysDraw*.cpp)
@@ -38,12 +38,12 @@ target_link_libraries(jolt-oracle PRIVATE Jolt)
 # Jolt sets its flags per directory. Its math is inlined here too, so a fused multiply-add would give wrong references.
 # Without RTTI as Jolt, so that a class here can derive from any class of Jolt.
 target_compile_options(jolt-oracle PRIVATE -ffp-contract=off -fno-rtti)
-target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
+target_include_directories(jolt-oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/JoltPhysics)
 # Only for Samples.cpp
-set_source_files_properties(src/Samples.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/samples/include;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/Samples;${CMAKE_CURRENT_SOURCE_DIR}/../legacy/TestFramework")
+set_source_files_properties(src/Samples.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/samples/include;${CMAKE_CURRENT_SOURCE_DIR}/../third_party/JoltPhysics/Samples;${CMAKE_CURRENT_SOURCE_DIR}/../third_party/JoltPhysics/TestFramework")
 
 # The C++ side of `rustyjolt-perf --bin hair`. Only built on request: cmake --build target/oracle-f --target hair-speed
 add_executable(hair-speed EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/speed/Hair.cpp)
 target_link_libraries(hair-speed PRIVATE Jolt)
 target_compile_options(hair-speed PRIVATE -ffp-contract=off -fno-rtti)
-target_include_directories(hair-speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../legacy)
+target_include_directories(hair-speed PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/JoltPhysics)

@@ -190,7 +190,7 @@ fn ragdoll() {
         pairs.iter().flatten().for_each(|&part| o.u32(part as u32));
     });
     golden.check("human", |i, o| {
-        let path = format!("{}/../../legacy/Assets/Human.tof", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/../../third_party/JoltPhysics/Assets/Human.tof", env!("CARGO_MANIFEST_DIR"));
         let loaded = read_object::<RagdollSettings>(&std::fs::read(path).unwrap(), &factory()).unwrap();
         let mut settings = restore(&binary(&loaded, true, true));
         let mut skeleton = (**settings.skeleton.as_ref().unwrap()).clone();

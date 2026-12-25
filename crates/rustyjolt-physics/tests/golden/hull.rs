@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 fn assets() -> &'static [Vec<Vec3>] {
     static ASSETS: OnceLock<Vec<Vec<Vec3>>> = OnceLock::new();
     ASSETS.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../legacy/Assets/convex_hulls.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../third_party/JoltPhysics/Assets/convex_hulls.bin");
         let bytes = std::fs::read(path).unwrap();
         let mut words = bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         let mut clouds = Vec::new();

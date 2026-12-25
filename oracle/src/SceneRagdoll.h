@@ -124,11 +124,11 @@ private:
 		mState.insert(mState.end(), data, data + inSize);
 	}
 
-	/// The pose of an animation of legacy/Assets/Human with its root at a position and turned
+	/// The pose of an animation of third_party/JoltPhysics/Assets/Human with its root at a position and turned
 	SkeletonPose		Sample(const std::string &inAnimation, float inTime, RVec3Arg inRootOffset, QuatArg inRotation)
 	{
 		Ref<SkeletalAnimation> &animation = mAnimations[inAnimation];
-		if (animation == nullptr && !ObjectStreamIn::sReadObject(("legacy/Assets/Human/" + inAnimation + ".tof").c_str(), animation))
+		if (animation == nullptr && !ObjectStreamIn::sReadObject(("third_party/JoltPhysics/Assets/Human/" + inAnimation + ".tof").c_str(), animation))
 		{
 			std::cerr << "Cannot read " << inAnimation << std::endl;
 			exit(1);
@@ -151,7 +151,7 @@ private:
 	{
 		if (mSettings == nullptr)
 		{
-			if (!ObjectStreamIn::sReadObject("legacy/Assets/Human.tof", mSettings))
+			if (!ObjectStreamIn::sReadObject("third_party/JoltPhysics/Assets/Human.tof", mSettings))
 			{
 				std::cerr << "Cannot read Human.tof" << std::endl;
 				exit(1);

@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The files of `legacy/Assets`. C++: `AssetStream`.
+//! The files of `third_party/JoltPhysics/Assets`. C++: `AssetStream`.
 
 use std::io::{Error, Result};
 use std::path::{Path, PathBuf};
 
 /// The place of a file, for example `terrain1.bof`. It can be missing.
 pub fn asset_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/Assets").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/JoltPhysics/Assets").join(name)
 }
 
 /// The bytes of a file. The error has its name.

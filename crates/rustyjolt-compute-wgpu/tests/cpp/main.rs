@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The C++ tests of `legacy/UnitTests` that need a GPU, and own tests.
+//! The C++ tests of `third_party/JoltPhysics/UnitTests` that need a GPU, and own tests.
 
 #[path = "../../../rustyjolt-physics/tests/cpp/common.rs"]
 mod common;

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The shaders of hair for the CPU. The buffers have the names and the order of `legacy/Jolt/Shaders/Hair*Bindings.h`.
+//! The shaders of hair for the CPU. The buffers have the names and the order of `third_party/JoltPhysics/Jolt/Shaders/Hair*Bindings.h`.
 //!
 //! An application can replace a shader: register its own one with the same name and buffers.
 
@@ -362,8 +362,12 @@ pub(super) mod tests {
     use std::sync::Mutex;
 
     /// A file of the C++ shaders.
-    pub fn legacy(name: &str) -> String {
-        std::fs::read_to_string(format!("{}/../../legacy/Jolt/Shaders/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    pub fn jolt_source(name: &str) -> String {
+        std::fs::read_to_string(format!(
+            "{}/../../third_party/JoltPhysics/Jolt/Shaders/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
     }
 
     /// A name without the differences between C++ and Rust.
@@ -375,7 +379,8 @@ pub(super) mod tests {
     fn same_buffers_as_cpp() {
         for shader in HAIR_SHADERS {
             let mut cpp = Vec::new();
-            for line in legacy(&format!("{}Bindings.h", shader.name)).lines().filter(|line| line.starts_with('\t')) {
+            for line in jolt_source(&format!("{}Bindings.h", shader.name)).lines().filter(|line| line.starts_with('\t'))
+            {
                 let Some((_, line)) = line.split_once("JPH_SHADER_BIND_").filter(|_| !line.contains("#define")) else {
                     continue;
                 };
@@ -390,10 +395,10 @@ pub(super) mod tests {
             let rust = shader.bindings.iter().filter(|b| !is_constant(b.binding_type));
             assert_eq!(rust.map(|b| (b.name.to_owned(), b.binding_type)).collect::<Vec<_>>(), cpp, "{}", shader.name);
 
-            let source = legacy(&format!("{}.hlsl", shader.name));
+            let source = jolt_source(&format!("{}.hlsl", shader.name));
             let uses = |constant: &str| {
                 let headers =
-                    source.lines().filter_map(|l| l.strip_prefix("#include \"")?.split('"').next()).map(legacy);
+                    source.lines().filter_map(|l| l.strip_prefix("#include \"")?.split('"').next()).map(jolt_source);
                 std::iter::once(source.clone()).chain(headers).any(|text| text.contains(constant))
             };
             let mut constants = vec!["gContext"];

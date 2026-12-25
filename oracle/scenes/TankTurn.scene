@@ -1,4 +1,4 @@
-# Tanks as in legacy/Samples steer with the ratios of their tracks: equal and opposite signs, unequal tracks and one
+# Tanks as in third_party/JoltPhysics/Samples steer with the ratios of their tracks: equal and opposite signs, unequal tracks and one
 # tank with a track in the air.
 steps 420
 hashes

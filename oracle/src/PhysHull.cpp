@@ -23,7 +23,7 @@ static const std::vector<Points> &sAssets()
 {
 	static const std::vector<Points> assets = []() {
 		std::string path = __FILE__;
-		std::ifstream file(path.substr(0, path.rfind("oracle")) + "legacy/Assets/convex_hulls.bin", std::ios::binary);
+		std::ifstream file(path.substr(0, path.rfind("oracle")) + "third_party/JoltPhysics/Assets/convex_hulls.bin", std::ios::binary);
 		std::vector<Points> clouds;
 		uint32 length;
 		while (file.read(reinterpret_cast<char *>(&length), sizeof(length)))
