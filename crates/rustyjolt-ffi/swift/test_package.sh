@@ -1,0 +1,49 @@
+#!/bin/bash
+# RustyJolt (https://github.com/kkuzar/RustyJolt)
+# SPDX-FileCopyrightText: 2026 kuzar
+# SPDX-License-Identifier: MIT
+
+# Uses the files of package.sh in a new project, outside of the repository: the tests of swift/ must pass and give the
+# hashes of Rust, on macOS and in the iOS simulator. For an iPhone it only builds.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+packages=$(cd "${CARGO_TARGET_DIR:-../../target}/swift-package" && pwd)
+new=$(mktemp -d)
+devices=$(xcrun simctl list devices available)
+phone=$(sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' <<< "$devices" | tail -1)
+trap 'xcrun simctl shutdown "$phone" 2> /dev/null || true; rm -rf "$new"' EXIT
+
+for name in RustyJolt RustyJoltDouble; do
+    features=()
+    [[ $name == RustyJolt ]] || features=(--features double-precision)
+    hashes=()
+    for example in scene_hashes shape_hashes character_hashes; do
+        while read -r hash; do hashes+=("$hash"); done \
+            < <(cargo run --release --example "$example" ${features[@]+"${features[@]}"})
+    done
+
+    unzip -q "$packages/$name.zip" -d "$new"
+    check=$new/Check$name
+    mkdir -p "$check/Sources"
+    for file in main tests shapes constraints characters ragdolls vehicles; do
+        { echo "import $name"; cat "swift/$file.swift"; } > "$check/Sources/$file.swift"
+    done
+    cat > "$check/Package.swift" <<EOF
+// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(
+    name: "Check", platforms: [.macOS(.v15), .iOS(.v18)], dependencies: [.package(path: "../$name")],
+    targets: [.executableTarget(name: "Check", dependencies: ["$name"], path: "Sources")])
+EOF
+    (
+        cd "$check"
+        swift run -c release Check "${hashes[@]}"
+        build=(xcodebuild build -quiet -scheme Check -configuration Release -derivedDataPath build)
+        "${build[@]}" -destination "id=$phone"
+        "${build[@]}" -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
+        xcrun simctl bootstatus "$phone" -b > /dev/null
+        xcrun simctl spawn "$phone" "$PWD/build/Build/Products/Release-iphonesimulator/Check" "${hashes[@]}"
+        cd "../$name/Example" && swift run -c release
+    )
+done
+echo "The packages work"
