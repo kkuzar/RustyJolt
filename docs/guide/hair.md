@@ -75,13 +75,20 @@ let mut hair = Hair::new(groom, RVec3::new(0.0, 1.7, 0.0), Quat::identity(), MOV
 hair.init(&compute)?;
 
 // For each frame
-for _ in 0..60 {
-    let head = Mat44::identity(); // From the hair to the head
-    hair.update(1.0 / 60.0, head, None, &system, &shaders, &compute, &mut *queue)?;
+for i in 1..=60 {
+    // The hair follows the head: set its place before each update
+    let head = RVec3::zero() + Vec3::new(0.0, 1.7, 0.01 * i as f32);
+    hair.set_position(head);
+    hair.set_rotation(Quat::identity());
+
+    // Only for hair with a scalp: from the space of the joints to that of the hair, and the joints
+    let (joint_to_hair, joints) = (Mat44::identity(), None);
+    hair.update(1.0 / 60.0, joint_to_hair, joints, &system, &shaders, &compute, &mut *queue)?;
     queue.execute_and_wait()?;
 }
 
-// To draw it. The positions are relative to the position of the hair.
+// To draw it. The positions are relative to the position and rotation of the hair.
+assert!((hair.get_world_transform().get_translation()[2] - 0.6).abs() < 0.001);
 hair.read_back_gpu_state(&mut *queue)?;
 let positions = hair.get_positions();
 assert_eq!(positions.len(), 70);
@@ -104,7 +111,8 @@ assert!(positions[6].y < -0.001); // The end of the first strand hangs down a li
 - A strand has 2 to 255 vertices. The first vertex is the root, with an inverse mass of 0.
 - [`HairSettings::init_render_and_simulation_strands`](../api/rustyjolt_physics/hair/struct.HairSettings.html#method.init_render_and_simulation_strands) takes the strands of your model. It simulates only a part of them (`simulation_strands_fraction` of the material) and lets the others follow. This is what makes many strands possible.
 - If you want to choose yourself, fill `sim_vertices`, `sim_strands`, `render_vertices` and `render_strands`.
-- With `scalp_vertices`, `scalp_triangles` and the skin weights, the roots follow an animated head. Then give `update` the matrices of the joints.
+- To move the hair with a head that is rigid, call [`Hair::set_position`](../api/rustyjolt_physics/hair/struct.Hair.html#method.set_position) and [`Hair::set_rotation`](../api/rustyjolt_physics/hair/struct.Hair.html#method.set_rotation) before each update.
+- With `scalp_vertices`, `scalp_triangles` and the skin weights, the roots also follow a skin that is animated. Then give `update` the matrices of the joints, and `joint_to_hair`. This matrix goes from the space of the joints (the model) to the space of the hair. Without a scalp the engine ignores both.
 - When the head jumps to another place, call [`Hair::on_teleported`](../api/rustyjolt_physics/hair/struct.Hair.html#method.on_teleported). Otherwise the hair flies after it.
 
 ## Limits
@@ -116,7 +124,23 @@ assert!(positions[6].y < -0.001); // The end of the first strand hangs down a li
 
 ## On a GPU
 
-The crate `rustyjolt-compute-wgpu` in the same repository implements `ComputeSystem` with `wgpu`. The code above stays the same, only `compute` is another object. The results of a GPU are not equal bit for bit to those of the CPU.
+The crate `rustyjolt-compute-wgpu` in the same repository implements `ComputeSystem` with `wgpu`. Add it to your project with the same tag:
+
+```sh
+cargo add rustyjolt-compute-wgpu --git https://github.com/kkuzar/RustyJolt --tag v0.1.0
+```
+
+Only the first lines change. This system already has the shaders of the hair, so leave out `hair_register_shaders`, which takes only a `ComputeSystemCPU`:
+
+```rust,ignore
+use rustyjolt_compute_wgpu::{ComputeSystemWGPU, wgpu};
+
+let compute = ComputeSystemWGPU::create(wgpu::Backends::PRIMARY)?;
+let shaders = HairShaders::new(&compute)?;
+let mut queue = compute.create_compute_queue()?;
+```
+
+The results of a GPU are not equal bit for bit to those of the CPU.
 
 ## More
 

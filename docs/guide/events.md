@@ -419,7 +419,7 @@ assert!((bodies.get_position(ball)[1] - 3.0).abs() < 0.05);
 
 ## What is allowed
 
-Callbacks run in the middle of a step, in several threads at the same time.
+Callbacks run in the middle of a step, in several threads at the same time. A `BodyActivationListener` is also called outside of a step, for example by `add_body`, `activate_body` and `remove_body`, in the thread that calls them. The list of active bodies is locked then, so the rules below are the same there. It gets no context: only write down the ID.
 
 - Only read the bodies, except where a function gives you something to change.
 - Use the [`StepContext`](../api/rustyjolt_physics/struct.StepContext.html) that you get: `body(id)`, `narrow_phase_query()`, `broad_phase_query()` and `were_bodies_in_contact(id1, id2)`. A step listener also gets `body_interface()` and `with_constraint_as`.

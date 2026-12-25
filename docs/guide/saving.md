@@ -130,6 +130,7 @@ use rustyjolt::stream::{Factory, HasRTTI, StreamIn};
 # let ball = bodies.create_and_add_body(&ball, EActivation::Activate)?;
 # let hinge = HingeConstraintSettings { point1: position, point2: position, ..Default::default() };
 # system.add_constraint(bodies.create_constraint(&hinge, BodyID::INVALID, ball).expect("the ball exists"));
+# bodies.set_user_data(ball, 7);
 let mut scene = PhysicsScene::default();
 scene.from_physics_system(&system)?;
 assert_eq!((scene.bodies.len(), scene.constraints.len()), (2, 1)); // The floor, a ball and a hinge
@@ -138,17 +139,26 @@ assert_eq!((scene.bodies.len(), scene.constraints.len()), (2, 1)); // The floor,
 let mut file = Vec::new();
 scene.save_binary_state(&mut file, true, true)?;
 
+// The file does not have the user data of the bodies. Save it yourself, in the order of `scene.bodies`.
+let user_data: Vec<u64> = scene.bodies.iter().map(|body| body.user_data).collect();
+
 // Read it. The factory knows the classes that a file can have.
 let mut factory = Factory::new();
 for class in [HingeConstraintSettings::RTTI, PhysicsMaterialSimple::RTTI, GroupFilterTable::RTTI] {
     factory.register(class);
 }
 let mut data = file.as_slice();
-let scene = PhysicsScene::restore_from_binary_state(&mut StreamIn::new(&mut data, &factory))?;
+let mut scene = PhysicsScene::restore_from_binary_state(&mut StreamIn::new(&mut data, &factory))?;
+# assert!(scene.bodies.iter().all(|body| body.user_data == 0));
+for (body, &user_data) in scene.bodies.iter_mut().zip(&user_data) {
+    body.user_data = user_data;
+}
 
 // Put it into a world, here a second time into the same one
 scene.create_bodies(&system)?;
 assert_eq!(system.get_num_bodies(), 4);
+let is_ball = |id: &BodyID| bodies.get_user_data(*id) == 7;
+assert_eq!(system.get_bodies().iter().filter(|id| is_ball(id)).count(), 2); // The old ball and the new one
 # Ok(())
 # }
 ```
@@ -156,7 +166,7 @@ assert_eq!(system.get_num_bodies(), 4);
 - Register each class of constraint, material and group filter that you use, also your own. A class that the factory does not know gives an error.
 - Path constraints cannot be taken from a world: `from_physics_system` leaves them out and gives an error at the end. Vehicles and ragdolls are not in a scene. [`RagdollSettings`](../api/rustyjolt_physics/struct.RagdollSettings.html) have their own function to save them.
 - A constraint in a scene cannot have a soft body.
-- The bodies get new IDs. Use `user_data` to find your objects again.
+- The bodies get new IDs. To find your objects again, use `user_data`. `save_binary_state` leaves it out for rigid bodies and constraints, so save your own data in the order of `scene.bodies`, as above. Soft bodies keep it, and [`write_object`](../api/rustyjolt_stream/fn.write_object.html) saves it for all.
 - A file in single precision does not fit a program with `double-precision`.
 
 There is also the format with the names of all fields, as text or binary, which the C++ library uses for its `.bof` and `.tof` files: [`write_object`](../api/rustyjolt_stream/fn.write_object.html) and [`read_object`](../api/rustyjolt_stream/fn.read_object.html). [From Jolt C++ to RustyJolt](migration.md#scenes-and-files) says more.

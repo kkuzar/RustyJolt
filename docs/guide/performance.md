@@ -72,17 +72,18 @@ println!("The slowest step: {slowest:?}, {active} active bodies");
 |---|---|
 | Use `--release`, or `opt-level = 3` for dependencies in the `dev` profile | See [Getting started](getting-started.md#install) |
 | Set `lto = "thin"` and `codegen-units = 1` in your release profile | The benchmarks use these settings |
-| Leave `double-precision`, `debug-renderer` and `profile` off if you do not need them | They add work |
+| Leave `double-precision`, `debug-renderer` and `profile` off if you do not need them | They add work. How much was not measured |
 
 On x86-64, `-C target-cpu=x86-64-v3` made most of the measured scenes up to 5% faster, but one scene 9% slower. Equal results are not promised for this setting yet. Do not use `-C target-feature=+avx` with Rust 1.95 or 1.96: ray casts give wrong results.
 
 ## Threads
 
 - Make one [`JobSystemThreadPool`](../api/rustyjolt_core/struct.JobSystemThreadPool.html) for the program and use it for all worlds.
-- More threads help in large worlds. In a small world, [`JobSystemSingleThreaded`](../api/rustyjolt_core/struct.JobSystemSingleThreaded.html) can be faster, because it does not need to wake threads. Measure both.
-- One long chain of bodies that touch is harder to split than many separate groups.
+- For a small world, also try [`JobSystemSingleThreaded`](../api/rustyjolt_core/struct.JobSystemSingleThreaded.html): it does not need to wake threads. From which size more threads are faster was not measured, so measure your world.
 
 ## What costs time
+
+This table comes from how the engine works. The gains were not measured, so measure before and after a change.
 
 | Costs | Do this |
 |---|---|
