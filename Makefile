@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 # Short names for the commands of README.md. `make` lists them.
-.PHONY: help test test-single test-double test-quick test-loom test-swift test-cpp lint window
+.PHONY: help test test-single test-double test-quick test-loom test-swift test-kotlin test-cpp lint window
 
 SCENE ?= Pyramid
 DOUBLE = --features double-precision
@@ -30,6 +30,10 @@ test-loom: ## Tries the orders of the threads in the lock-free code
 test-swift: ## The interface for Swift, in both precisions. Needs macOS with Xcode
 	crates/rustyjolt-ffi/swift/test.sh
 	crates/rustyjolt-ffi/swift/test.sh $(DOUBLE)
+
+test-kotlin: ## The interface for Kotlin, in both precisions. Needs kotlinc and Java, and loads the jar of JNA
+	crates/rustyjolt-ffi/kotlin/test.sh
+	crates/rustyjolt-ffi/kotlin/test.sh $(DOUBLE)
 
 test-cpp: ## Builds the C++ Jolt and compares new inputs with it. Needs cmake 3.23, ninja and clang
 	PRECISION=f oracle/golden.sh "$(CPP_GOLDEN)" 1000 2
