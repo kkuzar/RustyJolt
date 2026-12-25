@@ -59,6 +59,12 @@ fn settings(shape: &Arc<Shape>, motion_type: MotionType, position: RVec3) -> Bod
         is_sensor: false,
         allow_sleeping: true,
         user_data: 0,
+        mass: None,
+        linear_damping: 0.05,
+        angular_damping: 0.05,
+        freedom: Freedom::default(),
+        linear_cast: false,
+        enhanced_internal_edge_removal: false,
     }
 }
 

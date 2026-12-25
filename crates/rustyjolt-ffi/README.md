@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, arrays of bodies, events, a contact listener, queries and `state_hash`. Characters and vehicles are not there yet.
+It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, arrays of bodies, events, a contact listener, queries, characters and `state_hash`. Vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -23,7 +23,8 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Velocity, gravity, the forces of a step or an impulse divided by the mass | 1e5 m/s, rad/s or m/s² |
 | Friction, restitution, gravity factor | 10 |
 | Radius, half extent | 1e-4 to 1e5 m |
-| Mass of a dynamic body | 1e9 kg |
+| Mass of a dynamic body | 4e-9 to 1e9 kg |
+| Damping | 1000 |
 | Length of a dynamic rod | about 1000 times its thickness, about 250 times for a hull or a compound, or about 75 times if it is not along X, Y or Z of its shape |
 | Corner of a mesh or hull, height, position of a part, offset | 1e5 m on each axis |
 | Bounds of a shape | 2e5 m from its center of mass |
@@ -31,6 +32,11 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Shapes in shapes | 100 levels, and 65536 parts in total |
 | Direction of a ray or cast | 1e6 m on each axis |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
+| Character: `delta_time` | 0, or 1e-4 to 1 s |
+| `CharacterVirtual`: mass, strength | 1e4 kg, 1e5 N |
+| `CharacterVirtual`: mass × gravity × `delta_time` | 1e4 kg m/s |
+| `CharacterVirtual`: padding, contact distance | 1e-3 to 10 m |
+| Character: height of a step and other distances | 1000 m |
 | Constraint: limits, targets, points of a path | 1e4 m, a path 1e3 m |
 | Constraint: `stiffness`, `damping` of a spring | 0, or 0.01 to 1e3 (frequency) or 1e12 (the other modes) |
 | Constraint: ratio of a gear or a rack, of a pulley | 1e-3 to 1e3, 0.01 to 100 |
@@ -50,7 +56,7 @@ A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a
 | `InvalidArgument` | A number is over its limit, an array has a wrong length, or the body is not in the right state |
 | `TooManyBodies` | `max_bodies` is reached, or the broad phase is full |
 | `StepIncomplete` | The step is done, but `max_body_pairs` or `max_contact_constraints` was too low |
-| `Busy` | A contact listener used a `World` |
+| `Busy` | A contact listener used a `World` or a character, or another thread uses the character now |
 | `Callback` | The step is done, but the contact listener gave an error or a wrong answer. It also has the flags of `StepIncomplete`, or 0 |
 | `System` | The system gave no thread |
 
@@ -70,9 +76,16 @@ For many bodies use one call with an array, not one call for each body. An array
 
 In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays, and those of shapes and rays.
 
+## Settings of a body
+
+- `mass` changes the mass, and the shape gives the moments of inertia for it.
+- `freedom` locks axes of the world, for example for a game in 2D. At least one of the three axes to move must be free. It is also for kinematic bodies.
+- `linear_cast` is for small and fast bodies, such as bullets: they do not go through thin walls. It needs a shape without a tip (a cone) and without a negative scale. The hit of such a body can call the contact listener a second time in one step, and the surface velocity does nothing for it. A contact event can name a hit that did not happen, because the other body was stopped before. Such a body does not find sensors on its way, and `linear_cast` does nothing for a sensor.
+- `enhanced_internal_edge_removal` lets a body slide over a mesh without bumps.
+
 ## Shapes
 
-A `Shape` does not change, and many bodies can use one. Lengths are in m, and a dynamic body has 1000 kg/m³.
+A `Shape` does not change, and many bodies can use one. Lengths are in m, and a dynamic body has 1000 kg/m³, or the `mass` of its settings.
 
 | Function | Shape |
 |---|---|
@@ -120,6 +133,43 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 - When a step starts in another thread during a query, the query can find some bodies at their old place and others at the new one. This is also true for the rays of one `cast_rays`.
 - Bodies are found after `add_body`, also before the first step. After you add many bodies, call `optimize_broad_phase` once: then queries are faster.
 
+## Characters
+
+| | `Character` | `CharacterVirtual` |
+|---|---|---|
+| What it is | A dynamic body that does not turn | No body, only `update` and `extended_update` move it |
+| Good for | Many simple characters | The player |
+| Stairs, stays on the floor | No | With `extended_update` |
+| Moving bodies push it | Yes | Only in its own `update` |
+
+```swift
+let base = CharacterBaseSettings(shape: capsule, objectLayer: 1, supportHeight: 0.3)
+let player = try CharacterVirtual(world: world, settings: CharacterVirtualSettings(base: base))
+
+// For each frame. `x` and `z` are the velocity that the player wants
+try player.updateGroundVelocity()
+let state = try player.state()
+var velocity = Vec3(x: x, y: state.linearVelocity.y, z: z)
+if state.ground.state == .onGround {
+    velocity = Vec3(x: x + state.ground.velocity.x, y: state.ground.velocity.y, z: z + state.ground.velocity.z)
+}
+velocity.y += try world.gravity().y * deltaTime
+try player.setLinearVelocity(velocity: velocity)
+try player.extendedUpdate(deltaTime: deltaTime)
+try world.step(deltaTime: deltaTime)
+```
+
+- Put the origin of the shape at the feet: `Shape.moved` with the capsule moved up. Otherwise `support_height` and the steps are hard to understand.
+- `update` does not change the velocity, also when the character hits a wall or the floor. So set it before each update, with the gravity.
+- `extended_update` takes away the part of the velocity that goes into a slope that is too steep.
+- To turn a `CharacterVirtual` in each frame use `set_rotation`: `set_position_and_rotation` also searches all contacts.
+- `inner_body_layer` gives a `CharacterVirtual` a body. With it rays and sensors find the character, and other bodies collide with it.
+- The body of a character is removed with the last reference to the character. `remove_body` and `destroy_body` refuse it. That waits for a step in another thread. When the last reference goes in a contact listener, `step` removes the body at its end.
+- A character keeps its `World`. For equal runs, make and update the characters in the same order. `state_hash` of the world does not have a `CharacterVirtual`, which has its own. That one can differ between processors while the character stands on something so thin that `ground.normal` is 0.
+- There is no listener for the contacts of a character: `contacts` gives those at the end of the update. After `set_shape` and `set_position_and_rotation` it has no sensors until the next update.
+- After a step up or down in a sensor, `ground.body` can be the sensor until the next update.
+- `set_ignored_bodies` is for a body that the character carries. It is not possible yet to change `up` or `max_strength`.
+
 ## Events
 
 `take_events` gives what happened since the last call: contacts added and removed, bodies that woke up or went to sleep, and with `persisted_events` also contacts that stay. The list has the contacts first and then the bodies, sorted by IDs and sub shapes. The events of one contact or one body are in the order in which they happened. So the list is equal with each number of threads.
@@ -152,6 +202,8 @@ What `add_constraint` refuses, and why:
 | A ratio of a pulley that is not from 0.01 to 100 | Several pulleys make the error of a position larger by this ratio, until it is NaN |
 | `is_local` without the second frame or point | The first one is relative to body 1, so it is wrong for body 2 |
 | A force of a motor that cannot be 0 | It would push also when it is at its target |
+| A body with one or two locked turns in a fixed, slider or path constraint, or in a six-DOF constraint without a free rotation | Not supported yet. All turns locked works, as for a character |
+| A hinge of bodies with one or two locked turns, except exactly along the only free one, as in a 2D game | Not supported yet: it would not hold its axis |
 | Two perpendicular axes of a hinge | The direction in which they come together is not defined |
 | Limits of a hinge or slider without 0, and at the creation both 0 without a spring | The position at the start is 0. Use a fixed constraint for the second, or `set_limits` later |
 | A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |
