@@ -369,7 +369,7 @@ fn the_worst_rotation() {
         let text = format!("{kind:?}");
         let id = world.add_constraint(join(kind, None, Some(body))).unwrap();
         world.set_position_and_rotation(body, point(0.0, 6.0, 0.0), rotation, true).unwrap();
-        for step in 0..120 {
+        for step in 0..240 {
             run(&world, 1);
             let p = world.body_state(body).unwrap().position;
             let distance = (p.x * p.x + (p.y - 7.0) * (p.y - 7.0) + p.z * p.z).sqrt();
