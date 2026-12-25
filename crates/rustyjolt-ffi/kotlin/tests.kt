@@ -82,7 +82,7 @@ fun testEvents() {
 }
 
 /** What a [Listener] does. */
-enum class Mode { SAME, REJECT, FAIL, FAIL_WITH_OTHER, USE_WORLD }
+enum class Mode { SAME, REJECT, FAIL, FAIL_WITH_OTHER, FAIL_WITH_ERROR, USE_WORLD }
 
 class Listener(val mode: Mode, val world: World) : ContactListener {
     val numCalls = AtomicInteger()
@@ -93,6 +93,7 @@ class Listener(val mode: Mode, val world: World) : ContactListener {
             Mode.SAME, Mode.REJECT -> {}
             Mode.FAIL -> throw JoltException.InvalidArgument("from Kotlin")
             Mode.FAIL_WITH_OTHER -> error("other")
+            Mode.FAIL_WITH_ERROR -> TODO("later")
             Mode.USE_WORLD -> world.bodyState(contact.body1)
         }
         return mode != Mode.REJECT
@@ -120,6 +121,7 @@ fun testListener() {
         val expected = when (mode) {
             Mode.FAIL -> "from Kotlin"
             Mode.FAIL_WITH_OTHER -> "other"
+            Mode.FAIL_WITH_ERROR -> "later"
             Mode.USE_WORLD -> "Busy"
             else -> null
         }
