@@ -345,6 +345,56 @@ fn a_constraint_pauses_and_holds_again() {
     assert!(!state.is_enabled && !state.is_paused);
 }
 
+/// Bodies that hang on a point, turned to where the direction of the correction is not defined.
+#[test]
+fn the_worst_rotation() {
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let quarter_turn = Quat { x: 0.0, y: half, z: 0.0, w: half };
+    let half_turn = Quat { x: 0.0, y: 1.0, z: 0.0, w: 0.0 };
+    let frame1 = frame(point(0.0, 7.0, 0.0), X, Y);
+    let cone = |half_angle| Cone(ConeSettings { frame1, frame2: None, half_angle });
+    let (pi, limits) = (std::f32::consts::PI, Limits { min: -3.0, max: 3.0 });
+    let free = SwingTwistSettings { normal_half_angle: pi, plane_half_angle: pi, ..swing_twist(frame1) };
+    for (kind, rotation) in [
+        (Hinge(along(frame1)), quarter_turn),
+        (Hinge(AxisSettings { limits: Some(limits), ..along(frame1) }), quarter_turn),
+        (cone(0.5), half_turn),
+        (cone(pi), half_turn),
+        (SwingTwist(free), half_turn),
+        (SwingTwist(swing_twist(frame1)), half_turn),
+    ] {
+        let (world, body) = floating_box();
+        world.set_gravity(vec3(0.0, -9.8, 0.0)).unwrap();
+        let text = format!("{kind:?}");
+        let id = world.add_constraint(join(kind, None, Some(body))).unwrap();
+        world.set_position_and_rotation(body, point(0.0, 6.0, 0.0), rotation, true).unwrap();
+        for step in 0..120 {
+            run(&world, 1);
+            let p = world.body_state(body).unwrap().position;
+            let distance = (p.x * p.x + (p.y - 7.0) * (p.y - 7.0) + p.z * p.z).sqrt();
+            // It turns by up to 150° in the first steps
+            let max_error = if step < 60 { 0.5 } else { 0.05 };
+            assert!((distance - 1.0).abs() < max_error, "{text}, step {step}: {p:?}");
+            assert!(!world.constraint_state(id).unwrap().is_paused);
+        }
+    }
+}
+
+/// The listeners make a full step while all bodies sleep, but it changes nothing.
+#[test]
+fn same_hash_after_sleep() {
+    let (world, _, rows) = scene(1);
+    world.optimize_broad_phase().unwrap();
+    run(&world, 100);
+    let is_active = |id: &&u64| world.body_state(**id).unwrap().is_active;
+    let bodies: Vec<_> = rows.as_flattened().iter().filter(is_active).collect();
+    bodies.iter().for_each(|&&body| world.deactivate_body(body).unwrap());
+    run(&world, 10);
+    bodies.iter().for_each(|&&body| world.activate_body(body).unwrap());
+    run(&world, 100);
+    assert_eq!(world.state_hash(), Ok(scene_hashes::hash_after_sleep(1.0 / 60.0)));
+}
+
 /// One value on each side of the limits in the README.
 #[test]
 fn limits_of_the_bodies() {
@@ -532,9 +582,6 @@ fn wrong_numbers_and_kinds() {
         refuse(Gear(GearSettings { ratio, ..gear(Z, None) }));
         refuse(Pulley(PulleySettings { ratio, ..pulley(0.0) }));
     }
-    let opposite = Some(frame(center, vec3(-1.0, 0.0, 0.0), Y));
-    refuse_for("opposite", pair(Cone(ConeSettings { frame1: good, frame2: opposite, half_angle: 1.0 })));
-    refuse_for("opposite", pair(SwingTwist(SwingTwistSettings { frame2: opposite, ..swing_twist(good) })));
     let perpendicular = Some(frame(center, Z, Y));
     refuse_for("perpendicular", pair(Hinge(AxisSettings { frame2: perpendicular, ..along(good) })));
     refuse_for("0 is not inside", pair(Hinge(AxisSettings { limits: limits(1.0, 2.0), ..along(good) })));

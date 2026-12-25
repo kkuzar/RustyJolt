@@ -250,10 +250,34 @@ pub fn hashes(num_threads: usize) -> [(&'static str, u64); 3] {
         for _ in 0..600 {
             assert_eq!(system.update(1.0 / 60.0, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
         }
-        let mut state = StateRecorder::default();
-        system.save_state(&mut state, EStateRecorderState::ALL, None).unwrap();
-        (name, hash_bytes(state.get_data(), 0xcbf2_9ce4_8422_2325))
+        (name, state_hash(&system))
     })
+}
+
+fn state_hash(system: &PhysicsSystem) -> u64 {
+    let mut state = StateRecorder::default();
+    system.save_state(&mut state, EStateRecorderState::ALL, None).unwrap();
+    hash_bytes(state.get_data(), 0xcbf2_9ce4_8422_2325)
+}
+
+/// The hash of the constraints after 100 steps, 10 steps of `delta_time` in which all sleep, and 100 steps.
+pub fn hash_after_sleep(delta_time: f32) -> u64 {
+    let pool = JobSystemThreadPool::new(Some(0)).unwrap();
+    let system = constraints();
+    system.optimize_broad_phase().unwrap();
+    let update = |delta_time, num_steps| {
+        for _ in 0..num_steps {
+            assert_eq!(system.update(delta_time, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
+        }
+    };
+    update(1.0 / 60.0, 100);
+    let mut ids = system.get_active_bodies(EBodyType::RigidBody);
+    rustyjolt::core::quick_sort(&mut ids, |a, b| a < b);
+    ids.iter().for_each(|&id| system.get_body_interface().deactivate_body(id));
+    update(delta_time, 10);
+    ids.iter().for_each(|&id| system.get_body_interface().activate_body(id));
+    update(1.0 / 60.0, 100);
+    state_hash(&system)
 }
 
 /// The hash of the bytes of `World::active_bodies` for the pile after 100 steps. The upper half of the IDs is not in it,
