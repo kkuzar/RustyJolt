@@ -224,6 +224,7 @@ fn file_of_cpp() {
     let words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect();
     // After two words: the length of the name of the first function, the name, and the number of its records
     assert_eq!(words[2..4], [4, u32::from_le_bytes(*b"file")]);
+    assert!(words[4] > 0);
     let picture = &mut new_picture();
     let mut at = 5;
     for _ in 0..words[4] {
@@ -261,8 +262,13 @@ fn bytes(commands: &[Command]) -> Vec<u8> {
 fn files_without_frames_and_too_large_frames() {
     assert_eq!(error(&[]), "No frames");
     assert_eq!(error(&lines(0)), "No frames");
-    let file = lines(2);
-    error(&file[..file.len() - 1]);
+    // A cut file shows its complete frames
+    let (one, two) = (lines(1), lines(2));
+    error(&one[..one.len() - 1]);
+    let drawing = Drawing::default();
+    let mut viewer = Viewer::new(&drawing, &mut &two[..two.len() - 1]).unwrap();
+    press(&mut viewer, &[Period]);
+    assert_eq!(viewer.current_frame(), 0);
 
     let text = |length| {
         let text = RecordedText { position: RVec3::zero(), text: "W".repeat(length), color: Color::WHITE, height: 1.0 };
