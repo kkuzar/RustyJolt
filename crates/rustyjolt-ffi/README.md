@@ -12,7 +12,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 ## Rules
 
 - Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, `tests/world.rs` the second.
-- All threads can use a `World` at the same time. While a step runs, all calls wait, except `gravity` and `set_gravity`.
+- All threads can use a `World` at the same time. While a step runs, all calls wait, except `gravity`, `set_gravity`, `take_events` and `set_contact_listener`.
 - An ID of a destroyed body or of another world gives the error `NoSuchBody`. After 256 bodies had the same place, an old ID can name a new body.
 - Do not save IDs and do not compare them between runs: they contain the number of the world, so the same body has another ID in the next world or run. `state_hash` does not depend on it.
 - Numbers have limits, so that no product of them becomes infinite:
@@ -65,7 +65,7 @@ In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it re
 
 - Call it after each step: the next step drops the events of the last one.
 - It does not wait for a step in another thread, and then gives only a part of its events.
-- An event can name a body that was destroyed after it.
+- An event can name a body that does not exist any more.
 
 ## Contact listener
 
@@ -76,7 +76,7 @@ Only for decisions inside the step: refuse a contact, or change its friction, bo
 - **It must not wait for another thread that uses the same `World`. Then the step never ends, and nothing can find it.**
 - For equal runs it must give the same answer for the same contact.
 - After an error or a wrong answer the contact gets the normal settings. The step goes on, and at its end `step` gives `Callback` with one of the errors. With several threads this can be another one in each run.
-- A mass scale of 0, an infinite mass, is an error. In Jolt it is allowed if a pair of bodies always gets the same scales. But when a listener changes its answer, a small body between two large ones can get an infinite velocity, and we cannot check that. Use 0.1 for the heavy body and 10 for the other one: then it is 100 times heavier in this contact.
+- A mass scale of 0, an infinite mass, is an error. Jolt allows it, and advises to give a pair always the same scales. But when a listener changes its answer, a small body between two large ones can get an infinite velocity, and we cannot check that. Use 0.1 for the heavy body and 10 for the other one: then the ratio of their masses is 100 times greater in this contact. With equal masses the heavy body gets about 1 % of the change of velocity.
 - It can make a contact a sensor, but it cannot make a sensor collide.
 - `set_contact_listener` does not wait for a step in another thread, which can still call the old listener.
 - A listener that keeps the `World` is never freed. Remove it at the end with an empty `set_contact_listener`.

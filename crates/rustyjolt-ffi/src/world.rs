@@ -18,8 +18,8 @@ const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 /// The number of the next world. Not from `rustyjolt::core::sync`: a `static` cannot have an atomic of loom.
 static NEXT_WORLD: AtomicU32 = AtomicU32::new(1);
 
-/// Bodies that collide. All threads can use it at the same time. While a step runs, all calls wait, except `gravity` and
-/// `set_gravity`.
+/// Bodies that collide. All threads can use it at the same time. While a step runs, all calls wait, except `gravity`,
+/// `set_gravity`, `take_events` and `set_contact_listener`.
 ///
 /// The ID of a body has the number of its world, so another world does not know it. An ID names another body only after 256
 /// bodies had the same place. Do not save IDs: the next run or world gives others.
@@ -346,7 +346,7 @@ impl World {
 
     /// What happened since the last call: contacts, then bodies that woke up or went to sleep. The order is by IDs and sub
     /// shapes, and the events of one contact or one body are in the order in which they happened. It is the same with each
-    /// number of threads. An event can name a body that was destroyed after it. Call it after each step: the next step
+    /// number of threads. An event can name a body that does not exist any more. Call it after each step: the next step
     /// drops the events of the last one. It does not wait for a step in another thread, and then gives only a part.
     pub fn take_events(&self) -> Result<Vec<Event>> {
         self.system()?;
