@@ -10,6 +10,9 @@ use rustyjolt_physics::{EPhysicsUpdateError, StateRecorder};
 use rustyjolt_samples::{CameraState, Keyboard};
 use std::sync::Arc;
 
+/// The start of the message of the check.
+pub(crate) const NOT_DETERMINISTIC: &str = "Not deterministic";
+
 /// C++: `EPlaybackMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Mode {
@@ -90,21 +93,27 @@ impl Playback {
         result
     }
 
-    /// Goes to another frame if the mode says so, and shows it. `is_step` shows the frame also if it is the same.
-    pub(crate) fn replay(&mut self, scene: &mut Scene, options: &DrawOptions, is_step: bool) -> Result<(), String> {
+    /// Goes to another frame if the mode says so, and shows it. `is_step` shows the frame also if it is the same. `None`
+    /// if it shows nothing new.
+    pub(crate) fn replay(
+        &mut self,
+        scene: &mut Scene,
+        options: &DrawOptions,
+        is_step: bool,
+    ) -> Option<Result<(), String>> {
         let (last, from) = (self.frames.len() - 1, self.current);
         match self.mode {
             Mode::StepBack | Mode::Rewind => self.current = from.saturating_sub(1),
             Mode::StepForward | Mode::FastForward => self.current = last.min(from + 1),
             Mode::Stop | Mode::Play => {}
         }
-        let mut result = Ok(());
-        if is_step || self.current != from {
-            result = self.show(scene, options);
-        }
+        let result = (is_step || self.current != from).then(|| self.show(scene, options));
         if self.current == last {
             self.mode = Mode::Play;
-        } else if self.current == 0 || result.is_err() || matches!(self.mode, Mode::StepBack | Mode::StepForward) {
+        } else if self.current == 0
+            || matches!(result, Some(Err(_)))
+            || matches!(self.mode, Mode::StepBack | Mode::StepForward)
+        {
             self.mode = Mode::Stop;
         }
         result
@@ -142,7 +151,7 @@ fn check(scene: &mut Scene, camera: CameraState, frame: &mut Frame) -> Result<()
     scene.restore_input(&mut frame.input)?;
     let jobs = scene.runner.context().jobs.clone();
     scene.runner.set_jobs(Arc::new(JobSystemSingleThreaded));
-    scene.runner.simulate(camera);
+    scene.update(camera);
     scene.runner.set_jobs(jobs);
     validate(scene, &mut expected)
 }
@@ -158,7 +167,7 @@ fn validate(scene: &mut Scene, expected: &mut State) -> Result<(), String> {
     let difference = scene.restore_state(expected).err().unwrap_or("The contacts differ".into());
     expected.stream.is_validating = false;
     scene.restore_state(expected)?;
-    Err(format!("Not deterministic. {difference}"))
+    Err(format!("{NOT_DETERMINISTIC}. {difference}"))
 }
 
 #[cfg(test)]
@@ -166,7 +175,8 @@ mod tests {
     use super::*;
     use crate::find_scene;
     use rustyjolt_core::JobSystemThreadPool;
-    use rustyjolt_samples::WorldSettings;
+    use rustyjolt_math::Vec3;
+    use rustyjolt_samples::{Error, PreUpdateParams, Sample, SampleContext, WorldSettings};
 
     /// A state that does not follow from the state before it.
     #[test]
@@ -183,12 +193,40 @@ mod tests {
 
         playback.frames.swap(1, 4);
         playback.back(false);
-        let error = playback.replay(&mut scene, &options, false).unwrap_err();
+        let error = playback.replay(&mut scene, &options, false).unwrap().unwrap_err();
         assert!(error.starts_with("Not deterministic. Cannot restore the state: Mismatch reading"), "{error}");
         // The scene has the expected state
         assert!(scene.save_state().unwrap().stream.is_equal(&playback.frames[4].state.stream));
         // Without the check nobody sees it
         playback.must_check = false;
-        playback.replay(&mut scene, &options, true).unwrap();
+        playback.replay(&mut scene, &options, true).unwrap().unwrap();
+    }
+
+    /// Counts the frames, and does not save it.
+    struct Counter(u32);
+
+    impl Sample for Counter {
+        fn initialize(&mut self, _: &mut SampleContext) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn pre_physics_update(&mut self, context: &mut SampleContext, _: &PreUpdateParams) {
+            self.0 += 1;
+            context.system.set_gravity(self.0 as f32 * Vec3::axis_y());
+        }
+    }
+
+    /// The second run of a frame gives another state. The scene keeps the first one.
+    #[test]
+    fn unsaved_state() {
+        let options = DrawOptions::default();
+        let jobs = JobSystemThreadPool::new(Some(0)).unwrap().job_system();
+        let mut scene = Scene::new(|| Box::new(Counter(0)), jobs, &options, WorldSettings::default()).ok().unwrap();
+        let mut playback = Playback::default();
+        playback.step(&mut scene, Keyboard::default(), &options).unwrap();
+        playback.must_check = true;
+        let error = playback.step(&mut scene, Keyboard::default(), &options).unwrap_err();
+        assert!(error.starts_with(NOT_DETERMINISTIC), "{error}");
+        assert_eq!(scene.runner.context().system.get_gravity(), 2.0 * Vec3::axis_y());
     }
 }
