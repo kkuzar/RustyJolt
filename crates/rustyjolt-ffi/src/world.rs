@@ -8,6 +8,7 @@ use crate::characters::Characters;
 use crate::constraints::Constraints;
 use crate::events::{ContactListener, Event, Events, check_not_in_listener};
 use crate::shapes::check_shape;
+use crate::soft_bodies::{check_force, inverse_mass_for_force};
 use crate::types::*;
 use rustyjolt::core::{JobSystem, JobSystemThreadPool, hash_bytes};
 use rustyjolt::math;
@@ -96,8 +97,10 @@ impl World {
     ) -> Result<()> {
         let check = |body: BodyRef, &push: &math::Vec3| {
             if body.is_dynamic() {
-                let change = (old(body) + push) * body.get_inverse_mass();
-                Vec3::from(change).checked(MAX_SPEED, "the sum of the forces or the impulse, divided by the mass")?;
+                let inv_mass = body.get_soft_body().map_or(body.get_inverse_mass(), |soft| {
+                    inverse_mass_for_force(soft.get_vertices().iter().map(|v| v.inv_mass))
+                });
+                check_force(old(body) + push, inv_mass)?;
             }
             Ok(())
         };
@@ -350,7 +353,7 @@ impl World {
     }
 
     /// Adds a force (N) at the center of mass for the next step in which the body moves, and wakes the body up. Only
-    /// dynamic bodies use it. All forces of a step give at most 1e5 m/s².
+    /// dynamic bodies use it. All forces of a step give at most 1e5 m/s². Each vertex of a soft body gets an equal part.
     pub fn add_force(&self, id: u64, force: Vec3) -> Result<()> {
         let force = force.checked(f32::MAX.into(), "the force")?;
         self.push_forces(&[(id, force)])
@@ -371,7 +374,7 @@ impl World {
         })
     }
 
-    /// Stops a body and lets it sleep.
+    /// Stops a body and lets it sleep. The vertices of a soft body keep their velocity: when it wakes up, they move on.
     pub fn deactivate_body(&self, id: u64) -> Result<()> {
         self.change(&[(id, ())], any_body, |bodies, id, _| {
             bodies.deactivate_body(id);

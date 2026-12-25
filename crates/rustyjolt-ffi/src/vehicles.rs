@@ -9,7 +9,7 @@ use crate::types::*;
 use crate::world::World;
 use rustyjolt::math;
 use rustyjolt::physics as jolt;
-use rustyjolt::physics::BodyID;
+use rustyjolt::physics::{BodyID, BodyRef};
 use rustyjolt::stream::{LinearCurve, LinearCurvePoint};
 use std::any::Any;
 use std::collections::BTreeSet;
@@ -63,7 +63,7 @@ pub struct VehicleSettings {
 }
 
 /// How a wheel finds the ground, in the object layer of the body of the vehicle. It ignores collision groups, so a wheel also
-/// stands on a body that the chassis does not touch.
+/// stands on a body that the chassis does not touch. It also ignores soft bodies: a wheel stands on the ground below a cloth.
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum WheelTest {
     /// With a ray: fast, but the wheel falls into small gaps. Ground that is steeper than 80° is a wall, and up is
@@ -575,17 +575,42 @@ impl VehicleSettings {
         })
     }
 
-    fn wheel_test(&self, layer: jolt::ObjectLayer) -> Result<Arc<dyn jolt::VehicleCollisionTester>> {
+    fn wheel_test(&self, layer: jolt::ObjectLayer, body: BodyID) -> Result<Arc<dyn jolt::VehicleCollisionTester>> {
         let (up, max_slope) = (math::Vec3::axis_y(), 80.0 / 180.0 * PI);
+        let filter = Some(Arc::new(WheelFilter(body)) as _);
         Ok(match self.wheel_test {
-            WheelTest::Ray => Arc::new(jolt::VehicleCollisionTesterRay::new(layer, up, max_slope)),
+            WheelTest::Ray => {
+                let mut test = jolt::VehicleCollisionTesterRay::new(layer, up, max_slope);
+                test.filters.body = filter;
+                Arc::new(test)
+            }
             WheelTest::Sphere { radius } => {
                 let is_valid = self.wheels.iter().all(|wheel| radius <= wheel.radius);
                 check(is_valid && SIZES.contains(&radius), "the sphere is larger than a wheel, or below 1 cm")?;
-                Arc::new(jolt::VehicleCollisionTesterCastSphere::new(layer, radius, up, max_slope)?)
+                let mut test = jolt::VehicleCollisionTesterCastSphere::new(layer, radius, up, max_slope)?;
+                test.filters.body = filter;
+                Arc::new(test)
             }
-            WheelTest::Cylinder => Arc::new(jolt::VehicleCollisionTesterCastCylinder::new(layer, 0.1)?),
+            WheelTest::Cylinder => {
+                let mut test = jolt::VehicleCollisionTesterCastCylinder::new(layer, 0.1)?;
+                test.filters.body = filter;
+                Arc::new(test)
+            }
         })
+    }
+}
+
+/// Not the chassis, and no soft body: the engine would treat it as a rigid one, which would not feel the wheel, and asserts
+/// that it is rigid.
+struct WheelFilter(BodyID);
+
+impl jolt::BodyFilter for WheelFilter {
+    fn should_collide(&self, id: BodyID) -> bool {
+        id != self.0
+    }
+
+    fn should_collide_locked(&self, body: BodyRef) -> bool {
+        !body.is_soft_body()
     }
 }
 
@@ -608,6 +633,7 @@ impl World {
         let _changes = self.lock_changes();
         let lock = system.get_body_lock_interface().read(id).ok_or(JoltError::NoSuchBody)?;
         let body = lock.body();
+        check(!body.is_soft_body(), "a soft body cannot be a vehicle")?;
         check(body.is_dynamic() && body.is_in_broad_phase(), "the body is not dynamic, or not in the world")?;
         check(body.get_inverse_mass() <= 1.0e3, "the mass of the body of a vehicle is less than 1 g")?;
         for wheel in checked.wheels.iter().flatten().map(|wheel| wheel.base()) {
@@ -619,7 +645,7 @@ impl World {
             check(is_valid, "the body is too small or too large for a vehicle, or a wheel is too far from it")?;
         }
         let mut vehicle = jolt::VehicleConstraint::new(body, &checked).map_err(invalid)?;
-        vehicle.set_vehicle_collision_tester(settings.wheel_test(body.get_object_layer())?);
+        vehicle.set_vehicle_collision_tester(settings.wheel_test(body.get_object_layer(), id)?);
         drop(lock);
         let bodies = [BodyID::INVALID, id, BodyID::INVALID, BodyID::INVALID];
         self.insert_constraint(Box::new(vehicle), bodies, true, |id| Arc::new(jolt::VehicleStepListener(id)))

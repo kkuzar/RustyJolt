@@ -224,6 +224,66 @@ fn they_drive_and_stop() {
     run(&world, 1);
 }
 
+/// Wheels stand on the floor below a cloth.
+#[test]
+fn wheels_on_a_cloth() {
+    let tests = [WheelTest::Ray, WheelTest::Sphere { radius: 0.05 }, WheelTest::Cylinder];
+    for (mass, wheel_test) in [0.0, 0.01].into_iter().flat_map(|mass| tests.map(|test| (mass, test))) {
+        let (world, [body, ..], [vehicle, ..]) = scene(1);
+        world.remove_constraint(vehicle).unwrap();
+        // 21 x 21 vertices, 1 m above the floor when they are pinned
+        let place = |i: u32| 0.25 * f32::from(i as u8) - 2.5;
+        let vertices = (0..441).flat_map(|i| [place(i % 21), 0.0, place(i / 21), mass]).flat_map(f32::to_le_bytes);
+        let square = |i: u32| [i, i + 21, i + 22, i, i + 22, i + 1];
+        let faces = (0..420).filter(|i| i % 21 < 20).flat_map(square).flat_map(u32::to_le_bytes);
+        let constraints = FaceConstraints {
+            compliance: 1.0e-5,
+            shear_compliance: 1.0e-5,
+            bend_type: BendType::None,
+            bend_compliance: 0.0,
+            long_range_attachment: LongRangeAttachment::None,
+            long_range_factor: 1.0,
+        };
+        let (vertices, faces): (Vec<_>, Vec<_>) = (vertices.collect(), faces.collect());
+        let shared = SoftBodySharedSettings::new(&vertices, &faces, &[], &[], Some(constraints)).unwrap();
+        let y = if mass == 0.0 { 1.0 } else { 0.05 };
+        let cloth = SoftBodySettings {
+            shared: Arc::new(shared),
+            object_layer: 1,
+            position: point(0.0, y, 0.0),
+            rotation: ONE,
+            num_iterations: 5,
+            linear_damping: 0.1,
+            friction: 0.2,
+            restitution: 0.0,
+            gravity_factor: 1.0,
+            pressure: 0.0,
+            vertex_radius: 0.02,
+            allow_sleeping: true,
+            faces_double_sided: false,
+            user_data: 0,
+            collision_group: None,
+        };
+        let cloth = world.create_soft_body(cloth).unwrap();
+        world.add_body(cloth, true).unwrap();
+        world.set_position_and_rotation(body, point(0.0, y + 0.8, 0.0), ONE, true).unwrap();
+        let result = world.add_vehicle(car(cloth));
+        assert!(matches!(&result, Err(JoltError::InvalidArgument { text }) if text.contains("soft")), "{result:?}");
+        let vehicle = world.add_vehicle(VehicleSettings { wheel_test, ..car(body) }).unwrap();
+        for _ in 0..180 {
+            run(&world, 1);
+            let state = world.vehicle_state(vehicle).unwrap();
+            assert!(state.wheels.iter().all(|wheel| wheel.contact_body != Some(cloth)), "{wheel_test:?}");
+        }
+        let height = world.body_state(body).unwrap().position.y;
+        assert!((0.8..1.0).contains(&height), "{mass} {wheel_test:?}: {height}");
+        assert!(world.vehicle_state(vehicle).unwrap().wheels.iter().all(|wheel| wheel.contact_body.is_some()));
+        world.remove_body(cloth).unwrap();
+        world.destroy_body(cloth).unwrap();
+        run(&world, 1);
+    }
+}
+
 /// The axle of a wheel in the world, to the left of it.
 fn axle(state: &VehicleState, wheel: usize) -> [f32; 3] {
     let Quat { x, y, z, w } = state.wheels[wheel].rotation;
