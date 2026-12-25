@@ -38,9 +38,8 @@ fn world(num_threads: u32) -> World {
     .unwrap()
 }
 
-/// A body that is not in the world.
-fn create(world: &World, shape: Shape, motion_type: MotionType, position: RVec3) -> u64 {
-    let settings = BodySettings {
+fn body(shape: Shape, motion_type: MotionType, position: RVec3) -> BodySettings {
+    BodySettings {
         shape: Arc::new(shape),
         motion_type,
         object_layer: u16::from(motion_type != MotionType::Static),
@@ -54,8 +53,18 @@ fn create(world: &World, shape: Shape, motion_type: MotionType, position: RVec3)
         is_sensor: false,
         allow_sleeping: true,
         user_data: 0,
-    };
-    world.create_body(settings).unwrap()
+        mass: None,
+        linear_damping: 0.05,
+        angular_damping: 0.05,
+        freedom: Freedom::default(),
+        linear_cast: false,
+        enhanced_internal_edge_removal: false,
+    }
+}
+
+/// A body that is not in the world.
+fn create(world: &World, shape: Shape, motion_type: MotionType, position: RVec3) -> u64 {
+    world.create_body(body(shape, motion_type, position)).unwrap()
 }
 
 fn small_box() -> Shape {
@@ -288,6 +297,68 @@ fn floating_box() -> (World, u64) {
         create(&world, Shape::new_box(vec3(0.5, 0.5, 0.5), 0.05).unwrap(), MotionType::Dynamic, point(0.0, 6.0, 0.0));
     world.add_body(id, true).unwrap();
     (world, id)
+}
+
+/// A body that cannot turn, one that turns around Z as in a 2D game, and one that turns around X and Z.
+#[test]
+fn locked_turns() {
+    let world = world(1);
+    let add = |turn_x, turn_z| {
+        let freedom = Freedom { turn_x, turn_y: false, turn_z, ..Freedom::default() };
+        let position = point(0.0, 6.0, 0.0);
+        let id =
+            world.create_body(BodySettings { freedom, ..body(small_box(), MotionType::Dynamic, position) }).unwrap();
+        world.add_body(id, true).unwrap();
+        id
+    };
+    let frame1 = |axis, normal| frame(point(0.5, 6.0, 0.0), axis, normal);
+    let tilted = frame1(vec3(0.0, 0.6, 0.8), X);
+    // 0.5° from Z
+    let almost = Hinge(along(frame1(vec3(0.0, 0.0087262, 0.9999619), X)));
+    let fixed = Fixed(FixedSettings { frame1: Some(frame1(X, Y)), frame2: None });
+    let ball = Point(PointSettings { point1: point(0.5, 6.0, 0.0), point2: None });
+    let [hinge, slider, tilted] = [Hinge(along(frame1(Z, X))), Slider(along(frame1(X, Y))), Hinge(along(tilted))];
+    let cases = [
+        ((false, false), vec![ball.clone(), fixed.clone(), slider.clone(), hinge.clone(), tilted.clone()], vec![]),
+        (
+            (false, true),
+            vec![ball.clone(), hinge.clone()],
+            vec![fixed.clone(), slider.clone(), tilted.clone(), almost.clone()],
+        ),
+        ((true, true), vec![ball], vec![fixed, slider, hinge, tilted, almost]),
+    ];
+    for ((turn_x, turn_z), allowed, refused) in cases {
+        let body = add(turn_x, turn_z);
+        for kind in refused {
+            let result = world.add_constraint(join(kind.clone(), None, Some(body)));
+            assert!(matches!(result, Err(JoltError::InvalidArgument { .. })), "{kind:?}: {result:?}");
+        }
+        for kind in allowed {
+            world.set_position_and_rotation(body, point(0.0, 6.0, 0.0), ONE, true).unwrap();
+            world.set_velocity(body, Vec3::default(), Vec3::default()).unwrap();
+            let id = world.add_constraint(join(kind.clone(), None, Some(body))).unwrap();
+            let mut is_turned = false;
+            for step in 0..120 {
+                run(&world, 1);
+                let BodyState { position: p, rotation: q, .. } = world.body_state(body).unwrap();
+                // Where the point of the body is that began at (0.5, 6, 0). The slider holds only Y and Z
+                let x = if matches!(kind, Slider(_)) {
+                    0.5
+                } else {
+                    p.x + 0.5 * f64::from(1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+                };
+                let y = p.y + f64::from(q.x * q.y + q.w * q.z);
+                let z = p.z + f64::from(q.x * q.z - q.w * q.y);
+                let is_held = [x - 0.5, y - 6.0, z].iter().all(|error| error.abs() < 0.02);
+                is_turned |= q.z.abs() > 0.3;
+                assert!(is_held, "{kind:?}, step {step}: {p:?} {q:?}");
+            }
+            assert_eq!(is_turned, turn_z, "{kind:?}: the weight of the body turns it");
+            world.remove_constraint(id).unwrap();
+        }
+        world.remove_body(body).unwrap();
+        world.destroy_body(body).unwrap();
+    }
 }
 
 /// The normal angle limits the swing around the plane axis (X), and the plane angle that around the third axis (Z).

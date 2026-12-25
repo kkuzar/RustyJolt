@@ -4,6 +4,7 @@
 
 //! The world and its bodies.
 
+use crate::characters::Characters;
 use crate::constraints::Constraints;
 use crate::events::{ContactListener, Event, Events, check_not_in_listener};
 use crate::shapes::check_shape;
@@ -38,6 +39,7 @@ pub struct World {
     num_object_layers: usize,
     /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
     changes: Mutex<()>,
+    pub(crate) characters: Characters,
     pub(crate) constraints: Mutex<Constraints>,
 }
 
@@ -128,6 +130,17 @@ impl World {
         body.is_sensor = settings.is_sensor;
         body.allow_sleeping = settings.allow_sleeping;
         body.user_data = settings.user_data;
+        if let Some(mass) = settings.mass {
+            body.override_mass_properties = EOverrideMassProperties::CalculateInertia;
+            body.mass_properties_override.mass = check_range(mass, MIN_MASS..=MAX_MASS, "mass")?;
+        }
+        body.linear_damping = check_range(settings.linear_damping, 0.0..=MAX_DAMPING, "linear_damping")?;
+        body.angular_damping = check_range(settings.angular_damping, 0.0..=MAX_DAMPING, "angular_damping")?;
+        body.allowed_dofs = settings.freedom.checked()?;
+        if settings.linear_cast {
+            body.motion_quality = EMotionQuality::LinearCast;
+        }
+        body.enhanced_internal_edge_removal = settings.enhanced_internal_edge_removal;
         check_shape(&mut body)?;
         Ok((body, [linear_velocity, angular_velocity]))
     }
@@ -206,6 +219,7 @@ impl World {
             number,
             num_object_layers: layers.len(),
             changes: Mutex::default(),
+            characters: Characters::default(),
             constraints: Mutex::default(),
         })
     }
@@ -221,7 +235,9 @@ impl World {
         let system = self.system()?;
         self.events.begin_step();
         let EPhysicsUpdateError(flags) = system.update(delta_time, collision_steps, &self.jobs);
-        match self.events.end_step() {
+        let error = self.events.end_step();
+        self.destroy_ended_characters();
+        match error {
             Some(text) => Err(JoltError::Callback { text, flags }),
             None if flags != 0 => Err(JoltError::StepIncomplete { flags }),
             None => Ok(()),
@@ -271,6 +287,7 @@ impl World {
     pub fn remove_body(&self, id: u64) -> Result<()> {
         let is_added = |body: BodyRef, _: &()| {
             check(body.is_in_broad_phase(), "the body is not in the world")?;
+            self.characters.check_free(body.get_id())?;
             self.check_constraints(body.get_id(), true)
         };
         self.change(&[(id, ())], is_added, |bodies, id, _| {
