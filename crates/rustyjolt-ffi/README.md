@@ -185,6 +185,7 @@ try world.step(deltaTime: deltaTime)
 - A character keeps its `World`. For equal runs, make and update the characters in the same order. `state_hash` of the world does not have a `CharacterVirtual`, which has its own. That one can differ between processors while the character stands on something so thin that `ground.normal` is 0.
 - There is no listener for the contacts of a character: `contacts` gives those at the end of the update. After `set_shape` and `set_position_and_rotation` it has no sensors until the next update.
 - After a step up or down in a sensor, `ground.body` can be the sensor until the next update.
+- As in Jolt, a `CharacterVirtual` that touches a soft body with a pinned vertex (mass 0) can make NaN, if its velocity against the soft body is exactly 0. This is extremely rare.
 - `set_ignored_bodies` is for a body that the character carries. It is not possible yet to change `up` or `max_strength`.
 
 ## Soft bodies
