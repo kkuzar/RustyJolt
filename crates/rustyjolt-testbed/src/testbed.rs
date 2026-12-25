@@ -1,0 +1,249 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+use crate::{DrawOptions, Drawing, Picture, Scene};
+use rustyjolt_core::JobSystem;
+use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin};
+use rustyjolt_physics::*;
+use rustyjolt_samples::{CATEGORIES, CameraState, DELTA_TIME, Entry, Error, Key, Keyboard, layers};
+use std::sync::Arc;
+use winit::keyboard::KeyCode;
+
+/// The samples with the keys and the menu of C++, without a window. C++: `Application` and `SamplesApp`.
+pub struct Testbed {
+    /// The camera can change at any time.
+    pub scene: Option<Scene>,
+    /// What the scene draws, from the next frame on.
+    pub options: DrawOptions,
+    /// If only `step` runs a frame.
+    pub paused: bool,
+    /// If the menu is there.
+    pub show_menu: bool,
+    pub(crate) entry: &'static Entry,
+    pub(crate) message: String,
+    jobs: Arc<dyn JobSystem>,
+    /// The keys that are down.
+    keys: Vec<KeyCode>,
+}
+
+/// The direction for angles in radians.
+fn direction(heading: f32, pitch: f32) -> Vec3 {
+    Vec3::new(cos(heading) * cos(pitch), sin(pitch), sin(heading) * cos(pitch))
+}
+
+/// Turns the camera around the point in front of it that is as far away as the origin of the scene. The angles are in
+/// radians, `zoom` is a factor for the distance.
+pub fn turn(camera: &mut CameraState, right: f32, up: f32, zoom: f32) {
+    let distance = Vec3::from(camera.pos).length();
+    let point = camera.pos + distance * camera.forward;
+    let (heading, pitch) = camera.heading_and_pitch();
+    camera.forward = direction(heading + right, clamp(pitch + up, -1.5, 1.5));
+    camera.pos = point - clamp(zoom * distance, 1.0, 500.0) * camera.forward;
+}
+
+/// Turns the camera for a movement of the mouse, as in C++.
+pub fn look(camera: &mut CameraState, dx: f32, dy: f32) {
+    let (heading, pitch) = camera.heading_and_pitch();
+    let pitch = clamp(pitch - degrees_to_radians(0.5 * dy), -0.49 * JPH_PI, 0.49 * JPH_PI);
+    camera.forward = direction(heading + degrees_to_radians(0.5 * dx), pitch);
+}
+
+/// The key for the samples. As for all keys here, its place on the keyboard counts, not the letter on it.
+fn sample_key(key: KeyCode) -> Option<Key> {
+    Some(match key {
+        KeyCode::ArrowUp => Key::Up,
+        KeyCode::ArrowDown => Key::Down,
+        KeyCode::ArrowLeft => Key::Left,
+        KeyCode::ArrowRight => Key::Right,
+        KeyCode::ControlRight => Key::RControl,
+        KeyCode::ShiftRight => Key::RShift,
+        KeyCode::KeyZ => Key::Z,
+        KeyCode::KeyX => Key::X,
+        KeyCode::KeyC => Key::C,
+        KeyCode::Enter => Key::Return,
+        _ => return None,
+    })
+}
+
+impl Testbed {
+    /// Starts a sample.
+    pub fn new(entry: &'static Entry, jobs: Arc<dyn JobSystem>) -> Result<Self, Error> {
+        let options = DrawOptions::default();
+        let mut testbed = Self {
+            scene: None,
+            options,
+            paused: false,
+            show_menu: true,
+            entry,
+            message: String::new(),
+            jobs,
+            keys: Vec::new(),
+        };
+        testbed.start(entry);
+        if testbed.scene.is_none() { Err(testbed.message.into()) } else { Ok(testbed) }
+    }
+
+    /// Starts another sample. If it cannot start, there is no scene, and the menu shows why.
+    pub fn start(&mut self, entry: &'static Entry) {
+        self.entry = entry;
+        self.scene = None; // Before the new one: only one can have characters
+        let create = entry.create().ok_or_else(|| Error::from("not ported"));
+        let scene = create.and_then(|create| Scene::new(create, self.jobs.clone(), &self.options));
+        self.set_scene(scene);
+    }
+
+    /// Starts the sample again with its settings.
+    pub fn restart(&mut self) {
+        match self.scene.take() {
+            Some(scene) => {
+                let scene = scene.restart(&self.options);
+                self.set_scene(scene);
+            }
+            None => self.start(self.entry),
+        }
+    }
+
+    fn set_scene(&mut self, scene: Result<Scene, Error>) {
+        self.message = scene.as_ref().err().map_or_else(String::new, |error| format!("Cannot start: {error}"));
+        self.scene = scene.ok();
+    }
+
+    /// Starts the next sample of the menu, and after the last the first one.
+    pub fn next(&mut self) {
+        let samples: Vec<_> = CATEGORIES.iter().flat_map(|category| category.samples).collect();
+        let index = samples.iter().position(|entry| entry.class == self.entry.class).map_or(0, |i| i + 1);
+        self.start(samples[index % samples.len()]);
+    }
+
+    /// The keys that are down, for the sample.
+    pub fn keyboard(&self) -> Keyboard {
+        let mut keyboard = Keyboard::default();
+        self.keys.iter().filter_map(|key| sample_key(*key)).for_each(|key| keyboard.press(key));
+        keyboard
+    }
+
+    /// Runs a frame of the sample.
+    pub fn step(&mut self) {
+        let keyboard = self.keyboard();
+        if let Some(scene) = &mut self.scene {
+            let error = scene.step(keyboard, &self.options);
+            if error != EPhysicsUpdateError::NONE {
+                self.message = format!("{error:?}");
+                self.paused = true;
+            }
+        }
+    }
+
+    /// What happens each 1/60 s: the camera moves, and the sample runs if there is no pause.
+    pub fn frame(&mut self) {
+        self.move_camera();
+        if !self.paused {
+            self.step();
+        }
+    }
+
+    fn is_down(&self, keys: [KeyCode; 2]) -> bool {
+        keys.iter().any(|key| self.keys.contains(key))
+    }
+
+    /// C++: `Application::UpdateCamera`.
+    fn move_camera(&mut self) {
+        let is_down = |key| if self.keys.contains(&key) { 1.0 } else { 0.0 };
+        let forward = is_down(KeyCode::KeyW) - is_down(KeyCode::KeyS);
+        let right = is_down(KeyCode::KeyD) - is_down(KeyCode::KeyA);
+        let factor = if self.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+            10.0
+        } else if self.is_down([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+            1.0 / 25.0
+        } else if self.is_down([KeyCode::AltLeft, KeyCode::AltRight]) {
+            0.0
+        } else {
+            1.0
+        };
+        if let Some(Scene { runner, .. }) = &mut self.scene {
+            let speed = 20.0 * factor * runner.context().world_scale * DELTA_TIME;
+            let camera = &mut runner.camera;
+            camera.pos += speed * (forward * camera.forward + right * camera.forward.cross(camera.up));
+        }
+    }
+
+    /// Shoots a sphere from the camera. C++: `SamplesApp::ShootObject`, with its default settings.
+    pub fn shoot(&mut self) {
+        let Some(Scene { runner, .. }) = &self.scene else { return };
+        let (context, camera) = (runner.context(), runner.world_camera());
+        let result = SphereShape::new(context.world_scale, None).map_err(Error::from).and_then(|shape| {
+            let (rotation, layer) = (rustyjolt_math::Quat::identity(), layers::MOVING);
+            let mut settings = BodyCreationSettings::new(shape, camera.pos, rotation, EMotionType::Dynamic, layer);
+            settings.linear_velocity = 20.0 * camera.forward;
+            Ok(context.body_interface().create_and_add_body(&settings, EActivation::Activate)?)
+        });
+        if let Err(error) = result {
+            self.message = error.to_string();
+        }
+    }
+
+    /// Saves the world to `snapshot.bin` in the current folder. Then `reload` starts the sample that loads it.
+    pub(crate) fn take_snapshot(&mut self, reload: bool) {
+        let Some(Scene { runner, .. }) = &self.scene else { return };
+        match rustyjolt_samples::check::save_snapshot(&runner.context().system) {
+            Err(error) => self.message = error,
+            Ok(()) if reload => crate::find_scene("LoadSnapshotTest").into_iter().for_each(|entry| self.start(entry)),
+            Ok(()) => self.message = "Saved snapshot.bin".into(),
+        }
+    }
+
+    /// Releases all keys, for a window that is no longer active.
+    pub fn release_keys(&mut self) {
+        self.keys.clear();
+    }
+
+    /// Reads a key that goes down or up. A key that stays down can go down again.
+    pub fn key(&mut self, key: KeyCode, is_down: bool) {
+        let is_repeated = self.keys.contains(&key);
+        if !is_down {
+            self.keys.retain(|down| *down != key);
+            return;
+        }
+        if key == KeyCode::KeyO {
+            self.paused = true;
+            self.step();
+        }
+        if is_repeated {
+            return;
+        }
+        self.keys.push(key);
+        let shift = self.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        let alt = self.is_down([KeyCode::AltLeft, KeyCode::AltRight]);
+        let options = &mut self.options;
+        let switches = &mut options.bodies.switches;
+        let option = match key {
+            KeyCode::Escape => &mut self.show_menu,
+            KeyCode::KeyP => &mut self.paused,
+            KeyCode::KeyR => return self.restart(),
+            KeyCode::KeyN => return self.next(),
+            KeyCode::KeyB => return self.shoot(),
+            KeyCode::KeyH if shift => &mut options.bodies.draw_get_support_function,
+            KeyCode::KeyH if !alt => &mut options.bodies.draw_shape,
+            KeyCode::KeyF if shift => &mut options.bodies.draw_get_supporting_face,
+            KeyCode::KeyI => &mut options.bodies.draw_mass_and_inertia,
+            KeyCode::KeyW if alt => &mut options.bodies.draw_shape_wireframe,
+            KeyCode::KeyC => &mut options.constraints,
+            KeyCode::KeyL => &mut options.constraint_limits,
+            KeyCode::Digit1 => &mut switches.contact_point,
+            KeyCode::Digit2 => &mut switches.supporting_faces,
+            KeyCode::Digit3 => &mut switches.contact_point_reduction,
+            KeyCode::KeyM => &mut switches.contact_manifolds,
+            _ => return,
+        };
+        *option = !*option;
+    }
+
+    /// Draws the last frame.
+    pub fn draw(&self, picture: &mut Picture, target: &wgpu::Texture) {
+        match &self.scene {
+            Some(scene) => scene.draw(picture, target),
+            None => picture.draw(target, &Drawing::default(), &CameraState::default(), RVec3::zero(), 1.0),
+        }
+    }
+}
