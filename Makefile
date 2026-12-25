@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 # Short names for the commands of README.md. `make` lists them.
-.PHONY: help test test-single test-double test-quick test-loom test-swift test-kotlin test-cpp lint window viewer
+.PHONY: help test test-single test-double test-quick test-loom test-swift test-kotlin swift-package test-cpp lint window viewer
 
 SCENE ?= Pyramid
 DOUBLE = --features double-precision
@@ -11,7 +11,7 @@ ENGINE = -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-
 CPP_GOLDEN = $(CURDIR)/target/golden-new
 
 help: ## Lists the commands
-	@sed -n 's/^\([a-z-]*\):.*## /\1|/p' Makefile | awk -F'|' '{ printf "make %-12s %s\n", $$1, $$2 }'
+	@sed -n 's/^\([a-z-]*\):.*## /\1|/p' Makefile | awk -F'|' '{ printf "make %-14s %s\n", $$1, $$2 }'
 
 test: test-single test-double ## All tests, in both precisions
 
@@ -34,6 +34,9 @@ test-swift: ## The interface for Swift, in both precisions. Needs macOS with Xco
 test-kotlin: ## The interface for Kotlin, in both precisions. Needs kotlinc and Java, and loads the jar of JNA
 	crates/rustyjolt-ffi/kotlin/test.sh
 	crates/rustyjolt-ffi/kotlin/test.sh $(DOUBLE)
+
+swift-package: ## The Swift packages in target/swift-package. Needs macOS with Xcode
+	crates/rustyjolt-ffi/swift/package.sh
 
 test-cpp: ## Builds the C++ Jolt and compares new inputs with it. Needs cmake 3.23, ninja and clang
 	PRECISION=f oracle/golden.sh "$(CPP_GOLDEN)" 1000 2

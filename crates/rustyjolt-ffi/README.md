@@ -9,6 +9,11 @@ It has `World` with bodies, all shapes except compounds that can change, the 12 
 
 This writes the Swift or Kotlin files to `target/swift` or `target/kotlin`, builds a test program with them and compares the hashes of its scenes with Rust. The files are not in git. The library with double precision is another library with the same interface.
 
+    swift/package.sh
+    swift/test_package.sh
+
+The first makes two zip files in `target/swift-package`: the Swift packages `RustyJolt` and `RustyJoltDouble` for macOS, iOS and the iOS simulator, with a readme and an example. The second uses them in a new project. Start the workflow `Bindings` by hand to do both on GitHub. Nothing is published.
+
 ## Rules
 
 - Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, the tests of the crate the second.
@@ -263,7 +268,7 @@ What `add_constraint` refuses, and why:
 - `WheelTest::Ray` and `Sphere` need gravity along -Y. No wheel test looks at collision groups.
 - Different from Jolt: wheels ignore soft bodies. They stand on the ground below a cloth, and only the chassis touches it.
 - `set_driver_input` stays until the next call, and a change of it wakes the body up. `set_gear` is for a manual gear box.
-- The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient. For example, a motorcycle whose only shape is a frame of 6 x 10 cm. It also refuses a body that cannot turn on any axis, such as that of a character. Give the chassis its `mass`, and lower its center with `Shape.offsetCenterOfMass`, so that it does not roll over.
+- The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient. For example, a motorcycle whose only shape is a frame of 6 x 10 cm. It also refuses a body that cannot turn on any axis, such as that of a character. One or two locked turns are allowed: they are axes of the world, and steering or leaning around a locked axis has no effect. Give the chassis its `mass`, and lower its center with `Shape.offsetCenterOfMass`, so that it does not roll over.
 - A motorcycle is a vehicle with two wheels and `lean`. The damping of the lean, multiplied by the time of a collision step, must be less than about 0.8 times the inertia of the body around Z, else the motorcycle spins. The default of Jolt, 1000, needs 21 kg m² with 1/60 s: for a box of 300 kg, 50 cm wide and 60 cm high, use 700 or less.
 - A wheel can be in one differential only.
 - Not there yet: camber, toe, an own steering axis or force point of a wheel, the preload of a suspension, the integral part of the lean and a motorcycle that does not lean for a time, an own gravity of a vehicle, and the callback that changes the impulses of a tire. Use the friction curves instead of the last one.
