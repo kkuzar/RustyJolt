@@ -170,6 +170,7 @@ impl Probe {
                 two_hulls(&mut compound.base)?;
                 compound.create()?
             }
+            // As in C++, a debug build stops when it meets a mesh, a height field, a plane or a soft body
             "Mesh" => create_torus_mesh(2.0, 0.25, 16, 16)?,
             name => unreachable!("{name}"),
         };
@@ -262,7 +263,7 @@ impl Probe {
                 let settings =
                     RayCastSettings { back_face_mode_triangles, back_face_mode_convex, treat_convex_as_solid };
                 let hits = self.hits(|hits| narrow.cast_ray_all(&ray, &settings, hits, &(), &(), &(), filter));
-                draw.path(start, hits.iter().map(|hit| hit.fraction), |_, _| ());
+                draw.path(start, direction, hits.iter().map(|hit| hit.fraction), |_, _| ());
                 for hit in &hits {
                     draw.ray_hit(hit, ray.get_point_on_ray(hit.fraction), self.draw_supporting_face);
                 }
@@ -389,7 +390,7 @@ impl Probe {
             }
             "BP Ray" => {
                 let hits: Vec<BroadPhaseCastResult> = all_hits(|hits| broad.cast_ray(&ray.into(), hits, &(), &()));
-                draw.path(start, hits.iter().map(|hit| hit.fraction), |position, color| {
+                draw.path(start, direction, hits.iter().map(|hit| hit.fraction), |position, color| {
                     renderer.draw_marker(position, color, 0.1);
                 });
                 hits.iter().for_each(|hit| draw.bounds(hit.body_id));
@@ -427,7 +428,7 @@ impl Probe {
                     let bounds = AABox::new(-2.0 * scale, 2.0 * scale);
                     renderer.draw_wire_box_transformed(RMat44::translation(position), &bounds, color);
                 };
-                draw.path(start, hits.iter().map(|hit| hit.fraction), draw_box);
+                draw.path(start, direction, hits.iter().map(|hit| hit.fraction), draw_box);
                 hits.iter().for_each(|hit| draw.bounds(hit.body_id));
                 if hits.is_empty() {
                     draw_box(draw.end, Color::RED);
@@ -490,8 +491,8 @@ impl Draw<'_> {
     }
 
     /// Draws the probe from hit to hit, with `mark` at each, and then to its end.
-    fn path(&self, start: RVec3, fractions: impl Iterator<Item = f32>, mark: impl Fn(RVec3, Color)) {
-        let (mut from, direction) = (start, Vec3::from(self.end - start));
+    fn path(&self, start: RVec3, direction: Vec3, fractions: impl Iterator<Item = f32>, mark: impl Fn(RVec3, Color)) {
+        let mut from = start;
         for (i, fraction) in fractions.enumerate() {
             let (to, color) = (start + fraction * direction, PATH[i % 2]);
             self.renderer.draw_line(from, to, color);
@@ -717,6 +718,7 @@ mod tests {
     use crate::{Drawing, find_scene};
     use rustyjolt_core::JobSystemThreadPool;
     use rustyjolt_samples::Value;
+    use rustyjolt_samples::layers::NON_MOVING;
 
     /// `HelloWorld`: a sphere with a radius of 0.5 at (0, 2, 0), and a floor.
     struct World {
@@ -928,6 +930,18 @@ mod tests {
             assert!(size(&world) == start);
             world.set("Scale Shape", 1.0);
             assert!((size(&world) - 2.0 * start).length() < 1.0e-3, "{shape}");
+            for name in ["Scale X", "Scale Y", "Scale Z"] {
+                world.set(name, 0.0);
+            }
+            assert!(size(&world).length() < 1.0e-3, "{shape}");
+            world.look(RVec3::new(-5.2, 2.0, 0.0), Vec3::axis_x());
+            for mode in ["CollideShape", "CastShape"] {
+                world.select(mode);
+                world.cast();
+            }
+            for name in ["Scale X", "Scale Y", "Scale Z"] {
+                world.set(name, -2.0);
+            }
 
             for mode in ["CollideShape", "CollideShapeEdgRem", "CastShape"] {
                 world.select(mode);
@@ -945,6 +959,31 @@ mod tests {
             }
         }
         assert_eq!(sizes[1], Vec3::new(0.2, 0.4, 0.6));
+
+        world.probe = Probe::default();
+        world.select("Box");
+        for mode in ["CollideShape", "CastShape"] {
+            world.select(mode);
+            let [with_faces, without] = [0.0, 1.0].map(|value| {
+                world.set("Collect Faces Mode", value);
+                world.cast();
+                world.drawing.frame().lines.len()
+            });
+            assert!(with_faces > without, "{mode}");
+        }
+
+        // The ray goes into the ring and out of it two times
+        let position = RVec3::new(0.0, 20.0, 0.0);
+        let ring = create_torus_mesh(2.0, 0.25, 16, 16).ok().unwrap();
+        let ring = BodyCreationSettings::new(ring, position, Quat::identity(), EMotionType::Static, NON_MOVING);
+        world.runner.context().body_interface().create_and_add_body(&ring, EActivation::DontActivate).unwrap();
+        world.look(RVec3::new(-8.0, 20.03, 0.1), Vec3::axis_x());
+        world.select("RayCollector");
+        for (value, expected) in [(1.0, 4), (0.0, 2)] {
+            world.set("Back Face Cull Triangles", value);
+            world.cast();
+            assert_eq!(world.texts().len(), expected);
+        }
     }
 
     #[test]
