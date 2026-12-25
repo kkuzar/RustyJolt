@@ -5,6 +5,7 @@
 
 //! Repository tasks: `cargo xtask <command>`.
 
+mod ffi;
 mod manifest;
 mod wgsl;
 
@@ -17,11 +18,12 @@ fn main() -> ExitCode {
     let result = match args[..] {
         ["manifest", "--check"] => manifest::check(),
         ["manifest", "--todo"] => manifest::print_todo(),
+        ["ffi"] => ffi::check(),
         ["wgsl"] => wgsl::make(false),
         ["wgsl", "--check"] => wgsl::make(true),
         ["diff", first, second] => diff(first, second),
         _ => Err(
-            "usage: cargo xtask manifest --check | manifest --todo | wgsl [--check] | diff <first.jgt> <second.jgt>"
+            "usage: cargo xtask manifest --check | manifest --todo | ffi | wgsl [--check] | diff <first.jgt> <second.jgt>"
                 .into(),
         ),
     };
