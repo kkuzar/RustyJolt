@@ -90,7 +90,7 @@ For many bodies use one call with an array, not one call for each body. An array
 
 `create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. Only after a panic in the engine, which would be a bug, the first bodies of the list can stay. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
-Copy [swift/arrays.swift](swift/arrays.swift) or [kotlin/arrays.kt](kotlin/arrays.kt) into your project: it reads and writes these arrays, and those of shapes and rays.
+Copy [swift/arrays.swift](swift/arrays.swift) or [kotlin/arrays.kt](kotlin/arrays.kt) into your project: it reads and writes these arrays, and those of shapes and rays. The Swift packages and the AAR already have it.
 
 ## Settings of a body
 
@@ -321,7 +321,7 @@ World(settings).use { world ->
 
 ### Android
 
-[android/build.sh](android/build.sh) writes an AAR for `arm64-v8a` and `x86_64` into `target/android/maven`, with the library, `rustyjolt.kt`, `arrays.kt` and the rules for R8. The texts of the licences are in `target/android`. Nothing is published. It needs Linux with the Android SDK and NDK. In the project of your app:
+[android/build.sh](android/build.sh) writes an AAR for `arm64-v8a` and `x86_64` into `target/android/maven`, with the library, `rustyjolt.kt`, `arrays.kt` and the rules for R8. The texts of the licences are in `target/android`. Nothing is published. It needs Linux with JDK 17 and the Android SDK and NDK. In the project of your app:
 
 ```kotlin
 // settings.gradle.kts, in dependencyResolutionManagement
