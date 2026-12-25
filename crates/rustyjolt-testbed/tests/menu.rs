@@ -12,6 +12,7 @@ mod common;
 use common::{SIZE, new_picture, read};
 use egui::{Context, Event, FullOutput, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, pos2};
 use rustyjolt_core::JobSystemThreadPool;
+use rustyjolt_core::sync::{Mutex, MutexGuard, lock};
 use rustyjolt_debug::DebugRendererRecorder;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3};
 use rustyjolt_physics::*;
@@ -116,14 +117,22 @@ fn state(runner: &Runner) -> Vec<u8> {
     state.get_data().to_vec()
 }
 
-/// Selects each sample, and runs a frame of it.
-#[test]
-fn all_samples() {
-    // `LoadSnapshotTest` and `HairTest` read files from the current folder. No other test here uses it
-    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("all_samples");
+/// Goes to a folder without `snapshot.bin`, for one test at a time: the current folder is the same for all threads.
+fn folder() -> MutexGuard<'static, ()> {
+    static ONE_TEST: Mutex<()> = Mutex::new(());
+    let guard = lock(&ONE_TEST);
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("menu");
     std::fs::create_dir_all(&folder).unwrap();
     std::env::set_current_dir(folder).unwrap();
     let _ = std::fs::remove_file("snapshot.bin");
+    guard
+}
+
+/// Selects each sample, and runs a frame of it.
+#[test]
+fn all_samples() {
+    // `LoadSnapshotTest` and `HairTest` read files from the current folder
+    let _folder = folder();
     check::prepare("HairTest").unwrap();
 
     let mut menu = Menu::new("SimpleTest");
@@ -386,6 +395,7 @@ fn playback() {
 /// The clock of "Run All Tests", with the first two samples and the last one.
 #[test]
 fn run_all() {
+    let _folder = folder();
     let mut menu = Menu::new("StackTest");
     menu.click("Run All Tests");
     let first = CATEGORIES[0].samples[0].class;
