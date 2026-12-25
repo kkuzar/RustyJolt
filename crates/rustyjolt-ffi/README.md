@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, `Shape` with a sphere, a box and a capsule, arrays of bodies, events, a contact listener and `state_hash`. Constraints, queries, characters and vehicles are not there yet.
+It has `World` with bodies, all shapes that a game uses, arrays of bodies, events, a contact listener, queries and `state_hash`. Constraints, characters and vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -24,7 +24,12 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Friction, restitution, gravity factor | 10 |
 | Radius, half extent | 1e-4 to 1e5 m |
 | Mass of a dynamic body | 1e9 kg |
-| Length of a dynamic rod | about 1000 times its thickness |
+| Length of a dynamic rod | about 1000 times its thickness, or about 100 times if it is not along X, Y or Z of its shape |
+| Corner of a mesh or hull, height, position of a part, offset | 1e5 m on each axis |
+| Bounds of a shape | 2e5 m from its center of mass |
+| Scale | 1e-3 to 1e3, also negative |
+| Shapes in shapes | 100 levels, and 65536 parts in total |
+| Direction of a ray or cast | 1e6 m on each axis |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
@@ -57,7 +62,55 @@ For many bodies use one call with an array, not one call for each body. An array
 
 `create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
-In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays.
+In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays, and those of shapes and rays.
+
+## Shapes
+
+A `Shape` does not change, and many bodies can use one. Lengths are in m, and a dynamic body has 1000 kg/m³.
+
+| Function | Shape |
+|---|---|
+| `sphere`, `box`, `capsule`, `cylinder`, `tapered_capsule`, `tapered_cylinder` | Capsules and cylinders are along Y |
+| `convex_hull` | Around points. Fast, also for dynamic bodies |
+| `mesh`, `height_field`, `plane` | For the ground: static and kinematic bodies, no sensors |
+| `triangle` | Not for dynamic bodies |
+| `compound` | Several shapes in one |
+| `scaled`, `moved`, `offset_center_of_mass` | Another shape with a change |
+
+| Array | One entry | Bytes |
+|---|---|---|
+| `convex_hull`: `points`, `mesh`: `vertices` | X, Y, Z | 12 |
+| `mesh`: `indices` | 3 `u32`, counter clockwise when you look at the front | 12 |
+| `height_field`: `samples` | Height, or the largest finite `f32` for a hole. Row by row: X goes first | 4 |
+
+- A mesh or a height field in a compound makes the whole compound only for the ground.
+- `save` gives the bytes of a shape, and `load` makes the shape again. This is faster than to build a large mesh or hull. Damaged bytes give an error, but `load` is no protection against bytes that somebody made on purpose. Do not load shapes from people that you do not trust.
+- There are no materials, no density and no shapes of your own yet, and a compound cannot change.
+
+## Queries
+
+| Function | Result |
+|---|---|
+| `cast_ray`, `cast_ray_all` | The first hit or all hits of a ray |
+| `cast_rays` | The first hits of many rays, as an array |
+| `cast_shape`, `cast_shape_all` | The first hit or all hits of a shape that moves along a line |
+| `collide_shape` | What touches a shape, or is near it |
+| `collide_point` | What contains a point |
+
+| Array | One entry | Bytes |
+|---|---|---|
+| `cast_rays` (argument) | Origin (as a position), direction | 24 or 36 |
+| `cast_rays` (result) | ID, sub shape (`u32`), fraction, normal. All 0 without a hit | 28 |
+
+- A direction has the length of the ray: there are no hits after its end. The fraction is 0 at the origin and 1 at the end.
+- The hits are sorted: the closest or deepest first, and equal ones by the ID and the sub shape. So they are equal with each number of threads.
+- `QueryFilter` selects object layers, and bodies to ignore. An ignored body can already be destroyed.
+- A ray hits both sides of a triangle. `cast_shape` and `collide_shape` hit only its front.
+- A cast that starts in a contact and moves out of it does not hit that body.
+- The shape of a query cannot have a mesh, a height field or a plane.
+- The numbers have single precision, so a ray of 1e6 m is exact to about 0.1 m.
+- When a step starts in another thread during a query, the query can find some bodies at their old place and others at the new one. This is also true for the rays of one `cast_rays`.
+- Bodies are found after `add_body`, also before the first step. After you add many bodies, call `optimize_broad_phase` once: then queries are faster.
 
 ## Events
 
