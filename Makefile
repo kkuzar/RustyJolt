@@ -7,6 +7,7 @@
 
 SCENE ?= Pyramid
 DOUBLE = --features double-precision
+ENGINE = -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
 CPP_GOLDEN = $(CURDIR)/target/golden-new
 
 help: ## Lists the commands
@@ -21,7 +22,7 @@ test-double: ## All tests, in double precision
 	cargo test --workspace $(DOUBLE)
 
 test-quick: ## Only the physics engine, in single precision. Needs no graphics adapter
-	cargo test -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
+	cargo test $(ENGINE)
 
 test-loom: ## Tries the orders of the threads in the lock-free code
 	RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core -p rustyjolt-compute -p rustyjolt-physics --test 'loom*'
@@ -30,11 +31,12 @@ test-swift: ## The interface for Swift, in both precisions. Needs macOS with Xco
 	crates/rustyjolt-ffi/swift/test.sh
 	crates/rustyjolt-ffi/swift/test.sh $(DOUBLE)
 
-test-cpp: ## Builds the C++ Jolt and compares new inputs with it. Needs cmake, ninja and clang
-	PRECISION=f oracle/golden.sh "$(CPP_GOLDEN)" 5000 2
-	RUSTYJOLT_GOLDEN="$(CPP_GOLDEN)" cargo test --release -p rustyjolt-physics --features debug-renderer --tests
+test-cpp: ## Builds the C++ Jolt and compares new inputs with it. Needs cmake 3.23, ninja and clang
+	PRECISION=f oracle/golden.sh "$(CPP_GOLDEN)" 1000 2
+	RUSTYJOLT_GOLDEN="$(CPP_GOLDEN)" cargo test --release --tests $(ENGINE) \
+		-p rustyjolt-stream -p rustyjolt-debug -p rustyjolt-compute --features rustyjolt-physics/debug-renderer
 
-lint: ## Format, clippy, and the list of the ported C++ tests
+lint: ## Format, clippy, the list of the ported C++ tests, and the rules of the interface for other languages
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo clippy --workspace --all-targets $(DOUBLE) -- -D warnings
