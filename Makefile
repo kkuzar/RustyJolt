@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 # Short names for the commands of README.md. `make` lists them.
-.PHONY: help test test-single test-double test-quick test-loom test-swift test-kotlin test-cpp lint window
+.PHONY: help test test-single test-double test-quick test-loom test-swift test-kotlin test-cpp lint window viewer
 
 SCENE ?= Pyramid
 DOUBLE = --features double-precision
@@ -49,3 +49,6 @@ lint: ## Format, clippy, the list of the ported C++ tests, and the rules of the 
 
 window: ## Shows a sample in a window: make window SCENE=TankTest
 	cargo run --release -p rustyjolt-testbed -- $(SCENE)
+
+viewer: ## Plays a recording of the debug renderer: make viewer FILE=stack.jor
+	cargo run --release -p rustyjolt-testbed -- view "$(FILE)"
