@@ -6,7 +6,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 - There is no release. Nothing is on crates.io. The API can change.
 - The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
-- Not there yet: bindings for other languages, a window with graphics, a GPU backend for compute shaders.
+- Not there yet: bindings for other languages, a window with graphics.
 - Rust 1.93 or newer.
 - On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
@@ -30,6 +30,7 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
 | `rustyjolt-stream` | Saving and loading |
 | `rustyjolt-debug` | The debug renderer interface |
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
+| `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it |
 | `rustyjolt-testbed` | A window that shows the samples. Not for users |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
 
@@ -38,7 +39,7 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
     cargo test --workspace
     cargo test --workspace --features double-precision
 
-The tests of `rustyjolt-testbed` draw pictures, so they need a graphics adapter. On Linux without a GPU, install `mesa-vulkan-drivers`, or add `--exclude rustyjolt-testbed`.
+The tests of `rustyjolt-compute-wgpu` and `rustyjolt-testbed` need a graphics adapter. On Linux without one, install `mesa-vulkan-drivers`.
 
 A window shows a scene: `HelloWorld`, `Pyramid`, or the class of a sample (`RigPileTest` is too large for it). It draws the bodies, but not the lines and texts of a sample, and a sample gets no keys. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. Drag to turn the camera, and scroll to change the distance. P is pause, O one step, R a new start and Esc the end:
 

@@ -29,6 +29,12 @@ jobs:
       - run: cargo clippy -p rustyjolt-physics --all-targets --features object-layer-32 -- -D warnings
       - run: cargo clippy -p rustyjolt --all-targets --features debug-renderer,object-layer-32 -- -D warnings
       - run: cargo xtask manifest --check
+      - name: The WGSL of the shaders is up to date
+        run: |
+          curl -sSfLo /tmp/slang.tar.gz https://github.com/shader-slang/slang/releases/download/v2026.24.2/slang-2026.24.2-linux-x86_64-glibc-2.28.tar.gz
+          echo "043e3a4e6ad9a22354e4eb7f4ee4738557f65c49bf6174d22b5369d45707c633  /tmp/slang.tar.gz" | sha256sum -c
+          mkdir /tmp/slang && tar -xf /tmp/slang.tar.gz -C /tmp/slang
+          PATH="/tmp/slang/bin:$PATH" cargo xtask wgsl --check
       - name: Minimum supported Rust version
         run: rustup toolchain install 1.93 --profile minimal && cargo +1.93 check --workspace
 
@@ -48,6 +54,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Software Vulkan, for the tests of the GPU
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: cargo test ${{ matrix.args }}
 
   # Tries the orders of the threads for the lock-free code, with a limit on the preemptions: see the test files.
@@ -154,7 +163,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build mesa-vulkan-drivers
       - name: The committed golden files are up to date
         if: matrix.os == 'ubuntu-24.04-arm' && matrix.features == '' && startsWith(matrix.packages, '--workspace')
         run: rm -r golden && oracle/golden.sh && git add -A golden && git diff --cached --exit-code --stat
