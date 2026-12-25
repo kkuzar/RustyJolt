@@ -40,6 +40,12 @@ fn body(shape: &Arc<Shape>, motion_type: MotionType, position: [f64; 3]) -> Body
         allow_sleeping: true,
         user_data: 0,
         collision_group: None,
+        mass: None,
+        linear_damping: 0.05,
+        angular_damping: 0.05,
+        freedom: Freedom::default(),
+        linear_cast: false,
+        enhanced_internal_edge_removal: false,
     }
 }
 
@@ -428,4 +434,125 @@ fn extreme_shapes() {
         }
     }
     assert!(num_bodies > 100);
+}
+
+/// Bodies with all settings, against the engine.
+#[test]
+fn settings_of_bodies() {
+    use rustyjolt::{math, physics as engine};
+
+    let box_shape = Arc::new(Shape::new_box(vec3(0.5, 0.25, 0.375), 0.05).unwrap());
+    let freedom = Freedom { move_z: false, turn_x: false, turn_y: false, ..Freedom::default() };
+    let plane_2d = engine::EAllowedDOFs::PLANE_2D;
+    let all = engine::EAllowedDOFs::ALL;
+    // Mass, linear and angular damping, axes, cast, inner edges
+    let cases = [
+        (None, 0.05, 0.05, Freedom::default(), all, false, false),
+        (Some(2.5), 0.05, 0.05, Freedom::default(), all, false, false),
+        (Some(700.0), 0.5, 2.0, Freedom::default(), all, false, true),
+        (Some(30.0), 0.0, 0.0, freedom, plane_2d, true, false),
+        (None, 1000.0, 1000.0, Freedom::default(), all, true, true),
+    ];
+    let system = scene_hashes::world(50.0);
+    let world = world(1, 50.0);
+    for (i, (mass, linear_damping, angular_damping, freedom, allowed_dofs, linear_cast, edges)) in (0_u8..).zip(cases) {
+        let x = f32::from(i) * 0.75;
+        let mut settings = body(&box_shape, MotionType::Dynamic, [x.into(), 1.0 + f64::from(i), 0.125]);
+        settings.angular_velocity = vec3(1.0, 2.0, 3.0);
+        settings = BodySettings { mass, linear_damping, angular_damping, freedom, linear_cast, ..settings };
+        settings.enhanced_internal_edge_removal = edges;
+        let id = world.create_body(settings).unwrap();
+        world.add_body(id, true).unwrap();
+        world.add_impulse(id, vec3(-40.0, 0.0, 30.0)).unwrap();
+
+        let shape = engine::BoxShape::new(math::Vec3::new(0.5, 0.25, 0.375), 0.05, None).unwrap();
+        let position = math::RVec3::zero() + math::Vec3::new(x, 1.0 + f32::from(i), 0.125);
+        let (dynamic, layer) = (engine::EMotionType::Dynamic, engine::ObjectLayer(1));
+        let mut body = engine::BodyCreationSettings::new(shape, position, math::Quat::identity(), dynamic, layer);
+        if let Some(mass) = mass {
+            body.override_mass_properties = engine::EOverrideMassProperties::CalculateInertia;
+            body.mass_properties_override.mass = mass;
+        }
+        (body.linear_damping, body.angular_damping) = (linear_damping, angular_damping);
+        (body.allowed_dofs, body.enhanced_internal_edge_removal) = (allowed_dofs, edges);
+        body.angular_velocity = math::Vec3::new(1.0, 2.0, 3.0);
+        if linear_cast {
+            body.motion_quality = engine::EMotionQuality::LinearCast;
+        }
+        let bodies = system.get_body_interface();
+        let id = bodies.create_and_add_body(&body, engine::EActivation::Activate).unwrap();
+        bodies.add_impulse(id, math::Vec3::new(-40.0, 0.0, 30.0));
+    }
+    let pool = rustyjolt::core::JobSystemThreadPool::new(Some(0)).unwrap();
+    for _ in 0..120 {
+        world.step(1.0 / 60.0, 1).unwrap();
+        assert_eq!(system.update(1.0 / 60.0, 1, &pool.job_system()), engine::EPhysicsUpdateError::NONE);
+    }
+    let mut state = engine::StateRecorder::default();
+    system.save_state(&mut state, engine::EStateRecorderState::ALL, None).unwrap();
+    assert_eq!(world.state_hash(), Ok(rustyjolt::core::hash_bytes(state.get_data(), 0xcbf2_9ce4_8422_2325)));
+}
+
+#[test]
+fn mass_damping_and_freedom() {
+    let world = World::new(settings(1)).unwrap();
+    world.set_gravity(Vec3::default()).unwrap();
+    let new = |change: fn(&mut BodySettings)| {
+        let mut settings = body(&sphere(), MotionType::Dynamic, [0.0; 3]);
+        settings.linear_damping = 0.0;
+        change(&mut settings);
+        let id = world.create_body(settings)?;
+        world.set_velocity(id, Vec3::default(), vec3(1.0, 1.0, 1.0))?;
+        world.add_impulse(id, vec3(8.0, 8.0, 8.0))?;
+        world.body_state(id)
+    };
+    assert_eq!(new(|s| s.mass = Some(2.0)).unwrap().linear_velocity, vec3(4.0, 4.0, 4.0));
+    let state = new(|s| {
+        s.mass = Some(2.0);
+        s.freedom = Freedom { move_x: false, turn_z: false, ..Freedom::default() };
+    })
+    .unwrap();
+    assert_eq!(state.linear_velocity, vec3(0.0, 4.0, 4.0));
+    assert_eq!(state.angular_velocity, vec3(1.0, 1.0, 0.0));
+
+    let changes: [fn(&mut BodySettings); 12] = [
+        |s| s.mass = Some(0.0),
+        |s| s.mass = Some(-1.0),
+        |s| s.mass = Some(f32::NAN),
+        |s| s.mass = Some(1.1e9),
+        |s| s.linear_damping = -0.1,
+        |s| s.linear_damping = f32::NAN,
+        |s| s.angular_damping = 1001.0,
+        |s| s.freedom = Freedom { move_x: false, move_y: false, move_z: false, ..Freedom::default() },
+        |s| {
+            s.linear_cast = true;
+            s.shape = Arc::new(Shape::tapered_cylinder(0.5, 0.0, 0.5, 0.05).unwrap());
+        },
+        |s| {
+            s.linear_cast = true;
+            s.shape = Arc::new(Shape::scaled(s.shape.clone(), vec3(1.0, -1.0, 1.0)).unwrap());
+        },
+        // Too thin, also with a mass
+        |s| {
+            s.mass = Some(1.0);
+            s.shape = Arc::new(Shape::new_box(vec3(100.0, 0.001, 0.001), 0.0).unwrap());
+        },
+        |s| {
+            s.mass = Some(1.0);
+            s.shape = Arc::new(Shape::plane(vec3(0.0, 1.0, 0.0), 0.0, 10.0).unwrap());
+        },
+    ];
+    let hash = world.state_hash();
+    for (i, change) in changes.into_iter().enumerate() {
+        assert!(matches!(new(change), Err(JoltError::InvalidArgument { .. })), "case {i}");
+    }
+    assert_eq!(world.state_hash(), hash);
+    // The shape of a body that does not move can have a tip
+    new(|s| {
+        s.linear_cast = true;
+        s.motion_type = MotionType::Kinematic;
+        s.mass = Some(1.0);
+        s.shape = Arc::new(Shape::tapered_cylinder(0.5, 0.0, 0.5, 0.05).unwrap());
+    })
+    .unwrap();
 }

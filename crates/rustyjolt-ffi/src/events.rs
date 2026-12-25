@@ -24,7 +24,8 @@ const MASS_SCALES: RangeInclusive<f32> = 0.1..=10.0;
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Contact {
     /// Its ID is lower than that of body 2. In [`ContactListener::validate`] the order is another one: dynamic, kinematic,
-    /// static, and for two equal types the lower ID first.
+    /// static, and for two equal types the lower ID first. But the hit of a body with [`BodySettings::linear_cast`] has this
+    /// body first.
     pub body1: u64,
     #[allow(missing_docs)]
     pub body2: u64,
@@ -140,6 +141,8 @@ impl ContactSettings {
 /// - It must not use a `World`: each function gives [`JoltError::Busy`].
 /// - It must not wait for another thread that uses the `World` of the step: that hangs forever, and nothing can find it.
 /// - It must always give the same answer for the same contact, or runs are not equal.
+/// - For a body with [`BodySettings::linear_cast`] one step can call it twice for one contact. For its hits the surface
+///   velocity does nothing.
 /// - After an error the contact gets the normal answer, the step goes on, and at its end [`World::step`](crate::World::step)
 ///   gives [`JoltError::Callback`] with one of the errors.
 #[uniffi::export(foreign)]

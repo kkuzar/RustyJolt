@@ -11,6 +11,7 @@ mod scene_hashes;
 
 use common::*;
 use rustyjolt_ffi::*;
+use std::sync::Arc;
 
 fn curve(points: [(f32, f32); 3]) -> Vec<CurvePoint> {
     points.map(|(x, y)| CurvePoint { x, y }).into()
@@ -125,9 +126,11 @@ fn input(forward: f32, right: f32) -> DriverInput {
     DriverInput { forward, right, brake: 0.0, hand_brake: 0.0, left_track: 1.0, right_track: 1.0 }
 }
 
-fn add_body(world: &World, half_extent: Vec3, x: f64) -> u64 {
-    let shape = Shape::new_box(half_extent, 0.05).unwrap();
-    let id = create(world, shape, MotionType::Dynamic, point(x, 1.0, 0.0));
+fn add_body(world: &World, half_extent: Vec3, mass: f32, x: f64) -> u64 {
+    let shape = Arc::new(Shape::new_box(half_extent, 0.05).unwrap());
+    let shape = Arc::new(Shape::offset_center_of_mass(shape, vec3(0.0, -0.125, 0.0)).unwrap());
+    let body = settings(shape, MotionType::Dynamic, point(x, 1.0, 0.0));
+    let id = world.create_body(BodySettings { mass: Some(mass), ..body }).unwrap();
     world.add_body(id, true).unwrap();
     id
 }
@@ -139,8 +142,8 @@ fn scene(num_threads: u32) -> (World, [u64; 3], [u64; 3]) {
     let floor = create(&world, floor, MotionType::Static, point(0.0, -1.0, 0.0));
     world.add_body(floor, false).unwrap();
     let large = vec3(0.75, 0.25, 2.0);
-    let sizes = [(large, 0.0), (vec3(0.25, 0.3, 0.5), 20.0), (large, -20.0)];
-    let bodies = sizes.map(|(half_extent, x)| add_body(&world, half_extent, x));
+    let sizes = [(large, 1500.0, 0.0), (vec3(0.25, 0.3, 0.5), 240.0, 20.0), (large, 4000.0, -20.0)];
+    let bodies = sizes.map(|(half_extent, mass, x)| add_body(&world, half_extent, mass, x));
     let settings = [car(bodies[0]), motorcycle(bodies[1]), tank(bodies[2])];
     let vehicles = settings.map(|settings| world.add_vehicle(settings).unwrap());
     (world, bodies, vehicles)
@@ -390,7 +393,7 @@ fn wrong_input() {
     world.add_body(kinematic, false).unwrap();
     is_wrong(kinematic, None);
     // The wheels are 1.5 m from a body of 4 cm
-    is_wrong(add_body(&world, vec3(0.02, 0.02, 0.02), 50.0), None);
+    is_wrong(add_body(&world, vec3(0.02, 0.02, 0.02), 0.25, 50.0), None);
     assert_ne!(world.state_hash(), hash); // The three new bodies
 
     for wrong in [input(1.1, 0.0), input(0.0, f32::NAN), DriverInput { brake: -0.1, ..input(0.0, 0.0) }] {
@@ -406,6 +409,60 @@ fn wrong_input() {
     let point = world.add_constraint(join(point, None, Some(bodies[0]))).unwrap();
     assert!(world.vehicle_state(point).is_err() && world.set_driver_input(point, input(1.0, 0.0)).is_err());
     assert!(world.remove_body(bodies[1]).is_err());
+}
+
+/// Bodies that cannot turn or move on some axes: a vehicle is refused, or it drives without NaN.
+#[test]
+fn locked_axes() {
+    let kinds: [fn(u64) -> VehicleSettings; 3] = [car, motorcycle, tank];
+    for (bits, kind) in (0..64_u8).flat_map(|bits| kinds.map(|kind| (bits, kind))) {
+        let is_free = |i: u8| bits >> i & 1 == 0;
+        let (world, [body, ..], [old, ..]) = scene(1);
+        world.remove_constraint(old).unwrap();
+        world.remove_body(body).unwrap();
+        let shape = Arc::new(Shape::new_box(vec3(0.5, 0.25, 0.75), 0.05).unwrap());
+        let freedom = Freedom {
+            move_x: is_free(0),
+            move_y: is_free(1),
+            move_z: is_free(2),
+            turn_x: is_free(3),
+            turn_y: is_free(4),
+            turn_z: is_free(5),
+        };
+        let body = settings(shape, MotionType::Dynamic, point(0.0, 1.0, 0.0));
+        let Ok(body) = world.create_body(BodySettings { freedom, mass: Some(500.0), ..body }) else {
+            assert_eq!(bits & 7, 7);
+            continue;
+        };
+        world.add_body(body, true).unwrap();
+        let vehicle = world.add_vehicle(kind(body));
+        assert_eq!(vehicle.is_ok(), bits >> 3 != 7, "{bits:b} {vehicle:?}");
+        let Ok(vehicle) = vehicle else { continue };
+        world.set_driver_input(vehicle, input(1.0, 0.5)).unwrap();
+        run(&world, 240);
+        let v = world.body_state(body).unwrap().linear_velocity;
+        assert!([v.x, v.y, v.z].iter().all(|v| v.abs() < 100.0), "{bits:b} {v:?}");
+        assert!(world.vehicle_state(vehicle).unwrap().engine_rpm.is_finite());
+    }
+
+    // The body of a character cannot turn
+    let world = Arc::new(world(1));
+    let shape = Arc::new(Shape::new_box(vec3(0.5, 0.25, 0.75), 0.05).unwrap());
+    let base = CharacterBaseSettings {
+        shape,
+        object_layer: 1,
+        position: point(0.0, 1.0, 0.0),
+        rotation: ONE,
+        up: None,
+        max_slope_angle: 0.8,
+        support_height: None,
+        enhanced_internal_edge_removal: false,
+        user_data: 0,
+    };
+    let character =
+        Character::new(world.clone(), CharacterSettings { base, mass: 80.0, friction: 0.2, gravity_factor: 1.0 });
+    let id = character.as_ref().unwrap().body_id().unwrap();
+    world.add_vehicle(car(id)).unwrap_err();
 }
 
 /// Other threads drive, add and remove vehicles while steps run.

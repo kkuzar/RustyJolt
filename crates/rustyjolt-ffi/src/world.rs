@@ -4,8 +4,10 @@
 
 //! The world and its bodies.
 
+use crate::characters::Characters;
 use crate::constraints::Constraints;
 use crate::events::{ContactListener, Event, Events, check_not_in_listener};
+use crate::shapes::check_shape;
 use crate::types::*;
 use rustyjolt::core::{JobSystem, JobSystemThreadPool, hash_bytes};
 use rustyjolt::math;
@@ -14,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The seed of FNV-1a.
-const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// The number of the next world. Not from `rustyjolt::core::sync`: a `static` cannot have an atomic of loom.
 static NEXT_WORLD: AtomicU32 = AtomicU32::new(1);
@@ -37,6 +39,7 @@ pub struct World {
     num_object_layers: usize,
     /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
     changes: Mutex<()>,
+    pub(crate) characters: Characters,
     pub(crate) constraints: Mutex<Constraints>,
 }
 
@@ -69,6 +72,15 @@ impl World {
         }
         drop(lock);
         changes.iter().zip(ids).try_for_each(|((_, change), id)| apply(system.get_body_interface(), id, change))
+    }
+
+    /// For each object layer if it is in the list.
+    pub(crate) fn layers(&self, object_layers: Vec<u16>) -> Result<Vec<bool>> {
+        let mut is_in_list = vec![false; self.num_object_layers];
+        for layer in object_layers {
+            *is_in_list.get_mut(usize::from(layer)).ok_or_else(|| invalid("an object layer does not exist"))? = true;
+        }
+        Ok(is_in_list)
     }
 
     pub(crate) fn lock_changes(&self) -> MutexGuard<'_, ()> {
@@ -121,14 +133,18 @@ impl World {
         if let Some(group) = settings.collision_group {
             body.collision_group = group.checked()?;
         }
-        if settings.motion_type == MotionType::Dynamic {
-            let MassProperties { mass, inertia } = body.get_mass_properties()?;
-            check_range(mass, 0.0..=MAX_MASS, "the mass")?;
-            // The inertia grows with the square of the length
-            let [x, y, z] = [0, 1, 2].map(|i| inertia[(i, i)]);
-            let is_rod = [x, y, z].iter().any(|i| i * MAX_INERTIA_RATIO < x + y + z);
-            check(!is_rod, "a dynamic body is about 1000 times longer than thick")?;
+        if let Some(mass) = settings.mass {
+            body.override_mass_properties = EOverrideMassProperties::CalculateInertia;
+            body.mass_properties_override.mass = check_range(mass, MIN_MASS..=MAX_MASS, "mass")?;
         }
+        body.linear_damping = check_range(settings.linear_damping, 0.0..=MAX_DAMPING, "linear_damping")?;
+        body.angular_damping = check_range(settings.angular_damping, 0.0..=MAX_DAMPING, "angular_damping")?;
+        body.allowed_dofs = settings.freedom.checked()?;
+        if settings.linear_cast {
+            body.motion_quality = EMotionQuality::LinearCast;
+        }
+        body.enhanced_internal_edge_removal = settings.enhanced_internal_edge_removal;
+        check_shape(&mut body)?;
         Ok((body, [linear_velocity, angular_velocity]))
     }
 
@@ -209,6 +225,7 @@ impl World {
             number,
             num_object_layers: layers.len(),
             changes: Mutex::default(),
+            characters: Characters::default(),
             constraints: Mutex::default(),
         })
     }
@@ -224,7 +241,9 @@ impl World {
         let system = self.system()?;
         self.events.begin_step();
         let EPhysicsUpdateError(flags) = system.update(delta_time, collision_steps, &self.jobs);
-        match self.events.end_step() {
+        let error = self.events.end_step();
+        self.destroy_ended_characters();
+        match error {
             Some(text) => Err(JoltError::Callback { text, flags }),
             None if flags != 0 => Err(JoltError::StepIncomplete { flags }),
             None => Ok(()),
@@ -274,6 +293,7 @@ impl World {
     pub fn remove_body(&self, id: u64) -> Result<()> {
         let is_added = |body: BodyRef, _: &()| {
             check(body.is_in_broad_phase(), "the body is not in the world")?;
+            self.characters.check_free(body.get_id())?;
             self.check_constraints(body.get_id(), true)
         };
         self.change(&[(id, ())], is_added, |bodies, id, _| {
@@ -378,10 +398,7 @@ impl World {
         object_layers: Vec<u16>,
     ) -> Result<()> {
         self.system()?;
-        let mut is_wanted = vec![false; self.num_object_layers];
-        for layer in object_layers {
-            *is_wanted.get_mut(usize::from(layer)).ok_or_else(|| invalid("an object layer does not exist"))? = true;
-        }
+        let is_wanted = self.layers(object_layers)?;
         self.events.set_listener(listener.map(|listener| (listener, is_wanted)));
         Ok(())
     }

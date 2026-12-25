@@ -227,6 +227,69 @@ fn floating_box() -> (World, u64) {
     (world, id)
 }
 
+/// A body that cannot turn, one that turns around Z as in a 2D game, and one that turns around X and Z.
+#[test]
+fn locked_turns() {
+    let world = world(1);
+    let add = |turn_x, turn_z| {
+        let freedom = Freedom { turn_x, turn_y: false, turn_z, ..Freedom::default() };
+        let position = point(0.0, 6.0, 0.0);
+        let id = world
+            .create_body(BodySettings { freedom, ..settings(Arc::new(small_box()), MotionType::Dynamic, position) })
+            .unwrap();
+        world.add_body(id, true).unwrap();
+        id
+    };
+    let frame1 = |axis, normal| frame(point(0.5, 6.0, 0.0), axis, normal);
+    let tilted = frame1(vec3(0.0, 0.6, 0.8), X);
+    // 0.5° from Z
+    let almost = Hinge(along(frame1(vec3(0.0, 0.0087262, 0.9999619), X)));
+    let fixed = Fixed(FixedSettings { frame1: Some(frame1(X, Y)), frame2: None });
+    let ball = Point(PointSettings { point1: point(0.5, 6.0, 0.0), point2: None });
+    let [hinge, slider, tilted] = [Hinge(along(frame1(Z, X))), Slider(along(frame1(X, Y))), Hinge(along(tilted))];
+    let cases = [
+        ((false, false), vec![ball.clone(), fixed.clone(), slider.clone(), hinge.clone(), tilted.clone()], vec![]),
+        (
+            (false, true),
+            vec![ball.clone(), hinge.clone()],
+            vec![fixed.clone(), slider.clone(), tilted.clone(), almost.clone()],
+        ),
+        ((true, true), vec![ball], vec![fixed, slider, hinge, tilted, almost]),
+    ];
+    for ((turn_x, turn_z), allowed, refused) in cases {
+        let body = add(turn_x, turn_z);
+        for kind in refused {
+            let result = world.add_constraint(join(kind.clone(), None, Some(body)));
+            assert!(matches!(result, Err(JoltError::InvalidArgument { .. })), "{kind:?}: {result:?}");
+        }
+        for kind in allowed {
+            world.set_position_and_rotation(body, point(0.0, 6.0, 0.0), ONE, true).unwrap();
+            world.set_velocity(body, Vec3::default(), Vec3::default()).unwrap();
+            let id = world.add_constraint(join(kind.clone(), None, Some(body))).unwrap();
+            let mut is_turned = false;
+            for step in 0..120 {
+                run(&world, 1);
+                let BodyState { position: p, rotation: q, .. } = world.body_state(body).unwrap();
+                // Where the point of the body is that began at (0.5, 6, 0). The slider holds only Y and Z
+                let x = if matches!(kind, Slider(_)) {
+                    0.5
+                } else {
+                    p.x + 0.5 * f64::from(1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+                };
+                let y = p.y + f64::from(q.x * q.y + q.w * q.z);
+                let z = p.z + f64::from(q.x * q.z - q.w * q.y);
+                let is_held = [x - 0.5, y - 6.0, z].iter().all(|error| error.abs() < 0.02);
+                is_turned |= q.z.abs() > 0.3;
+                assert!(is_held, "{kind:?}, step {step}: {p:?} {q:?}");
+            }
+            assert_eq!(is_turned, turn_z, "{kind:?}: the weight of the body turns it");
+            world.remove_constraint(id).unwrap();
+        }
+        world.remove_body(body).unwrap();
+        world.destroy_body(body).unwrap();
+    }
+}
+
 /// The normal angle limits the swing around the plane axis (X), and the plane angle that around the third axis (Z).
 #[test]
 fn swing_around_each_axis() {
@@ -292,20 +355,21 @@ fn the_worst_rotation() {
     let cone = |half_angle| Cone(ConeSettings { frame1, frame2: None, half_angle });
     let (pi, limits) = (std::f32::consts::PI, Limits { min: -3.0, max: 3.0 });
     let free = SwingTwistSettings { normal_half_angle: pi, plane_half_angle: pi, ..swing_twist(frame1) };
-    for (kind, rotation) in [
-        (Hinge(along(frame1)), quarter_turn),
-        (Hinge(AxisSettings { limits: Some(limits), ..along(frame1) }), quarter_turn),
-        (cone(0.5), half_turn),
-        (cone(pi), half_turn),
-        (SwingTwist(free), half_turn),
-        (SwingTwist(swing_twist(frame1)), half_turn),
+    // The last number is the smallest cosine between X of the body and X of the world at the end
+    for (kind, rotation, min_cos) in [
+        (Hinge(along(frame1)), quarter_turn, 0.999),
+        (Hinge(AxisSettings { limits: Some(limits), ..along(frame1) }), quarter_turn, 0.999),
+        (cone(0.5), half_turn, 0.85),
+        (cone(pi), half_turn, -1.0),
+        (SwingTwist(free), half_turn, -1.0),
+        (SwingTwist(swing_twist(frame1)), half_turn, 0.85),
     ] {
         let (world, body) = floating_box();
         world.set_gravity(vec3(0.0, -9.8, 0.0)).unwrap();
         let text = format!("{kind:?}");
         let id = world.add_constraint(join(kind, None, Some(body))).unwrap();
         world.set_position_and_rotation(body, point(0.0, 6.0, 0.0), rotation, true).unwrap();
-        for step in 0..120 {
+        for step in 0..240 {
             run(&world, 1);
             let p = world.body_state(body).unwrap().position;
             let distance = (p.x * p.x + (p.y - 7.0) * (p.y - 7.0) + p.z * p.z).sqrt();
@@ -314,6 +378,8 @@ fn the_worst_rotation() {
             assert!((distance - 1.0).abs() < max_error, "{text}, step {step}: {p:?}");
             assert!(!world.constraint_state(id).unwrap().is_paused);
         }
+        let q = world.body_state(body).unwrap().rotation;
+        assert!(1.0 - 2.0 * (q.y * q.y + q.z * q.z) >= min_cos - 1.0e-5, "{text}: {q:?}");
     }
 }
 
@@ -329,7 +395,7 @@ fn same_hash_after_sleep() {
     run(&world, 10);
     bodies.iter().for_each(|&&body| world.activate_body(body).unwrap());
     run(&world, 100);
-    assert_eq!(world.state_hash(), Ok(scene_hashes::hash_after_sleep(1.0 / 60.0)));
+    assert_eq!(world.state_hash(), Ok(scene_hashes::hash_after_sleep()));
 }
 
 /// One value on each side of the limits in the README.
