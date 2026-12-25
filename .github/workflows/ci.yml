@@ -25,7 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo clippy --workspace --all-targets --features double-precision -- -D warnings
+      - run: cargo clippy --workspace --all-targets --features double-precision,profile -- -D warnings
       - run: cargo clippy -p rustyjolt-physics --all-targets --features object-layer-32 -- -D warnings
       - run: cargo clippy -p rustyjolt --all-targets --features debug-renderer,object-layer-32 -- -D warnings
       - run: cargo xtask manifest --check
@@ -140,6 +140,8 @@ jobs:
       - run: cargo test --release -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-physics --test golden
       - name: The examples, here because this job is the fastest
         run: for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
+      - name: The profiler, here for the same reason
+        run: cargo test -p rustyjolt-core -p rustyjolt-physics --features rustyjolt-physics/profile --test profiler
       - name: The pictures of the testbed, drawn by the CPU
         run: |
           sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers

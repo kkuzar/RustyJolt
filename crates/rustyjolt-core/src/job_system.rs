@@ -236,7 +236,10 @@ impl JobScope {
         drop(state);
         if let Job::Waiting { name, function, .. } = job
             && let Ok(function) = function.into_inner()
-            && let Err(payload) = catch_unwind(AssertUnwindSafe(|| function(self)))
+            && let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
+                crate::profile!(name);
+                function(self)
+            }))
         {
             self.cancel(Some(JobPanic { job: name, payload }));
         }
@@ -384,6 +387,7 @@ impl Barrier {
 
     /// Executes jobs of this barrier until all are done. (C++: `JobSystem::WaitForJobs`)
     pub fn wait(self) -> Result<(), JobPanic> {
+        crate::profile!("JobSystemWithBarrier::WaitForJobs");
         self.0.wait().map_or(Ok(()), Err)
     }
 }

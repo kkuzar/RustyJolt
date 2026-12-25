@@ -17,6 +17,7 @@ const BODIES_BATCH: usize = 64;
 
 /// The job that makes the other jobs, if a soft body is active. C++: `JobSoftBodyPrepare`.
 pub fn prepare(world: &Arc<StepWorld>, step: &Step, scope: &JobScope) {
+    profile!("PhysicsSystem::JobSoftBodyPrepare");
     let jobs = &step.jobs;
     let mut ids = world.active_bodies().get_active_bodies(EBodyType::SoftBody);
     if ids.is_empty() {

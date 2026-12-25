@@ -36,6 +36,7 @@ You need Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
 | `double-precision` | Positions have `f64`, for large worlds |
 | `object-layer-32` | An object layer has 32 bits and not 16 |
 | `debug-renderer` | The `draw` functions |
+| `profile` | Measures the parts of a step in each thread |
 
 On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 

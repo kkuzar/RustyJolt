@@ -422,6 +422,7 @@ impl PhysicsSystem {
     /// An error is returned when it is not a soft body or when `delta_time` is not positive.
     /// C++: `SoftBodyMotionProperties::CustomUpdate`.
     pub fn custom_update_soft_body(&self, id: BodyID, delta_time: f32) -> Result<(), SoftBodyError> {
+        profile!("SoftBodyMotionProperties::CustomUpdate");
         const NAME: &str = "PhysicsSystem::custom_update_soft_body";
         let error = |text: &'static str| SoftBodyError(text.into());
         if !(delta_time > 0.0 && delta_time.is_finite()) {

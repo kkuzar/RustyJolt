@@ -11,6 +11,8 @@ publish.workspace = true
 [features]
 # Only the tests look at the test kit; it has to read the golden files of the same precision.
 double-precision = ["rustyjolt-testkit/double-precision"]
+# The module `profiler`. Without it `profile!` is nothing.
+profile = []
 
 # Only with `--cfg loom`, so a normal build has no dependencies.
 [target.'cfg(loom)'.dependencies]

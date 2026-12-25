@@ -89,6 +89,7 @@ pub(crate) fn determine_colliding_shapes(
     motion: &SoftBodyMotionProperties,
     read: &mut ReadBodies,
 ) -> CollidingBodies {
+    profile!("SoftBodyMotionProperties::DetermineCollidingShapes");
     let mut local_bounds = motion.local_bounds;
     local_bounds.encapsulate_box(&motion.local_predicted_bounds);
     local_bounds.expand_by(Vec3::replicate(motion.vertex_radius));
@@ -192,6 +193,7 @@ fn leaf_shape(leaf: TransformedShape) -> Option<LeafShape> {
 
 /// The collision planes of a batch of vertices against all shapes.
 pub(crate) fn determine_collision_planes(shapes: &[CollidingShape], vertices: &mut [CollideSoftBodyVertex]) {
+    profile!("SoftBodyMotionProperties::DetermineCollisionPlanes");
     for (shape, index) in shapes.iter().zip(0..) {
         for leaf in &shape.shapes {
             leaf.shape.collide_soft_body_vertices(leaf.transform, leaf.scale, vertices, index);
@@ -201,6 +203,7 @@ pub(crate) fn determine_collision_planes(shapes: &[CollidingShape], vertices: &m
 
 /// If a vertex is in the sensor.
 pub(crate) fn determine_sensor_collision(sensor: &CollidingSensor, vertices: &[SoftBodyVertex]) -> bool {
+    profile!("SoftBodyMotionProperties::DetermineSensorCollisions");
     // C++ has one penetration for all vertices and shapes. A NaN in it forgets the ones before, so keep the order.
     let fresh = CollideSoftBodyVertex { largest_penetration: -f32::MAX, ..Default::default() };
     let mut largest = fresh;

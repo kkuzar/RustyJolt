@@ -10,6 +10,8 @@ publish.workspace = true
 
 [features]
 double-precision = ["rustyjolt-physics/double-precision", "rustyjolt-testkit/double-precision"]
+# The option `-p`
+profile = ["rustyjolt-physics/profile"]
 
 [dependencies]
 rustyjolt-compute.workspace = true

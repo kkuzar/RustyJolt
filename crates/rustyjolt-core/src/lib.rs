@@ -10,7 +10,8 @@
 //! `format!`, `ConvertToString` is `to_string`, `StringReplace` is `str::replace`, `StringToVector` is `str::split`,
 //! `VectorToString` is `join`, `ToLower` is `to_ascii_lowercase` and `NibbleToBinary` is `{:04b}`.
 //!
-//! The feature `double-precision` changes nothing here.
+//! With the feature `profile`, `profiler` measures the parts of a step. The feature `double-precision` changes nothing
+//! here.
 
 mod binary_heap;
 mod fixed_size_free_list;
@@ -19,6 +20,8 @@ mod insertion_sort;
 mod job_system;
 mod job_system_thread_pool;
 mod lock_free_hash_map;
+#[cfg(all(feature = "profile", not(loom)))]
+pub mod profiler;
 mod quick_sort;
 mod static_array;
 pub mod sync;
@@ -34,3 +37,21 @@ pub use lock_free_hash_map::{KeyValue, LFHMAllocator, LFHMAllocatorContext, Lock
 pub use quick_sort::quick_sort;
 pub use static_array::StaticArray;
 pub use unordered_map::{UnorderedMap, UnorderedSet};
+
+/// Measures from here to the end of the scope, under a name that is a `&'static str`. Without the feature `profile` of this
+/// crate it is nothing. C++: `JPH_PROFILE`.
+#[cfg(all(feature = "profile", not(loom)))]
+#[macro_export]
+macro_rules! profile {
+    ($name:expr) => {
+        let _measurement = $crate::profiler::ProfileMeasurement::new($name);
+    };
+}
+
+/// Measures from here to the end of the scope, under a name that is a `&'static str`. Without the feature `profile` of this
+/// crate it is nothing. C++: `JPH_PROFILE`.
+#[cfg(not(all(feature = "profile", not(loom))))]
+#[macro_export]
+macro_rules! profile {
+    ($name:expr) => {};
+}

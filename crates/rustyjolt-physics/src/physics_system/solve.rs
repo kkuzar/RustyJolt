@@ -93,6 +93,7 @@ struct Velocity<'a> {
 impl<'a> Velocity<'a> {
     /// Makes the batches of a large island. In C++ this is the first part of `LargeIslandSplitter::SplitIsland`.
     fn split_island(&self, splitter: &LargeIslandSplitter, island: u32) {
+        profile!("LargeIslandSplitter::SplitIsland");
         let (bodies, masks) = (self.world.bodies(), splitter.masks());
         let mut steps = CalculateSolverSteps::new(&self.world.options.settings);
         let contact = |handle: &AtomicU32| {
@@ -175,6 +176,7 @@ impl<'a> Velocity<'a> {
 
     /// Solves an island that is not split.
     fn solve_island(&self, island: u32, solver: &mut ContactSolver, locked: &mut Vec<ConstraintGuard<'a>>) {
+        profile!("Island");
         let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
         let handles = self.islands.contacts(island);
         let ratio = self.warm_start_impulse_ratio;
@@ -192,6 +194,7 @@ impl<'a> Velocity<'a> {
         for _ in 0..steps.get_num_velocity_steps() {
             let mut applied_impulse = false;
             if !locked.is_empty() {
+                profile!("ConstraintManager::sSolveVelocityConstraints");
                 // The solver of the contacts has its own copy of the velocities
                 solver.store_velocities(bodies);
                 for constraint in locked.iter_mut() {
