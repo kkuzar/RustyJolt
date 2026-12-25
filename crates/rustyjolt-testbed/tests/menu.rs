@@ -15,7 +15,7 @@ use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_debug::DebugRendererRecorder;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3};
 use rustyjolt_physics::*;
-use rustyjolt_samples::{CATEGORIES, CameraState, Key, Keyboard, Runner, Value, check};
+use rustyjolt_samples::{CATEGORIES, CameraState, Key, Keyboard, Runner, Value, WorldSettings, check};
 use rustyjolt_testbed::{MenuPicture, Testbed, find_scene, look, turn};
 use std::sync::Arc;
 use wgpu::TextureFormat;
@@ -25,20 +25,17 @@ use winit::keyboard::KeyCode;
 struct Menu {
     context: Context,
     testbed: Testbed,
-    // Its threads run the jobs of the testbed
-    _pool: JobSystemThreadPool,
 }
 
 impl Menu {
     fn new(name: &str) -> Self {
         let pool = JobSystemThreadPool::new(Some(2)).unwrap();
-        let mut testbed =
-            Testbed::new(find_scene(name).unwrap(), pool.job_system()).unwrap_or_else(|error| panic!("{error}"));
+        let mut testbed = Testbed::new(find_scene(name).unwrap(), pool).unwrap_or_else(|error| panic!("{error}"));
         testbed.paused = true;
         let context = Context::default();
         // Headers open at once
         context.all_styles_mut(|style| style.animation_time = 0.0);
-        Self { context, testbed, _pool: pool }
+        Self { context, testbed }
     }
 
     fn run(&mut self, size: Pos2, events: Vec<Event>) -> FullOutput {
@@ -70,6 +67,27 @@ impl Menu {
         for pressed in [true, false] {
             let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
             let events = vec![Event::PointerMoved(pos), Event::PointerButton { pos, button, pressed, modifiers }];
+            self.run(pos2(1000.0, 9000.0), events).drop_without_applying_deltas();
+        }
+    }
+
+    /// Where the number of a slider is: the slider, its number and its name are in one row.
+    fn number(&mut self, name: &str) -> Pos2 {
+        let texts = self.texts();
+        let name = texts.iter().find(|line| line.0 == name).unwrap_or_else(|| panic!("no {name} in {texts:?}")).1;
+        texts.iter().find(|line| (line.1.y - name.y).abs() < 2.0 && line.1.x < name.x).unwrap().1
+    }
+
+    /// Types a number.
+    fn enter(&mut self, name: &str, text: &str) {
+        let pos = self.number(name);
+        let (button, key, modifiers) = (PointerButton::Primary, egui::Key::Enter, Modifiers::NONE);
+        for events in [
+            vec![Event::PointerMoved(pos), Event::PointerButton { pos, button, pressed: true, modifiers }],
+            vec![Event::PointerButton { pos, button, pressed: false, modifiers }],
+            vec![Event::Text(text.into())],
+            vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }],
+        ] {
             self.run(pos2(1000.0, 9000.0), events).drop_without_applying_deltas();
         }
     }
@@ -215,6 +233,110 @@ fn keys_that_do_not_count() {
     }
 }
 
+/// The physics settings, which stay for the next sample. A world with the same settings moves in the same way.
+#[test]
+fn physics_settings() {
+    type Get = fn(&PhysicsSettings) -> f32;
+    let numbers: [(&str, &str, f32, Get); 9] = [
+        ("Num Velocity Steps", "3", 3.0, |settings| settings.num_velocity_steps as f32),
+        ("Num Position Steps", "4", 4.0, |settings| settings.num_position_steps as f32),
+        ("Baumgarte Stabilization Factor", "0.11", 0.11, |settings| settings.baumgarte),
+        ("Speculative Contact Distance (m)", "0.05", 0.05, |settings| settings.speculative_contact_distance),
+        ("Penetration Slop (m)", "0.03", 0.03, |settings| settings.penetration_slop),
+        ("Linear Cast Threshold", "0.5", 0.5, |settings| settings.linear_cast_threshold),
+        ("Min Velocity For Restitution (m/s)", "2", 2.0, |settings| settings.min_velocity_for_restitution),
+        ("Time Before Sleep (s)", "0.3", 0.3, |settings| settings.time_before_sleep),
+        ("Point Velocity Sleep Threshold (m/s)", "0.2", 0.2, |settings| settings.point_velocity_sleep_threshold),
+    ];
+    let checks: [(&str, Get); 6] = [
+        ("Constraint Warm Starting", |settings| settings.constraint_warm_start.into()),
+        ("Use Body Pair Contact Cache", |settings| settings.use_body_pair_contact_cache.into()),
+        ("Contact Manifold Reduction", |settings| settings.use_manifold_reduction.into()),
+        ("Use Large Island Splitter", |settings| settings.use_large_island_splitter.into()),
+        ("Allow Sleeping", |settings| settings.allow_sleeping.into()),
+        ("Check Active Triangle Edges", |settings| settings.check_active_edges.into()),
+    ];
+    let mut menu = Menu::new("SimpleTest");
+    menu.click("Physics Settings");
+    let system = |menu: &Menu| menu.testbed.scene.as_ref().unwrap().runner.context().system.clone();
+    assert_eq!(system(&menu).get_physics_settings(), PhysicsSettings::default());
+
+    for (name, text, expected, get) in numbers {
+        menu.enter(name, text);
+        let value = get(&system(&menu).get_physics_settings());
+        assert!((value - expected).abs() < 1.0e-5, "{name} {value}");
+    }
+    for (name, get) in checks {
+        assert_eq!(get(&system(&menu).get_physics_settings()), 1.0, "{name}");
+        menu.click(name);
+        assert_eq!(get(&system(&menu).get_physics_settings()), 0.0, "{name}");
+    }
+    menu.enter("Gravity (m/s^2)", "5");
+    menu.enter("Update Frequency (Hz)", "30");
+    menu.enter("Num Collision Steps", "2");
+    menu.enter("Max Concurrent Jobs", "1");
+    let context = menu.testbed.scene.as_ref().unwrap().runner.context();
+    assert_eq!(context.jobs.max_concurrency(), 1);
+    let world = WorldSettings {
+        physics: context.system.get_physics_settings(),
+        gravity: Vec3::new(0.0, -5.0, 0.0),
+        update_frequency: 30.0,
+        collision_steps: 2,
+    };
+    assert_eq!(menu.testbed.delta_time(), 1.0 / 30.0);
+
+    menu.press(&[KeyCode::KeyN]);
+    let pool = JobSystemThreadPool::new(Some(0)).unwrap();
+    let run = |world| {
+        let create = find_scene("StackTest").unwrap().create().unwrap();
+        let renderer = Arc::new(DebugRendererRecorder::new());
+        let runner = Runner::with_world(create, pool.job_system(), renderer, world);
+        let mut runner = runner.unwrap_or_else(|error| panic!("{error}"));
+        for _ in 0..60 {
+            runner.step(Keyboard::default(), |_| {});
+        }
+        state(&runner)
+    };
+    assert!(run(world) != run(WorldSettings { collision_steps: 1, ..world }));
+    // Also after a new start
+    for _ in 0..2 {
+        let system = system(&menu);
+        assert_eq!((system.get_physics_settings(), system.get_gravity()), (world.physics, world.gravity));
+        for _ in 0..60 {
+            menu.testbed.step();
+        }
+        assert!(menu.state() == run(world) && menu.state() != run(WorldSettings::default()));
+        menu.press(&[KeyCode::KeyR]);
+    }
+}
+
+/// The options of the probe and of the shot. `src/probe.rs` tests what they do.
+#[test]
+fn probe_and_shot() {
+    let mut menu = Menu::new("SimpleTest");
+    let mut picture = new_picture();
+    let mut step = |menu: &mut Menu| {
+        menu.press(&[KeyCode::KeyR, KeyCode::KeyO]);
+        read(&mut picture, |picture, texture| menu.testbed.draw(picture, texture))
+    };
+    let pick = step(&mut menu);
+    let state = menu.state();
+    menu.click("Mouse Probe");
+    menu.click("Pick");
+    menu.click("BP Cast Box");
+    assert!(step(&mut menu) != pick && menu.state() == state);
+    menu.click("Mouse Probe");
+
+    menu.click("Shoot Object");
+    menu.click("Sphere");
+    menu.click("Thin Bar");
+    menu.enter("Friction", "0.5");
+    menu.press(&[KeyCode::KeyB]);
+    let context = menu.testbed.scene.as_ref().unwrap().runner.context();
+    let (id, bodies) = (*context.system.get_bodies().last().unwrap(), context.body_interface());
+    assert_eq!((bodies.get_friction(id), bodies.get_shape(id).unwrap().get_sub_type()), (0.5, EShapeSubType::Box));
+}
+
 /// A number that needs a new start: the sample waits for the end of the edit, then it starts once.
 #[test]
 fn numbers() {
@@ -228,10 +350,7 @@ fn numbers() {
     };
     let mut menu = Menu::new("SixDOFConstraintTest");
     let start = menu.state();
-    let texts = menu.texts();
-    let name = texts.iter().find(|line| line.0 == NAME).unwrap().1;
-    // The slider, its number and its name are in one row
-    let number = texts.iter().find(|line| (line.1.y - name.y).abs() < 2.0 && line.1.x < name.x).unwrap().1;
+    let number = menu.number(NAME);
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
