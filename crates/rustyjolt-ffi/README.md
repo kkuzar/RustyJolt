@@ -243,7 +243,7 @@ What `add_constraint` refuses, and why:
 | `is_local` without the second frame or point | The first one is relative to body 1, so it is wrong for body 2 |
 | A force of a motor that cannot be 0 | It would push also when it is at its target |
 | A body with one or two locked turns in a fixed, slider or path constraint, or in a six-DOF constraint without a free rotation | Not supported yet. All turns locked works, as for a character |
-| A hinge that is not along the only axis around which its bodies can turn | The solver would divide by an error of rounding |
+| A hinge of bodies with one or two locked turns, except exactly along the only free one, as in a 2D game | Not supported yet: it would not hold its axis |
 | Two perpendicular axes of a hinge | The direction in which they come together is not defined |
 | Limits of a hinge or slider without 0, and at the creation both 0 without a spring | The position at the start is 0. Use a fixed constraint for the second, or `set_limits` later |
 | A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |

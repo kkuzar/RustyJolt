@@ -1251,10 +1251,14 @@ impl World {
                 .iter()
                 .filter(|body| body.is_dynamic())
                 .fold(math::Vec3::zero(), |sum, body| sum + body.get_inverse_inertia().get_diagonal3());
-            let num_free = [turns.get_x(), turns.get_y(), turns.get_z()].iter().filter(|&&turn| turn > 0.0).count();
+            let is_free = [turns.get_x(), turns.get_y(), turns.get_z()].map(|turn| turn > 0.0);
+            let axis = [axis1.get_x(), axis1.get_y(), axis1.get_z()];
+            // With locked turns the matrix of the solver has no inverse: it is 0, or only errors of rounding when the axis
+            // is not exactly along the free one
+            let is_along = is_free.into_iter().zip(axis).all(|(is_free, axis)| is_free || axis == 0.0);
             check(
-                num_free != 1 || axis1.dot(turns).abs() > 0.9999 * turns.reduce_sum(),
-                "the bodies can turn around one axis only, and the hinge has another one",
+                matches!((is_free.into_iter().filter(|&is_free| is_free).count(), is_along), (0 | 3, _) | (1, true)),
+                "turns of the bodies are locked, and the hinge is not exactly along the only free one",
             )?;
         }
         let mut pulley = None;
