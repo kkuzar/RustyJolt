@@ -23,6 +23,8 @@ pub struct Runner {
     pub camera: CameraState,
     /// What the characters draw while they move. `restart` keeps it.
     pub draw_switches: DrawSwitches,
+    /// How the samples of rigs draw a pose. `restart` keeps it.
+    pub pose_draw_settings: SkeletonPoseDrawSettings,
     create: Create,
     // Before the world, so that it is dropped first
     sample: Box<dyn Sample>,
@@ -60,6 +62,7 @@ impl Runner {
         let mut runner = Self {
             camera: CameraState::default(),
             draw_switches: DrawSwitches::default(),
+            pose_draw_settings: SkeletonPoseDrawSettings::default(),
             create,
             sample: create(),
             context,
@@ -92,11 +95,11 @@ impl Runner {
     pub fn restart(mut self) -> std::result::Result<Self, Error> {
         let values: Vec<_> =
             self.sample.settings().into_iter().filter_map(|s| Some((s.name, s.value.get()?))).collect();
-        let draw_switches = self.draw_switches;
+        let (draw_switches, pose_draw_settings) = (self.draw_switches, self.pose_draw_settings);
         let (create, jobs, renderer) = (self.create, self.context.jobs.clone(), self.context.renderer.clone());
         drop(self);
         let mut runner = Self::with_settings(create, jobs, renderer, &values)?;
-        runner.draw_switches = draw_switches;
+        (runner.draw_switches, runner.pose_draw_settings) = (draw_switches, pose_draw_settings);
         Ok(runner)
     }
 
@@ -134,8 +137,7 @@ impl Runner {
         sample.process_input(context, &InputParams { delta_time: DELTA_TIME, keyboard, camera });
         draw_world(context);
         context.draw_body_labels();
-        let pose_draw_settings = SkeletonPoseDrawSettings::default();
-        let draw_switches = self.draw_switches;
+        let (draw_switches, pose_draw_settings) = (self.draw_switches, self.pose_draw_settings);
         let params = PreUpdateParams { delta_time: DELTA_TIME, camera, pose_draw_settings, draw_switches };
         sample.pre_physics_update(context, &params);
         let error = context.system.update(DELTA_TIME, 1, &context.jobs);
