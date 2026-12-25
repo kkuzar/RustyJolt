@@ -140,6 +140,8 @@ The module `stream` has the streams, `SaveBinaryState` / `RestoreBinaryState` (t
 - The web page of the profiler. With the feature `profile`, `core::profiler` gives the samples of a frame as data, or as JSON for https://ui.perfetto.dev. It measures only after `start`. `core::profile!` is `JPH_PROFILE`, `next_frame` is `JPH_PROFILE_NEXTFRAME`. A thread needs no `JPH_PROFILE_THREAD_START`. Not every place that C++ measures is measured, for example no shapes, locks and hair. `wasm32-unknown-unknown` has no clock, so there it measures nothing.
 - The helpers behind RTTI and ObjectStream (`sCreateRTTI`, `OSReadData`, the text and binary stream classes): `rtti!`, `write_object` and `read_object` do their work. An `RTTI` has a name, attributes and a way to make an object. It does not know its base classes, so there is no `IsKindOf` (try `dynamic_cast`), and the `Factory` cannot list its classes.
 - `Trace`, `AssertFailed` and the classes that change the floating point mode of the CPU (`FPControlWord`, `FPExceptionsEnable`).
+- The compute backends for Vulkan, DirectX 12 and Metal (`ComputeSystemVK`, `ComputeSystemDX12`, `ComputeSystemMTL`): the crate `rustyjolt-compute-wgpu` does their work.
+- The statistics of `JPH_TRACK_SIMULATION_STATS`, `JPH_TRACK_NARROWPHASE_STATS` and `JPH_TRACK_BROADPHASE_STATS`.
 - Custom allocators and `TempAllocator`. Rust programs choose a global allocator.
 - `Array`, `String` helpers and similar: use the standard library.
 - A global debug renderer: give your `DebugRenderer` to the system.

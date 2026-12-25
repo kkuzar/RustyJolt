@@ -36,7 +36,7 @@ The compiler forbids `unsafe` in all crates of this repository. One exception is
 | Soft bodies | `phys.soft_body*` | loom: states of the update | The solver |
 | Characters | `phys.character*` | loom: the lock of the shared state | The solver |
 | Vehicles, ragdolls, hair, all other shapes | `phys.*` | | Everything |
-| Ray, box, plane and triangle tests, Morton codes | `geom.*` | Kani: the bits of a Morton code | Everything else |
+| Ray, box, plane and triangle tests, Morton codes | `geom.*` | Kani: the bits of one coordinate in a Morton code | Everything else |
 | Bodies, motion, filters, collision dispatch, manifolds | `physics.*`, `phys.manifold` | | Everything |
 | Debug renderer and recorder | `debug.*`, `phys.draw_*` | | Everything |
 | CPU backend for compute shaders | `compute.math` | loom: its locks | The shaders: `phys.hair_shaders*` compares them |
