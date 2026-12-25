@@ -98,7 +98,35 @@ pub use rustyjolt_math as math;
 pub use rustyjolt_physics as physics;
 pub use rustyjolt_stream as stream;
 
-// Compiles the examples of the guide
+// Compiles the examples of the guide. Each page is an item, so that a failure names it.
 #[cfg(doctest)]
-#[doc = include_str!("../../../docs/migration.md")]
-struct MigrationGuide;
+macro_rules! pages {
+    ($($name:ident $path:literal)*) => {
+        $(
+            #[doc = include_str!(concat!("../../../docs/", $path))]
+            struct $name;
+        )*
+    };
+}
+#[cfg(doctest)]
+pages! {
+    Migration "migration.md"
+    Introduction "guide/introduction.md"
+    GettingStarted "guide/getting-started.md"
+    World "guide/world.md"
+    Bodies "guide/bodies.md"
+    Shapes "guide/shapes.md"
+    Queries "guide/queries.md"
+    Constraints "guide/constraints.md"
+    Events "guide/events.md"
+    Characters "guide/characters.md"
+    Vehicles "guide/vehicles.md"
+    Ragdolls "guide/ragdolls.md"
+    SoftBodies "guide/soft-bodies.md"
+    Hair "guide/hair.md"
+    Saving "guide/saving.md"
+    Debugging "guide/debugging.md"
+    Determinism "guide/determinism.md"
+    Performance "guide/performance.md"
+    Troubleshooting "guide/troubleshooting.md"
+}
