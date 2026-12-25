@@ -200,4 +200,34 @@ mod tests {
         step();
         assert_eq!((contacts.save().len(), contacts.take_error()), (1, None));
     }
+
+    /// The answer of the sample's listener counts: here the sphere falls through the floor.
+    #[test]
+    fn next_listener() {
+        struct Reject;
+        impl ContactListener for Reject {
+            fn on_contact_validate(
+                &self,
+                _: StepContext,
+                _: BodyRef,
+                _: BodyRef,
+                _: RVec3,
+                _: &CollideShapeResult,
+            ) -> ValidateResult {
+                ValidateResult::RejectAllContactsForThisBodyPair
+            }
+        }
+        let options = DrawOptions::default();
+        let jobs = JobSystemThreadPool::new(Some(0)).unwrap().job_system();
+        let create = find_scene("HelloWorld").unwrap().create().unwrap();
+        let mut scene = Scene::new(create, jobs, &options, WorldSettings::default()).ok().unwrap();
+        scene.runner.context().system.set_contact_listener(Some(Arc::new(Reject)));
+        scene.listen();
+        for _ in 0..60 {
+            scene.step(Keyboard::default(), &options);
+        }
+        let context = scene.runner.context();
+        assert!(context.body_interface().get_position(context.system.get_bodies()[1]).get_y() < -1.0);
+        assert!(scene.contacts.as_ref().unwrap().save().is_empty());
+    }
 }

@@ -333,10 +333,11 @@ fn playback() {
         menu.testbed.paused = false;
         menu.press(&[Comma, Period]);
         menu.testbed.key(ArrowUp, true, false, false);
-        let states: Vec<_> = (0..FRAMES).map(|_| frame(&mut menu)).collect();
-        assert!(!menu.testbed.paused && !menu.has("Not deterministic"), "{name}");
+        let mut states: Vec<_> = (0..FRAMES / 2).map(|_| frame(&mut menu)).collect();
         // The frames have their own keys
         menu.testbed.key(ArrowUp, false, false, false);
+        states.extend((FRAMES / 2..FRAMES).map(|_| frame(&mut menu)));
+        assert!(!menu.testbed.paused && !menu.has("Not deterministic"), "{name}");
 
         // The last recorded frame is the one that is there
         for (key, expected) in [(Comma, FRAMES - 2), (Comma, FRAMES - 3), (Period, FRAMES - 2), (Comma, FRAMES - 3)] {
