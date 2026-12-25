@@ -83,7 +83,7 @@ You need Rust: `rustup` installs the right version by itself. Start with the qui
 | `make test-loom` | The orders of the threads in the lock-free code | |
 | `make test-swift` | The interface for Swift | macOS with Xcode |
 | `make test-kotlin` | The interface for Kotlin | kotlinc and Java |
-| `.github/android.sh` | The tests and an app with the AAR in an Android emulator | Linux with KVM and the Android SDK |
+| `crates/rustyjolt-ffi/android/test.sh` | An app with the AAR for Android | Linux with the Android SDK and NDK, and a running emulator or device |
 | `make lint` | Format, `clippy`, that no ported C++ test is lost, and the rules of the interface for other languages | |
 
 `make` lists all commands. Without `make`, copy the command from the [Makefile](Makefile): `make test` is only

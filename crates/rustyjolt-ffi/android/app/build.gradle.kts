@@ -11,10 +11,12 @@ android {
     compileSdk = 36
     defaultConfig { minSdk = 28 }
     // With R8, because it breaks a library that does not give the right rules
-    buildTypes.named("debug") {
+    buildTypes.named("release") {
         isMinifyEnabled = true
+        signingConfig = signingConfigs.getByName("debug")
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
     }
+    lint.checkReleaseBuilds = false
     sourceSets["main"].kotlin.directories.add("$out/scenes")
 }
 
