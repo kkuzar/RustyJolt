@@ -45,6 +45,7 @@ fn body(shape: &Arc<Shape>, motion_type: MotionType, x: f64, y: f64, z: f64) -> 
         is_sensor: false,
         allow_sleeping: true,
         user_data: 7,
+        collision_group: None,
     }
 }
 
