@@ -4,6 +4,7 @@
 
 //! The world and its bodies.
 
+use crate::constraints::Constraints;
 use crate::events::{ContactListener, Event, Events, check_not_in_listener};
 use crate::types::*;
 use rustyjolt::core::{JobSystem, JobSystemThreadPool, hash_bytes};
@@ -36,6 +37,7 @@ pub struct World {
     num_object_layers: usize,
     /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
     changes: Mutex<()>,
+    pub(crate) constraints: Mutex<Constraints>,
 }
 
 impl World {
@@ -201,6 +203,7 @@ impl World {
             number,
             num_object_layers: layers.len(),
             changes: Mutex::default(),
+            constraints: Mutex::default(),
         })
     }
 
@@ -213,8 +216,10 @@ impl World {
             check_range(delta_time, 1.0e-6 * collision_steps as f32..=1.0, "delta_time")?;
         }
         let system = self.system()?;
+        let paused = self.pause_constraints()?;
         self.events.begin_step();
         let EPhysicsUpdateError(flags) = system.update(delta_time, collision_steps, &self.jobs);
+        self.resume_constraints(paused);
         match self.events.end_step() {
             Some(text) => Err(JoltError::Callback { text, flags }),
             None if flags != 0 => Err(JoltError::StepIncomplete { flags }),
@@ -261,18 +266,24 @@ impl World {
         })
     }
 
-    /// Takes a body out of the world. It keeps its ID and can come back.
+    /// Takes a body out of the world. It keeps its ID and can come back. A constraint that is enabled must not use it.
     pub fn remove_body(&self, id: u64) -> Result<()> {
-        let is_added = |body: BodyRef, _: &()| check(body.is_in_broad_phase(), "the body is not in the world");
+        let is_added = |body: BodyRef, _: &()| {
+            check(body.is_in_broad_phase(), "the body is not in the world")?;
+            self.check_constraints(body.get_id(), true)
+        };
         self.change(&[(id, ())], is_added, |bodies, id, _| {
             bodies.remove_body(id);
             Ok(())
         })
     }
 
-    /// Frees a body, which must not be in the world.
+    /// Frees a body, which must not be in the world, and no constraint must use it.
     pub fn destroy_body(&self, id: u64) -> Result<()> {
-        let is_free = |body: BodyRef, _: &()| check(!body.is_in_broad_phase(), "remove the body from the world first");
+        let is_free = |body: BodyRef, _: &()| {
+            check(!body.is_in_broad_phase(), "remove the body from the world first")?;
+            self.check_constraints(body.get_id(), false)
+        };
         self.change(&[(id, ())], is_free, |bodies, id, _| {
             bodies.destroy_body(id);
             Ok(())

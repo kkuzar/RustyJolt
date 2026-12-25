@@ -33,6 +33,8 @@ const SIZES: RangeInclusive<f32> = 1.0e-4..=1.0e5;
 pub enum JoltError {
     /// No body has this ID: it was destroyed, or it is from another world.
     NoSuchBody,
+    /// No constraint has this ID: it was removed, or it is from another world.
+    NoSuchConstraint,
     /// A value is not allowed, or the function is not allowed for this body now.
     InvalidArgument {
         /// Which one.
