@@ -1,0 +1,584 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+//! The arrays, the events and the contact listener.
+
+#[path = "../examples/scene_hashes.rs"]
+#[allow(dead_code)]
+mod scene_hashes;
+
+use rustyjolt_ffi::*;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Weak};
+
+const ONE: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+
+fn vec3(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+fn empty_world(num_threads: u32) -> World {
+    World::new(WorldSettings {
+        broad_phase_layers: vec![0, 1],
+        colliding_layers: vec![LayerPair { layer1: 0, layer2: 1 }, LayerPair { layer1: 1, layer2: 1 }],
+        num_threads,
+        max_bodies: 1024,
+        max_body_pairs: 4096,
+        max_contact_constraints: 4096,
+        persisted_events: true,
+    })
+    .unwrap()
+}
+
+fn body(shape: &Arc<Shape>, motion_type: MotionType, x: f64, y: f64, z: f64) -> BodySettings {
+    BodySettings {
+        shape: shape.clone(),
+        motion_type,
+        object_layer: u16::from(motion_type != MotionType::Static),
+        position: RVec3 { x, y, z },
+        rotation: ONE,
+        linear_velocity: Vec3::default(),
+        angular_velocity: Vec3::default(),
+        friction: 0.2,
+        restitution: 0.0,
+        gravity_factor: 1.0,
+        is_sensor: false,
+        allow_sleeping: true,
+        user_data: 7,
+    }
+}
+
+fn sphere() -> Arc<Shape> {
+    Arc::new(Shape::sphere(0.5).unwrap())
+}
+
+/// With a floor, which is the first body.
+fn world(num_threads: u32) -> (World, u64) {
+    let world = empty_world(num_threads);
+    let floor = Arc::new(Shape::new_box(vec3(50.0, 1.0, 50.0), 0.05).unwrap());
+    let ids = world.create_and_add_bodies(vec![body(&floor, MotionType::Static, 0.0, -1.0, 0.0)], false).unwrap();
+    (world, ids[0])
+}
+
+/// The pile of `scene_hashes`.
+fn pile(num_threads: u32) -> (World, Vec<u64>) {
+    let (world, _) = world(num_threads);
+    let shapes = [
+        sphere(),
+        Arc::new(Shape::new_box(vec3(0.5, 0.25, 0.375), 0.05).unwrap()),
+        Arc::new(Shape::capsule(0.5, 0.25).unwrap()),
+    ];
+    let bodies = (0..250_u32).map(|i| {
+        let (x, y, z) = (i % 5, i / 25, i / 5 % 5);
+        let (x, y) = (f64::from(x) + 0.125 * f64::from(y % 3), 1.0 + 1.5 * f64::from(y));
+        BodySettings { user_data: 0, ..body(&shapes[i as usize % 3], MotionType::Dynamic, x, y, z.into()) }
+    });
+    let ids = world.create_and_add_bodies(bodies.collect(), true).unwrap();
+    world.add_impulse(ids[249], vec3(1000.0, 0.0, -500.0)).unwrap();
+    world.optimize_broad_phase().unwrap();
+    (world, ids)
+}
+
+fn is_invalid(result: Result<(), JoltError>) {
+    assert!(matches!(result, Err(JoltError::InvalidArgument { .. })), "{result:?}");
+}
+
+/// An array of entries with an ID, a position if there is one, and more numbers.
+fn bytes(entries: &[(u64, Option<RVec3>, &[f32])]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (id, position, numbers) in entries {
+        bytes.extend(id.to_le_bytes());
+        for v in position.iter().flat_map(|p| [p.x, p.y, p.z]) {
+            match position_size() {
+                Ok(4) => bytes.extend((v as f32).to_le_bytes()),
+                _ => bytes.extend(v.to_le_bytes()),
+            }
+        }
+        bytes.extend(numbers.iter().flat_map(|v| v.to_le_bytes()));
+    }
+    bytes
+}
+
+/// The same bytes as [`World::active_bodies`] gives, from [`World::body_state`].
+fn bytes_of_states(world: &World, ids: &[u64]) -> Vec<u8> {
+    let entry = |&id| {
+        let s = world.body_state(id).unwrap();
+        let (q, v, w) = (s.rotation, s.linear_velocity, s.angular_velocity);
+        let numbers = [q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z];
+        let mut entry = bytes(&[(id, Some(s.position), &numbers)]);
+        let flags = u32::from(s.is_active) + 2 * u32::from(s.is_added);
+        entry.splice(8..8, flags.to_le_bytes());
+        entry
+    };
+    ids.iter().flat_map(entry).collect()
+}
+
+#[test]
+fn arrays_of_bodies() {
+    let expected = scene_hashes::hash_of_active_bodies(1);
+    for num_threads in [1, 4] {
+        let (world, ids) = pile(num_threads);
+        for _ in 0..100 {
+            world.step(1.0 / 60.0, 1).unwrap();
+        }
+        let active = world.active_bodies().unwrap();
+        let size = 52 + 3 * position_size().unwrap() as usize;
+        assert!(active.len() > 200 * size);
+        let without_number = active.chunks(size).flat_map(|entry| [&entry[..4], &entry[8..]].concat());
+        let without_number: Vec<u8> = without_number.collect();
+        let hash = without_number
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
+        assert_eq!(hash, expected);
+
+        // Some sleep, one is not in the world
+        world.deactivate_body(ids[3]).unwrap();
+        world.remove_body(ids[4]).unwrap();
+        let some = [ids[9], ids[3], ids[4], ids[9]];
+        assert_eq!(world.bodies(&bytes(&some.map(|id| (id, None, &[][..])))), Ok(bytes_of_states(&world, &some)));
+        let active: Vec<_> = ids.iter().copied().filter(|&id| world.body_state(id).unwrap().is_active).collect();
+        assert_eq!(world.active_bodies(), Ok(bytes_of_states(&world, &active)));
+    }
+}
+
+/// The arrays do the same as the functions for one body.
+#[test]
+fn arrays_of_changes() {
+    let run = |use_arrays: bool| {
+        let (world, ids) = pile(2);
+        for step in 0..60 {
+            let position = |id: u64| RVec3 { x: 20.0, y: 1.0 + 0.25 * step as f64, z: f64::from(id as u8) };
+            let turned = Quat { x: 0.0, y: 0.6, z: 0.0, w: 0.8 };
+            let force = |id: u64| vec3(50.0, 9000.0, f32::from(id as u8));
+            let speed = |id: u64| (vec3(1.0, 2.0, f32::from(id as u8)), vec3(0.0, 3.0, 0.0));
+            if use_arrays {
+                let moved = ids[..5].iter().map(|&id| (id, Some(position(id)), &[0.0, 0.6, 0.0, 0.8][..]));
+                world.set_transforms(&bytes(&moved.collect::<Vec<_>>()), false).unwrap();
+                let entries = ids[5..20].iter().map(|&id| (id, force(id)));
+                let entries: Vec<_> = entries.map(|(id, f)| bytes(&[(id, None, &[f.x, f.y, f.z])])).collect();
+                world.add_forces(&entries.concat()).unwrap();
+                let entries = ids[20..30].iter().map(|&id| (id, speed(id)));
+                let entries = entries.map(|(id, (v, w))| bytes(&[(id, None, &[v.x, v.y, v.z, w.x, w.y, w.z])]));
+                world.set_velocities(&entries.collect::<Vec<_>>().concat()).unwrap();
+            } else {
+                for &id in &ids[..5] {
+                    world.set_position_and_rotation(id, position(id), turned, false).unwrap();
+                }
+                for &id in &ids[5..20] {
+                    world.add_force(id, force(id)).unwrap();
+                }
+                for &id in &ids[20..30] {
+                    world.set_velocity(id, speed(id).0, speed(id).1).unwrap();
+                }
+            }
+            world.step(1.0 / 60.0, 1).unwrap();
+        }
+        world.state_hash().unwrap()
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn move_kinematic() {
+    let (world, floor) = world(1);
+    let settings = body(&sphere(), MotionType::Kinematic, 0.0, 5.0, 0.0);
+    let id = world.create_and_add_bodies(vec![settings], false).unwrap()[0];
+    let target = |x| bytes(&[(id, Some(RVec3 { x, y: 5.0, z: 0.0 }), &[0.0, 0.0, 0.0, 1.0])]);
+    world.move_kinematic(&target(2.0), 0.5).unwrap();
+    world.step(0.5, 1).unwrap();
+    assert_eq!(world.body_state(id).unwrap().position.x, 2.0);
+    // Too far: 500 m/s
+    world.move_kinematic(&target(1.0e12), 1.0e-6).unwrap();
+    let velocity = world.body_state(id).unwrap().linear_velocity;
+    assert!((velocity.x - 500.0).abs() < 0.01, "{velocity:?}");
+    for delta_time in [0.0, -1.0, f32::NAN, 2.0, 1.0e-7] {
+        is_invalid(world.move_kinematic(&target(0.0), delta_time));
+    }
+    is_invalid(world.move_kinematic(&bytes(&[(floor, Some(RVec3::default()), &[0.0, 0.0, 0.0, 1.0])]), 0.1));
+}
+
+#[test]
+fn wrong_arrays() {
+    let (world, floor) = world(1);
+    let two = [1.0, 3.0].map(|y| body(&sphere(), MotionType::Dynamic, 0.0, y, 0.0));
+    let ids = world.create_and_add_bodies(two.to_vec(), true).unwrap();
+    let hash = world.state_hash();
+    let id = bytes(&[(ids[0], None, &[])]);
+    assert_eq!(world.bodies(&[]), Ok(vec![]));
+
+    // Each length but the right one
+    let at = Some(RVec3::default());
+    let transform = bytes(&[(ids[0], at, &[0.0, 0.0, 0.0, 1.0])]);
+    let velocity = bytes(&[(ids[0], None, &[0.0; 6])]);
+    let force = bytes(&[(ids[0], None, &[0.0; 3])]);
+    for length in 1..80 {
+        let part = |bytes: &[u8]| bytes.iter().copied().cycle().take(length).collect::<Vec<u8>>();
+        if length % id.len() != 0 {
+            is_invalid(world.bodies(&part(&id)).map(|_| ()));
+        }
+        if length % transform.len() != 0 {
+            is_invalid(world.set_transforms(&part(&transform), true));
+            is_invalid(world.move_kinematic(&part(&transform), 0.1));
+        }
+        if length % velocity.len() != 0 {
+            is_invalid(world.set_velocities(&part(&velocity)));
+        }
+        if length % force.len() != 0 {
+            is_invalid(world.add_forces(&part(&force)));
+        }
+    }
+
+    // The last entry is wrong, and the first one does not change either
+    fn entry(id: u64, numbers: &[f32]) -> (u64, Option<RVec3>, &[f32]) {
+        (id, None, numbers)
+    }
+    let moved = (ids[0], at, &[0.0, 0.0, 0.0, 1.0][..]);
+    is_invalid(world.set_transforms(&bytes(&[moved, (ids[1], at, &[0.0; 4])]), true));
+    let far = Some(RVec3 { x: 2.0e12, y: 0.0, z: 0.0 });
+    is_invalid(world.set_transforms(&bytes(&[moved, (ids[1], far, &[0.0, 0.0, 0.0, 1.0])]), true));
+    is_invalid(world.move_kinematic(&bytes(&[moved, (floor, at, &[0.0, 0.0, 0.0, 1.0])]), 0.1));
+    is_invalid(world.set_velocities(&bytes(&[entry(ids[0], &[1.0; 6]), (ids[1], None, &[f32::NAN; 6])])));
+    is_invalid(world.add_forces(&bytes(&[entry(ids[0], &[1.0; 3]), (ids[1], None, &[f32::MAX; 3])])));
+    // The mass is 524 kg: each force is allowed, but not the sum
+    let half = [3.0e7, 0.0, 0.0];
+    is_invalid(world.add_forces(&bytes(&[entry(ids[0], &half), entry(ids[0], &half)])));
+    for wrong in [0, ids[0] + 9, ids[0] ^ 1 << 32, u64::MAX] {
+        let results = [
+            world.bodies(&bytes(&[entry(ids[0], &[]), (wrong, None, &[])])).map(|_| ()),
+            world.set_transforms(&bytes(&[moved, (wrong, at, &[0.0, 0.0, 0.0, 1.0])]), true),
+            world.move_kinematic(&bytes(&[moved, (wrong, at, &[0.0, 0.0, 0.0, 1.0])]), 0.1),
+            world.set_velocities(&bytes(&[entry(ids[0], &[1.0; 6]), (wrong, None, &[1.0; 6])])),
+            world.add_forces(&bytes(&[entry(ids[0], &[1.0; 3]), (wrong, None, &[1.0; 3])])),
+        ];
+        assert!(results.iter().all(|r| *r == Err(JoltError::NoSuchBody)), "{results:?}");
+    }
+    let no_layer = BodySettings { object_layer: 9, ..two[0].clone() };
+    is_invalid(world.create_and_add_bodies(vec![two[0].clone(), no_layer], true).map(|_| ()));
+    assert_eq!(world.create_and_add_bodies(vec![two[0].clone(); 1022], true), Err(JoltError::TooManyBodies));
+    assert_eq!(world.state_hash(), hash);
+    assert_eq!(world.create_and_add_bodies(vec![two[0].clone(); 1021], true).unwrap().len(), 1021);
+    assert_eq!(world.create_and_add_bodies(vec![], true), Ok(vec![]));
+}
+
+/// The events without the number of the world.
+fn events(world: &World) -> Vec<Event> {
+    let mut events = world.take_events().unwrap();
+    let low = |id: &mut u64| *id &= u64::from(u32::MAX);
+    for event in &mut events {
+        match event {
+            Event::ContactAdded { contact } | Event::ContactPersisted { contact } => {
+                low(&mut contact.body1);
+                low(&mut contact.body2);
+            }
+            Event::ContactRemoved { body1, body2, .. } => {
+                low(body1);
+                low(body2);
+            }
+            Event::BodyActivated { id, .. } | Event::BodyDeactivated { id, .. } => low(id),
+        }
+    }
+    events
+}
+
+#[test]
+fn events_do_not_depend_on_threads() {
+    let run = |num_threads| {
+        let (world, _) = pile(num_threads);
+        let step = |i: u32| {
+            world.step(1.0 / 60.0, 1 + i % 3).unwrap();
+            events(&world)
+        };
+        (0..400).map(step).collect::<Vec<_>>()
+    };
+    let expected = run(1);
+    assert_eq!(run(4), expected);
+    let num = |kind: fn(&Event) -> bool| expected.iter().flatten().filter(|event| kind(event)).count();
+    assert!(num(|e| matches!(e, Event::BodyActivated { .. })) >= 250, "some wake up again");
+    assert!(num(|e| matches!(e, Event::BodyDeactivated { .. })) > 0);
+    assert!(num(|e| matches!(e, Event::ContactAdded { .. })) > 250);
+    assert!(num(|e| matches!(e, Event::ContactRemoved { .. })) > 100);
+    assert!(num(|e| matches!(e, Event::ContactPersisted { .. })) > 10_000);
+}
+
+#[test]
+fn events_of_one_sphere() {
+    let (world, floor) = world(1);
+    assert_eq!(world.take_events(), Ok(vec![]));
+    let settings = BodySettings { user_data: u64::MAX, ..body(&sphere(), MotionType::Dynamic, 1.0, 0.505, 2.0) };
+    let id = world.create_and_add_bodies(vec![settings], true).unwrap()[0];
+    world.step(1.0 / 60.0, 1).unwrap();
+    let events = world.take_events().unwrap();
+    let [Event::ContactAdded { contact }, Event::BodyActivated { id: activated, user_data }] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!((*activated, *user_data), (id, u64::MAX));
+    assert_eq!((contact.body1, contact.body2), (floor, id));
+    assert_eq!((contact.user_data1, contact.user_data2), (7, u64::MAX));
+    assert_eq!((contact.points1.len(), contact.points2.len()), (1, 1));
+    assert!((contact.normal.y - 1.0).abs() < 1.0e-5 && contact.points1[0].y.abs() < 1.0e-5);
+    assert!((contact.points1[0].x - 1.0).abs() < 1.0e-5 && (contact.points1[0].z - 2.0).abs() < 1.0e-5);
+    assert_eq!(world.take_events(), Ok(vec![]));
+
+    // Only the last step, but all changes after it
+    world.step(1.0 / 60.0, 1).unwrap();
+    world.step(1.0 / 60.0, 1).unwrap();
+    world.remove_body(id).unwrap();
+    let events = world.take_events().unwrap();
+    assert!(
+        matches!(events[..], [Event::ContactPersisted { .. }, Event::BodyDeactivated { user_data: u64::MAX, .. }]),
+        "{events:?}"
+    );
+    world.step(1.0 / 60.0, 1).unwrap();
+    let (sub_shape1, sub_shape2) = (contact.sub_shape1, contact.sub_shape2);
+    let removed = Event::ContactRemoved { body1: floor, body2: id, sub_shape1, sub_shape2 };
+    assert_eq!(world.take_events(), Ok(vec![removed]));
+}
+
+/// A listener with functions, which counts its calls.
+struct Listener<V, A> {
+    num_calls: AtomicU32,
+    validate: V,
+    adjust: A,
+}
+
+impl<V, A> ContactListener for Listener<V, A>
+where
+    V: Fn(Contact) -> Result<bool, JoltError> + Send + Sync,
+    A: Fn(Contact, ContactSettings) -> Result<ContactSettings, JoltError> + Send + Sync,
+{
+    fn validate(&self, contact: Contact) -> Result<bool, JoltError> {
+        self.num_calls.fetch_add(1, Relaxed);
+        (self.validate)(contact)
+    }
+
+    fn adjust(&self, contact: Contact, settings: ContactSettings) -> Result<ContactSettings, JoltError> {
+        self.num_calls.fetch_add(1, Relaxed);
+        (self.adjust)(contact, settings)
+    }
+}
+
+fn listener<V, A>(validate: V, adjust: A) -> Arc<Listener<V, A>> {
+    Arc::new(Listener { num_calls: AtomicU32::new(0), validate, adjust })
+}
+
+fn hash_after_steps(world: &World) -> u64 {
+    for _ in 0..120 {
+        world.step(1.0 / 60.0, 1).unwrap();
+    }
+    world.state_hash().unwrap()
+}
+
+#[test]
+fn listener_without_changes() {
+    let expected = hash_after_steps(&pile(1).0);
+    for num_threads in [1, 4] {
+        let same = listener(|_| Ok(true), |_, settings| Ok(settings));
+        let (world, _) = pile(num_threads);
+        // The floor is layer 0 and the bodies are layer 1
+        world.set_contact_listener(Some(same.clone()), vec![]).unwrap();
+        world.step(1.0 / 60.0, 1).unwrap();
+        assert_eq!(same.num_calls.load(Relaxed), 0);
+        let (world, _) = pile(num_threads);
+        world.set_contact_listener(Some(same.clone()), vec![1]).unwrap();
+        assert_eq!(hash_after_steps(&world), expected);
+        assert!(same.num_calls.load(Relaxed) > 1000);
+        is_invalid(world.set_contact_listener(Some(same.clone()), vec![0, 2]));
+
+        world.set_contact_listener(None, vec![]).unwrap();
+        assert_eq!(Arc::strong_count(&same), 1 + 1, "only the first world has it");
+    }
+}
+
+#[test]
+fn listener_decides() {
+    let height = |listener: Arc<dyn ContactListener>| {
+        let (world, _) = world(2);
+        let id =
+            world.create_and_add_bodies(vec![body(&sphere(), MotionType::Dynamic, 0.0, 0.6, 0.0)], true).unwrap()[0];
+        world.set_contact_listener(Some(listener), vec![0]).unwrap();
+        hash_after_steps(&world);
+        let state = world.body_state(id).unwrap();
+        (state.position, state.linear_velocity)
+    };
+    assert!(height(listener(|_| Ok(false), |_, settings| Ok(settings))).0.y < -5.0);
+    let sensor = listener(|_| Ok(true), |_, settings| Ok(ContactSettings { is_sensor: true, ..settings }));
+    assert!(height(sensor).0.y < -5.0);
+    let belt = listener(
+        |_| Ok(true),
+        |contact: Contact, settings| {
+            assert_eq!((contact.user_data1, contact.points1.len()), (7, 1));
+            Ok(ContactSettings { friction: 1.0, linear_surface_velocity: vec3(2.0, 0.0, 0.0), ..settings })
+        },
+    );
+    let (position, velocity) = height(belt);
+    assert!(position.x.abs() > 0.5 && (position.y - 0.5).abs() < 0.03, "{position:?} {velocity:?}");
+}
+
+/// The first error comes out of the step, which ends as without a listener.
+#[test]
+fn listener_with_errors() {
+    let expected = hash_after_steps(&pile(1).0);
+    let wrong = |f: fn(ContactSettings) -> ContactSettings| listener(|_| Ok(true), move |_, s| Ok(f(s)));
+    let listeners: Vec<Arc<dyn ContactListener>> = vec![
+        listener(|_| Err(JoltError::NoSuchBody), |_, _| Err(JoltError::NoSuchBody)),
+        wrong(|s| ContactSettings { friction: f32::NAN, ..s }),
+        wrong(|s| ContactSettings { friction: -1.0, ..s }),
+        wrong(|s| ContactSettings { restitution: 11.0, ..s }),
+        wrong(|s| ContactSettings { inv_mass_scale1: 0.0, ..s }),
+        wrong(|s| ContactSettings { inv_mass_scale1: 11.0, ..s }),
+        wrong(|s| ContactSettings { inv_mass_scale2: 0.01, ..s }),
+        wrong(|s| ContactSettings { inv_mass_scale2: f32::INFINITY, ..s }),
+        wrong(|s| ContactSettings { linear_surface_velocity: vec3(2.0e5, 0.0, 0.0), ..s }),
+        wrong(|s| ContactSettings { angular_surface_velocity: vec3(0.0, 51.0, 0.0), ..s }),
+    ];
+    for listener in listeners {
+        let (world, _) = pile(4);
+        world.set_contact_listener(Some(listener), vec![0, 1]).unwrap();
+        let results: Vec<_> = (0..120).map(|_| world.step(1.0 / 60.0, 1)).collect();
+        assert!(results.iter().any(|r| matches!(r, Err(JoltError::Callback { .. }))));
+        assert!(results.iter().all(|r| matches!(r, Ok(()) | Err(JoltError::Callback { .. }))), "{results:?}");
+        assert_eq!(world.state_hash(), Ok(expected));
+        world.set_contact_listener(None, vec![]).unwrap();
+        world.step(1.0 / 60.0, 1).unwrap();
+    }
+}
+
+/// Each function of a world gives an error in the listener, also of another world and while other threads change bodies.
+#[test]
+fn listener_uses_a_world() {
+    let other = Arc::new(world(1).0);
+    let settings = body(&sphere(), MotionType::Dynamic, 0.0, 0.6, 0.0);
+    let world = Arc::new_cyclic(|weak: &Weak<World>| {
+        let (world, _) = world(4);
+        let weak = weak.clone();
+        let use_world = move |id: u64| {
+            let mine = weak.upgrade().unwrap();
+            for world in [&*mine, &other] {
+                let id_bytes = id.to_le_bytes();
+                let transform = bytes(&[(id, Some(RVec3::default()), &[0.0, 0.0, 0.0, 1.0])]);
+                let zero = Vec3::default();
+                let results = [
+                    world.step(0.01, 1),
+                    world.optimize_broad_phase(),
+                    world.gravity().map(|_| ()),
+                    world.set_gravity(zero),
+                    world.state_hash().map(|_| ()),
+                    world.create_body(settings.clone()).map(|_| ()),
+                    world.create_and_add_bodies(vec![settings.clone()], true).map(|_| ()),
+                    world.add_body(id, true),
+                    world.remove_body(id),
+                    world.destroy_body(id),
+                    world.body_state(id).map(|_| ()),
+                    world.set_position_and_rotation(id, RVec3::default(), ONE, true),
+                    world.set_velocity(id, zero, zero),
+                    world.add_force(id, zero),
+                    world.add_impulse(id, zero),
+                    world.activate_body(id),
+                    world.deactivate_body(id),
+                    world.take_events().map(|_| ()),
+                    world.set_contact_listener(None, vec![]),
+                    world.active_bodies().map(|_| ()),
+                    world.bodies(&id_bytes).map(|_| ()),
+                    world.set_transforms(&transform, true),
+                    world.move_kinematic(&transform, 0.1),
+                    world.set_velocities(&bytes(&[(id, None, &[0.0; 6])])),
+                    world.add_forces(&bytes(&[(id, None, &[0.0; 3])])),
+                    empty_world_result(),
+                ];
+                assert!(results.iter().all(|r| *r == Err(JoltError::Busy)), "{results:?}");
+            }
+            Err(JoltError::Busy)
+        };
+        let adjust = use_world.clone();
+        let listener = listener(
+            move |c: Contact| use_world(c.body1).map(|()| true),
+            move |c: Contact, s| adjust(c.body2).map(|()| s),
+        );
+        world.set_contact_listener(Some(listener), vec![1]).unwrap();
+        world
+    });
+    std::thread::scope(|scope| {
+        for t in 0..4 {
+            let world = &world;
+            scope.spawn(move || {
+                for i in 0..50 {
+                    let x = 2.0 * f64::from(t);
+                    let settings = body(&sphere(), MotionType::Dynamic, x, 0.45, f64::from(i % 5));
+                    let ids = world.create_and_add_bodies(vec![settings], true).unwrap();
+                    let result = world.step(1.0 / 60.0, 1);
+                    assert!(matches!(result, Ok(()) | Err(JoltError::Callback { .. })), "{result:?}");
+                    world.remove_body(ids[0]).unwrap();
+                    world.destroy_body(ids[0]).unwrap();
+                }
+            });
+        }
+    });
+    world.set_contact_listener(None, vec![]).unwrap();
+}
+
+fn empty_world_result() -> Result<(), JoltError> {
+    World::new(WorldSettings {
+        broad_phase_layers: vec![0],
+        colliding_layers: vec![],
+        num_threads: 1,
+        max_bodies: 1,
+        max_body_pairs: 1,
+        max_contact_constraints: 1,
+        persisted_events: false,
+    })
+    .map(|_| ())
+}
+
+/// The limits of the settings at the same time, with the greatest speeds.
+#[test]
+fn corners_of_the_contact_settings() {
+    let shapes = [
+        Shape::sphere(1.0e-4),
+        Shape::sphere(62.0),
+        Shape::new_box(vec3(49.0, 49.0, 49.0), 0.05),
+        Shape::new_box(vec3(200.0, 1.0e-4, 1.0e5), 0.0),
+        Shape::capsule(0.1, 1.0e-4),
+    ]
+    .map(|shape| Arc::new(shape.unwrap()));
+    let heights = [1.0e-4, 62.0, 49.0, 1.0e-4, 0.1];
+    let scales = [0.1, 0.5, 1.0, 10.0];
+    for case in 0..32_usize {
+        let settings = move |old: ContactSettings| ContactSettings {
+            friction: 10.0,
+            restitution: if case & 1 == 0 { 0.0 } else { 10.0 },
+            inv_mass_scale1: scales[case >> 1 & 3],
+            inv_mass_scale2: scales[case >> 3 & 3],
+            linear_surface_velocity: vec3(1.0e5, -1.0e5, 1.0e5),
+            angular_surface_velocity: vec3(-50.0, 50.0, 50.0),
+            ..old
+        };
+        for (shape, height) in shapes.iter().zip(heights) {
+            let world = empty_world(1);
+            world.set_gravity(vec3(1.0e5, -1.0e5, 1.0e5)).unwrap();
+            let listener = listener(|_| Ok(true), move |_, old| Ok(settings(old)));
+            world.set_contact_listener(Some(listener), vec![1]).unwrap();
+            let create = |motion_type, y| BodySettings {
+                gravity_factor: 10.0,
+                linear_velocity: vec3(500.0, -500.0, 500.0),
+                angular_velocity: vec3(47.0, 47.0, -47.0),
+                ..body(shape, motion_type, 0.0, y * height, 0.0)
+            };
+            let bodies = [
+                create(MotionType::Kinematic, 0.0),
+                create(MotionType::Dynamic, 1.95),
+                create(MotionType::Dynamic, 3.9),
+            ];
+            let ids = world.create_and_add_bodies(bodies.to_vec(), true).unwrap();
+            for (delta_time, collision_steps) in [(1.0, 1), (1.0e-6, 1), (1.0, 64), (1.0 / 60.0, 1)] {
+                world.step(delta_time, collision_steps).unwrap();
+                for &id in &ids {
+                    let s = world.body_state(id).unwrap();
+                    let (p, v, w) = (s.position, s.linear_velocity, s.angular_velocity);
+                    let numbers = [v.x, v.y, v.z, w.x, w.y, w.z, s.rotation.w].map(f64::from);
+                    let is_finite = numbers.into_iter().chain([p.x, p.y, p.z]).all(f64::is_finite);
+                    assert!(is_finite, "case {case}, height {height}: {s:?}");
+                }
+            }
+        }
+    }
+}
