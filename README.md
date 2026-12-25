@@ -45,11 +45,11 @@ You need Rust: `rustup` installs the right version by itself. Start with the qui
 | Command | What it tests | Needs |
 |---|---|---|
 | `make test-quick` | The physics engine, in single precision | |
-| `make test` | Everything, in single and then in double precision. The results of C++ are in `golden/`, so it needs no C++ | A graphics adapter. On Linux without one, install `mesa-vulkan-drivers` |
-| `make test-cpp` | Builds the C++ Jolt and compares the engine with it on new inputs, in single precision | `cmake`, `ninja` and `clang` |
+| `make test` | All tests of the workspace, in single and then in double precision. The results of C++ are in `golden/`, so it needs no C++ | A graphics adapter. On Linux without one, install `mesa-vulkan-drivers` |
+| `make test-cpp` | Builds the C++ Jolt and compares the engine with it on new inputs, in single precision | `cmake` 3.23 or newer, `ninja` and `clang` |
 | `make test-loom` | The orders of the threads in the lock-free code | |
 | `make test-swift` | The interface for Swift | macOS with Xcode |
-| `make lint` | Format, `clippy`, and that no ported C++ test is lost | |
+| `make lint` | Format, `clippy`, that no ported C++ test is lost, and the rules of the interface for other languages | |
 
 `make` lists all commands. Without `make`, copy the command from the [Makefile](Makefile): `make test` is only
 
