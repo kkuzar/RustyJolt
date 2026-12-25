@@ -13,6 +13,9 @@ use rustyjolt_physics::soft_body::ESoftBodyConstraintColor;
 use rustyjolt_samples::{CATEGORIES, Setting, Value};
 use wgpu::{LoadOp, Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp, Texture};
 
+/// The keys of the camera, for all menus.
+pub(crate) const CAMERA_HELP: &str = "Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.";
+
 /// Draws the menu over a picture.
 pub struct MenuPicture(Renderer);
 
@@ -22,7 +25,7 @@ impl MenuPicture {
         Self(Renderer::new(&picture.device, format, RendererOptions::default()))
     }
 
-    /// Draws what [`Testbed::menu`] made.
+    /// Draws what [`Screen::menu`](crate::Screen::menu) made.
     pub fn draw(&mut self, picture: &Picture, target: &Texture, context: &egui::Context, mut output: FullOutput) {
         let (device, queue) = (&picture.device, &picture.queue);
         let mut textures = std::mem::take(&mut output.textures_delta);
@@ -72,6 +75,7 @@ impl DrawOptions {
         let switches = &mut bodies.switches;
         for (value, name) in [
             (&mut bodies.draw_get_support_function, "Draw GetSupport + Cvx Radius (Shift+H)"),
+            (&mut self.get_triangles, "Draw Shapes Using GetTrianglesStart/Next (Alt+H)"),
             (&mut bodies.draw_support_direction, "Draw GetSupport Direction"),
             (&mut bodies.draw_get_supporting_face, "Draw GetSupportingFace (Shift+F)"),
             (&mut self.constraints, "Draw Constraints (C)"),
@@ -181,7 +185,12 @@ impl Testbed {
         if self.must_restart && !ui.ctx().egui_is_using_pointer() && !ui.ctx().egui_wants_keyboard_input() {
             self.restart();
         }
-        let status = self.scene.as_ref().map_or_else(String::new, |scene| scene.runner.sample().get_status_string());
+        let mut status =
+            self.scene.as_ref().map_or_else(String::new, |scene| scene.runner.sample().get_status_string());
+        if let Some(time_left) = self.time_left {
+            status += if status.is_empty() { "" } else { "\n" };
+            status += &format!("{}: Next test in {time_left:.1}s", self.entry.class);
+        }
         if !self.show_menu {
             ui.label(format!("{status}\n{}", self.message));
             return;
@@ -202,6 +211,9 @@ impl Testbed {
                     if ui.button("Step (O)").clicked() {
                         self.paused = true;
                         self.step();
+                    }
+                    if ui.button("Run All Tests").clicked() {
+                        self.run_all();
                     }
                     if ui.button("Next Test (N)").clicked() {
                         self.next();
@@ -238,7 +250,8 @@ impl Testbed {
                         }
                     });
                 }
-                ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.");
+                ui.label(CAMERA_HELP);
+                ui.label("Space: hold to drag a body. With \"Record State For Playback\": comma: step back, period: step forward, with Shift: play.");
             });
         });
     }
@@ -251,6 +264,9 @@ impl Testbed {
         }
 
         let mut world = self.world;
+        if let Some(scene) = &self.scene {
+            world.gravity = scene.runner.context().system.get_gravity(); // An old state can have another one
+        }
         let physics = &mut world.physics;
         let mut gravity = -world.gravity.get_y();
         let mut collision_steps = world.collision_steps as i32;
@@ -285,6 +301,13 @@ impl Testbed {
             physics.num_velocity_steps = velocity_steps as u32;
             physics.num_position_steps = position_steps as u32;
             self.set_world(world);
+        }
+        if ui.checkbox(&mut self.playback.must_record, "Record State For Playback").changed() {
+            self.playback.clear();
+        }
+        ui.checkbox(&mut self.playback.must_check, "Check Determinism");
+        if ui.checkbox(&mut self.must_listen, "Install Contact Listener").changed() {
+            self.restart();
         }
     }
 

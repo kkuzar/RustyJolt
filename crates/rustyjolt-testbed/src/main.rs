@@ -5,13 +5,17 @@
 
 //! The window. `cargo run --release -p rustyjolt-testbed -- Pyramid`
 //!
+//! With `view <file.jor>` it plays a recording of the debug renderer.
+//!
 //! The menu shows the keys. They are those of the C++ samples, but the mouse looks around only without the menu.
 
 use egui_winit::State;
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::exp;
-use rustyjolt_testbed::{MenuPicture, Picture, Testbed, find_scene, look, turn};
+use rustyjolt_testbed::{Drawing, MenuPicture, Picture, Screen, Testbed, Viewer, find_scene, look, turn};
 use std::error::Error;
+use std::fs::File;
+use std::io::BufReader;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wgpu::{CurrentSurfaceTexture, Instance, PresentMode, RequestAdapterOptions, Surface, SurfaceConfiguration};
@@ -34,7 +38,7 @@ struct View {
 
 impl View {
     fn new(event_loop: &ActiveEventLoop) -> Result<Self, Box<dyn Error>> {
-        let window = Arc::new(event_loop.create_window(Window::default_attributes().with_title("RustyJolt samples"))?);
+        let window = Arc::new(event_loop.create_window(Window::default_attributes().with_title("RustyJolt"))?);
         let instance = Instance::default();
         let surface = instance.create_surface(window.clone())?;
         let options = RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
@@ -63,20 +67,20 @@ impl View {
     }
 
     /// The error says that no other picture can follow. Other errors of `wgpu` are a panic with a message.
-    fn draw(&mut self, testbed: &mut Testbed, is_grabbed: bool) -> Result<(), &'static str> {
+    fn draw(&mut self, screen: &mut dyn Screen, is_grabbed: bool) -> Result<(), &'static str> {
         if self.config.width == 0 || self.config.height == 0 {
             return Ok(());
         }
         match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 let (input, context) = (self.input.take_egui_input(&self.window), self.input.egui_ctx().clone());
-                let mut output = context.run_ui(input, |ui| testbed.menu(ui));
+                let mut output = context.run_ui(input, |ui| screen.menu(ui));
                 let mut for_window = std::mem::take(&mut output.platform_output);
                 if is_grabbed {
                     for_window.cursor_icon = egui::CursorIcon::None; // Another icon shows the pointer again
                 }
                 self.input.handle_platform_output(&self.window, for_window);
-                testbed.draw(&mut self.picture, &frame.texture);
+                screen.draw(&mut self.picture, &frame.texture);
                 self.menu.draw(&self.picture, &frame.texture, &context, output);
                 self.window.pre_present_notify();
                 self.picture.queue.present(frame);
@@ -106,8 +110,8 @@ fn write_profile() {
     }
 }
 
-struct App {
-    testbed: Testbed,
+struct App<'a> {
+    screen: Box<dyn Screen + 'a>,
     view: Option<View>,
     /// The time of the next frame.
     next: Instant,
@@ -119,7 +123,7 @@ struct App {
     result: Result<(), Box<dyn Error>>,
 }
 
-impl App {
+impl App<'_> {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: Box<dyn Error>) {
         self.result = Err(error);
         event_loop.exit();
@@ -128,7 +132,7 @@ impl App {
     /// Hides the pointer when the menu is hidden, and holds it in the window.
     fn grab(&mut self) {
         let Some(view) = &self.view else { return };
-        let must_grab = !self.testbed.show_menu && view.window.has_focus();
+        let must_grab = !self.screen.has_menu() && view.window.has_focus();
         if must_grab != self.is_grabbed {
             // Not each system has both modes. Without them the pointer stays, and only a drag turns the camera
             let grab = |mode| view.window.set_cursor_grab(mode).is_ok();
@@ -141,7 +145,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler for App<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         match View::new(event_loop) {
             Ok(view) => self.view = Some(view),
@@ -149,16 +153,16 @@ impl ApplicationHandler for App {
         }
     }
 
-    /// A frame of the samples: at most one step, then a picture. A slow machine shows the simulation slower.
+    /// A frame: at most one step, then a picture. A slow machine shows the simulation slower.
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         if !matches!(cause, StartCause::Init | StartCause::ResumeTimeReached { .. }) {
             return;
         }
-        self.next = Instant::now().max(self.next + Duration::from_secs_f32(self.testbed.delta_time()));
+        self.next = Instant::now().max(self.next + Duration::from_secs_f32(self.screen.delta_time()));
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next));
         self.grab();
         if let Some(view) = &self.view {
-            self.testbed.frame();
+            self.screen.frame();
             view.window.request_redraw();
             #[cfg(feature = "profile")]
             write_profile();
@@ -172,11 +176,11 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) => view.resize(),
             WindowEvent::Focused(false) => {
-                self.testbed.release_keys();
+                self.screen.release_keys();
                 self.button = None;
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = view.draw(&mut self.testbed, self.is_grabbed) {
+                if let Err(error) = view.draw(&mut *self.screen, self.is_grabbed) {
                     self.fail(event_loop, error.into());
                 }
             }
@@ -188,22 +192,17 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 20.0,
                 };
-                if let Some(scene) = &mut self.testbed.scene {
-                    let world_scale = scene.runner.context().world_scale;
-                    turn(&mut scene.runner.camera, 0.0, 0.0, exp(-0.05 * lines), world_scale);
+                if let Some((camera, world_scale)) = self.screen.camera() {
+                    turn(camera, 0.0, 0.0, exp(-0.05 * lines), world_scale);
                 }
             }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 let is_down = event.state.is_pressed();
-                #[cfg(feature = "profile")]
-                if is_down && !is_for_menu && event.physical_key == PhysicalKey::Code(winit::keyboard::KeyCode::KeyT) {
-                    rustyjolt_core::profiler::start();
-                }
                 // A key that goes up is also for the sample if the menu takes it, or it would stay down
                 if let PhysicalKey::Code(key) = event.physical_key
                     && !(is_down && is_for_menu)
                 {
-                    self.testbed.key(key, is_down, event.repeat, is_synthetic);
+                    self.screen.key(key, is_down, event.repeat, is_synthetic);
                 }
             }
             _ => {}
@@ -212,9 +211,9 @@ impl ApplicationHandler for App {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta: (x, y) } = event
-            && let Some(scene) = &mut self.testbed.scene
+            && let Some((camera, _)) = self.screen.camera()
         {
-            let (camera, x, y) = (&mut scene.runner.camera, x as f32, y as f32);
+            let (x, y) = (x as f32, y as f32);
             match self.button {
                 Some(MouseButton::Left) => turn(camera, 0.005 * x, -0.005 * y, 1.0, 1.0),
                 Some(MouseButton::Right) => look(camera, x, y),
@@ -226,12 +225,28 @@ impl ApplicationHandler for App {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let name = std::env::args().nth(1).unwrap_or("HelloWorld".into());
-    let entry = find_scene(&name).ok_or("unknown scene: use HelloWorld, Pyramid or the class of a sample")?;
-    let pool = JobSystemThreadPool::new(None)?;
-    let testbed = Testbed::new(entry, pool).map_err(|error| error.to_string())?;
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let drawing = Drawing::default();
+    let screen: Box<dyn Screen> = match arguments[..] {
+        ["view", path] => {
+            let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
+            Box::new(Viewer::new(&drawing, &mut BufReader::new(file)).map_err(|error| {
+                format!(
+                    "{path}: {error}. A file of the other precision cannot be read, see `--features double-precision`"
+                )
+            })?)
+        }
+        ["view", ..] => return Err("usage: rustyjolt-testbed view <file.jor>".into()),
+        _ => {
+            let name = arguments.first().unwrap_or(&"HelloWorld");
+            let entry = find_scene(name).ok_or("unknown scene: use HelloWorld, Pyramid or the class of a sample")?;
+            let pool = JobSystemThreadPool::new(None)?;
+            Box::new(Testbed::new(entry, pool).map_err(|error| error.to_string())?)
+        }
+    };
     let next = Instant::now();
-    let mut app = App { testbed, view: None, next, button: None, is_grabbed: false, result: Ok(()) };
+    let mut app = App { screen, view: None, next, button: None, is_grabbed: false, result: Ok(()) };
     EventLoop::new()?.run_app(&mut app)?;
     app.result
 }

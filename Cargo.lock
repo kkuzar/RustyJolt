@@ -2002,6 +2002,7 @@ dependencies = [
  "rustyjolt-math",
  "rustyjolt-physics",
  "rustyjolt-samples",
+ "rustyjolt-testkit",
  "wgpu",
  "winit",
 ]
