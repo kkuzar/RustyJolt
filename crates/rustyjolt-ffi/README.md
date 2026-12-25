@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, `Shape` with a sphere, a box and a capsule, and `state_hash`. Constraints, queries, contact events, characters and vehicles are not there yet.
+It has `World` with bodies, `Shape` with a sphere, a box and a capsule, arrays of bodies, events, a contact listener and `state_hash`. Constraints, queries, characters and vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -26,8 +26,53 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Mass of a dynamic body | 1e9 kg |
 | Length of a dynamic rod | about 1000 times its thickness |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
+| Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
+| Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
+
+## Errors
+
+| Error | When |
+|---|---|
+| `NoSuchBody` | The ID is of a destroyed body or of another world |
+| `InvalidArgument` | A number is over its limit, an array has a wrong length, or the body is not in the right state |
+| `TooManyBodies` | `max_bodies` is reached, or the broad phase is full |
+| `StepIncomplete` | The step is done, but `max_body_pairs` or `max_contact_constraints` was too low |
+| `Busy` | A contact listener used a `World` |
+| `Callback` | The step is done, but the contact listener gave an error or a wrong number |
+| `System` | The system gave no thread |
+
+## Arrays
+
+For many bodies use one call with an array, not one call for each body. An array is bytes: little endian, no gaps. An ID is a `u64`, the 3 numbers of a position are `f32`, or `f64` with double precision (`position_size` gives 4 or 8), and all others are `f32`.
+
+| Function | One entry | Bytes |
+|---|---|---|
+| `active_bodies`, `bodies` (result) | ID, flags (`u32`: 1 is active, 2 is in the world), position, rotation, linear velocity, angular velocity | 64 or 76 |
+| `bodies` (argument) | ID | 8 |
+| `set_transforms`, `move_kinematic` | ID, position, rotation | 36 or 48 |
+| `set_velocities` | ID, linear velocity, angular velocity | 32 |
+| `add_forces` | ID, force | 20 |
+
+`create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes.
+
+In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays.
+
+## Events
+
+`take_events` gives what happened since the last call: contacts added and removed, bodies that woke up or went to sleep, and with `persisted_events` also contacts that stay. The list is sorted by kind, IDs and sub shapes, so it is equal with each number of threads. Call it after each step: the next step drops the events of the last one.
+
+## Contact listener
+
+Only for decisions inside the step: refuse a contact, or change its friction, bounce, masses or surface velocity. `set_contact_listener` takes the object layers that need it, and all other contacts do not call it.
+
+- Several threads call it at the same time, and the step waits. A call in Swift costs about 5 µs, so 1000 contacts cost some ms.
+- It must not use a `World`: that gives `Busy`.
+- **It must not wait for another thread that uses the same `World`. Then the step never ends, and nothing can find it.**
+- For equal runs it must give the same answer for the same contact.
+- After an error or a wrong number the contact gets the normal settings. The step goes on, and at its end `step` gives `Callback` with the first error.
+- A listener that keeps the `World` is never freed. Remove it at the end with an empty `set_contact_listener`.
 
 ## `unsafe`
 
