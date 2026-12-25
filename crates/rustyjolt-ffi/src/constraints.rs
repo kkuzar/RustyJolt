@@ -913,7 +913,9 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], toleranc
             matrix = across.multiply_3x3_mat(matrix).multiply_3x3_mat(across);
             matrix = matrix + along * (0.5 * trace(matrix));
         }
-        is_good(body.get_inverse_inertia(), is_rotation_fixed) && is_good(matrix, is_point_fixed)
+        let inertia = body.get_inverse_inertia();
+        // A body that cannot turn, as a character, adds nothing to the matrix for the rotation
+        (trace(inertia) == 0.0 || is_good(inertia, is_rotation_fixed)) && is_good(matrix, is_point_fixed)
     })
 }
 
@@ -1060,6 +1062,50 @@ impl World {
         check(!is_used, "a constraint uses the body: remove the constraint first, or disable it to remove the body")
     }
 
+    fn constraints_of(&self, body: BodyID) -> Vec<u64> {
+        self.constraints().of_body.range((body, 0)..=(body, u64::MAX)).map(|&(_, id)| id).collect()
+    }
+
+    /// Runs `set_shape`, which says if it changed the shape of the body. The points of the constraints of the body are
+    /// relative to its center of mass, so they move with it.
+    pub(crate) fn change_shape(&self, body: BodyID, set_shape: impl FnOnce() -> bool) -> Result<bool> {
+        let lock = self.system()?.get_body_lock_interface();
+        let center = || lock.read(body).map(|lock| lock.body().get_shape().get_center_of_mass());
+        let _changes = self.lock_changes();
+        let old = center();
+        let is_changed = set_shape();
+        if let (true, Some(old), Some(new)) = (is_changed, old, center()) {
+            for id in self.constraints_of(body) {
+                self.with(id, |constraint| {
+                    constraint.notify_shape_changed(body, new - old);
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(is_changed)
+    }
+
+    /// For the body of a character that ends. The caller has the lock of the changes.
+    pub(crate) fn remove_constraints_of(&self, body: BodyID) {
+        for id in self.constraints_of(body) {
+            let result = self.remove_constraint_locked(id);
+            debug_assert!(result.is_ok(), "{result:?}");
+        }
+    }
+
+    /// The caller has the lock of the changes.
+    fn remove_constraint_locked(&self, id: u64) -> Result<()> {
+        let entry = self.constraint(id)?;
+        self.enable(id, false)?;
+        self.system()?.remove_constraint(entry.id).ok_or(JoltError::NoSuchConstraint)?;
+        let mut constraints = self.constraints();
+        constraints.entries.remove(&id);
+        for body in entry.bodies {
+            constraints.of_body.remove(&(body, id));
+        }
+        Ok(())
+    }
+
     /// Do not lock bodies or the engine while this is locked.
     fn constraints(&self) -> std::sync::MutexGuard<'_, Constraints> {
         self.constraints.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1192,13 +1238,27 @@ impl World {
         let mut constraint = checked.create(pair[0], pair[1]);
         check(
             is_solvable(&*constraint, pair, 1.0),
-            "a body is too small, too large or too thin for this constraint, or its point is too far from it: \
-             see `What add_constraint refuses` in the README",
+            "a body is too small, too large or too thin for this constraint, some of its turns are locked, or its point \
+             is too far from it: see `What add_constraint refuses` in the README",
         )?;
         if let Some(hinge) = (&*constraint as &dyn Any).downcast_ref::<jolt::HingeConstraint>() {
             let axis1 = pair[0].get_rotation() * hinge.get_constraint_to_body1_matrix().get_axis_x();
             let axis2 = pair[1].get_rotation() * hinge.get_constraint_to_body2_matrix().get_axis_x();
             check(axis1.dot(axis2).abs() > 0.01, "the two axes of the hinge are perpendicular")?;
+            // How easily the bodies turn around X, Y and Z
+            let turns = pair
+                .iter()
+                .filter(|body| body.is_dynamic())
+                .fold(math::Vec3::zero(), |sum, body| sum + body.get_inverse_inertia().get_diagonal3());
+            let is_free = [turns.get_x(), turns.get_y(), turns.get_z()].map(|turn| turn > 0.0);
+            let axis = [axis1.get_x(), axis1.get_y(), axis1.get_z()];
+            // With locked turns the matrix of the solver has no inverse: it is 0, or only errors of rounding when the axis
+            // is not exactly along the free one
+            let is_along = is_free.into_iter().zip(axis).all(|(is_free, axis)| is_free || axis == 0.0);
+            check(
+                matches!((is_free.into_iter().filter(|&is_free| is_free).count(), is_along), (0 | 3, _) | (1, true)),
+                "turns of the bodies are locked, and the hinge is not exactly along the only free one",
+            )?;
         }
         let mut pulley = None;
         if let ConstraintKind::Pulley(s) = settings.kind {
@@ -1240,17 +1300,9 @@ impl World {
 
     /// Removes a constraint. It does not wake the bodies up.
     pub fn remove_constraint(&self, id: u64) -> Result<()> {
-        let system = self.system()?;
+        self.system()?;
         let _changes = self.lock_changes();
-        let entry = self.constraint(id)?;
-        self.enable(id, false)?;
-        system.remove_constraint(entry.id).ok_or(JoltError::NoSuchConstraint)?;
-        let mut constraints = self.constraints();
-        constraints.entries.remove(&id);
-        for body in entry.bodies {
-            constraints.of_body.remove(&(body, id));
-        }
-        Ok(())
+        self.remove_constraint_locked(id)
     }
 
     /// Turns a constraint on or off. Only while it is off, its bodies can be out of the world.
