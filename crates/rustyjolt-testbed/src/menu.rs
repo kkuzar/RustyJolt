@@ -260,6 +260,9 @@ impl Testbed {
         }
 
         let mut world = self.world;
+        if let Some(scene) = &self.scene {
+            world.gravity = scene.runner.context().system.get_gravity(); // An old state can have another one
+        }
         let physics = &mut world.physics;
         let mut gravity = -world.gravity.get_y();
         let mut collision_steps = world.collision_steps as i32;

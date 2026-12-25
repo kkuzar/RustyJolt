@@ -24,6 +24,7 @@ pub use picture::{BACKGROUND, Picture};
 pub use testbed::{Testbed, look, turn};
 
 use contacts::{Contact, Contacts};
+use drag::Drag;
 use rustyjolt_core::JobSystem;
 use rustyjolt_debug::DebugRenderer;
 use rustyjolt_math::{Color, Quat, RMat44, RVec3, Vec3};
@@ -122,6 +123,8 @@ pub struct Scene {
     drawing: Arc<Drawing>,
     triangles: ShapeTriangles,
     contacts: Option<Arc<Contacts>>,
+    /// What the user drags. It can end in any frame.
+    drag: Option<Drag>,
 }
 
 /// What a frame changes, without the keys.
@@ -155,7 +158,7 @@ impl Scene {
     fn start(runner: Runner, drawing: Arc<Drawing>, options: &DrawOptions) -> Self {
         let mut triangles = Default::default();
         options.draw(runner.context(), &mut triangles);
-        Self { runner, drawing, triangles, contacts: None }
+        Self { runner, drawing, triangles, contacts: None, drag: None }
     }
 
     /// Installs the contact listener of the window until the next start.
@@ -178,9 +181,18 @@ impl Scene {
         self.runner.context().system.set_debug_renderer(Some(self.drawing.clone()), switches);
         options.draw(self.runner.context(), &mut self.triangles);
         self.runner.context().draw_body_labels();
-        let error = self.runner.simulate(camera);
+        let error = self.update(camera);
         self.contacts.iter().for_each(|contacts| contacts.draw());
         error
+    }
+
+    /// Runs the sample, without the drawing of the world. A body that the sample destroys is no longer dragged.
+    pub(crate) fn update(&mut self, camera: CameraState) -> EPhysicsUpdateError {
+        self.runner.pre_update(camera);
+        if let Some(drag) = self.drag.take_if(|drag| drag.is_lost(&self.runner)) {
+            drag.release(&self.runner);
+        }
+        self.runner.update()
     }
 
     pub(crate) fn save_state(&self) -> Result<State, String> {

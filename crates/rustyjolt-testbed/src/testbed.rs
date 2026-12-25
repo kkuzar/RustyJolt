@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 use crate::drag::Drag;
-use crate::playback::Playback;
+use crate::playback::{NOT_DETERMINISTIC, Playback};
 use crate::probe::{Probe, Shot};
 use crate::{DrawOptions, Drawing, Picture, Scene};
 use rustyjolt_core::JobSystemThreadPool;
@@ -28,12 +28,13 @@ pub struct Testbed {
     pub(crate) world: WorldSettings,
     pub(crate) probe: Probe,
     pub(crate) shot: Shot,
-    drag: Option<Drag>,
     pub(crate) playback: Playback,
     /// The check box "Install Contact Listener".
     pub(crate) must_listen: bool,
     /// While all samples run: the seconds until the next one, counted in frames.
     pub(crate) time_left: Option<f32>,
+    /// The samples of this run that had a message.
+    failed: Vec<&'static str>,
     pub(crate) pool: JobSystemThreadPool,
     /// The keys that are down.
     keys: Vec<KeyCode>,
@@ -102,10 +103,10 @@ impl Testbed {
             world: WorldSettings::default(),
             probe: Probe::default(),
             shot: Shot::default(),
-            drag: None,
             playback: Playback::default(),
             must_listen: false,
             time_left: None,
+            failed: Vec::new(),
             pool,
             keys: Vec::new(),
         };
@@ -135,7 +136,6 @@ impl Testbed {
 
     fn set_scene(&mut self, scene: Result<Scene, Error>) {
         self.must_restart = false;
-        self.drag = None;
         self.playback.clear();
         self.message = scene.as_ref().err().map_or_else(String::new, |error| format!("Cannot start: {error}"));
         self.scene = scene.ok();
@@ -151,15 +151,22 @@ impl Testbed {
     /// Runs each sample for 10 s, from the first one on.
     pub(crate) fn run_all(&mut self) {
         self.time_left = Some(10.0);
+        self.failed.clear();
         self.start(&CATEGORIES[0].samples[0]);
     }
 
     /// Starts the next sample of the menu, and after the last the first one, or none if all samples ran.
     pub fn next(&mut self) {
+        if self.time_left.is_some() && !self.message.is_empty() {
+            self.failed.push(self.entry.class);
+        }
         let samples: Vec<_> = CATEGORIES.iter().flat_map(|category| category.samples).collect();
         let index = samples.iter().position(|entry| entry.class == self.entry.class).map_or(0, |i| i + 1);
         if index == samples.len() && self.time_left.take().is_some() {
             self.message = "Test run complete!".into();
+            if !self.failed.is_empty() {
+                self.message += &format!(" With errors: {}", self.failed.join(", "));
+            }
         } else {
             self.start(samples[index % samples.len()]);
         }
@@ -184,7 +191,7 @@ impl Testbed {
         if let Some(scene) = &mut self.scene {
             scene.drawing.clear();
             let is_down = self.keys.contains(&KeyCode::Space);
-            let drag = match self.drag.take() {
+            let drag = match scene.drag.take() {
                 Some(drag) if is_down => {
                     drag.update(&scene.runner, delta_time);
                     Ok(Some(drag))
@@ -193,19 +200,21 @@ impl Testbed {
                     drag.release(&scene.runner);
                     Ok(None)
                 }
+                // The threads of that sample can destroy a body at any time
                 None => match self.probe.cast(&scene.runner) {
-                    Ok(Some(hit)) if is_down => Drag::start(&scene.runner, hit),
+                    Ok(Some(hit)) if is_down && self.entry.class != "MultithreadedTest" => {
+                        Drag::start(&scene.runner, hit)
+                    }
                     result => result.map(|_| None),
                 },
             };
             match drag {
-                Ok(drag) => self.drag = drag,
+                Ok(drag) => scene.drag = drag,
                 Err(error) => self.message = error.to_string(),
             }
-            if let Err(message) = self.playback.step(scene, keyboard, &self.options) {
-                self.message = message;
-                self.paused = true;
-            }
+            let result = self.playback.step(scene, keyboard, &self.options);
+            self.paused |= result.is_err();
+            self.report(result);
         }
     }
 
@@ -213,9 +222,18 @@ impl Testbed {
     fn replay(&mut self, is_step: bool) {
         self.paused = true;
         if let Some(scene) = &mut self.scene
-            && let Err(message) = self.playback.replay(scene, &self.options, is_step)
+            && let Some(result) = self.playback.replay(scene, &self.options, is_step)
         {
-            self.message = message;
+            self.report(result);
+        }
+    }
+
+    /// Shows an error. A frame without an error ends that of the check.
+    fn report(&mut self, result: Result<(), String>) {
+        match result {
+            Err(message) => self.message = message,
+            Ok(()) if self.message.starts_with(NOT_DETERMINISTIC) => self.message.clear(),
+            Ok(()) => {}
         }
     }
 
