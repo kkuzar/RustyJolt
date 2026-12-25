@@ -259,8 +259,8 @@ impl World {
         })
     }
 
-    /// Adds a force (N) at the center of mass for the next step, and wakes the body up. Only dynamic bodies use it.
-    /// All forces of a step give at most 1e5 m/s².
+    /// Adds a force (N) at the center of mass for the next step in which the body moves, and wakes the body up. Only
+    /// dynamic bodies use it. All forces of a step give at most 1e5 m/s².
     pub fn add_force(&self, id: u64, force: Vec3) -> Result<()> {
         let add = |bodies: BodyInterface, id, force| bodies.add_force(id, force, EActivation::Activate);
         self.push(id, force, |body| body.get_accumulated_force(), add)

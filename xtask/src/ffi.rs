@@ -45,7 +45,8 @@ fn check_exports(text: &str) -> Result<usize, String> {
     for line in text.split_inclusive('\n') {
         let code = line.trim();
         is_export = (is_export || code.starts_with("#[") && code.contains("export")) && !line.starts_with('}');
-        if is_export && ["fn ", "pub fn ", "async fn ", "pub async fn "].iter().any(|start| code.starts_with(start)) {
+        let function = code.trim_start_matches("pub(crate) ").trim_start_matches("pub ").trim_start_matches("async ");
+        if is_export && function.starts_with("fn ") {
             let signature = text[at..].split(['{', ';']).next().unwrap_or_default().trim();
             if !signature.contains("-> Result<") {
                 return Err(format!("`{signature}` must return a `Result`"));
@@ -66,6 +67,7 @@ fn finds_all_exports() {
     for bad in [
         "#[uniffi::export]\npub fn a() {\n}",
         "#[export]\nfn a() {}",
+        "#[uniffi::export]\nimpl A {\n    pub(crate) fn a() {\n    }\n}",
         "#[uniffi::export(default(x = 1))]\npub async fn a(x: u8) -> u8 {\n}",
         "#[uniffi::export]\nimpl A {\n    pub fn a() -> Result<()> {\n    }\n\n    fn b(\n        x: u8,\n    ) -> u8 {\n    }\n}",
     ] {
