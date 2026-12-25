@@ -1,0 +1,37 @@
+name: Jolt release
+
+# Opens an issue when Jolt has an official release with commits that the submodule does not have.
+# docs/new-jolt-version.md says what to do then. It changes no code
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      JOLT: jrouwe/JoltPhysics
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - shell: bash
+        run: |
+          ours=$(git rev-parse HEAD:third_party/JoltPhysics)
+          tag=$(gh api "repos/$JOLT/releases/latest" --jq .tag_name) # Never a draft or a pre-release
+          new=$(gh api "repos/$JOLT/compare/$ours...$tag" --jq .ahead_by)
+          echo "Jolt $tag has $new commits that ${ours:0:8} does not have" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$new" != 0 ] || exit 0
+          title="Follow Jolt $tag"
+          issues=$(gh issue list --state all --limit 1000 --json title --jq '.[].title')
+          ! grep -qxF "$title" <<< "$issues" || exit 0
+          gh issue create --title "$title" --body "Jolt has a new official release: https://github.com/$JOLT/releases/tag/$tag
+
+          - It has $new commits that RustyJolt does not have: https://github.com/$JOLT/compare/$ours...$tag
+          - The steps: https://github.com/$GH_REPO/blob/master/docs/new-jolt-version.md"
