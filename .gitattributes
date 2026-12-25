@@ -1,5 +1,7 @@
 * text=auto
 *.sh text eol=lf
+# `Picture` finds a character by its place in the file.
+crates/rustyjolt-testbed/src/font.txt text eol=lf
 # Golden files are compared byte by byte.
 *.jgv binary
 *.jgt binary
