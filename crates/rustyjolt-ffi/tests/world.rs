@@ -5,6 +5,7 @@
 //! The interface against the engine without it, and wrong input.
 
 #[path = "../examples/scene_hashes.rs"]
+#[allow(dead_code)]
 mod scene_hashes;
 
 use rustyjolt_ffi::*;
@@ -18,6 +19,7 @@ fn settings(num_threads: u32) -> WorldSettings {
         max_bodies: 1024,
         max_body_pairs: 4096,
         max_contact_constraints: 4096,
+        persisted_events: false,
     }
 }
 
@@ -347,6 +349,7 @@ fn wrong_settings_of_the_world() {
         max_bodies: 1_000_000,
         max_body_pairs: 1_000_000,
         max_contact_constraints: 250_000,
+        persisted_events: false,
     })
     .unwrap();
     world.step(1.0 / 60.0, 1).unwrap();

@@ -45,6 +45,15 @@ pub enum JoltError {
         /// The bits of `EPhysicsUpdateError`: 1 and 4 for the contacts, 2 for the pairs of bodies.
         flags: u32,
     },
+    /// A contact listener used a `World`.
+    Busy,
+    /// The step is done, but the contact listener gave an error.
+    Callback {
+        /// The message of one of the errors.
+        text: String,
+        /// As in `StepIncomplete`, or 0.
+        flags: u32,
+    },
     /// The system gave no thread.
     System {
         /// Its message.
@@ -230,6 +239,10 @@ pub struct WorldSettings {
     /// The contacts in a step: at most 250000.
     #[uniffi(default = 10240)]
     pub max_contact_constraints: u32,
+    /// If [`Event::ContactPersisted`](crate::Event::ContactPersisted) is in the list of events: one for each contact in each
+    /// step.
+    #[uniffi(default = false)]
+    pub persisted_events: bool,
 }
 
 /// The arguments of [`World::create_body`].

@@ -16,7 +16,13 @@ cargo build --release --lib "$@"
 cp "$target/release/librustyjolt_ffi.a" "$out/"
 cargo run --release --features bindgen --bin uniffi-bindgen-swift "$@" -- "$out/librustyjolt_ffi.a" "$out" \
     --swift-sources --headers --modulemap --module-name rustyjoltFFI --modulemap-filename module.modulemap
-swiftc -swift-version 6 -warnings-as-errors -O -I "$out" swift/main.swift "$out/rustyjolt.swift" \
+sources=("$out/rustyjolt.swift" swift/arrays.swift)
+swiftc -swift-version 6 -warnings-as-errors -O -I "$out" swift/main.swift swift/tests.swift "${sources[@]}" \
     -L "$out" -lrustyjolt_ffi -o "$out/test"
+if errors=$(swiftc -swift-version 6 -typecheck -I "$out" swift/must_not_compile.swift "${sources[@]}" 2>&1) ||
+    [[ $errors != *"stored property 'n' of 'Sendable'-conforming class 'Counter' is mutable"* ]]; then
+    echo "must_not_compile.swift: $errors"
+    exit 1
+fi
 # shellcheck disable=SC2086 # One argument for each hash
 "$out/test" $hashes
