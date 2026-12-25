@@ -13,6 +13,9 @@ use rustyjolt_physics::soft_body::ESoftBodyConstraintColor;
 use rustyjolt_samples::{CATEGORIES, Setting, Value};
 use wgpu::{LoadOp, Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp, Texture};
 
+/// The keys of the camera, for all menus.
+pub(crate) const CAMERA_HELP: &str = "Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.";
+
 /// Draws the menu over a picture.
 pub struct MenuPicture(Renderer);
 
@@ -22,7 +25,7 @@ impl MenuPicture {
         Self(Renderer::new(&picture.device, format, RendererOptions::default()))
     }
 
-    /// Draws what [`Testbed::menu`] made.
+    /// Draws what [`Screen::menu`](crate::Screen::menu) made.
     pub fn draw(&mut self, picture: &Picture, target: &Texture, context: &egui::Context, mut output: FullOutput) {
         let (device, queue) = (&picture.device, &picture.queue);
         let mut textures = std::mem::take(&mut output.textures_delta);
@@ -247,7 +250,8 @@ impl Testbed {
                         }
                     });
                 }
-                ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. Space: hold to drag a body. With \"Record State For Playback\": comma: step back, period: step forward, with Shift: play. A key counts by its place on the keyboard, with the letters of a US keyboard.");
+                ui.label(CAMERA_HELP);
+                ui.label("Space: hold to drag a body. With \"Record State For Playback\": comma: step back, period: step forward, with Shift: play.");
             });
         });
     }
