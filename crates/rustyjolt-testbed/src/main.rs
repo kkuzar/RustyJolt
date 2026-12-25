@@ -64,7 +64,7 @@ impl View {
     }
 
     /// The error says that no other picture can follow. Other errors of `wgpu` are a panic with a message.
-    fn draw(&mut self, testbed: &mut Testbed) -> Result<(), &'static str> {
+    fn draw(&mut self, testbed: &mut Testbed, is_grabbed: bool) -> Result<(), &'static str> {
         if self.config.width == 0 || self.config.height == 0 {
             return Ok(());
         }
@@ -72,7 +72,11 @@ impl View {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 let (input, context) = (self.input.take_egui_input(&self.window), self.input.egui_ctx().clone());
                 let mut output = context.run_ui(input, |ui| testbed.menu(ui));
-                self.input.handle_platform_output(&self.window, std::mem::take(&mut output.platform_output));
+                let mut for_window = std::mem::take(&mut output.platform_output);
+                if is_grabbed {
+                    for_window.cursor_icon = egui::CursorIcon::None; // Another icon shows the pointer again
+                }
+                self.input.handle_platform_output(&self.window, for_window);
                 testbed.draw(&mut self.picture, &frame.texture);
                 self.menu.draw(&self.picture, &frame.texture, &context, output);
                 self.window.pre_present_notify();
@@ -114,15 +118,13 @@ impl App {
         let Some(view) = &self.view else { return };
         let must_grab = !self.testbed.show_menu && view.window.has_focus();
         if must_grab != self.is_grabbed {
-            self.is_grabbed = must_grab;
-            view.window.set_cursor_visible(!must_grab);
-            // Not each system has both modes. Without them the mouse still works, but can leave the window
-            let grab = |mode| view.window.set_cursor_grab(mode);
-            let _ = if must_grab {
-                grab(CursorGrabMode::Locked).or_else(|_| grab(CursorGrabMode::Confined))
-            } else {
-                grab(CursorGrabMode::None)
-            };
+            // Not each system has both modes. Without them the pointer stays, and only a drag turns the camera
+            let grab = |mode| view.window.set_cursor_grab(mode).is_ok();
+            self.is_grabbed = must_grab && (grab(CursorGrabMode::Locked) || grab(CursorGrabMode::Confined));
+            if !must_grab {
+                grab(CursorGrabMode::None);
+            }
+            view.window.set_cursor_visible(!self.is_grabbed);
         }
     }
 }
@@ -160,7 +162,7 @@ impl ApplicationHandler for App {
                 self.button = None;
             }
             WindowEvent::RedrawRequested => {
-                if let Err(error) = view.draw(&mut self.testbed) {
+                if let Err(error) = view.draw(&mut self.testbed, self.is_grabbed) {
                     self.fail(event_loop, error.into());
                 }
             }
@@ -173,16 +175,17 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 20.0,
                 };
                 if let Some(scene) = &mut self.testbed.scene {
-                    turn(&mut scene.runner.camera, 0.0, 0.0, exp(-0.05 * lines));
+                    let world_scale = scene.runner.context().world_scale;
+                    turn(&mut scene.runner.camera, 0.0, 0.0, exp(-0.05 * lines), world_scale);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 let is_down = event.state.is_pressed();
                 // A key that goes up is also for the sample if the menu takes it, or it would stay down
                 if let PhysicalKey::Code(key) = event.physical_key
                     && !(is_down && is_for_menu)
                 {
-                    self.testbed.key(key, is_down);
+                    self.testbed.key(key, is_down, event.repeat, is_synthetic);
                 }
             }
             _ => {}
@@ -195,7 +198,7 @@ impl ApplicationHandler for App {
         {
             let (camera, x, y) = (&mut scene.runner.camera, x as f32, y as f32);
             match self.button {
-                Some(MouseButton::Left) => turn(camera, 0.005 * x, -0.005 * y, 1.0),
+                Some(MouseButton::Left) => turn(camera, 0.005 * x, -0.005 * y, 1.0, 1.0),
                 Some(MouseButton::Right) => look(camera, x, y),
                 _ if self.is_grabbed => look(camera, x, y),
                 _ => {}

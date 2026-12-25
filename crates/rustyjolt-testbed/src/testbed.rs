@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 use crate::{DrawOptions, Drawing, Picture, Scene};
 use rustyjolt_core::JobSystem;
-use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin};
+use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin, std_max, std_min};
 use rustyjolt_physics::*;
 use rustyjolt_samples::{CATEGORIES, CameraState, DELTA_TIME, Entry, Error, Key, Keyboard, layers};
 use std::sync::Arc;
@@ -22,6 +22,8 @@ pub struct Testbed {
     pub show_menu: bool,
     pub(crate) entry: &'static Entry,
     pub(crate) message: String,
+    /// A number changed that needs a new start. The sample waits until the edit ends.
+    pub(crate) must_restart: bool,
     jobs: Arc<dyn JobSystem>,
     /// The keys that are down.
     keys: Vec<KeyCode>,
@@ -33,13 +35,22 @@ fn direction(heading: f32, pitch: f32) -> Vec3 {
 }
 
 /// Turns the camera around the point in front of it that is as far away as the origin of the scene. The angles are in
-/// radians, `zoom` is a factor for the distance.
-pub fn turn(camera: &mut CameraState, right: f32, up: f32, zoom: f32) {
+/// radians, `zoom` is a factor for the distance: it stops at 1 m and 500 m in a world with scale 1.
+pub fn turn(camera: &mut CameraState, right: f32, up: f32, zoom: f32, world_scale: f32) {
     let distance = Vec3::from(camera.pos).length();
     let point = camera.pos + distance * camera.forward;
     let (heading, pitch) = camera.heading_and_pitch();
     camera.forward = direction(heading + right, clamp(pitch + up, -1.5, 1.5));
-    camera.pos = point - clamp(zoom * distance, 1.0, 500.0) * camera.forward;
+    // A camera that is already outside of the limits does not jump to them
+    let limited = clamp(zoom * distance, world_scale, 500.0 * world_scale);
+    let distance = if zoom < 1.0 {
+        std_min(limited, distance)
+    } else if zoom > 1.0 {
+        std_max(limited, distance)
+    } else {
+        distance
+    };
+    camera.pos = point - distance * camera.forward;
 }
 
 /// Turns the camera for a movement of the mouse, as in C++.
@@ -67,7 +78,7 @@ fn sample_key(key: KeyCode) -> Option<Key> {
 }
 
 impl Testbed {
-    /// Starts a sample.
+    /// Starts a sample. It runs and has the menu. C++ starts with a pause and without the menu.
     pub fn new(entry: &'static Entry, jobs: Arc<dyn JobSystem>) -> Result<Self, Error> {
         let options = DrawOptions::default();
         let mut testbed = Self {
@@ -77,6 +88,7 @@ impl Testbed {
             show_menu: true,
             entry,
             message: String::new(),
+            must_restart: false,
             jobs,
             keys: Vec::new(),
         };
@@ -105,6 +117,7 @@ impl Testbed {
     }
 
     fn set_scene(&mut self, scene: Result<Scene, Error>) {
+        self.must_restart = false;
         self.message = scene.as_ref().err().map_or_else(String::new, |error| format!("Cannot start: {error}"));
         self.scene = scene.ok();
     }
@@ -125,6 +138,9 @@ impl Testbed {
 
     /// Runs a frame of the sample.
     pub fn step(&mut self) {
+        if self.must_restart {
+            self.restart();
+        }
         let keyboard = self.keyboard();
         if let Some(scene) = &mut self.scene {
             let error = scene.step(keyboard, &self.options);
@@ -138,7 +154,7 @@ impl Testbed {
     /// What happens each 1/60 s: the camera moves, and the sample runs if there is no pause.
     pub fn frame(&mut self) {
         self.move_camera();
-        if !self.paused {
+        if !self.paused && !self.must_restart {
             self.step();
         }
     }
@@ -189,7 +205,10 @@ impl Testbed {
         match rustyjolt_samples::check::save_snapshot(&runner.context().system) {
             Err(error) => self.message = error,
             Ok(()) if reload => crate::find_scene("LoadSnapshotTest").into_iter().for_each(|entry| self.start(entry)),
-            Ok(()) => self.message = "Saved snapshot.bin".into(),
+            Ok(()) => {
+                let path = std::path::absolute("snapshot.bin").unwrap_or_default();
+                self.message = format!("Saved {}", path.display());
+            }
         }
     }
 
@@ -198,11 +217,19 @@ impl Testbed {
         self.keys.clear();
     }
 
-    /// Reads a key that goes down or up. A key that stays down can go down again.
-    pub fn key(&mut self, key: KeyCode, is_down: bool) {
-        let is_repeated = self.keys.contains(&key);
+    /// Reads a key that goes down or up. `is_repeated` and `is_synthetic` are from the event of `winit`: the key stays
+    /// down, or it was already down when the window became active.
+    pub fn key(&mut self, key: KeyCode, is_down: bool, is_repeated: bool, is_synthetic: bool) {
+        const SUPER: [KeyCode; 2] = [KeyCode::SuperLeft, KeyCode::SuperRight];
         if !is_down {
             self.keys.retain(|down| *down != key);
+            return;
+        }
+        if SUPER.contains(&key) {
+            self.keys.clear(); // macOS does not say when they go up
+        }
+        // With Cmd a key is for the system
+        if is_synthetic || self.is_down(SUPER) {
             return;
         }
         if key == KeyCode::KeyO {
