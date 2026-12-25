@@ -24,7 +24,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Friction, restitution, gravity factor | 10 |
 | Radius, half extent | 1e-4 to 1e5 m |
 | Mass of a dynamic body | 1e9 kg |
-| Length of a dynamic rod | about 1000 times its thickness, about 250 times for a hull, or about 75 times if it is not along X, Y or Z of its shape |
+| Length of a dynamic rod | about 1000 times its thickness, about 250 times for a hull or a compound, or about 75 times if it is not along X, Y or Z of its shape |
 | Corner of a mesh or hull, height, position of a part, offset | 1e5 m on each axis |
 | Bounds of a shape | 2e5 m from its center of mass |
 | Scale | 1e-3 to 1e3, also negative |
@@ -34,7 +34,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
-In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin shape in another shape this can fail, about once in 100000 extreme random bodies. Then `create_body` panics, which is an error in Swift. A release build has no such check.
+In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics, which is an error in Swift. A release build has no such check.
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
 
