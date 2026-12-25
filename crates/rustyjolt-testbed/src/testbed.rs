@@ -30,6 +30,8 @@ pub struct Testbed {
     pub(crate) shot: Shot,
     drag: Option<Drag>,
     pub(crate) playback: Playback,
+    /// The check box "Install Contact Listener".
+    pub(crate) must_listen: bool,
     /// While all samples run: the seconds until the next one, counted in frames.
     pub(crate) time_left: Option<f32>,
     pub(crate) pool: JobSystemThreadPool,
@@ -102,6 +104,7 @@ impl Testbed {
             shot: Shot::default(),
             drag: None,
             playback: Playback::default(),
+            must_listen: false,
             time_left: None,
             pool,
             keys: Vec::new(),
@@ -136,6 +139,9 @@ impl Testbed {
         self.playback.clear();
         self.message = scene.as_ref().err().map_or_else(String::new, |error| format!("Cannot start: {error}"));
         self.scene = scene.ok();
+        if self.must_listen {
+            self.scene.iter_mut().for_each(Scene::listen);
+        }
         if let Some(time_left) = &mut self.time_left {
             *time_left = 10.0;
             self.paused = false;

@@ -23,7 +23,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
 - Swift: vehicles, ragdolls, soft bodies, hair, compounds that can change, saving a world, and a package for Xcode. Other languages: everything.
-- The window of the samples: "Install Contact Listener". "Use GPU Compute System" stays out: hair runs on the CPU there.
+- The window of the samples: "Use GPU Compute System" in the physics settings. Hair runs on the CPU there.
 
 ## Install
 

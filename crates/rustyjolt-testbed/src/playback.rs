@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 //! Records the states of a sample to show them again, and checks that a state always gives the same next state.
 
-use crate::{DrawOptions, Scene};
+use crate::{DrawOptions, Scene, State};
 use rustyjolt_core::JobSystemSingleThreaded;
 use rustyjolt_physics::{EPhysicsUpdateError, StateRecorder};
 use rustyjolt_samples::{CameraState, Keyboard};
@@ -25,7 +25,7 @@ enum Mode {
 
 /// What a frame started from.
 struct Frame {
-    state: StateRecorder,
+    state: State,
     input: StateRecorder,
 }
 
@@ -128,10 +128,11 @@ impl Playback {
 }
 
 fn simulate(scene: &mut Scene, camera: CameraState, options: &DrawOptions) -> Result<(), String> {
-    match scene.simulate(camera, options) {
-        EPhysicsUpdateError::NONE => Ok(()),
-        error => Err(format!("{error:?}")),
+    let error = scene.simulate(camera, options);
+    if error != EPhysicsUpdateError::NONE {
+        return Err(format!("{error:?}"));
     }
+    scene.contacts.as_ref().and_then(|contacts| contacts.take_error()).map_or(Ok(()), |error| Err(error.into()))
 }
 
 /// Runs the last frame again in one thread, which must give the same state.
@@ -148,13 +149,14 @@ fn check(scene: &mut Scene, camera: CameraState, frame: &mut Frame) -> Result<()
 
 /// Compares the state. If it differs, the scene gets the expected one, and the error says what the first difference is.
 /// C++: `ValidateState`, which stops in the debugger.
-fn validate(scene: &mut Scene, expected: &mut StateRecorder) -> Result<(), String> {
-    if scene.save_state()?.is_equal(expected) {
+fn validate(scene: &mut Scene, expected: &mut State) -> Result<(), String> {
+    let state = scene.save_state()?;
+    if state.stream.is_equal(&expected.stream) && state.contacts == expected.contacts {
         return Ok(());
     }
-    expected.is_validating = true;
-    let difference = scene.restore_state(expected).err().unwrap_or_default();
-    expected.is_validating = false;
+    expected.stream.is_validating = true;
+    let difference = scene.restore_state(expected).err().unwrap_or("The contacts differ".into());
+    expected.stream.is_validating = false;
     scene.restore_state(expected)?;
     Err(format!("Not deterministic. {difference}"))
 }
@@ -179,12 +181,12 @@ mod tests {
         }
         assert!(scene.runner.context().jobs.max_concurrency() > 1);
 
-        playback.frames[4].state = playback.frames[1].state.clone();
+        playback.frames.swap(1, 4);
         playback.back(false);
         let error = playback.replay(&mut scene, &options, false).unwrap_err();
         assert!(error.starts_with("Not deterministic. Cannot restore the state: Mismatch reading"), "{error}");
         // The scene has the expected state
-        assert!(scene.save_state().unwrap().is_equal(&playback.frames[1].state));
+        assert!(scene.save_state().unwrap().stream.is_equal(&playback.frames[4].state.stream));
         // Without the check nobody sees it
         playback.must_check = false;
         playback.replay(&mut scene, &options, true).unwrap();
