@@ -85,6 +85,33 @@ pub fn hashes(num_threads: usize) -> [(&'static str, u64); 2] {
     })
 }
 
+/// The hash of the bytes of `World::active_bodies` for the pile after 100 steps. The upper half of the IDs is not in it,
+/// because it is the number of a world.
+pub fn hash_of_active_bodies(num_threads: usize) -> u64 {
+    let pool = JobSystemThreadPool::new(Some(num_threads - 1)).unwrap();
+    let system = pile();
+    system.optimize_broad_phase().unwrap();
+    for _ in 0..100 {
+        assert_eq!(system.update(1.0 / 60.0, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
+    }
+    let mut ids = system.get_active_bodies(EBodyType::RigidBody);
+    rustyjolt::core::quick_sort(&mut ids, |a, b| a < b);
+    let mut bytes = Vec::new();
+    for id in ids {
+        let lock = system.get_body_lock_interface().read(id).unwrap();
+        let body = lock.body();
+        bytes.extend(id.get_index_and_sequence_number().to_le_bytes());
+        bytes.extend(3_u32.to_le_bytes()); // Active and in the world
+        bytes.extend((0..3).flat_map(|i| body.get_position()[i].to_le_bytes()));
+        let q = body.get_rotation();
+        bytes.extend([q.get_x(), q.get_y(), q.get_z(), q.get_w()].into_iter().flat_map(f32::to_le_bytes));
+        for v in [body.get_linear_velocity(), body.get_angular_velocity()] {
+            bytes.extend((0..3).flat_map(|i| v[i].to_le_bytes()));
+        }
+    }
+    hash_bytes(&bytes, 0xcbf2_9ce4_8422_2325)
+}
+
 #[allow(dead_code)] // The test also includes this file
 fn main() {
     let all = hashes(1);
@@ -92,4 +119,7 @@ fn main() {
     for (name, hash) in all {
         println!("{name}={hash}");
     }
+    let bodies = hash_of_active_bodies(1);
+    assert_eq!(bodies, hash_of_active_bodies(4));
+    println!("activeBodies={bodies}");
 }
