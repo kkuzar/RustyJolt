@@ -46,6 +46,14 @@ private struct ArrayReader {
     }
 }
 
+/// Where a ray of `World.castRays` hits a body.
+public struct RayEntry: Sendable, Equatable {
+    public var id: UInt64
+    public var subShape: UInt32
+    public var fraction: Float
+    public var normal: Vec3
+}
+
 private struct ArrayWriter {
     var data = Data()
 
@@ -59,15 +67,24 @@ private struct ArrayWriter {
         add(v.x, v.y, v.z)
     }
 
+    mutating func add(_ p: RVec3, isSingle: Bool) {
+        if isSingle { add(Float(p.x), Float(p.y), Float(p.z)) } else { add(p.x, p.y, p.z) }
+    }
+
     init() {}
 
     init(_ transforms: [(id: UInt64, position: RVec3, rotation: Quat)]) throws {
         let isSingle = try positionSize() == 4
         for (id, p, q) in transforms {
             add(id)
-            if isSingle { add(Float(p.x), Float(p.y), Float(p.z)) } else { add(p.x, p.y, p.z) }
+            add(p, isSingle: isSingle)
             add(q.x, q.y, q.z, q.w)
         }
+    }
+
+    init(_ vertices: [Vec3]) {
+        data.reserveCapacity(vertices.count * 12)
+        for vertex in vertices { add(vertex) }
     }
 }
 
@@ -82,7 +99,50 @@ public func readBodies(_ data: Data) throws -> [BodyEntry] {
     }
 }
 
+/// Reads the bytes of `World.castRays(rays:)`: `nil` for a ray without a hit.
+public func readRayHits(_ data: Data) throws -> [RayEntry?] {
+    guard data.count % 28 == 0 else { throw JoltError.InvalidArgument(text: "the length is not a multiple of 28") }
+    return data.withUnsafeBytes { bytes in
+        var reader = ArrayReader(bytes: bytes, positionSize: 4)
+        return (0..<data.count / 28).map { _ in
+            let hit = RayEntry(
+                id: reader.next(UInt64.self), subShape: reader.next(UInt32.self), fraction: reader.next(Float.self),
+                normal: reader.vec3())
+            return hit.id == 0 ? nil : hit
+        }
+    }
+}
+
+extension Shape {
+    /// Three indices for each triangle, counter clockwise when you look at its front.
+    public static func mesh(vertices: [Vec3], indices: [UInt32]) throws -> Shape {
+        try mesh(vertices: ArrayWriter(vertices).data, indices: indices.withUnsafeBytes { Data($0) })
+    }
+
+    public static func convexHull(points: [Vec3], maxConvexRadius: Float = 0.05) throws -> Shape {
+        try convexHull(points: ArrayWriter(points).data, maxConvexRadius: maxConvexRadius)
+    }
+
+    /// `.greatestFiniteMagnitude` is a hole.
+    public static func heightField(sampleCount: UInt32, samples: [Float], offset: Vec3, scale: Vec3) throws -> Shape {
+        let samples = samples.withUnsafeBytes { Data($0) }
+        return try heightField(sampleCount: sampleCount, samples: samples, offset: offset, scale: scale)
+    }
+}
+
 extension World {
+    /// The first hit of each ray, in the order of the rays.
+    public func castRays(_ rays: [(origin: RVec3, direction: Vec3)], filter: QueryFilter? = nil) throws -> [RayEntry?] {
+        let isSingle = try positionSize() == 4
+        var writer = ArrayWriter()
+        writer.data.reserveCapacity(rays.count * 36)
+        for (origin, direction) in rays {
+            writer.add(origin, isSingle: isSingle)
+            writer.add(direction)
+        }
+        return try readRayHits(castRays(rays: writer.data, filter: filter))
+    }
+
     /// The bodies that move, in the order of their IDs.
     public func activeBodyEntries() throws -> [BodyEntry] {
         try readBodies(activeBodies())
