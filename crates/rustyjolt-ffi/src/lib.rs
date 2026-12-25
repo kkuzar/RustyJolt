@@ -12,6 +12,7 @@ mod characters;
 mod events;
 mod queries;
 mod shapes;
+mod soft_bodies;
 mod types;
 mod world;
 
@@ -20,6 +21,7 @@ pub use characters::*;
 pub use events::{Contact, ContactListener, ContactSettings, Event};
 pub use queries::{PointHit, QueryFilter, RayHit, ShapeHit};
 pub use shapes::ChildShape;
+pub use soft_bodies::*;
 pub use types::*;
 pub use world::World;
 

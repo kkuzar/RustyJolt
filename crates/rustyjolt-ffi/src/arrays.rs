@@ -37,6 +37,14 @@ impl Reader<'_> {
         *bytes
     }
 
+    pub fn u32(&mut self) -> u32 {
+        u32::from_le_bytes(self.take())
+    }
+
+    pub fn f32(&mut self) -> f32 {
+        f32::from_le_bytes(self.take())
+    }
+
     pub fn vec3(&mut self) -> Vec3 {
         let [x, y, z] = [(); 3].map(|_| f32::from_le_bytes(self.take()));
         Vec3 { x, y, z }
@@ -79,7 +87,7 @@ impl World {
 
 #[uniffi::export]
 impl World {
-    /// The bodies that move, in the order of their IDs. An entry has 64 bytes, or 76 with double precision: the ID, flags
+    /// The rigid bodies that move, in the order of their IDs. An entry has 64 bytes, or 76 with double precision: the ID, flags
     /// (`u32`: 1 is active, 2 is in the world), the position, the rotation (x, y, z, w), the linear and the angular velocity.
     pub fn active_bodies(&self) -> Result<Vec<u8>> {
         loop {
@@ -112,12 +120,14 @@ impl World {
 
     /// Gives bodies the velocities that move them to these places in `delta_time` seconds (from 1e-6 to 1), and wakes them
     /// up. The entries are those of [`Self::set_transforms`]. A body gets at most 500 m/s and about 47 rad/s, so it does not
-    /// arrive when the place is too far away. A static body gives an error. Call it before each step.
+    /// arrive when the place is too far away. A static or soft body gives an error. Call it before each step.
     pub fn move_kinematic(&self, transforms: &[u8], delta_time: f32) -> Result<()> {
         check_range(delta_time, 1.0e-6..=1.0, "delta_time")?;
         let transforms = Reader::entries(transforms, TRANSFORM_SIZE, |r| r.transform())?;
         let locks = self.system()?.get_body_lock_interface();
-        let can_move = |body: BodyRef, _: &_| check(!body.is_static(), "a static body cannot move");
+        let can_move = |body: BodyRef, _: &_| {
+            check(!body.is_static() && !body.is_soft_body(), "a static or soft body cannot move so")
+        };
         self.change(&transforms, can_move, |bodies, id, &(position, rotation)| {
             // The engine does not lower these velocities to the maximum. In one lock, so that no step sees the high ones
             let mut lock = locks.write(id).ok_or(JoltError::NoSuchBody)?;
