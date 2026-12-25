@@ -111,11 +111,19 @@ impl World {
     pub fn move_kinematic(&self, transforms: &[u8], delta_time: f32) -> Result<()> {
         check_range(delta_time, 1.0e-6..=1.0, "delta_time")?;
         let transforms = Reader::entries(transforms, TRANSFORM_SIZE, |r| r.transform())?;
+        let locks = self.system()?.get_body_lock_interface();
         let can_move = |body: BodyRef, _: &_| check(!body.is_static(), "a static body cannot move");
         self.change(&transforms, can_move, |bodies, id, &(position, rotation)| {
-            bodies.move_kinematic(id, position, rotation, delta_time);
-            // The function above does not lower the velocities to the maximum
-            let (linear, angular) = bodies.get_linear_and_angular_velocity(id);
+            // The engine does not lower these velocities to the maximum. In one lock, so that no step sees the high ones
+            let mut lock = locks.write(id).ok_or(JoltError::NoSuchBody)?;
+            let body = lock.body();
+            let body = body.as_step();
+            body.move_kinematic(position, rotation, delta_time);
+            body.set_linear_velocity_clamped(body.get_linear_velocity());
+            body.set_angular_velocity_clamped(body.get_angular_velocity());
+            let (linear, angular) = (body.get_linear_velocity(), body.get_angular_velocity());
+            drop(lock);
+            // Wakes it up
             bodies.set_linear_and_angular_velocity(id, linear, angular);
             Ok(())
         })

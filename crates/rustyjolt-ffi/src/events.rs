@@ -16,14 +16,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// For the angular velocity of a surface (rad/s), which works on all of a large body.
 const MAX_SURFACE_SPIN: f64 = 50.0;
-/// For the factors of the inverse masses. With 0, an infinite mass, a small body between two others can get an infinite
-/// velocity.
+/// For the factors of the inverse masses. With 0, an infinite mass, a small body between two others got an infinite
+/// velocity when the listener changed its answer for a pair.
 const MASS_SCALES: RangeInclusive<f32> = 0.1..=10.0;
 
 /// A contact of two bodies.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Contact {
-    /// Its ID is lower than that of body 2, but not in [`ContactListener::validate`].
+    /// Its ID is lower than that of body 2. In [`ContactListener::validate`] the order is another one: dynamic, kinematic,
+    /// static, and for two equal types the lower ID first.
     pub body1: u64,
     #[allow(missing_docs)]
     pub body2: u64,
@@ -62,18 +63,16 @@ pub enum Event {
 }
 
 impl Event {
-    /// The order of the list. Several threads make the events, so their own order is random.
+    /// The order of the list. Several threads make the events, so only the order for one contact or one body is certain.
     fn key(&self) -> [u64; 5] {
         match *self {
-            Self::ContactAdded { contact: ref c } => [0, c.body1, c.body2, c.sub_shape1.into(), c.sub_shape2.into()],
-            Self::ContactPersisted { contact: ref c } => {
-                [1, c.body1, c.body2, c.sub_shape1.into(), c.sub_shape2.into()]
+            Self::ContactAdded { contact: ref c } | Self::ContactPersisted { contact: ref c } => {
+                [0, c.body1, c.body2, c.sub_shape1.into(), c.sub_shape2.into()]
             }
             Self::ContactRemoved { body1, body2, sub_shape1, sub_shape2 } => {
-                [2, body1, body2, sub_shape1.into(), sub_shape2.into()]
+                [0, body1, body2, sub_shape1.into(), sub_shape2.into()]
             }
-            Self::BodyActivated { id, .. } => [3, id, 0, 0, 0],
-            Self::BodyDeactivated { id, .. } => [4, id, 0, 0, 0],
+            Self::BodyActivated { id, .. } | Self::BodyDeactivated { id, .. } => [1, id, 0, 0, 0],
         }
     }
 }
@@ -86,10 +85,11 @@ pub struct ContactSettings {
     /// From 0 to 10.
     pub restitution: f32,
     /// A factor for the inverse mass and inertia of body 1, from 0.1 to 10. Give a pair of bodies always the same factors.
+    /// For a body that the other one cannot push use 0.1, and 10 for the other: together that is a factor of 100.
     pub inv_mass_scale1: f32,
     /// As above for body 2.
     pub inv_mass_scale2: f32,
-    /// If the bodies do not collide.
+    /// If the bodies do not collide. It cannot become false when one of the bodies is a sensor.
     pub is_sensor: bool,
     /// The velocity of the surface of body 2 minus that of body 1, for a conveyor belt: at most 1e5 m/s.
     pub linear_surface_velocity: Vec3,
@@ -141,7 +141,7 @@ impl ContactSettings {
 /// - It must not wait for another thread that uses the `World` of the step: that hangs forever, and nothing can find it.
 /// - It must always give the same answer for the same contact, or runs are not equal.
 /// - After an error the contact gets the normal answer, the step goes on, and at its end [`World::step`](crate::World::step)
-///   gives [`JoltError::Callback`] with the first error.
+///   gives [`JoltError::Callback`] with one of the errors.
 #[uniffi::export(foreign)]
 pub trait ContactListener: Send + Sync {
     /// If the bodies can touch here. The contact has one point. It is not called for bodies that did not move, because the
@@ -154,7 +154,7 @@ pub trait ContactListener: Send + Sync {
 
 impl From<uniffi::UnexpectedUniFFICallbackError> for JoltError {
     fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        Self::Callback { text: error.reason }
+        Self::Callback { text: error.reason, flags: 0 }
     }
 }
 
@@ -165,6 +165,22 @@ thread_local! {
 /// An error in a contact listener: the bodies are locked, and the call could hang.
 pub(crate) fn check_not_in_listener() -> Result<()> {
     if IS_IN_LISTENER.get() { Err(JoltError::Busy) } else { Ok(()) }
+}
+
+/// While it exists, this thread is in the listener.
+struct InListener;
+
+impl InListener {
+    fn enter() -> Self {
+        IS_IN_LISTENER.set(true);
+        Self
+    }
+}
+
+impl Drop for InListener {
+    fn drop(&mut self) {
+        IS_IN_LISTENER.set(false);
+    }
 }
 
 /// The user's listener and for each object layer if it wants the contacts.
@@ -178,7 +194,7 @@ pub(crate) struct Events {
     /// The events, and how many of them are from the last step or before it.
     list: Mutex<(Vec<Event>, usize)>,
     listener: Mutex<Listener>,
-    error: Mutex<Option<JoltError>>,
+    error: Mutex<Option<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -202,16 +218,16 @@ impl Events {
         list.0.drain(..num_old);
     }
 
-    /// Gives the first error of the listener.
-    pub fn end_step(&self) -> Result<()> {
+    /// Gives an error of the listener.
+    pub fn end_step(&self) -> Option<String> {
         let mut list = lock(&self.list);
         list.1 = list.0.len();
-        lock(&self.error).take().map_or(Ok(()), Err)
+        lock(&self.error).take()
     }
 
     pub fn take(&self) -> Vec<Event> {
         let events = std::mem::take(&mut *lock(&self.list)).0;
-        // With the place, because a contact can come and go again in each collision step
+        // With the place, because a contact can go and come again in each collision step
         let sorted: BTreeMap<_, _> =
             events.into_iter().enumerate().map(|(i, event)| ((event.key(), i), event)).collect();
         sorted.into_values().collect()
@@ -244,22 +260,25 @@ impl Events {
     /// Asks the listener if it wants one of the layers. `None` is the normal answer.
     fn ask<R>(&self, bodies: [BodyRef; 2], f: impl FnOnce(&dyn ContactListener) -> Result<R>) -> Option<R> {
         let is_wanted = |layers: &[bool]| bodies.iter().any(|body| layers[usize::from(body.get_object_layer().0)]);
+        // Before the copy, so that this is still set if the copy is the last one: freeing it can call the other language
+        let _in_listener = InListener::enter();
         // A copy, so that the lock is free during the call
         let listener = lock(&self.listener).as_ref().filter(|(_, layers)| is_wanted(layers))?.0.clone();
-        IS_IN_LISTENER.set(true);
-        let answer = f(&*listener);
-        IS_IN_LISTENER.set(false);
-        answer
+        f(&*listener)
             .map_err(|error| {
-                let text = if let JoltError::Callback { text } = error { text } else { error.to_string() };
-                lock(&self.error).get_or_insert(JoltError::Callback { text });
+                let text = if let JoltError::Callback { text, .. } = error { text } else { error.to_string() };
+                lock(&self.error).get_or_insert(text);
             })
             .ok()
     }
 
     fn adjust(&self, bodies: [BodyRef; 2], manifold: &ContactManifold, settings: &mut physics::ContactSettings) {
         let old = ContactSettings::from(&*settings);
-        let new = self.ask(bodies, |listener| listener.adjust(self.contact(bodies, manifold), old)?.checked());
+        let new = self.ask(bodies, |listener| {
+            let new = listener.adjust(self.contact(bodies, manifold), old)?;
+            check(new.is_sensor || !old.is_sensor, "is_sensor of a sensor cannot become false")?;
+            new.checked()
+        });
         if let Some(new) = new {
             *settings = new;
         }

@@ -9,7 +9,7 @@ mod scene_hashes;
 
 use rustyjolt_ffi::*;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 const ONE: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
 
@@ -334,6 +334,38 @@ fn events_of_one_sphere() {
     assert_eq!(world.take_events(), Ok(vec![removed]));
 }
 
+/// The events of one body and of one contact are in the order in which they happened.
+#[test]
+fn order_of_events() {
+    let (world, floor) = world(4);
+    // Falls 0.1 m and bounces about 3 times in a second
+    let ball = BodySettings { restitution: 1.0, ..body(&sphere(), MotionType::Dynamic, 0.0, 0.6, 0.0) };
+    let id = world.create_and_add_bodies(vec![ball], true).unwrap()[0];
+    world.take_events().unwrap();
+    world.deactivate_body(id).unwrap();
+    world.activate_body(id).unwrap();
+    let user_data = 7;
+    let expected = [Event::BodyDeactivated { id, user_data }, Event::BodyActivated { id, user_data }];
+    assert_eq!(world.take_events().unwrap(), expected);
+
+    world.step(1.0, 64).unwrap();
+    let mut is_touching = false;
+    let mut num_added = 0;
+    for event in world.take_events().unwrap() {
+        match event {
+            Event::ContactAdded { contact } => {
+                assert_eq!((contact.body1, contact.body2, is_touching), (floor, id, false));
+                is_touching = true;
+                num_added += 1;
+            }
+            Event::ContactPersisted { .. } => assert!(is_touching),
+            Event::ContactRemoved { .. } => assert!(std::mem::take(&mut is_touching)),
+            _ => panic!("{event:?}"),
+        }
+    }
+    assert!(num_added > 1, "{num_added}");
+}
+
 /// A listener with functions, which counts its calls.
 struct Listener<V, A> {
     num_calls: AtomicU32,
@@ -397,24 +429,197 @@ fn listener_decides() {
             world.create_and_add_bodies(vec![body(&sphere(), MotionType::Dynamic, 0.0, 0.6, 0.0)], true).unwrap()[0];
         world.set_contact_listener(Some(listener), vec![0]).unwrap();
         hash_after_steps(&world);
-        let state = world.body_state(id).unwrap();
-        (state.position, state.linear_velocity)
+        world.body_state(id).unwrap().position.y
     };
-    assert!(height(listener(|_| Ok(false), |_, settings| Ok(settings))).0.y < -5.0);
+    assert!(height(listener(|_| Ok(false), |_, settings| Ok(settings))) < -5.0);
     let sensor = listener(|_| Ok(true), |_, settings| Ok(ContactSettings { is_sensor: true, ..settings }));
-    assert!(height(sensor).0.y < -5.0);
-    let belt = listener(
-        |_| Ok(true),
-        |contact: Contact, settings| {
-            assert_eq!((contact.user_data1, contact.points1.len()), (7, 1));
-            Ok(ContactSettings { friction: 1.0, linear_surface_velocity: vec3(2.0, 0.0, 0.0), ..settings })
-        },
-    );
-    let (position, velocity) = height(belt);
-    assert!(position.x.abs() > 0.5 && (position.y - 0.5).abs() < 0.03, "{position:?} {velocity:?}");
+    assert!(height(sensor) < -5.0);
 }
 
-/// The first error comes out of the step, which ends as without a listener.
+/// The belt is body 1 or body 2, and moves the box with 2 m/s to +x.
+#[test]
+fn conveyor_belt() {
+    for belt_is_first in [true, false] {
+        let world = empty_world(2);
+        let belt = BodySettings {
+            user_data: 1,
+            ..body(&Arc::new(Shape::new_box(vec3(50.0, 1.0, 50.0), 0.05).unwrap()), MotionType::Static, 0.0, -1.0, 0.0)
+        };
+        let cube = Arc::new(Shape::new_box(vec3(0.5, 0.5, 0.5), 0.05).unwrap());
+        let cube = BodySettings { user_data: 2, ..body(&cube, MotionType::Dynamic, 0.0, 0.5, 0.0) };
+        let mut bodies = vec![belt, cube];
+        if !belt_is_first {
+            bodies.reverse();
+        }
+        let ids = world.create_and_add_bodies(bodies, true).unwrap();
+        let (belt, cube) = if belt_is_first { (ids[0], ids[1]) } else { (ids[1], ids[0]) };
+        let is_same = move |c: &Contact, id1, id2| {
+            (c.body1, c.user_data1, c.body2, c.user_data2)
+                == (id1, u64::from(id1 != belt) + 1, id2, u64::from(id2 != belt) + 1)
+        };
+        let listener = listener(
+            move |contact: Contact| {
+                assert!(is_same(&contact, cube, belt), "the dynamic body is first: {contact:?}");
+                assert!(contact.normal.y < -0.9, "{contact:?}");
+                Ok(true)
+            },
+            move |contact: Contact, settings| {
+                assert!(is_same(&contact, ids[0], ids[1]), "the lower ID is first: {contact:?}");
+                let (sign, scales) = if belt_is_first { (-1.0, [1.0, 0.5]) } else { (1.0, [0.5, 1.0]) };
+                assert!(contact.normal.y * sign < -0.9, "{contact:?}");
+                // The velocity of body 2 minus that of body 1
+                Ok(ContactSettings {
+                    friction: 1.0,
+                    linear_surface_velocity: vec3(2.0 * sign, 0.0, 0.0),
+                    inv_mass_scale1: scales[0],
+                    inv_mass_scale2: scales[1],
+                    ..settings
+                })
+            },
+        );
+        world.set_contact_listener(Some(listener), vec![0]).unwrap();
+        hash_after_steps(&world);
+        let velocity = world.body_state(cube).unwrap().linear_velocity;
+        assert!((velocity.x - 2.0).abs() < 0.05, "{velocity:?}");
+    }
+}
+
+/// Two equal spheres hit each other, and one of them is 100 times heavier in the contact.
+#[test]
+fn mass_scales() {
+    for heavy in [0, 1] {
+        let world = empty_world(1);
+        world.set_gravity(Vec3::default()).unwrap();
+        let spheres = [-1.0_f32, 1.0].map(|x| BodySettings {
+            linear_velocity: vec3(-3.0 * x, 0.0, 0.0),
+            user_data: u64::from(x > 0.0),
+            ..body(&sphere(), MotionType::Dynamic, x.into(), 0.0, 0.0)
+        });
+        let ids = world.create_and_add_bodies(spheres.to_vec(), true).unwrap();
+        let listener = listener(
+            |_| Ok(true),
+            move |contact: Contact, settings| {
+                let scale = |user_data| if user_data == heavy { 0.1 } else { 10.0 };
+                Ok(ContactSettings {
+                    inv_mass_scale1: scale(contact.user_data1),
+                    inv_mass_scale2: scale(contact.user_data2),
+                    ..settings
+                })
+            },
+        );
+        world.set_contact_listener(Some(listener), vec![1]).unwrap();
+        hash_after_steps(&world);
+        // Both have nearly the velocity of the heavy one
+        let expected = if heavy == 0 { 3.0 } else { -3.0 };
+        for id in ids {
+            let velocity = world.body_state(id).unwrap().linear_velocity;
+            assert!((velocity.x - expected).abs() < 0.4, "{velocity:?}");
+        }
+    }
+}
+
+/// Real changes that depend only on the contact.
+#[test]
+fn listener_does_not_depend_on_threads() {
+    let run = |num_threads| {
+        let (world, _) = pile(num_threads);
+        let low = |id: u64| id as u32;
+        let listener = listener(
+            move |c: Contact| Ok((low(c.body1) + low(c.body2)) % 11 != 0),
+            move |c: Contact, settings| {
+                let scale = |id| [0.1, 0.5, 1.0, 10.0][low(id) as usize % 4];
+                Ok(ContactSettings {
+                    friction: (c.penetration_depth.abs() * 10.0).sqrt() % 1.0,
+                    restitution: 0.1 * (low(c.body2) % 5) as f32,
+                    inv_mass_scale1: scale(c.body1),
+                    inv_mass_scale2: scale(c.body2),
+                    is_sensor: low(c.body1) == 9,
+                    linear_surface_velocity: vec3(c.normal.y, 0.0, 0.5),
+                    ..settings
+                })
+            },
+        );
+        world.set_contact_listener(Some(listener), vec![0, 1]).unwrap();
+        hash_after_steps(&world)
+    };
+    let hash = run(1);
+    assert_eq!(hash, run(4));
+    assert_ne!(hash, hash_after_steps(&pile(1).0));
+}
+
+/// When a step has the last copy of a listener, its `drop` is in the step.
+#[test]
+fn listener_that_is_dropped_in_the_step() {
+    struct Last(Arc<World>, Arc<Mutex<Option<Result<Vec3, JoltError>>>>);
+    impl Drop for Last {
+        fn drop(&mut self) {
+            *self.1.lock().unwrap() = Some(self.0.gravity());
+        }
+    }
+    impl ContactListener for Last {
+        fn validate(&self, _contact: Contact) -> Result<bool, JoltError> {
+            // Allowed: this does not wait for the step
+            std::thread::scope(|s| s.spawn(|| self.0.set_contact_listener(None, vec![])).join().unwrap())?;
+            Ok(true)
+        }
+
+        fn adjust(&self, _contact: Contact, settings: ContactSettings) -> Result<ContactSettings, JoltError> {
+            Ok(settings)
+        }
+    }
+    let world = Arc::new(world(1).0);
+    let fall = body(&sphere(), MotionType::Dynamic, 0.0, 0.45, 0.0);
+    world.create_and_add_bodies(vec![fall], true).unwrap();
+    let result = Arc::new(Mutex::new(None));
+    world.set_contact_listener(Some(Arc::new(Last(world.clone(), result.clone()))), vec![1]).unwrap();
+    world.step(1.0 / 60.0, 1).unwrap();
+    assert_eq!(*result.lock().unwrap(), Some(Err(JoltError::Busy)));
+    assert!(world.gravity().is_ok());
+}
+
+#[test]
+fn listener_and_sensor() {
+    let run = |listener: Option<Arc<dyn ContactListener>>| {
+        let (world, _) = world(1);
+        let sensor = BodySettings { is_sensor: true, ..body(&sphere(), MotionType::Static, 0.0, 0.5, 0.0) };
+        let ball = BodySettings { object_layer: 1, ..body(&sphere(), MotionType::Dynamic, 0.1, 1.5, 0.0) };
+        world.create_and_add_bodies(vec![sensor, ball], true).unwrap();
+        let has_listener = listener.is_some();
+        world.set_contact_listener(listener, vec![1]).unwrap();
+        let results: Vec<_> = (0..60).map(|_| world.step(1.0 / 60.0, 1)).collect();
+        let is_error = |r: &Result<(), JoltError>| matches!(r, Err(JoltError::Callback { flags: 0, .. }));
+        assert_eq!(results.iter().any(is_error), has_listener);
+        world.state_hash()
+    };
+    let solid = listener(|_| Ok(true), |_, settings| Ok(ContactSettings { is_sensor: false, ..settings }));
+    assert_eq!(run(Some(solid)), run(None));
+}
+
+/// An error of the listener does not hide that the step is not complete.
+#[test]
+fn error_with_flags() {
+    let world = World::new(WorldSettings {
+        broad_phase_layers: vec![0, 1],
+        colliding_layers: vec![LayerPair { layer1: 0, layer2: 1 }],
+        num_threads: 1,
+        max_bodies: 1024,
+        max_body_pairs: 4096,
+        max_contact_constraints: 2,
+        persisted_events: false,
+    })
+    .unwrap();
+    let floor = Arc::new(Shape::new_box(vec3(50.0, 1.0, 50.0), 0.05).unwrap());
+    let mut bodies = vec![body(&floor, MotionType::Static, 0.0, -1.0, 0.0)];
+    bodies.extend((0..20).map(|i| body(&sphere(), MotionType::Dynamic, 2.0 * f64::from(i), 0.45, 0.0)));
+    world.create_and_add_bodies(bodies, true).unwrap();
+    let step = || world.step(1.0 / 60.0, 1);
+    let Err(JoltError::StepIncomplete { flags: expected }) = step() else { panic!("it is complete") };
+    world.set_contact_listener(Some(listener(|_| Err(JoltError::NoSuchBody), |_, s| Ok(s))), vec![1]).unwrap();
+    let mut results = (0..20).map(|_| step());
+    assert!(results.any(|r| matches!(r, Err(JoltError::Callback { flags, .. }) if flags == expected && flags != 0)));
+}
+
+/// One of the errors comes out of the step, which ends as without a listener.
 #[test]
 fn listener_with_errors() {
     let expected = hash_after_steps(&pile(1).0);
@@ -527,6 +732,43 @@ fn empty_world_result() -> Result<(), JoltError> {
         persisted_events: false,
     })
     .map(|_| ())
+}
+
+/// With scales of 0 and 1 this gave an infinite velocity: a small sphere between two large ones, and a listener that changes
+/// which body is the heavy one.
+#[test]
+fn infinite_mass_is_refused() {
+    let run = |scales: [f32; 2]| {
+        let world = empty_world(1);
+        world.set_gravity(Vec3::default()).unwrap();
+        let sphere = |radius, y, linear_velocity| BodySettings {
+            linear_velocity,
+            ..body(&Arc::new(Shape::sphere(radius).unwrap()), MotionType::Dynamic, 0.0, y, 0.0)
+        };
+        let still = Vec3::default();
+        let spheres =
+            [sphere(20.0, 0.0, still), sphere(1.0e-4, 20.3, vec3(0.0, -354.0, -354.0)), sphere(20.0, 38.8, still)];
+        let ids = world.create_and_add_bodies(spheres.to_vec(), true).unwrap();
+        let num_calls = AtomicU32::new(0);
+        let listener = listener(
+            |_| Ok(true),
+            move |_, settings| {
+                let is_first = 0b0101_1000 >> (num_calls.fetch_add(1, Relaxed) % 8) & 1 == 1;
+                let [a, b] = scales;
+                let (inv_mass_scale1, inv_mass_scale2) = if is_first { (a, b) } else { (b, a) };
+                Ok(ContactSettings { inv_mass_scale1, inv_mass_scale2, ..settings })
+            },
+        );
+        world.set_contact_listener(Some(listener), vec![1]).unwrap();
+        let results: Vec<_> = (0..12).map(|_| world.step(4.0e-6, 4)).collect();
+        for id in ids {
+            let velocity = world.body_state(id).unwrap().linear_velocity;
+            assert!([velocity.x, velocity.y, velocity.z].iter().all(|v| v.is_finite()), "{velocity:?}");
+        }
+        results
+    };
+    assert!(run([0.0, 1.0]).iter().all(|r| matches!(r, Err(JoltError::Callback { .. }))));
+    assert!(run([0.1, 10.0]).iter().all(Result::is_ok));
 }
 
 /// The limits of the settings at the same time, with the greatest speeds.

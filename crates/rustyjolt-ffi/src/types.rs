@@ -47,10 +47,12 @@ pub enum JoltError {
     },
     /// A contact listener used a `World`.
     Busy,
-    /// The step is done, but the contact listener gave an error. This is the first one.
+    /// The step is done, but the contact listener gave an error.
     Callback {
-        /// Its message.
+        /// The message of one of the errors.
         text: String,
+        /// As in `StepIncomplete`, or 0.
+        flags: u32,
     },
     /// The system gave no thread.
     System {
