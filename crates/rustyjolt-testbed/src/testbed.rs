@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2021 Jorrit Rouwe
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
+use crate::drag::Drag;
+use crate::playback::{NOT_DETERMINISTIC, Playback};
 use crate::probe::{Probe, Shot};
+use crate::screen::Keys;
 use crate::{DrawOptions, Drawing, Picture, Scene};
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin, std_max, std_min};
-use rustyjolt_physics::*;
 use rustyjolt_samples::{CATEGORIES, CameraState, Entry, Error, Key, Keyboard, WorldSettings};
 use winit::keyboard::KeyCode;
 
@@ -27,9 +29,15 @@ pub struct Testbed {
     pub(crate) world: WorldSettings,
     pub(crate) probe: Probe,
     pub(crate) shot: Shot,
+    pub(crate) playback: Playback,
+    /// The check box "Install Contact Listener".
+    pub(crate) must_listen: bool,
+    /// While all samples run: the seconds until the next one, counted in frames.
+    pub(crate) time_left: Option<f32>,
+    /// The samples of this run that had a message.
+    failed: Vec<&'static str>,
     pub(crate) pool: JobSystemThreadPool,
-    /// The keys that are down.
-    keys: Vec<KeyCode>,
+    pub(crate) keys: Keys,
 }
 
 /// The direction for angles in radians.
@@ -95,8 +103,12 @@ impl Testbed {
             world: WorldSettings::default(),
             probe: Probe::default(),
             shot: Shot::default(),
+            playback: Playback::default(),
+            must_listen: false,
+            time_left: None,
+            failed: Vec::new(),
             pool,
-            keys: Vec::new(),
+            keys: Keys::default(),
         };
         testbed.start(entry);
         if testbed.scene.is_none() { Err(testbed.message.into()) } else { Ok(testbed) }
@@ -124,40 +136,104 @@ impl Testbed {
 
     fn set_scene(&mut self, scene: Result<Scene, Error>) {
         self.must_restart = false;
+        self.playback.clear();
         self.message = scene.as_ref().err().map_or_else(String::new, |error| format!("Cannot start: {error}"));
         self.scene = scene.ok();
+        if self.must_listen {
+            self.scene.iter_mut().for_each(Scene::listen);
+        }
+        if let Some(time_left) = &mut self.time_left {
+            *time_left = 10.0;
+            self.paused = false;
+        }
     }
 
-    /// Starts the next sample of the menu, and after the last the first one.
+    /// Runs each sample for 10 s, from the first one on.
+    pub(crate) fn run_all(&mut self) {
+        self.time_left = Some(10.0);
+        self.failed.clear();
+        self.start(&CATEGORIES[0].samples[0]);
+    }
+
+    /// Starts the next sample of the menu, and after the last the first one, or none if all samples ran.
     pub fn next(&mut self) {
+        if self.time_left.is_some() && !self.message.is_empty() {
+            self.failed.push(self.entry.class);
+        }
         let samples: Vec<_> = CATEGORIES.iter().flat_map(|category| category.samples).collect();
         let index = samples.iter().position(|entry| entry.class == self.entry.class).map_or(0, |i| i + 1);
-        self.start(samples[index % samples.len()]);
+        if index == samples.len() && self.time_left.take().is_some() {
+            self.message = "Test run complete!".into();
+            if !self.failed.is_empty() {
+                self.message += &format!(" With errors: {}", self.failed.join(", "));
+            }
+        } else {
+            self.start(samples[index % samples.len()]);
+        }
     }
 
     /// The keys that are down, for the sample.
     pub fn keyboard(&self) -> Keyboard {
         let mut keyboard = Keyboard::default();
-        self.keys.iter().filter_map(|key| sample_key(*key)).for_each(|key| keyboard.press(key));
+        self.keys.iter().filter_map(sample_key).for_each(|key| keyboard.press(key));
         keyboard
     }
 
-    /// Runs a frame of the sample.
+    /// Runs a frame of the sample, or the current one again while an old state is there.
     pub fn step(&mut self) {
         if self.must_restart {
             self.restart();
         }
-        let keyboard = self.keyboard();
+        if self.playback.is_replay() {
+            return self.replay(true);
+        }
+        let (keyboard, delta_time) = (self.keyboard(), self.delta_time());
         if let Some(scene) = &mut self.scene {
             scene.drawing.clear();
-            if let Err(error) = self.probe.cast(&scene.runner) {
-                self.message = error.to_string();
+            let is_down = self.keys.is_down([KeyCode::Space; 2]);
+            let drag = match scene.drag.take() {
+                Some(drag) if is_down => {
+                    drag.update(&scene.runner, delta_time);
+                    Ok(Some(drag))
+                }
+                Some(drag) => {
+                    drag.release(&scene.runner);
+                    Ok(None)
+                }
+                // The threads of that sample can destroy a body at any time
+                None => match self.probe.cast(&scene.runner) {
+                    Ok(Some(hit)) if is_down && self.entry.class != "MultithreadedTest" => {
+                        Drag::start(&scene.runner, hit)
+                    }
+                    result => result.map(|_| None),
+                },
+            };
+            match drag {
+                Ok(drag) => scene.drag = drag,
+                Err(error) => self.message = error.to_string(),
             }
-            let error = scene.step_more(keyboard, &self.options);
-            if error != EPhysicsUpdateError::NONE {
-                self.message = format!("{error:?}");
-                self.paused = true;
-            }
+            let result = self.playback.step(scene, keyboard, &self.options);
+            self.paused |= result.is_err();
+            self.report(result);
+        }
+    }
+
+    /// Shows the frame that comma and period select.
+    fn replay(&mut self, is_step: bool) {
+        self.paused = true;
+        if let Some(scene) = &mut self.scene
+            && let Some(result) = self.playback.replay(scene, &self.options, is_step)
+        {
+            self.report(result);
+        }
+    }
+
+    /// Shows an error. A frame without an error ends that of the check.
+    fn report(&mut self, result: Result<(), String>) {
+        match result {
+            Err(message) => self.message = message,
+            Ok(()) if self.message.starts_with(NOT_DETERMINISTIC) => self.message.clear(),
+            Ok(()) => {}
         }
     }
 
@@ -189,41 +265,30 @@ impl Testbed {
 
     /// What happens each 1/60 s, or as the menu says: the camera moves, and the sample runs if there is no pause.
     pub fn frame(&mut self) {
-        self.move_camera();
-        if !self.paused && !self.must_restart {
+        let delta_time = self.delta_time();
+        if let Some(time_left) = &mut self.time_left {
+            *time_left -= delta_time;
+            if *time_left < 0.0 {
+                self.next();
+            }
+        }
+        if let Some(Scene { runner, .. }) = &mut self.scene {
+            let world_scale = runner.context().world_scale;
+            self.keys.move_camera(&mut runner.camera, world_scale, delta_time);
+        }
+        if self.must_restart {
+            // The sample waits
+        } else if self.playback.is_replay() {
+            self.replay(!self.paused);
+        } else if !self.paused {
             self.step();
         }
     }
 
-    fn is_down(&self, keys: [KeyCode; 2]) -> bool {
-        keys.iter().any(|key| self.keys.contains(key))
-    }
-
-    /// C++: `Application::UpdateCamera`.
-    fn move_camera(&mut self) {
-        let is_down = |key| if self.keys.contains(&key) { 1.0 } else { 0.0 };
-        let forward = is_down(KeyCode::KeyW) - is_down(KeyCode::KeyS);
-        let right = is_down(KeyCode::KeyD) - is_down(KeyCode::KeyA);
-        let factor = if self.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-            10.0
-        } else if self.is_down([KeyCode::ControlLeft, KeyCode::ControlRight]) {
-            1.0 / 25.0
-        } else if self.is_down([KeyCode::AltLeft, KeyCode::AltRight]) {
-            0.0
-        } else {
-            1.0
-        };
-        let delta_time = self.delta_time();
-        if let Some(Scene { runner, .. }) = &mut self.scene {
-            let speed = 20.0 * factor * runner.context().world_scale * delta_time;
-            let camera = &mut runner.camera;
-            camera.pos += speed * (forward * camera.forward + right * camera.forward.cross(camera.up));
-        }
-    }
-
-    /// Shoots an object from the camera.
+    /// Shoots an object from the camera, but not into an old state.
     pub fn shoot(&mut self) {
         if let Some(scene) = &self.scene
+            && !self.playback.is_replay()
             && let Err(error) = self.shot.shoot(&scene.runner)
         {
             self.message = error.to_string();
@@ -245,22 +310,12 @@ impl Testbed {
 
     /// Releases all keys, for a window that is no longer active.
     pub fn release_keys(&mut self) {
-        self.keys.clear();
+        self.keys.release();
     }
 
-    /// Reads a key that goes down or up. `is_repeated` and `is_synthetic` are from the event of `winit`: the key stays
-    /// down, or it was already down when the window became active.
+    /// See [`Screen::key`](crate::Screen::key).
     pub fn key(&mut self, key: KeyCode, is_down: bool, is_repeated: bool, is_synthetic: bool) {
-        const SUPER: [KeyCode; 2] = [KeyCode::SuperLeft, KeyCode::SuperRight];
-        if !is_down {
-            self.keys.retain(|down| *down != key);
-            return;
-        }
-        if SUPER.contains(&key) {
-            self.keys.clear(); // macOS does not say when they go up
-        }
-        // With Cmd a key is for the system
-        if is_synthetic || self.is_down(SUPER) {
+        if !self.keys.change(key, is_down, is_repeated, is_synthetic) {
             return;
         }
         if key == KeyCode::KeyO {
@@ -270,9 +325,8 @@ impl Testbed {
         if is_repeated {
             return;
         }
-        self.keys.push(key);
-        let shift = self.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        let alt = self.is_down([KeyCode::AltLeft, KeyCode::AltRight]);
+        let shift = self.keys.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        let alt = self.keys.is_down([KeyCode::AltLeft, KeyCode::AltRight]);
         let options = &mut self.options;
         let switches = &mut options.bodies.switches;
         let option = match key {
@@ -282,7 +336,10 @@ impl Testbed {
             KeyCode::KeyN => return self.next(),
             KeyCode::KeyB => return self.shoot(),
             KeyCode::KeyH if shift => &mut options.bodies.draw_get_support_function,
-            KeyCode::KeyH if !alt => &mut options.bodies.draw_shape,
+            KeyCode::Comma => return self.playback.back(shift),
+            KeyCode::Period => return self.playback.forward(shift),
+            KeyCode::KeyH if alt => &mut options.get_triangles,
+            KeyCode::KeyH => &mut options.bodies.draw_shape,
             KeyCode::KeyF if shift => &mut options.bodies.draw_get_supporting_face,
             KeyCode::KeyI => &mut options.bodies.draw_mass_and_inertia,
             KeyCode::KeyW if alt => &mut options.bodies.draw_shape_wireframe,

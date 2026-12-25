@@ -318,8 +318,8 @@ impl CollisionGroup {
     }
 }
 
-/// The axes of the world on which a dynamic or kinematic body can move and turn. At least one of the first three is free: to turn a body
-/// around a fixed point, use a constraint.
+/// The axes of the world on which a dynamic or kinematic body can move and turn. At least one of the first three is free:
+/// to turn a body around a fixed point, use a constraint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 #[allow(missing_docs)]
 pub struct Freedom {
