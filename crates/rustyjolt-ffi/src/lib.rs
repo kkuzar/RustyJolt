@@ -7,9 +7,13 @@
 //! Every function returns a `Result`: a panic in a function that does not throw ends a Swift program. `cargo xtask ffi`
 //! checks this. Wrong input is an error and changes nothing.
 
+mod arrays;
+mod events;
 mod types;
 mod world;
 
+pub use arrays::position_size;
+pub use events::{Contact, ContactListener, ContactSettings, Event};
 pub use types::*;
 pub use world::World;
 
