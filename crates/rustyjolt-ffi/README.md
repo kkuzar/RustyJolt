@@ -136,9 +136,9 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 - While a constraint uses a body, `destroy_body` gives an error, and while it is also enabled, `remove_body`. Remove or disable the constraint first. The bodies of the hinges of a gear also count.
 - Two connected bodies still collide with each other. Put them in layers that do not.
 - To break a constraint, read `constraint_state` after a step: the impulse divided by the time of the step is the force.
-- When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 2 is farther from the axis or the path than about 60 times the size of body 1.
+- When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 2 is farther from the axis or the path than about 80 times the size of body 1.
 - Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next collision step starts from 0 again.
-- These two checks run before each collision step for each enabled constraint with a body that is awake.
+- These two checks run before each collision step for each enabled constraint with a body that is awake. With an enabled constraint, a step in which all bodies sleep is a full step, as with a step listener in Jolt. So when you change the time of the step while they sleep, the first step after that can be a little different from Jolt without a listener.
 - To lock a door, use `set_limits` with 0 and 0.
 
 What `add_constraint` refuses, and why:
@@ -152,7 +152,7 @@ What `add_constraint` refuses, and why:
 | A ratio of a pulley that is not from 0.01 to 100 | Several pulleys make the error of a position larger by this ratio, until it is NaN |
 | `is_local` without the second frame or point | The first one is relative to body 1, so it is wrong for body 2 |
 | A force of a motor that cannot be 0 | It would push also when it is at its target |
-| Two axes of a cone or swing-twist constraint in opposite directions, or two perpendicular axes of a hinge | The direction of the correction is not defined. The constraint also pauses while a body has such a rotation later |
+| Two perpendicular axes of a hinge | The direction in which they come together is not defined |
 | Limits of a hinge or slider without 0, and at the creation both 0 without a spring | The position at the start is 0. Use a fixed constraint for the second, or `set_limits` later |
 | A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |
 | A kinematic body in a pulley, and a body that is not dynamic in a gear | The engine does not support them. A static body is allowed in a pulley |
