@@ -174,8 +174,8 @@ impl World {
             settings.motion_type.into(),
             ObjectLayer(settings.object_layer),
         );
-        body.linear_velocity = settings.linear_velocity.checked(MAX_SPEED, "linear_velocity")?;
-        body.angular_velocity = settings.angular_velocity.checked(MAX_SPEED, "angular_velocity")?;
+        let linear_velocity = settings.linear_velocity.checked(MAX_SPEED, "linear_velocity")?;
+        let angular_velocity = settings.angular_velocity.checked(MAX_SPEED, "angular_velocity")?;
         body.friction = check_range(settings.friction, 0.0..=MAX_FACTOR, "friction")?;
         body.restitution = check_range(settings.restitution, 0.0..=MAX_FACTOR, "restitution")?;
         body.gravity_factor = check_range(settings.gravity_factor, -MAX_FACTOR..=MAX_FACTOR, "gravity_factor")?;
@@ -183,10 +183,18 @@ impl World {
         body.allow_sleeping = settings.allow_sleeping;
         body.user_data = settings.user_data;
         if settings.motion_type == MotionType::Dynamic {
-            check_range(body.get_mass_properties()?.mass, 0.0..=MAX_MASS, "the mass")?;
+            let MassProperties { mass, inertia } = body.get_mass_properties()?;
+            check_range(mass, 0.0..=MAX_MASS, "the mass")?;
+            // The inertia grows with the square of the length
+            let [x, y, z] = [0, 1, 2].map(|i| inertia[(i, i)]);
+            let is_rod = [x, y, z].iter().any(|i| i * MAX_INERTIA_RATIO < x + y + z);
+            check(!is_rod, "a dynamic body is about 1000 times longer than thick")?;
         }
-        let id = self.system.get_body_interface().create_body(&body)?.get_index_and_sequence_number();
-        Ok(u64::from(self.number) << 32 | u64::from(id))
+        let bodies = self.system.get_body_interface();
+        let id = bodies.create_body(&body)?;
+        // Not in the settings: they do not lower the velocity of a kinematic body to its maximum
+        bodies.set_linear_and_angular_velocity(id, linear_velocity, angular_velocity);
+        Ok(u64::from(self.number) << 32 | u64::from(id.get_index_and_sequence_number()))
     }
 
     /// Puts a body into the world.
