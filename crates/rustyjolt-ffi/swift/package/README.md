@@ -8,6 +8,7 @@ A physics engine for macOS 11 and iOS 13 or later, also in the simulator, on App
 2. In Xcode: File > Add Package Dependencies > Add Local, and select this folder.
 3. Select your app as the target of the library `RustyJolt`.
 4. Write `import RustyJolt`.
+5. There is no library for Intel. In the build settings of your app, set Excluded Architectures (`EXCLUDED_ARCHS`) to `x86_64`. Else a release build for macOS, or a build for any simulator, does not find the functions for Intel.
 
 In a `Package.swift`, use `.package(path: "../RustyJolt")` and the dependency `"RustyJolt"` of your target.
 
@@ -19,7 +20,7 @@ In a `Package.swift`, use `.package(path: "../RustyJolt")` and the dependency `"
 
 ## Precision
 
-There are two packages with the same interface. `RustyJolt` is right for most games. With `RustyJoltDouble`, positions are exact also many kilometers from the origin, and it is a little slower. Its library and its module have the name `RustyJoltDouble` too. An app can use only one of them, because their functions have the same names in the library.
+There are two packages with the same interface. `RustyJolt` is right for most games. With `RustyJoltDouble`, positions are exact also many kilometers from the origin, and it is a little slower. Its library and its module have the name `RustyJoltDouble` too. An app can use only one of them, because their functions have the same names in the library. With both, SwiftPM says "multiple packages ... declare targets with a conflicting name".
 
 ## Licences
 
