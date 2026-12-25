@@ -23,7 +23,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
 - Swift: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and a package for Xcode. Other languages: everything.
-- The window of the samples: physics settings, the mouse probe, "Run All Tests", the options of "Shoot Object", dragging a body with Space, playback with comma and period, and Alt+H.
+- The window of the samples: "Check Determinism", "Install Contact Listener" and hair on the GPU in the physics settings, "Run All Tests", dragging a body with Space, playback with comma and period, and Alt+H.
 
 ## Install
 
