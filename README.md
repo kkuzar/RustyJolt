@@ -22,7 +22,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
-- Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and packages for Xcode and Android. Other languages: everything.
+- Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and published packages (`make swift-package` makes one for Xcode). Other languages: everything.
 - The window of the samples: "Use GPU Compute System" in the physics settings. Hair runs on the CPU there.
 
 ## Install

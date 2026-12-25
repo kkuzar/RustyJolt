@@ -117,11 +117,11 @@ func testShapes() throws {
         var (rays, casts) = (Hash(), Hash())
         let hits = try world.castRays(testRays())
         for (hit, ray) in zip(hits, testRays()) {
-            let hit = hit ?? RayEntry(id: 0, subShape: 0, fraction: 0, normal: Vec3())
-            rays.add(UInt32(truncatingIfNeeded: hit.id), hit.subShape)
-            rays.add(hit.fraction, hit.normal.x, hit.normal.y, hit.normal.z)
+            let normal = hit?.normal ?? Vec3()
+            rays.add(UInt32(truncatingIfNeeded: hit?.id ?? 0), hit?.subShape ?? 0)
+            rays.add(hit?.fraction ?? 0, normal.x, normal.y, normal.z)
             let one = try world.castRay(origin: ray.origin, direction: ray.direction)
-            check((one?.id ?? 0) == hit.id && (one?.fraction ?? 0) == hit.fraction, "castRays and castRay")
+            check(one?.id == hit?.id && one?.fraction == hit?.fraction, "castRays and castRay")
         }
         let shape = try testShapesOfBodies()[8]
         for i in 0..<64 {
