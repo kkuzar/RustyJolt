@@ -143,7 +143,8 @@ jobs:
       - name: The profiler, here for the same reason
         run: |
           cargo test -p rustyjolt-core -p rustyjolt-physics --features rustyjolt-physics/profile --test profiler
-          cargo test -p rustyjolt-core --features profile profiler # In the module and its documentation
+          cargo test -p rustyjolt-core --features profile --lib profiler
+          cargo test -p rustyjolt-core --features profile --doc profiler # With a name, only `--doc` runs the examples
       - name: The pictures of the testbed, drawn by the CPU
         run: |
           sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
