@@ -22,7 +22,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
-- Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and published packages (`make swift-package` makes one for Xcode). Other languages: everything.
+- Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and published packages (`make swift-package` makes one for Xcode, and `crates/rustyjolt-ffi/android/build.sh` one for Android). Other languages: everything.
 - The window of the samples: "Use GPU Compute System" in the physics settings. Hair runs on the CPU there.
 
 ## Install
@@ -83,6 +83,7 @@ You need Rust: `rustup` installs the right version by itself. Start with the qui
 | `make test-loom` | The orders of the threads in the lock-free code | |
 | `make test-swift` | The interface for Swift | macOS with Xcode |
 | `make test-kotlin` | The interface for Kotlin | kotlinc and Java |
+| `.github/android.sh` | The tests and an app with the AAR in an Android emulator | Linux with KVM and the Android SDK |
 | `make lint` | Format, `clippy`, that no ported C++ test is lost, and the rules of the interface for other languages | |
 
 `make` lists all commands. Without `make`, copy the command from the [Makefile](Makefile): `make test` is only
