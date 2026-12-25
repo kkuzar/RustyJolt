@@ -355,13 +355,14 @@ fn the_worst_rotation() {
     let cone = |half_angle| Cone(ConeSettings { frame1, frame2: None, half_angle });
     let (pi, limits) = (std::f32::consts::PI, Limits { min: -3.0, max: 3.0 });
     let free = SwingTwistSettings { normal_half_angle: pi, plane_half_angle: pi, ..swing_twist(frame1) };
-    for (kind, rotation) in [
-        (Hinge(along(frame1)), quarter_turn),
-        (Hinge(AxisSettings { limits: Some(limits), ..along(frame1) }), quarter_turn),
-        (cone(0.5), half_turn),
-        (cone(pi), half_turn),
-        (SwingTwist(free), half_turn),
-        (SwingTwist(swing_twist(frame1)), half_turn),
+    // The last number is the largest angle between X of the body and X of the world at the end
+    for (kind, rotation, max_angle) in [
+        (Hinge(along(frame1)), quarter_turn, 0.05_f32),
+        (Hinge(AxisSettings { limits: Some(limits), ..along(frame1) }), quarter_turn, 0.05),
+        (cone(0.5), half_turn, 0.55),
+        (cone(pi), half_turn, pi),
+        (SwingTwist(free), half_turn, pi),
+        (SwingTwist(swing_twist(frame1)), half_turn, 0.55),
     ] {
         let (world, body) = floating_box();
         world.set_gravity(vec3(0.0, -9.8, 0.0)).unwrap();
@@ -377,6 +378,8 @@ fn the_worst_rotation() {
             assert!((distance - 1.0).abs() < max_error, "{text}, step {step}: {p:?}");
             assert!(!world.constraint_state(id).unwrap().is_paused);
         }
+        let q = world.body_state(body).unwrap().rotation;
+        assert!(1.0 - 2.0 * (q.y * q.y + q.z * q.z) >= max_angle.cos() - 1.0e-5, "{text}: {q:?}");
     }
 }
 
@@ -392,7 +395,7 @@ fn same_hash_after_sleep() {
     run(&world, 10);
     bodies.iter().for_each(|&&body| world.activate_body(body).unwrap());
     run(&world, 100);
-    assert_eq!(world.state_hash(), Ok(scene_hashes::hash_after_sleep(1.0 / 60.0)));
+    assert_eq!(world.state_hash(), Ok(scene_hashes::hash_after_sleep()));
 }
 
 /// One value on each side of the limits in the README.

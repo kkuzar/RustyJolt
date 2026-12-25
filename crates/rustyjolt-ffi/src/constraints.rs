@@ -429,7 +429,7 @@ pub struct MotorTargets {
 pub struct ConstraintState {
     /// What the settings or [`World::set_constraint_enabled`] say.
     pub is_enabled: bool,
-    /// If it did nothing in the last step, because its bodies were too far apart.
+    /// If it did nothing in the last step, because its bodies were too far apart, or because [`World::set_limits`] locked a body that is too thin for it.
     pub is_paused: bool,
     /// Hinge: the angle. Slider: the position. Path: the fraction. Distance and pulley: the length.
     pub value: f32,
