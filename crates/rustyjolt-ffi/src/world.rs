@@ -35,7 +35,8 @@ pub struct World {
     /// The upper half of its IDs.
     number: u32,
     num_object_layers: usize,
-    /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
+    /// Between the check of a body and its change no other thread destroys it. A step has this lock too, so that nobody moves
+    /// a body between the check of the constraints and the update. A listener has no way to it: it gets `Busy` first.
     changes: Mutex<()>,
     pub(crate) constraints: Mutex<Constraints>,
 }
@@ -219,10 +220,10 @@ impl World {
             check_range(delta_time, 1.0e-6 * collision_steps as f32..=1.0, "delta_time")?;
         }
         let system = self.system()?;
-        let paused = self.pause_constraints()?;
+        let _changes = self.lock_changes();
+        self.pause_constraints(collision_steps)?;
         self.events.begin_step();
         let EPhysicsUpdateError(flags) = system.update(delta_time, collision_steps, &self.jobs);
-        self.resume_constraints(paused);
         match self.events.end_step() {
             Some(text) => Err(JoltError::Callback { text, flags }),
             None if flags != 0 => Err(JoltError::StepIncomplete { flags }),

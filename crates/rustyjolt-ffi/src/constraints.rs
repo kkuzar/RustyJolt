@@ -20,7 +20,8 @@ const MAX_PATH: f32 = 1.0e3;
 const MIN_DETERMINANT: f32 = 1.0e-7;
 /// The same for its smallest eigenvalue: the numbers of the matrix have an error of about 1e-6.
 const MIN_EIGENVALUE: f32 = 2.0e-5;
-/// The product of 3 of these numbers must fit into an `f32` (1/kg, and 1/(kg m²) for the inertia).
+/// The product of 3 of these numbers must fit into an `f32` (1/kg, and 1/(kg m²) for the inertia). This is also so when the
+/// points move apart in a step.
 const MAX_INVERSE_MASS: f32 = 1.0e12;
 /// How far apart the two points can be in a step, relative to the radius of gyration of a body.
 const MAX_DISTANCE_RATIO: f32 = 1.0e6;
@@ -40,21 +41,15 @@ pub(crate) struct Constraints {
     num_added: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Entry {
     id: jolt::ConstraintId,
-    /// Body 1 and 2, then those of the hinges of gears. The world has an invalid ID.
-    bodies: Vec<BodyID>,
+    /// Body 1 and 2, then body 1 of the two hinges of a gear. The world has an invalid ID.
+    bodies: [BodyID; 4],
+    /// What the user wants. The engine has `false` also while the constraint pauses.
     enabled: bool,
-    /// The engine does not say it.
-    is_pyramid: bool,
-}
-
-impl Entry {
-    /// The ID in the engine with body 1 and 2.
-    fn key(&self) -> (jolt::ConstraintId, [BodyID; 2]) {
-        (self.id, [self.bodies[0], self.bodies[1]])
-    }
+    /// The fixed points and the ratio of a pulley.
+    pulley: Option<([math::RVec3; 2], f32)>,
 }
 
 /// Where a constraint holds a body.
@@ -128,7 +123,7 @@ pub enum MotorState {
 pub struct FixedSettings {
     #[uniffi(default)]
     pub frame1: Option<ConstraintFrame>,
-    /// By default `frame1`.
+    /// By default `frame1`. With `is_local` it must be there.
     #[uniffi(default)]
     pub frame2: Option<ConstraintFrame>,
 }
@@ -161,7 +156,7 @@ pub struct DistanceSettings {
 #[allow(missing_docs)]
 pub struct ConeSettings {
     pub frame1: ConstraintFrame,
-    /// By default `frame1`.
+    /// By default `frame1`. With `is_local` it must be there.
     #[uniffi(default)]
     pub frame2: Option<ConstraintFrame>,
     /// From 0 to π.
@@ -173,7 +168,7 @@ pub struct ConeSettings {
 #[allow(missing_docs)]
 pub struct AxisSettings {
     pub frame1: ConstraintFrame,
-    /// By default `frame1`, so that the constraint starts at 0.
+    /// By default `frame1`, so that the constraint starts at 0. With `is_local` it must be there.
     #[uniffi(default)]
     pub frame2: Option<ConstraintFrame>,
     /// 0 must be inside. By default it has no limits.
@@ -193,12 +188,12 @@ pub struct AxisSettings {
 #[allow(missing_docs)]
 pub struct SwingTwistSettings {
     pub frame1: ConstraintFrame,
-    /// By default `frame1`.
+    /// By default `frame1`. With `is_local` it must be there.
     #[uniffi(default)]
     pub frame2: Option<ConstraintFrame>,
-    /// The swing around the third axis, from 0 to π.
-    pub normal_half_angle: f32,
     /// The swing around the plane axis, from 0 to π.
+    pub normal_half_angle: f32,
+    /// The swing around the third axis, which is perpendicular to the twist and the plane axis, from 0 to π.
     pub plane_half_angle: f32,
     /// The twist, from -π to π.
     pub twist: Limits,
@@ -220,7 +215,7 @@ pub struct SwingTwistSettings {
 #[allow(missing_docs)]
 pub struct SixDofSettings {
     pub frame1: ConstraintFrame,
-    /// By default `frame1`.
+    /// By default `frame1`. With `is_local` it must be there.
     #[uniffi(default)]
     pub frame2: Option<ConstraintFrame>,
     /// 6 limits. An axis without limits is free, and one with 0 and 0 is fixed. With a cone the last two are symmetric.
@@ -267,7 +262,7 @@ pub enum PathRotation {
     Fixed,
 }
 
-/// Moves body 2 along a path that body 1 has.
+/// Moves body 2 along a path that body 1 has. `is_local` changes nothing here.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct PathSettings {
     /// 2 to 10000 points.
@@ -357,7 +352,8 @@ pub struct ConstraintSettings {
     pub body1: Option<u64>,
     /// The second body, or none for the world.
     pub body2: Option<u64>,
-    /// If points and axes are relative to the center of mass of their body, and not in the world.
+    /// If points and axes are relative to the center of mass of their body, and not in the world. Then both frames or points
+    /// must be there.
     #[uniffi(default = false)]
     pub is_local: bool,
     /// If it works.
@@ -398,8 +394,10 @@ pub struct MotorTargets {
 /// for example to break the constraint when it is too large. A number that the constraint does not have is 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, uniffi::Record)]
 pub struct ConstraintState {
-    /// If it works.
+    /// What the settings or [`World::set_constraint_enabled`] say.
     pub is_enabled: bool,
+    /// If it did nothing in the last step, because its bodies were too far apart.
+    pub is_paused: bool,
     /// Hinge: the angle. Slider: the position. Path: the fraction. Distance and pulley: the length.
     pub value: f32,
     /// Six-DOF: the position of body 2 in the frame of body 1.
@@ -410,11 +408,12 @@ pub struct ConstraintState {
     pub linear_impulse: Vec3,
     /// What holds the rotation. Hinge: X and Y. One axis, and also gears: X.
     pub angular_impulse: Vec3,
-    /// What the limits of a hinge, a slider or a path do.
+    /// What the limits of a hinge (N m s), a slider or a path (N s) do.
     pub limit_impulse: f32,
-    /// The motor or friction: X, or for six-DOF each axis of the translation.
+    /// The motor or friction of a slider or path (X), or a six-DOF constraint (each axis).
     pub motor_impulse: Vec3,
-    /// The motor or friction of the rotation of a six-DOF (each axis) or swing-twist constraint (twist, then swing).
+    /// The motor or friction of the rotation of a hinge (X), six-DOF (each axis) or swing-twist constraint (twist, then
+    /// swing).
     pub motor_angular_impulse: Vec3,
 }
 
@@ -557,8 +556,14 @@ impl PathSettings {
 fn frames(
     frame1: ConstraintFrame,
     frame2: Option<ConstraintFrame>,
+    is_local: bool,
 ) -> Result<[(math::RVec3, math::Vec3, math::Vec3); 2]> {
-    Ok([frame1.checked()?, frame2.unwrap_or(frame1).checked()?])
+    Ok([frame1.checked()?, second(frame1, frame2, is_local)?.checked()?])
+}
+
+fn second<T>(first: T, second: Option<T>, is_local: bool) -> Result<T> {
+    check(second.is_some() || !is_local, "is_local needs a second frame or point")?;
+    Ok(second.unwrap_or(first))
 }
 
 /// The list, or `n` times the default when it is empty.
@@ -586,7 +591,7 @@ impl ConstraintSettings {
                 Box::new(jolt::FixedConstraintSettings { base, auto_detect_point: true, ..Default::default() })
             }
             &ConstraintKind::Fixed(FixedSettings { frame1: Some(frame1), frame2 }) => {
-                let [(point1, axis_x1, axis_y1), (point2, axis_x2, axis_y2)] = frames(frame1, frame2)?;
+                let [(point1, axis_x1, axis_y1), (point2, axis_x2, axis_y2)] = frames(frame1, frame2, self.is_local)?;
                 Box::new(jolt::FixedConstraintSettings {
                     base,
                     space,
@@ -600,7 +605,8 @@ impl ConstraintSettings {
                 })
             }
             ConstraintKind::Point(s) => {
-                let (point1, point2) = (s.point1.checked("point1")?, s.point2.unwrap_or(s.point1).checked("point2")?);
+                let (point1, point2) =
+                    (s.point1.checked("point1")?, second(s.point1, s.point2, self.is_local)?.checked("point2")?);
                 Box::new(jolt::PointConstraintSettings { base, space, point1, point2 })
             }
             ConstraintKind::Distance(s) => {
@@ -617,7 +623,7 @@ impl ConstraintSettings {
                 })
             }
             ConstraintKind::Cone(s) => {
-                let [(point1, twist_axis1, _), (point2, twist_axis2, _)] = frames(s.frame1, s.frame2)?;
+                let [(point1, twist_axis1, _), (point2, twist_axis2, _)] = frames(s.frame1, s.frame2, self.is_local)?;
                 let half_cone_angle = half_angle(s.half_angle)?;
                 Box::new(jolt::ConeConstraintSettings {
                     base,
@@ -631,7 +637,7 @@ impl ConstraintSettings {
             }
             ConstraintKind::Hinge(s) => {
                 let [(point1, hinge_axis1, normal_axis1), (point2, hinge_axis2, normal_axis2)] =
-                    frames(s.frame1, s.frame2)?;
+                    frames(s.frame1, s.frame2, self.is_local)?;
                 let limits = Limits::around_zero(s.limits, PI, PI)?;
                 let limits_spring_settings = spring(s.limits_spring)?;
                 check(limits.min < limits.max || limits_spring_settings.has_stiffness(), "use a fixed constraint")?;
@@ -653,7 +659,7 @@ impl ConstraintSettings {
             }
             ConstraintKind::Slider(s) => {
                 let [(point1, slider_axis1, normal_axis1), (point2, slider_axis2, normal_axis2)] =
-                    frames(s.frame1, s.frame2)?;
+                    frames(s.frame1, s.frame2, self.is_local)?;
                 let limits = Limits::around_zero(s.limits, MAX_LENGTH, f32::MAX)?;
                 let limits_spring_settings = spring(s.limits_spring)?;
                 check(limits.min < limits.max || limits_spring_settings.has_stiffness(), "use a fixed constraint")?;
@@ -676,7 +682,7 @@ impl ConstraintSettings {
             }
             ConstraintKind::SwingTwist(s) => {
                 let [(position1, twist_axis1, plane_axis1), (position2, twist_axis2, plane_axis2)] =
-                    frames(s.frame1, s.frame2)?;
+                    frames(s.frame1, s.frame2, self.is_local)?;
                 let twist = s.twist.checked(symmetric(PI))?;
                 Box::new(jolt::SwingTwistConstraintSettings {
                     base,
@@ -698,7 +704,8 @@ impl ConstraintSettings {
                 })
             }
             ConstraintKind::SixDof(s) => {
-                let [(position1, axis_x1, axis_y1), (position2, axis_x2, axis_y2)] = frames(s.frame1, s.frame2)?;
+                let [(position1, axis_x1, axis_y1), (position2, axis_x2, axis_y2)] =
+                    frames(s.frame1, s.frame2, self.is_local)?;
                 check(s.limits.len() == 6, "a six-DOF constraint does not have 6 limits")?;
                 let limits = (0..6).map(|i| Limits::of_axis(s.limits[i], i, s.is_pyramid));
                 let limits = limits.collect::<Result<Vec<_>>>()?;
@@ -817,79 +824,96 @@ fn is_exact(matrix: math::Mat44) -> bool {
     determinant >= MIN_DETERMINANT && determinant >= MIN_EIGENVALUE * trace(matrix.adjointed_3x3())
 }
 
-/// Checks that the solver can work with a body.
-fn check_body(body: BodyRef, frame: math::Mat44, kind: &ConstraintKind, is_body1: bool) -> Result<()> {
-    if !body.is_dynamic() {
-        return Ok(());
-    }
-    use ConstraintKind::*;
-    let is_line = matches!(kind, Distance(_) | Pulley(_) | Gear(_) | RackAndPinion(_));
-    let can_fix_rotation = matches!(kind, Fixed(_) | Slider(_) | SixDof(_) | Path(_));
-    let is_valid = |matrix: math::Mat44, is_inverted: bool| {
-        (1.0 / MAX_INVERSE_MASS..=MAX_INVERSE_MASS).contains(&trace(matrix)) && (!is_inverted || is_exact(matrix))
-    };
-    let is_valid_size = is_valid(body.get_inverse_inertia(), can_fix_rotation);
-    check(is_valid_size, "a body is too small, too large or too thin for this constraint")?;
-    // The arm of body 1 includes the distance of the two points: squares of `MAX_DISTANCE² * trace` must fit into an `f32`
-    let is_light = is_body1 && matches!(kind, Slider(_) | Path(_)) && trace(body.get_inverse_inertia()) > 1.0e8;
-    check(!is_light, "body 1 is too small for this constraint: exchange the bodies")?;
-    let arm = body.get_rotation() * frame.get_translation();
-    check(is_valid(movement(body, arm), !is_line), "a point is too far from a body of this size")
-}
-
-/// If the solver can calculate a constraint in the next step. When the bodies are too far apart, the correction of their
-/// positions is a rotation by so large an angle that its sine is NaN, or the matrix of a long arm has no inverse.
+/// If the solver can calculate a constraint. It inverts a matrix for the points, and one for the rotation when that is fixed.
+/// The one for the points of a pair is the sum of those of the bodies, so it is not worse than the worse one of them.
 #[allow(clippy::useless_conversion)] // `RVec3` can be `Vec3`
-fn is_near(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool {
+fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool {
     let Some(two_bodies) = constraint.as_two_body_constraint() else { return true };
     let any = constraint as &dyn Any;
     let frames = [two_bodies.get_constraint_to_body1_matrix(), two_bodies.get_constraint_to_body2_matrix()];
-    let [point1, point2] = [0, 1].map(|i| bodies[i].get_center_of_mass_transform() * frames[i].get_translation());
-    let mut distance = math::Vec3::from(point2 - point1).length();
-    let settings = any.is::<jolt::PulleyConstraint>().then(|| constraint.get_constraint_settings()).flatten();
-    if let Some(settings) = settings
-        && let Some(s) = (&*settings as &dyn Any).downcast_ref::<jolt::PulleyConstraintSettings>()
-    {
-        let length = |point: math::RVec3, fixed: math::RVec3| math::Vec3::from(point - fixed).length();
-        let length = length(point1, s.fixed_point1) + s.ratio * length(point2, s.fixed_point2);
-        distance = if s.ratio < 1.0 { length / s.ratio } else { length };
+    let mut arms = [0, 1].map(|i| bodies[i].get_rotation() * frames[i].get_translation());
+    let is_line = any.is::<jolt::DistanceConstraint>()
+        || any.is::<jolt::PulleyConstraint>()
+        || any.is::<jolt::GearConstraint>()
+        || any.is::<jolt::RackAndPinionConstraint>();
+    let (mut is_point_fixed, mut is_rotation_fixed) = (!is_line, any.is::<jolt::FixedConstraint>());
+    let mut axis = None;
+    if let Some(c) = any.downcast_ref::<jolt::SixDOFConstraint>() {
+        let min = c.get_translation_limits_min();
+        is_point_fixed = min == c.get_translation_limits_max();
+        is_rotation_fixed = c.get_rotation_limits_min() == c.get_rotation_limits_max();
+        if is_point_fixed {
+            arms[0] = bodies[0].get_rotation() * (frames[0] * min);
+        }
+    } else if any.is::<jolt::SliderConstraint>() {
+        axis = Some(frames[0].get_axis_x());
+    } else if let Some(c) = any.downcast_ref::<jolt::PathConstraint>() {
+        let tangent = c.get_path().map(|path| path.get_point_on_path(c.get_path_fraction()).tangent);
+        axis = tangent.map(|tangent| frames[0].multiply_3x3(tangent));
     }
+    if axis.is_some() {
+        is_rotation_fixed = true;
+        // The arm of body 1 goes to the point of body 2
+        arms[0] = arms[1]
+            + math::Vec3::from(bodies[1].get_center_of_mass_position() - bodies[0].get_center_of_mass_position());
+    }
+    let is_good = |matrix: math::Mat44, is_inverted: bool| {
+        (1.0 / MAX_INVERSE_MASS..=MAX_INVERSE_MASS).contains(&trace(matrix)) && (!is_inverted || is_exact(matrix))
+    };
+    bodies.into_iter().zip(arms).filter(|(body, _)| body.is_dynamic()).all(|(body, arm)| {
+        let mut matrix = movement(body, arm);
+        if let Some(axis) = axis {
+            // The solver uses only the two directions perpendicular to the axis
+            let axis = bodies[0].get_rotation() * axis;
+            let along = math::Mat44::outer_product(axis, axis);
+            let across = math::Mat44::identity() + along * -1.0;
+            matrix = across.multiply_3x3_mat(matrix).multiply_3x3_mat(across);
+            matrix = matrix + along * (0.5 * trace(matrix));
+        }
+        is_good(body.get_inverse_inertia(), is_rotation_fixed) && is_good(matrix, is_point_fixed)
+    })
+}
+
+/// If the solver can calculate a constraint in the next step. When the points are too far apart, the correction of the
+/// positions is a rotation by so large an angle that its sine is NaN.
+#[allow(clippy::useless_conversion)] // `RVec3` can be `Vec3`
+fn is_near(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], entry: &Entry) -> bool {
+    let Some(two_bodies) = constraint.as_two_body_constraint() else { return true };
+    let point1 =
+        bodies[0].get_center_of_mass_transform() * two_bodies.get_constraint_to_body1_matrix().get_translation();
+    let point2 =
+        bodies[1].get_center_of_mass_transform() * two_bodies.get_constraint_to_body2_matrix().get_translation();
+    let distance = |from: math::RVec3, to: math::RVec3| math::Vec3::from(to - from).length();
+    let distance = match entry.pulley {
+        // The solver divides the length of the rope by a ratio below 1
+        Some(([fixed1, fixed2], ratio)) => {
+            let length = distance(point1, fixed1) + ratio * distance(point2, fixed2);
+            if ratio < 1.0 { length / ratio } else { length }
+        }
+        None => distance(point1, point2),
+    };
     let is_too_far = |body: &BodyRef| {
         let inertia = body.get_inverse_inertia_diagonal().reduce_max();
         distance * distance * inertia > MAX_DISTANCE_RATIO * MAX_DISTANCE_RATIO * body.get_inverse_mass()
     };
-    if bodies.iter().any(|body| body.is_dynamic() && is_too_far(body)) || distance > MAX_DISTANCE {
+    if distance > MAX_DISTANCE || bodies.iter().any(|body| body.is_dynamic() && is_too_far(body)) {
         return false;
     }
-    let body1 = bodies[0];
-    if !body1.is_dynamic() {
-        return true;
-    }
-    if let Some(c) = any.downcast_ref::<jolt::SixDOFConstraint>() {
-        // With 3 fixed axes, the distance is a part of the arm
-        let min = c.get_translation_limits_min();
-        let matrix = movement(body1, body1.get_rotation() * (frames[0] * min));
-        return min != c.get_translation_limits_max() || trace(matrix) <= MAX_INVERSE_MASS && is_exact(matrix);
-    }
-    if !any.is::<jolt::SliderConstraint>() {
-        return true;
-    }
-    // The solver uses only the two directions perpendicular to the axis
-    let axis = body1.get_rotation() * frames[0].get_axis_x();
-    let along = math::Mat44::outer_product(axis, axis);
-    let across = math::Mat44::identity() + along * -1.0;
-    let matrix = movement(body1, (point2 - body1.get_center_of_mass_position()).into());
-    let matrix = across.multiply_3x3_mat(matrix).multiply_3x3_mat(across);
-    // The product of 2 of these numbers must fit into an `f32`
-    trace(matrix) <= 1.0e18 && is_exact(matrix + along * (0.5 * trace(matrix)))
+    // Only the matrices of these change
+    let any = constraint as &dyn Any;
+    let can_change = any.is::<jolt::SliderConstraint>() || any.is::<jolt::PathConstraint>();
+    !(can_change || any.is::<jolt::SixDOFConstraint>()) || is_solvable(constraint, bodies)
 }
 
 /// If the impulses of the last step are a good start for the next one. Constraints that contradict each other, for example
 /// two hinges at two places, can make them larger in each step, until they are infinite.
-fn has_good_impulses(s: &ConstraintState, bodies: [BodyRef; 2]) -> bool {
+fn has_good_impulses(constraint: &mut dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool {
+    let Ok(s) = impulses(constraint) else { return true };
     let length = |v: Vec3| math::Vec3::new(v.x, v.y, v.z).length();
-    let linear = length(s.linear_impulse) + length(s.motor_impulse) + s.limit_impulse.abs();
-    let angular = length(s.angular_impulse) + length(s.motor_angular_impulse);
+    let mut linear = length(s.linear_impulse) + length(s.motor_impulse);
+    let mut angular = length(s.angular_impulse) + length(s.motor_angular_impulse);
+    let is_hinge = (constraint as &dyn Any).is::<jolt::HingeConstraint>();
+    *(if is_hinge { &mut angular } else { &mut linear }) += s.limit_impulse.abs();
     bodies.iter().filter(|body| body.is_dynamic()).all(|body| {
         linear * body.get_inverse_mass() <= MAX_IMPULSE
             && angular * body.get_inverse_inertia_diagonal().reduce_max() <= MAX_IMPULSE
@@ -918,7 +942,7 @@ fn impulses(constraint: &mut dyn jolt::Constraint) -> Result<ConstraintState> {
             s.linear_impulse = c.get_total_lambda_position().into();
             s.angular_impulse = xy(c.get_total_lambda_rotation());
             s.limit_impulse = c.get_total_lambda_rotation_limits();
-            s.motor_impulse = x(c.get_total_lambda_motor());
+            s.motor_angular_impulse = x(c.get_total_lambda_motor());
         },
         SliderConstraint c => {
             s.linear_impulse = xy(c.get_total_lambda_position());
@@ -999,7 +1023,7 @@ impl World {
     }
 
     fn constraint(&self, id: u64) -> Result<Entry> {
-        self.constraints().entries.get(&id).cloned().ok_or(JoltError::NoSuchConstraint)
+        self.constraints().entries.get(&id).copied().ok_or(JoltError::NoSuchConstraint)
     }
 
     /// Reads or changes a constraint.
@@ -1011,47 +1035,43 @@ impl World {
     /// As [`Self::with`], also with body 1 and 2.
     fn with_bodies<R>(
         &self,
-        (id, ids): (jolt::ConstraintId, [BodyID; 2]),
+        Entry { id, bodies: [id1, id2, ..], .. }: Entry,
         f: impl FnOnce(&mut dyn jolt::Constraint, [BodyRef; 2]) -> R,
     ) -> Result<R> {
         let system = self.system()?;
+        let ids = [id1, id2];
         let lock = system.get_body_lock_interface().read_multi(&ids);
         let body = |i: usize| if ids[i].is_invalid() { Some(jolt::Body::fixed_to_world()) } else { lock.body(i) };
         let (body1, body2) = body(0).zip(body(1)).ok_or(JoltError::NoSuchConstraint)?;
         system.with_constraint(id, |c| f(c, [body1, body2])).ok_or(JoltError::NoSuchConstraint)
     }
 
-    /// Turns the constraints off that the solver cannot calculate in the next step. Returns them.
-    pub(crate) fn pause_constraints(&self) -> Result<Vec<u64>> {
-        let _changes = self.lock_changes();
-        let entries: Vec<_> =
-            self.constraints().entries.iter().filter(|(_, e)| e.enabled).map(|(&id, e)| (id, e.key())).collect();
-        let mut paused = vec![];
-        for (id, key) in entries {
-            self.with_bodies(key, |constraint, bodies| {
-                let is_near = is_near(constraint, bodies);
-                if !is_near {
-                    constraint.base_mut().enabled = false;
-                    paused.push(id);
-                }
-                if !is_near || !impulses(constraint).is_ok_and(|state| has_good_impulses(&state, bodies)) {
+    /// Turns the constraints off that the solver cannot calculate in the next step, and the others on. The caller has the lock
+    /// of the changes until the end of the step, so nobody moves the bodies before it.
+    pub(crate) fn pause_constraints(&self, num_steps: u32) -> Result<()> {
+        let system = self.system()?;
+        let entries: Vec<_> = self.constraints().entries.values().filter(|entry| entry.enabled).copied().collect();
+        let ids: Vec<_> = entries.iter().flat_map(|entry| [entry.bodies[0], entry.bodies[1]]).collect();
+        let lock = system.get_body_lock_interface().read_multi(&ids);
+        for (i, entry) in entries.iter().enumerate() {
+            // The bodies of a constraint exist, so a missing one is the world
+            let bodies = [2 * i, 2 * i + 1].map(|i| match lock.body(i) {
+                Some(body) => body,
+                None => jolt::Body::fixed_to_world(),
+            });
+            // The engine does not solve it when both sleep, but a later one of several steps can wake them up
+            if num_steps == 1 && !bodies.iter().any(|body| body.is_active()) {
+                continue;
+            }
+            system.with_constraint(entry.id, |constraint| {
+                let is_near = is_near(constraint, bodies, entry);
+                constraint.base_mut().enabled = is_near;
+                if !is_near || !has_good_impulses(constraint, bodies) {
                     constraint.reset_warm_start();
                 }
-            })?;
-        }
-        Ok(paused)
-    }
-
-    /// Another thread can have changed or removed them.
-    pub(crate) fn resume_constraints(&self, paused: Vec<u64>) {
-        let _changes = self.lock_changes();
-        for id in paused {
-            let is_enabled = self.constraint(id).is_ok_and(|entry| entry.enabled);
-            _ = self.with(id, |constraint| {
-                constraint.base_mut().enabled = is_enabled;
-                Ok(())
             });
         }
+        Ok(())
     }
 
     /// The bodies must be in the world while a constraint works.
@@ -1080,7 +1100,10 @@ impl World {
         check(of_body2 == body2, "body 2 of a constraint of a gear is not the body of the gear")?;
         // The result would change with the number of threads
         let lock = self.system()?.get_body_lock_interface().read(body1);
-        check(lock.is_none_or(|lock| !lock.body().is_dynamic()), "body 1 of a constraint of a gear is dynamic")?;
+        check(
+            lock.is_none_or(|lock| !lock.body().is_dynamic()),
+            "body 1 of a hinge or slider of a gear is dynamic: leave constraint1 and constraint2 out",
+        )?;
         Ok((body1, reference))
     }
 }
@@ -1092,11 +1115,11 @@ impl World {
         let system = self.system()?;
         let checked = settings.checked()?;
         let id = |id: Option<u64>| id.map_or(Ok(BodyID::INVALID), |id| self.body_id(id));
-        let mut bodies = vec![id(settings.body1)?, id(settings.body2)?];
+        let mut bodies = [id(settings.body1)?, id(settings.body2)?, BodyID::INVALID, BodyID::INVALID];
         check(bodies[0] != bodies[1], "body1 and body2 are the same")?;
 
         let _changes = self.lock_changes();
-        let lock = system.get_body_lock_interface().read_multi(&bodies);
+        let lock = system.get_body_lock_interface().read_multi(&bodies[..2]);
         let body = |i: usize| {
             let world = bodies[i].is_invalid().then(jolt::Body::fixed_to_world);
             world.or_else(|| lock.body(i)).ok_or(JoltError::NoSuchBody)
@@ -1105,12 +1128,16 @@ impl World {
         let num_dynamic = pair.iter().filter(|body| body.is_dynamic()).count();
         check(num_dynamic > 0, "body1 or body2 must be dynamic")?;
         let mut constraint = checked.create(pair[0], pair[1]);
-        let points = [constraint.get_constraint_to_body1_matrix(), constraint.get_constraint_to_body2_matrix()];
-        for i in 0..2 {
-            check_body(pair[i], points[i], &settings.kind, i == 0)?;
-        }
-        if let ConstraintKind::Pulley(_) = settings.kind {
+        check(
+            is_solvable(&*constraint, pair),
+            "a body is too small, too large or too thin for this constraint, or its point is too far from it: \
+             see `What add_constraint refuses` in the README",
+        )?;
+        let mut pulley = None;
+        if let ConstraintKind::Pulley(s) = settings.kind {
             check(!pair.iter().any(|body| body.is_kinematic()), "a pulley cannot have a kinematic body")?;
+            pulley =
+                Some(([s.fixed_point1.checked("fixed_point1")?, s.fixed_point2.checked("fixed_point2")?], s.ratio));
         }
         drop(lock);
         if settings.is_enabled {
@@ -1135,7 +1162,7 @@ impl World {
                     rack.set_constraints(hinge1, slider);
                     body
                 };
-                bodies.extend([body1, body2]);
+                [bodies[2], bodies[3]] = [body1, body2];
             }
         }
 
@@ -1145,10 +1172,10 @@ impl World {
         let id = self.user_id(BodyID::new(constraints.num_added)) | u64::from(BodyID::BROAD_PHASE_BIT);
         constraints.num_added += 1;
         drop(constraints);
-        let is_pyramid = matches!(settings.kind, ConstraintKind::SixDof(s) if s.is_pyramid);
-        let entry = Entry { id: system.add_constraint(constraint), bodies, enabled: settings.is_enabled, is_pyramid };
+        let entry = Entry { id: system.add_constraint(constraint), bodies, enabled: settings.is_enabled, pulley };
         let mut constraints = self.constraints();
-        constraints.of_body.extend(entry.bodies.iter().map(|&body| (body, id)));
+        let used = entry.bodies.into_iter().filter(|body| !body.is_invalid());
+        constraints.of_body.extend(used.map(|body| (body, id)));
         constraints.entries.insert(id, entry);
         Ok(id)
     }
@@ -1184,15 +1211,16 @@ impl World {
 
     /// What a constraint is doing.
     pub fn constraint_state(&self, id: u64) -> Result<ConstraintState> {
-        self.with_bodies(self.constraint(id)?.key(), state)?
+        let entry = self.constraint(id)?;
+        let state = self.with_bodies(entry, state)??;
+        Ok(ConstraintState { is_enabled: entry.enabled, is_paused: entry.enabled && !state.is_enabled, ..state })
     }
 
     /// Changes the limits of a constraint. Hinge and slider: without limits it is free. Distance and pulley: the length.
-    /// Cone: from -angle to angle. Swing-twist: index 0 is the twist, and 1 and 2 are the swing around the third and the
-    /// plane axis, from -angle to angle. Six-DOF: the index is that in its lists, and without limits the axis is free.
+    /// Cone: from -angle to angle. Swing-twist: index 0 is the twist, and 1 and 2 are the swing around the plane and the
+    /// third axis, from -angle to angle. Six-DOF: the index is that in its lists, and without limits the axis is free.
     #[uniffi::method(default(index = 0))]
     pub fn set_limits(&self, id: u64, limits: Option<Limits>, index: u32) -> Result<()> {
-        let is_pyramid = self.constraint(id)?.is_pyramid;
         let needed = || limits.ok_or_else(|| invalid("this constraint needs limits"));
         let half_cone = || {
             let limits = needed()?;
@@ -1231,6 +1259,10 @@ impl World {
                     _ => c.set_plane_half_cone_angle(half_cone()?),
                 },
                 SixDOFConstraint c => {
+                    let settings = jolt::Constraint::get_constraint_settings(c);
+                    let settings = settings.as_deref().map(|settings| settings as &dyn Any);
+                    let settings: Option<&jolt::SixDOFConstraintSettings> = settings.and_then(|s| s.downcast_ref());
+                    let is_pyramid = settings.is_some_and(|s| s.swing_type == jolt::ESwingType::Pyramid);
                     let limits = Limits::of_axis(limits, i, is_pyramid)?;
                     let (mut min, mut max) = match i {
                         0..3 => (c.get_translation_limits_min(), c.get_translation_limits_max()),
