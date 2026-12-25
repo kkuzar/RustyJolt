@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, all shapes except compounds that can change, arrays of bodies, events, a contact listener, queries and `state_hash`. Constraints, characters and vehicles are not there yet.
+It has `World` with bodies, all shapes except compounds that can change, arrays of bodies, events, a contact listener, queries, characters and `state_hash`. Constraints and vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -32,6 +32,11 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Shapes in shapes | 100 levels, and 65536 parts in total |
 | Direction of a ray or cast | 1e6 m on each axis |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
+| Character: `delta_time` | 1e-4 to 1 s |
+| `CharacterVirtual`: mass, strength | 1e4 kg, 1e5 N |
+| `CharacterVirtual`: mass × gravity × `delta_time` | 1e4 kg m/s |
+| `CharacterVirtual`: padding, contact distance | 1e-3 to 10 m |
+| Character: height of a step and other distances | 1000 m |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
@@ -47,7 +52,7 @@ A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a
 | `InvalidArgument` | A number is over its limit, an array has a wrong length, or the body is not in the right state |
 | `TooManyBodies` | `max_bodies` is reached, or the broad phase is full |
 | `StepIncomplete` | The step is done, but `max_body_pairs` or `max_contact_constraints` was too low |
-| `Busy` | A contact listener used a `World` |
+| `Busy` | A contact listener used a `World` or a character, or another thread uses the character now |
 | `Callback` | The step is done, but the contact listener gave an error or a wrong answer. It also has the flags of `StepIncomplete`, or 0 |
 | `System` | The system gave no thread |
 
@@ -123,6 +128,39 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 - The numbers have single precision, so a ray of 1e6 m is exact to about 0.1 m.
 - When a step starts in another thread during a query, the query can find some bodies at their old place and others at the new one. This is also true for the rays of one `cast_rays`.
 - Bodies are found after `add_body`, also before the first step. After you add many bodies, call `optimize_broad_phase` once: then queries are faster.
+
+## Characters
+
+| | `Character` | `CharacterVirtual` |
+|---|---|---|
+| What it is | A dynamic body that does not turn | No body, only `update` and `extended_update` move it |
+| Good for | Many simple characters | The player |
+| Stairs, stays on the floor | No | With `extended_update` |
+| Bodies push it | Yes | Only when it stands on them, or with an inner body |
+
+```swift
+let base = CharacterBaseSettings(shape: capsule, objectLayer: 1, supportHeight: 0.3)
+let player = try CharacterVirtual(world: world, settings: CharacterVirtualSettings(base: base))
+
+// For each frame. `x` and `z` are the velocity that the player wants
+try player.updateGroundVelocity()
+let state = try player.state()
+var velocity = Vec3(x: x, y: state.linearVelocity.y, z: z)
+if state.ground.state == .onGround {
+    velocity = Vec3(x: x + state.ground.velocity.x, y: state.ground.velocity.y, z: z + state.ground.velocity.z)
+}
+velocity.y += try world.gravity().y * deltaTime
+try player.setLinearVelocity(velocity: velocity)
+try player.extendedUpdate(deltaTime: deltaTime)
+try world.step(deltaTime: deltaTime)
+```
+
+- Put the origin of the shape at the feet: `Shape.moved` with the capsule moved up. Otherwise `support_height` and the steps are hard to understand.
+- `update` does not change the velocity, also when the character hits a wall or the floor. So set it before each update, with the gravity.
+- `inner_body_layer` gives a `CharacterVirtual` a body, so that rays, sensors and other bodies find it.
+- The body of a character is removed with the last reference to the character. `remove_body` and `destroy_body` refuse it. When the last reference goes in a contact listener, the body stays in the world as a normal one.
+- A character keeps its `World`. For equal runs, make and update the characters in the same order. `state_hash` of the world does not have a `CharacterVirtual`, which has its own.
+- There is no listener for the contacts of a character: `contacts` gives them after the update. It is also not possible yet to change `up`, or to ignore some bodies.
 
 ## Events
 
