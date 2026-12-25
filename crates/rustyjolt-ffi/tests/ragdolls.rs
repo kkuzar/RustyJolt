@@ -73,6 +73,9 @@ fn ragdoll(i: u32) -> RagdollSettings {
             part.body.collision_group = Some(CollisionGroup { filter: filter.clone(), group: 7, sub_group });
         }
     }
+    if i == 2 {
+        parts[0].body.motion_type = MotionType::Kinematic;
+    }
     RagdollSettings { parts, group: [0, 1, 2, 2][i as usize], is_stabilized: i != 1 }
 }
 
@@ -115,7 +118,7 @@ fn same_hash_as_the_engine() {
 fn motors_reach_the_pose() {
     let world = floor(1);
     world.set_gravity(Vec3::default()).unwrap();
-    let ids = world.create_ragdoll(ragdoll(0), true).unwrap();
+    let ids = world.create_ragdoll(ragdoll(3), true).unwrap();
     assert_eq!(ids.iter().map(|part| part.joint.is_some()).collect::<Vec<_>>(), [vec![false], vec![true; 8]].concat());
     world.drive_to_pose(pose(&ids)).unwrap();
     run(&world, 240);

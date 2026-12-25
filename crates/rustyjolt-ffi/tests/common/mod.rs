@@ -56,6 +56,12 @@ pub fn settings(shape: Arc<Shape>, motion_type: MotionType, position: RVec3) -> 
         allow_sleeping: true,
         user_data: 0,
         collision_group: None,
+        mass: None,
+        linear_damping: 0.05,
+        angular_damping: 0.05,
+        freedom: Freedom::default(),
+        linear_cast: false,
+        enhanced_internal_edge_removal: false,
     }
 }
 

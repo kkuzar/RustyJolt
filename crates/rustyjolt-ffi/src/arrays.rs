@@ -17,36 +17,41 @@ pub fn position_size() -> Result<u32> {
 }
 
 /// Reads the numbers of an array.
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
     /// Reads all entries, which have an ID and `size` more bytes.
     fn entries<T>(bytes: &[u8], size: usize, read: impl Fn(&mut Reader) -> Result<T>) -> Result<Vec<(u64, T)>> {
-        let size = 8 + size;
-        check(bytes.len().is_multiple_of(size), &format!("the length is not a multiple of {size}"))?;
-        let entry = |bytes| {
-            let mut reader = Reader(bytes);
-            Ok((u64::from_le_bytes(reader.take()), read(&mut reader)?))
-        };
-        bytes.chunks_exact(size).map(entry).collect()
+        Self::rows(bytes, 8 + size, |reader| Ok((u64::from_le_bytes(reader.take()), read(reader)?)))
     }
 
-    fn take<const N: usize>(&mut self) -> [u8; N] {
+    /// Reads all entries, which have `size` bytes.
+    pub fn rows<T>(bytes: &[u8], size: usize, read: impl Fn(&mut Reader) -> Result<T>) -> Result<Vec<T>> {
+        check(bytes.len().is_multiple_of(size), &format!("the length is not a multiple of {size}"))?;
+        bytes.chunks_exact(size).map(|bytes| read(&mut Reader(bytes))).collect()
+    }
+
+    pub fn take<const N: usize>(&mut self) -> [u8; N] {
         let (bytes, rest) = self.0.split_first_chunk().expect("`entries` checked the length");
         self.0 = rest;
         *bytes
     }
 
-    fn vec3(&mut self) -> Vec3 {
+    pub fn vec3(&mut self) -> Vec3 {
         let [x, y, z] = [(); 3].map(|_| f32::from_le_bytes(self.take()));
         Vec3 { x, y, z }
     }
 
+    pub fn position(&mut self) -> RVec3 {
+        let [x, y, z] = [(); 3].map(|_| Real::from_le_bytes(self.take()));
+        math::RVec3::new(x, y, z).into()
+    }
+
     /// A position and a rotation.
     fn transform(&mut self) -> Result<(math::RVec3, math::Quat)> {
-        let [rx, ry, rz] = [(); 3].map(|_| Real::from_le_bytes(self.take()));
+        let position = self.position();
         let [x, y, z, w] = [(); 4].map(|_| f32::from_le_bytes(self.take()));
-        Ok((RVec3::from(math::RVec3::new(rx, ry, rz)).checked("position")?, Quat { x, y, z, w }.checked()?))
+        Ok((position.checked("position")?, Quat { x, y, z, w }.checked()?))
     }
 }
 

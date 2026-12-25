@@ -6,7 +6,8 @@
 
 use rustyjolt::math;
 use rustyjolt::physics::{
-    self as jolt, BoxShape, CapsuleShape, CreateBodyError, EMotionType, GroupFilterTable, ShapeError, SphereShape,
+    self as jolt, BoxShape, CapsuleShape, CreateBodyError, EAllowedDOFs, EMotionType, GroupFilterTable, ShapeError,
+    SphereShape,
 };
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -22,13 +23,16 @@ const MAX_POSITION: f64 = 1.0e12;
 pub(crate) const MAX_SPEED: f64 = 1.0e5;
 /// For friction, restitution and the gravity factor.
 pub(crate) const MAX_FACTOR: f32 = 10.0;
+pub(crate) const MAX_DAMPING: f32 = 1000.0;
 /// For the mass of a dynamic body (kg).
 pub(crate) const MAX_MASS: f32 = 1.0e9;
+/// A sphere with the smallest radius has a bit more.
+pub(crate) const MIN_MASS: f32 = 4.0e-9;
 /// For the moments of inertia of a dynamic body. The error of an `f32` (1e-7) times this ratio must stay below 1, or the
 /// solver gets a negative mass.
 pub(crate) const MAX_INERTIA_RATIO: f32 = 2.0e6;
 /// For radii and half extents (m).
-const SIZES: RangeInclusive<f32> = 1.0e-4..=1.0e5;
+pub(crate) const SIZES: RangeInclusive<f32> = 1.0e-4..=1.0e5;
 
 /// What went wrong.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
@@ -49,7 +53,7 @@ pub enum JoltError {
         /// The bits of `EPhysicsUpdateError`: 1 and 4 for the contacts, 2 for the pairs of bodies.
         flags: u32,
     },
-    /// A contact listener used a `World`.
+    /// A contact listener used a `World` or a character, or another thread uses the character now.
     Busy,
     /// The step is done, but the contact listener gave an error.
     Callback {
@@ -106,12 +110,19 @@ pub(crate) fn check(is_valid: bool, text: &str) -> Result<()> {
 
 /// NaN is not in a range.
 pub(crate) fn check_range(value: f32, range: RangeInclusive<f32>, name: &str) -> Result<f32> {
-    check(range.contains(&value), &format!("{name} is not from {:e} to {:e}", range.start(), range.end()))?;
-    Ok(value)
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(invalid(format!("{name} is not from {:e} to {:e}", range.start(), range.end())))
+    }
 }
 
 fn check_max(values: &[f64], max: f64, name: &str) -> Result<()> {
-    check(values.iter().all(|v| v.abs() <= max), &format!("{name}: a number is not finite or above {max:e}"))
+    if values.iter().all(|v| v.abs() <= max) {
+        Ok(())
+    } else {
+        Err(invalid(format!("{name}: a number is not finite or above {max:e}")))
+    }
 }
 
 /// A vector.
@@ -307,13 +318,46 @@ impl CollisionGroup {
     }
 }
 
+/// The axes of the world on which a dynamic or kinematic body can move and turn. At least one of the first three is free: to turn a body
+/// around a fixed point, use a constraint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+#[allow(missing_docs)]
+pub struct Freedom {
+    #[uniffi(default = true)]
+    pub move_x: bool,
+    #[uniffi(default = true)]
+    pub move_y: bool,
+    #[uniffi(default = true)]
+    pub move_z: bool,
+    #[uniffi(default = true)]
+    pub turn_x: bool,
+    #[uniffi(default = true)]
+    pub turn_y: bool,
+    #[uniffi(default = true)]
+    pub turn_z: bool,
+}
+
+impl Default for Freedom {
+    fn default() -> Self {
+        Self { move_x: true, move_y: true, move_z: true, turn_x: true, turn_y: true, turn_z: true }
+    }
+}
+
+impl Freedom {
+    pub(crate) fn checked(self) -> Result<EAllowedDOFs> {
+        // A body that can only turn gets a velocity of NaN from a character, as in C++
+        check(self.move_x || self.move_y || self.move_z, "freedom: the body cannot move on any axis")?;
+        let axes = [self.move_x, self.move_y, self.move_z, self.turn_x, self.turn_y, self.turn_z];
+        Ok(EAllowedDOFs(axes.into_iter().rev().fold(0, |bits, is_free| bits << 1 | u8::from(is_free))))
+    }
+}
+
 /// The arguments of [`World::create_body`].
 #[derive(Clone, uniffi::Record)]
 pub struct BodySettings {
     /// Many bodies can have the same shape.
     pub shape: Arc<Shape>,
-    /// How it moves. A dynamic body has a mass of at most 1e9 kg (the density is 1000 kg/m³) and
-    /// is less than about 1000 times longer than thick.
+    /// How it moves. A dynamic body is less than about 1000 times longer than thick.
     pub motion_type: MotionType,
     /// The index in [`WorldSettings::broad_phase_layers`].
     pub object_layer: u16,
@@ -350,6 +394,28 @@ pub struct BodySettings {
     /// Without it, only the object layers decide with which bodies it collides.
     #[uniffi(default)]
     pub collision_group: Option<CollisionGroup>,
+    /// The mass of a dynamic body, from 4e-9 to 1e9 kg. Without it the density is 1000 kg/m³. The shape gives the moments of
+    /// inertia for this mass.
+    #[uniffi(default = None)]
+    pub mass: Option<f32>,
+    /// The part of the velocity that a body loses in a second, for example by the air: from 0 to 1000, where a step can take
+    /// all of it.
+    #[uniffi(default = 0.05)]
+    pub linear_damping: f32,
+    /// The same for the angular velocity.
+    #[uniffi(default = 0.05)]
+    pub angular_damping: f32,
+    /// The axes on which a dynamic or kinematic body can move and turn, for example for a game in 2D.
+    #[uniffi(default)]
+    pub freedom: Freedom,
+    /// For small and fast dynamic bodies, such as a bullet: finds what is on the way of the body in a step, so that it does not
+    /// go through a thin wall. It costs time, and other fast bodies do not need it. Not for a shape with a tip (a cone) or a
+    /// negative scale. It does not find sensors on its way, and does nothing for a body that is a sensor.
+    #[uniffi(default = false)]
+    pub linear_cast: bool,
+    /// Removes wrong contacts with the inner edges of a mesh, so that a body slides over it without bumps. It costs time.
+    #[uniffi(default = false)]
+    pub enhanced_internal_edge_removal: bool,
 }
 
 /// A copy of what a body is doing.

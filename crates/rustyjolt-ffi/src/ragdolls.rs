@@ -5,10 +5,11 @@
 //! Ragdolls: bodies with a constraint to their parent, all created in one call.
 
 use crate::constraints::{ConstraintKind, ConstraintSettings};
+use crate::shapes::check_shape;
 use crate::types::*;
 use crate::world::{NewBody, World};
 use rustyjolt::physics as jolt;
-use rustyjolt::physics::EMotorState;
+use rustyjolt::physics::{EMotionType, EMotorState, EOverrideMassProperties};
 use std::any::Any;
 use std::sync::Arc;
 
@@ -79,7 +80,14 @@ impl World {
         let bodies = settings.parts.iter().map(|part| self.check_body(part.body.clone()));
         let mut bodies = bodies.collect::<Result<Vec<_>>>()?;
 
-        let parts = bodies.iter().map(|(body, _)| jolt::Part { body: body.clone(), to_parent: None });
+        let parts = bodies.iter().map(|(body, _)| {
+            let mut body = body.clone();
+            // `check_shape` gave a kinematic body 1 kg, but its neighbors get a part of its real mass
+            if body.motion_type == EMotionType::Kinematic && body.get_shape().is_ok_and(|s| !s.must_be_static()) {
+                body.override_mass_properties = EOverrideMassProperties::CalculateMassAndInertia;
+            }
+            jolt::Part { body, to_parent: None }
+        });
         let mut ragdoll = jolt::RagdollSettings::default();
         ragdoll.parts = parts.collect();
         ragdoll.skeleton = Some(Arc::new(skeleton));
@@ -99,9 +107,7 @@ impl World {
             if !has_groups {
                 body.collision_group.group_id = settings.group;
             }
-            if body.has_mass_properties() {
-                check_range(body.get_mass_properties()?.mass, 0.0..=MAX_MASS, "the mass of a part")?;
-            }
+            check_shape(body)?;
         }
         Ok((bodies, priorities))
     }

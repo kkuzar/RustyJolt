@@ -42,6 +42,9 @@ private func makeRagdoll(_ i: Int) throws -> RagdollSettings {
             parts[i].body.collisionGroup = CollisionGroup(filter: filter, group: 7, subGroup: UInt32(i))
         }
     }
+    if i == 2 {
+        parts[0].body.motionType = .kinematic
+    }
     return RagdollSettings(parts: parts, group: [0, 1, 2, 2][i], isStabilized: i != 1)
 }
 

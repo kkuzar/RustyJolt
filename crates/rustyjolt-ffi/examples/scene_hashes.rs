@@ -11,7 +11,8 @@ use rustyjolt::physics::*;
 use rustyjolt::stream::{LinearCurve, LinearCurvePoint};
 use std::sync::Arc;
 
-fn world(floor_size: f32) -> PhysicsSystem {
+/// A world with a floor of `floor_size`.
+pub fn world(floor_size: f32) -> PhysicsSystem {
     let (still, moving) = (ObjectLayer(0), ObjectLayer(1));
     let mut layers = BroadPhaseLayerInterfaceTable::new(2, 2);
     layers.map_object_to_broad_phase_layer(moving, BroadPhaseLayer(1));
@@ -36,7 +37,8 @@ fn world(floor_size: f32) -> PhysicsSystem {
     system
 }
 
-fn add(system: &PhysicsSystem, shape: &Shape, position: RVec3) -> BodyID {
+/// Adds a dynamic body.
+pub fn add(system: &PhysicsSystem, shape: &Shape, position: RVec3) -> BodyID {
     let body =
         BodyCreationSettings::new(shape.clone(), position, Quat::identity(), EMotionType::Dynamic, ObjectLayer(1));
     system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap()
@@ -243,9 +245,15 @@ fn constraints() -> PhysicsSystem {
 /// A car, a motorcycle and a tank that drive in curves, the tank backwards.
 fn vehicles() -> PhysicsSystem {
     let system = world(200.0);
-    let drive = |half_extent: Vec3, x: f32, settings: VehicleConstraintSettings, tester| {
+    let drive = |half_extent: Vec3, mass: f32, x: f32, settings: VehicleConstraintSettings, tester| {
         let shape = BoxShape::new(half_extent, 0.05, None).unwrap().into();
-        let id = add(&system, &shape, RVec3::new(x as _, 1.0, 0.0));
+        let shape = OffsetCenterOfMassShape::new(shape, Vec3::new(0.0, -0.125, 0.0)).unwrap();
+        let position = RVec3::new(x as _, 1.0, 0.0);
+        let mut body =
+            BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Dynamic, ObjectLayer(1));
+        body.override_mass_properties = EOverrideMassProperties::CalculateInertia;
+        body.mass_properties_override.mass = mass;
+        let id = system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap();
         let lock = system.get_body_lock_interface().read(id).unwrap();
         let mut vehicle = VehicleConstraint::new(lock.body(), &settings).unwrap();
         drop(lock);
@@ -325,7 +333,7 @@ fn vehicles() -> PhysicsSystem {
         ..Default::default()
     };
     let tester = Arc::new(VehicleCollisionTesterCastCylinder::new(layer, 0.1).unwrap());
-    let car = drive(Vec3::new(0.75, 0.25, 2.0), 0.0, car, tester);
+    let car = drive(Vec3::new(0.75, 0.25, 2.0), 1500.0, 0.0, car, tester);
 
     let motorcycle = VehicleConstraintSettings {
         wheels: vec![wheel(0.0, 0.75, 0.5), wheel(0.0, -0.75, 0.0)],
@@ -340,7 +348,7 @@ fn vehicles() -> PhysicsSystem {
         ..Default::default()
     };
     let tester = Arc::new(VehicleCollisionTesterCastSphere::new(layer, 0.05, up, slope).unwrap());
-    let motorcycle = drive(Vec3::new(0.25, 0.3, 0.5), 20.0, motorcycle, tester);
+    let motorcycle = drive(Vec3::new(0.25, 0.3, 0.5), 240.0, 20.0, motorcycle, tester);
 
     let wheels = [1.0, -1.0].into_iter().flat_map(|x| [1.5, 0.5, -0.5, -1.5].map(|z| base(x, z)));
     let wheels = wheels.map(|base| -> Option<Arc<dyn WheelSettings>> {
@@ -363,7 +371,7 @@ fn vehicles() -> PhysicsSystem {
         ..Default::default()
     };
     let tester = Arc::new(VehicleCollisionTesterRay::new(layer, up, slope));
-    let tank = drive(Vec3::new(0.75, 0.25, 2.0), -20.0, tank, tester);
+    let tank = drive(Vec3::new(0.75, 0.25, 2.0), 4000.0, -20.0, tank, tester);
 
     let start = |id, f: fn(&mut VehicleConstraint)| system.with_constraint_as(id, f).unwrap();
     start(car, |car| {
@@ -382,7 +390,8 @@ fn vehicles() -> PhysicsSystem {
 type RagdollRow = (i32, Vec3, [f32; 2], [f32; 2], Vec3);
 
 /// Four ragdolls that fall on the floor, always two of them in contact. The motors of two bend their knees. The first has
-/// its own collision groups, in which the hips and the chest collide, the second is not stabilized, and the last two have one group, so they do not collide.
+/// its own collision groups, in which the hips and the chest collide, the second is not stabilized, and the last two have
+/// one group, so they do not collide.
 fn ragdolls() -> PhysicsSystem {
     let system = world(100.0);
     let (x, y) = (Vec3::axis_x(), Vec3::axis_y());
@@ -455,6 +464,10 @@ fn ragdolls() -> PhysicsSystem {
                 part.body.collision_group =
                     CollisionGroup { group_filter: Some(filter.clone()), group_id: 7, sub_group_id: i as u32 };
             }
+            // It moves its neighbors, which `stabilize` gives a part of its mass
+            if ragdoll == 2 && i == 0 {
+                part.body.motion_type = EMotionType::Kinematic;
+            }
             part
         };
         let parts = parts.iter().enumerate().map(part).collect();
@@ -507,23 +520,23 @@ fn state_hash(system: &PhysicsSystem) -> u64 {
     hash_bytes(state.get_data(), 0xcbf2_9ce4_8422_2325)
 }
 
-/// The hash of the constraints after 100 steps, 10 steps of `delta_time` in which all sleep, and 100 steps.
-pub fn hash_after_sleep(delta_time: f32) -> u64 {
+/// The hash of the constraints after 100 steps, 10 steps in which all sleep, and 100 steps.
+pub fn hash_after_sleep() -> u64 {
     let pool = JobSystemThreadPool::new(Some(0)).unwrap();
     let system = constraints();
     system.optimize_broad_phase().unwrap();
-    let update = |delta_time, num_steps| {
+    let update = |num_steps| {
         for _ in 0..num_steps {
-            assert_eq!(system.update(delta_time, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
+            assert_eq!(system.update(1.0 / 60.0, 1, &pool.job_system()), EPhysicsUpdateError::NONE);
         }
     };
-    update(1.0 / 60.0, 100);
+    update(100);
     let mut ids = system.get_active_bodies(EBodyType::RigidBody);
     rustyjolt::core::quick_sort(&mut ids, |a, b| a < b);
     ids.iter().for_each(|&id| system.get_body_interface().deactivate_body(id));
-    update(delta_time, 10);
+    update(10);
     ids.iter().for_each(|&id| system.get_body_interface().activate_body(id));
-    update(1.0 / 60.0, 100);
+    update(100);
     state_hash(&system)
 }
 

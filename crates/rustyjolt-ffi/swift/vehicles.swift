@@ -49,8 +49,12 @@ private func track(_ first: UInt32) -> TrackSettings {
 private func makeVehicles(numThreads: UInt32) throws -> (World, [UInt64], [UInt64]) {
     let world = try makeWorld(numThreads: numThreads, floorSize: 200)
     let large = Vec3(x: 0.75, y: 0.25, z: 2)
-    let bodies = try [(large, 0.0), (Vec3(x: 0.25, y: 0.3, z: 0.5), 20), (large, -20)].map { size, x in
-        try add(world, Shape.box(halfExtent: size), RVec3(x: x, y: 1))
+    let bodies = try [(large, Float(1500), 0.0), (Vec3(x: 0.25, y: 0.3, z: 0.5), 240, 20), (large, 4000, -20)].map { size, mass, x in
+        let id = try world.createBody(settings: BodySettings(
+            shape: Shape.offsetCenterOfMass(shape: Shape.box(halfExtent: size), offset: Vec3(y: -0.125)),
+            motionType: .dynamic, objectLayer: 1, position: RVec3(x: x, y: 1), mass: mass))
+        try world.addBody(id: id)
+        return id
     }
     let car = VehicleSettings(
         body: bodies[0],
