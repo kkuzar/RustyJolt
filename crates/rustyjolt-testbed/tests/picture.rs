@@ -9,7 +9,7 @@
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use rustyjolt_core::JobSystemThreadPool;
-use rustyjolt_debug::DebugRenderer;
+use rustyjolt_debug::{CastShadow, DebugRenderer};
 use rustyjolt_math::{Color, RVec3, Vec3, tan};
 use rustyjolt_physics::*;
 use rustyjolt_samples::{CameraState, Keyboard, Runner};
@@ -270,4 +270,45 @@ fn lines_of_a_sample() {
         assert!(green > 50, "{green}");
         assert_eq!(scene.step(), EPhysicsUpdateError::NONE);
     }
+}
+
+/// The first line of a text starts at its position, and a triangle in front of it does not hide it.
+#[test]
+fn texts() {
+    let (pixels, place) = look(|renderer, center| {
+        renderer.draw_text_3d(center + Vec3::new(-1.0, 2.0, 0.0), "Fg\n é", Color::YELLOW, 2.0);
+        let [a, b, c] = [(-9.0, -9.0), (9.0, -9.0), (0.0, 9.0)].map(|(x, y)| center + Vec3::new(x, y, 1.0));
+        renderer.draw_triangle([a, b, c], Color::BLUE, CastShadow::Off);
+    });
+    // The font has no accents
+    let expected = [
+        "#####.......",
+        "#...........",
+        "#......####.",
+        "####..#...#.",
+        "#.....#...#.",
+        "#......####.",
+        "#.........#.",
+        ".......###..",
+        ".......###..",
+        "......#...#.",
+        "..........#.",
+        ".........#..",
+        "........#...",
+        "............",
+        "........#...",
+        "............",
+    ];
+    for (i, line) in expected.into_iter().enumerate() {
+        for (j, dot) in line.bytes().enumerate() {
+            let (x, y) = place(-1.0 + 0.2 * (j as f32 + 0.5), 2.0 - 0.25 * (i as f32 + 0.5));
+            let pixel = &pixels[4 * (y as usize * SIZE.width as usize + x as usize)..][..3];
+            assert_eq!(*pixel == [255, 255, 0], dot == b'#', "{i} {j} {pixel:?}");
+        }
+    }
+    let count = drawn_pixels(&pixels).iter().filter(|(.., color)| *color == [255, 255, 0]).count();
+    let ((x1, y1), (x2, y2)) = (place(0.0, 0.0), place(0.2, -0.25));
+    let dots = expected.concat().bytes().filter(|dot| *dot == b'#').count();
+    let area = dots as f32 * (x2 - x1) * (y2 - y1);
+    assert!((count as f32 / area - 1.0).abs() < 0.1, "{count} {area}");
 }

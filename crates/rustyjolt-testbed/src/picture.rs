@@ -19,6 +19,22 @@ const CONSTANTS: [u64; 2] = [256, 32];
 /// The color where nothing is.
 pub const BACKGROUND: [f64; 3] = [0.098, 0.098, 0.439];
 
+/// The characters from the space to `~`. 8 lines have 16 characters, each with 5 dots in a line and 1 dot of space.
+const FONT: &[u8; 48 * 96] = include_bytes!("font.txt");
+
+/// The left upper corners of the dots of a text, where a line has the height 1 and a dot `DOT`.
+fn dots(text: &str) -> impl Iterator<Item = [f32; 2]> {
+    let chars = text.lines().enumerate().flat_map(|(line, text)| text.chars().enumerate().map(move |c| (line, c)));
+    chars.flat_map(|(line, (column, c))| {
+        let glyph = if (' '..='~').contains(&c) { c } else { '?' } as usize - 32;
+        let dots = (0..8).flat_map(|y| (0..5).map(move |x| (x, y)));
+        dots.filter(move |(x, y)| FONT[96 * (glyph / 16 * 8 + y) + glyph % 16 * 6 + x] == b'#')
+            .map(move |(x, y)| [(6 * column + x) as f32 * DOT[0], (8 * line + y) as f32 * -DOT[1]])
+    })
+}
+
+const DOT: [f32; 2] = [0.1, 0.125];
+
 /// How a group of triangles is drawn.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -40,6 +56,7 @@ pub struct Picture {
     /// The commands for `device`.
     pub queue: Queue,
     lines: RenderPipeline,
+    texts: RenderPipeline,
     triangles: [TrianglePipelines; 3],
     constants: Buffer,
     constants_group: BindGroup,
@@ -152,7 +169,7 @@ impl Picture {
         let depth_vertex = shader!("TriangleDepthVertexShader");
 
         let color = [Some(format.into())];
-        let pipeline = |vertex, buffers: &[_], pixel: Option<&ShaderModule>, primitive| {
+        let pipeline = |vertex, buffers: &[_], pixel: Option<&ShaderModule>, primitive, depth_compare| {
             let groups = [Some(&constants_layout), Some(&shadow_layout)];
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
                 bind_group_layouts: if pixel.is_some() { &groups } else { &groups[..1] },
@@ -171,7 +188,7 @@ impl Picture {
                 depth_stencil: Some(DepthStencilState {
                     format: DEPTH,
                     depth_write_enabled: Some(true),
-                    depth_compare: Some(CompareFunction::GreaterEqual),
+                    depth_compare: Some(depth_compare),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -190,13 +207,14 @@ impl Picture {
         let line_attributes = vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
         let line_buffer =
             VertexBufferLayout { array_stride: 16, step_mode: VertexStepMode::Vertex, attributes: &line_attributes };
-        let topology = PrimitiveTopology::LineList;
-        let lines = pipeline(
-            &line_vertex,
-            &[Some(line_buffer)],
-            Some(&line_pixel),
-            PrimitiveState { topology, ..Default::default() },
-        );
+        let [lines, texts] = [
+            (PrimitiveTopology::LineList, CompareFunction::GreaterEqual),
+            (PrimitiveTopology::TriangleList, CompareFunction::Always), // Nothing hides a text
+        ]
+        .map(|(topology, depth_compare)| {
+            let primitive = PrimitiveState { topology, ..Default::default() };
+            pipeline(&line_vertex, &[Some(line_buffer.clone())], Some(&line_pixel), primitive, depth_compare)
+        });
 
         let vertex = vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4];
         let instance = vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
@@ -215,11 +233,28 @@ impl Picture {
             let primitive = PrimitiveState { cull_mode, polygon_mode, ..Default::default() };
             let shadow = PrimitiveState { cull_mode: shadow_cull_mode, ..primitive };
             TrianglePipelines {
-                shadow: pipeline(&depth_vertex, &triangle_buffers, None, shadow),
-                picture: pipeline(&triangle_vertex, &triangle_buffers, Some(&triangle_pixel), primitive),
+                shadow: pipeline(&depth_vertex, &triangle_buffers, None, shadow, CompareFunction::GreaterEqual),
+                picture: pipeline(
+                    &triangle_vertex,
+                    &triangle_buffers,
+                    Some(&triangle_pixel),
+                    primitive,
+                    CompareFunction::GreaterEqual,
+                ),
             }
         });
-        Ok(Self { device, queue, lines, triangles, constants, constants_group, shadow_map, shadow_group, depth: None })
+        Ok(Self {
+            device,
+            queue,
+            lines,
+            texts,
+            triangles,
+            constants,
+            constants_group,
+            shadow_map,
+            shadow_group,
+            depth: None,
+        })
     }
 
     /// Draws `drawing` as `camera` sees it. The light looks at `center`, from a distance that grows with `world_scale`.
@@ -289,10 +324,23 @@ impl Picture {
             }
         };
         let mut lines = Vec::new();
+        let corner = |bytes: &mut Vec<u8>, position, color: Color| {
+            push(bytes, vec3(position));
+            bytes.extend(color.get_u32().to_le_bytes());
+        };
         for (ends, color) in &frame.lines {
-            for end in ends {
-                push(&mut lines, vec3(relative(*end)));
-                lines.extend(color.get_u32().to_le_bytes());
+            ends.iter().for_each(|end| corner(&mut lines, relative(*end), *color));
+        }
+        // A text faces the camera
+        let right = camera.forward.cross(camera.up).normalized();
+        let up = right.cross(camera.forward);
+        let mut texts = Vec::new();
+        for (position, text, color, height) in &frame.texts {
+            for [x, y] in dots(text) {
+                for [i, j] in [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
+                    let offset = (x + i * DOT[0]) * right + (y - j * DOT[1]) * up;
+                    corner(&mut texts, relative(*position) + *height * offset, *color);
+                }
             }
         }
 
@@ -323,10 +371,12 @@ impl Picture {
         pass.set_bind_group(0, &self.constants_group, &[]);
         pass.set_bind_group(1, &self.shadow_group, &[]);
         draw_triangles(&mut pass, |pipelines| &pipelines.picture);
-        if !lines.is_empty() {
-            pass.set_pipeline(&self.lines);
-            pass.set_vertex_buffer(0, vertex_buffer(&lines).slice(..));
-            pass.draw(0..(lines.len() / 16) as u32, 0..1);
+        for (pipeline, vertices) in [(&self.lines, lines), (&self.texts, texts)] {
+            if !vertices.is_empty() {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, vertex_buffer(&vertices).slice(..));
+                pass.draw(0..(vertices.len() / 16) as u32, 0..1);
+            }
         }
         drop(pass);
         self.queue.submit([encoder.finish()]);
