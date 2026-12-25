@@ -1,6 +1,6 @@
 # rustyjolt-ffi
 
-The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Swift, and Kotlin on the JVM, are tested. Kotlin is experimental, and on Android it is not tested yet.
+The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Swift, and Kotlin on the JVM, are tested. Kotlin is experimental. On Android it is tested in an emulator with x86-64, not on an arm64 device.
 
 It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Hair is not there yet.
 
@@ -321,6 +321,20 @@ World(settings).use { world ->
 - A call costs about 10 µs: 1000 `bodyState` take 9 ms, and `activeBodyEntries` for 1000 bodies 0.3 ms. So use the arrays.
 - Without `arrays.kt`: an array that you give is a direct `ByteBuffer`, little endian, with its position at 0. With another position UniFFI 0.32 reads the wrong bytes. Call `Reference.reachabilityFence(buffer)` after the function, or the garbage collector can free the buffer too early. An array that you get is a `ByteArray`.
 - A contact listener can throw an `Exception`, which gives `JoltException.Callback`. It must not throw an `Error`, such as that of `TODO()`: UniFFI does not catch it, and then `validate` refuses the contact without an error of `step`. After one in `adjust`, `step` gives an error that does not name it.
+
+### Android
+
+[android/build.sh](android/build.sh) writes an AAR for `arm64-v8a` and `x86_64` into `target/android/maven`, with the library, `rustyjolt.kt`, `arrays.kt` and the rules for R8. Nothing is published. It needs Linux with the Android SDK and NDK. In the project of your app:
+
+```kotlin
+// settings.gradle.kts, in dependencyResolutionManagement
+repositories { google(); mavenCentral(); maven("<RustyJolt>/target/android/maven") }
+// build.gradle.kts of the app
+dependencies { implementation("rustyjolt:rustyjolt:0.0.0") }
+```
+
+- The lowest version is Android 9 (API 28), because older ones do not have `Reference.reachabilityFence`.
+- [android/test.sh](android/test.sh) runs the scenes of `kotlin/main.kt` in an app with this AAR and compares their hashes with Rust.
 
 ## `unsafe`
 
