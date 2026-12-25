@@ -12,8 +12,39 @@ use rustyjolt_physics::*;
 use std::io::Result;
 use std::sync::Arc;
 
-/// The time of a frame.
+/// The time of a frame, if [`WorldSettings::update_frequency`] does not change it.
 pub const DELTA_TIME: f32 = 1.0 / 60.0;
+
+/// What the menu "Physics Settings" of C++ changes, for all samples.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldSettings {
+    /// The settings of the world.
+    pub physics: PhysicsSettings,
+    /// The gravity.
+    pub gravity: Vec3,
+    /// The number of frames in a second.
+    pub update_frequency: f32,
+    /// The number of collision steps in a frame.
+    pub collision_steps: u32,
+}
+
+impl Default for WorldSettings {
+    fn default() -> Self {
+        Self {
+            physics: PhysicsSettings::default(),
+            gravity: Vec3::new(0.0, -9.81, 0.0),
+            update_frequency: 60.0,
+            collision_steps: 1,
+        }
+    }
+}
+
+impl WorldSettings {
+    /// The time of a frame.
+    pub fn delta_time(&self) -> f32 {
+        1.0 / self.update_frequency
+    }
+}
 
 /// Runs a sample as `SamplesApp` does, frame by frame.
 ///
@@ -25,6 +56,7 @@ pub struct Runner {
     pub draw_switches: DrawSwitches,
     /// How the samples of rigs draw a pose. `restart` keeps it.
     pub pose_draw_settings: SkeletonPoseDrawSettings,
+    world: WorldSettings,
     create: Create,
     // Before the world, so that it is dropped first
     sample: Box<dyn Sample>,
@@ -38,13 +70,24 @@ impl Runner {
         jobs: Arc<dyn JobSystem>,
         renderer: Arc<dyn DebugRenderer>,
     ) -> std::result::Result<Self, Error> {
-        Self::with_settings(create, jobs, renderer, &[])
+        Self::with_world(create, jobs, renderer, WorldSettings::default())
+    }
+
+    /// As `new`, with other settings for the world. `restart` keeps them.
+    pub fn with_world(
+        create: Create,
+        jobs: Arc<dyn JobSystem>,
+        renderer: Arc<dyn DebugRenderer>,
+        world: WorldSettings,
+    ) -> std::result::Result<Self, Error> {
+        Self::with_settings(create, jobs, renderer, world, &[])
     }
 
     fn with_settings(
         create: Create,
         jobs: Arc<dyn JobSystem>,
         renderer: Arc<dyn DebugRenderer>,
+        world: WorldSettings,
         values: &[(String, f64)],
     ) -> std::result::Result<Self, Error> {
         CharacterID::set_next_character_id(1);
@@ -63,10 +106,12 @@ impl Runner {
             camera: CameraState::default(),
             draw_switches: DrawSwitches::default(),
             pose_draw_settings: SkeletonPoseDrawSettings::default(),
+            world,
             create,
             sample: create(),
             context,
         };
+        runner.set_world(world);
         let (sample, context) = (&mut runner.sample, &mut runner.context);
         let mut settings = sample.settings();
         for (i, setting) in settings.iter().enumerate() {
@@ -96,11 +141,24 @@ impl Runner {
         let values: Vec<_> =
             self.sample.settings().into_iter().filter_map(|s| Some((s.name, s.value.get()?))).collect();
         let (draw_switches, pose_draw_settings) = (self.draw_switches, self.pose_draw_settings);
-        let (create, jobs, renderer) = (self.create, self.context.jobs.clone(), self.context.renderer.clone());
+        let (world, create, jobs, renderer) =
+            (self.world, self.create, self.context.jobs.clone(), self.context.renderer.clone());
         drop(self);
-        let mut runner = Self::with_settings(create, jobs, renderer, &values)?;
+        let mut runner = Self::with_settings(create, jobs, renderer, world, &values)?;
         (runner.draw_switches, runner.pose_draw_settings) = (draw_switches, pose_draw_settings);
         Ok(runner)
+    }
+
+    /// Changes the settings of the world.
+    pub fn set_world(&mut self, world: WorldSettings) {
+        self.context.system.set_physics_settings(world.physics);
+        self.context.system.set_gravity(world.gravity);
+        self.world = world;
+    }
+
+    /// Uses other threads from the next frame on.
+    pub fn set_jobs(&mut self, jobs: Arc<dyn JobSystem>) {
+        self.context.jobs = jobs;
     }
 
     /// The world.
@@ -132,16 +190,16 @@ impl Runner {
     /// Runs a frame. `draw_world` draws the bodies and the constraints before the update, after the keys. The renderer is
     /// not told about the end of the frame.
     pub fn step(&mut self, keyboard: Keyboard, draw_world: impl FnOnce(&SampleContext)) -> EPhysicsUpdateError {
-        let camera = self.world_camera();
+        let (camera, delta_time) = (self.world_camera(), self.world.delta_time());
         let (sample, context) = (&mut self.sample, &mut self.context);
-        sample.process_input(context, &InputParams { delta_time: DELTA_TIME, keyboard, camera });
+        sample.process_input(context, &InputParams { delta_time, keyboard, camera });
         draw_world(context);
         context.draw_body_labels();
         let (draw_switches, pose_draw_settings) = (self.draw_switches, self.pose_draw_settings);
-        let params = PreUpdateParams { delta_time: DELTA_TIME, camera, pose_draw_settings, draw_switches };
+        let params = PreUpdateParams { delta_time, camera, pose_draw_settings, draw_switches };
         sample.pre_physics_update(context, &params);
-        let error = context.system.update(DELTA_TIME, 1, &context.jobs);
-        sample.post_physics_update(context, DELTA_TIME);
+        let error = context.system.update(delta_time, self.world.collision_steps, &context.jobs);
+        sample.post_physics_update(context, delta_time);
         error
     }
 

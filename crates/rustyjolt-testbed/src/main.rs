@@ -10,7 +10,6 @@
 use egui_winit::State;
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::exp;
-use rustyjolt_samples::DELTA_TIME;
 use rustyjolt_testbed::{MenuPicture, Picture, Testbed, find_scene, look, turn};
 use std::error::Error;
 use std::sync::Arc;
@@ -142,7 +141,7 @@ impl ApplicationHandler for App {
         if !matches!(cause, StartCause::Init | StartCause::ResumeTimeReached { .. }) {
             return;
         }
-        self.next = Instant::now().max(self.next + Duration::from_secs_f32(DELTA_TIME));
+        self.next = Instant::now().max(self.next + Duration::from_secs_f32(self.testbed.delta_time()));
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next));
         self.grab();
         if let Some(view) = &self.view {
@@ -211,7 +210,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let name = std::env::args().nth(1).unwrap_or("HelloWorld".into());
     let entry = find_scene(&name).ok_or("unknown scene: use HelloWorld, Pyramid or the class of a sample")?;
     let pool = JobSystemThreadPool::new(None)?;
-    let testbed = Testbed::new(entry, pool.job_system()).map_err(|error| error.to_string())?;
+    let testbed = Testbed::new(entry, pool).map_err(|error| error.to_string())?;
     let next = Instant::now();
     let mut app = App { testbed, view: None, next, button: None, is_grabbed: false, result: Ok(()) };
     EventLoop::new()?.run_app(&mut app)?;

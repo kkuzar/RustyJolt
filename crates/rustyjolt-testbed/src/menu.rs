@@ -7,6 +7,7 @@
 use crate::{DrawOptions, Picture, Testbed};
 use egui::{Button, CollapsingHeader, ComboBox, FullOutput, Panel, ScrollArea, Slider, SliderClamping, Ui};
 use egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
+use rustyjolt_math::Vec3;
 use rustyjolt_physics::EShapeColor;
 use rustyjolt_physics::soft_body::ESoftBodyConstraintColor;
 use rustyjolt_samples::{CATEGORIES, Setting, Value};
@@ -24,7 +25,7 @@ impl MenuPicture {
     /// Draws what [`Testbed::menu`] made.
     pub fn draw(&mut self, picture: &Picture, target: &Texture, context: &egui::Context, mut output: FullOutput) {
         let (device, queue) = (&picture.device, &picture.queue);
-        let textures = std::mem::take(&mut output.textures_delta);
+        let mut textures = std::mem::take(&mut output.textures_delta);
         for (id, delta) in textures.set.iter().flat_map(|(id, deltas)| deltas.iter().map(move |delta| (id, delta))) {
             self.0.update_texture(device, queue, *id, delta);
         }
@@ -49,6 +50,7 @@ impl MenuPicture {
         commands.push(encoder.finish());
         queue.submit(commands);
         textures.free.iter().for_each(|id| self.0.free_texture(id));
+        textures.clear(); // Or its drop panics in a debug build
     }
 }
 
@@ -130,7 +132,27 @@ impl DrawOptions {
     }
 }
 
-/// Shows a setting of a sample, and says if the user changed it.
+fn setting<'a>(name: &str, value: Value<'a>) -> Setting<'a> {
+    Setting { name: name.into(), value, restart: false }
+}
+
+pub(crate) fn float<'a>(name: &str, value: &'a mut f32, min: f32, max: f32, step: f32) -> Setting<'a> {
+    setting(name, Value::Float { value, min, max, step })
+}
+
+pub(crate) fn int<'a>(name: &str, value: &'a mut i32, min: i32, max: i32) -> Setting<'a> {
+    setting(name, Value::Int { value, min, max })
+}
+
+pub(crate) fn check<'a>(name: &str, value: &'a mut bool) -> Setting<'a> {
+    setting(name, Value::Bool(value))
+}
+
+pub(crate) fn choice<'a>(name: &str, value: &'a mut usize, names: &'a [&'a str]) -> Setting<'a> {
+    setting(name, Value::Choice { value, names })
+}
+
+/// Shows a setting, and says if the user changed it.
 fn show_setting(ui: &mut Ui, Setting { name, value, .. }: Setting) -> bool {
     match value {
         Value::Float { value, min, max, step } => {
@@ -142,7 +164,7 @@ fn show_setting(ui: &mut Ui, Setting { name, value, .. }: Setting) -> bool {
         }
         Value::Bool(value) => ui.checkbox(value, name).changed(),
         Value::Choice { value, names } => {
-            ComboBox::from_label(name).show_index(ui, value, names.len(), |i| names[i]).changed()
+            ComboBox::from_label(name).height(400.0).show_index(ui, value, names.len(), |i| names[i]).changed()
         }
         Value::Button(value) => {
             let is_clicked = ui.button(name).clicked();
@@ -207,10 +229,63 @@ impl Testbed {
                     }
                 });
                 CollapsingHeader::new("Test Settings").default_open(true).show(ui, |ui| self.settings_menu(ui));
+                CollapsingHeader::new("Physics Settings").show(ui, |ui| self.physics_menu(ui));
                 CollapsingHeader::new("Drawing Options").show(ui, |ui| self.options.menu(ui));
+                for (name, settings) in [("Mouse Probe", self.probe.settings()), ("Shoot Object", self.shot.settings())] {
+                    CollapsingHeader::new(name).show(ui, |ui| {
+                        for setting in settings {
+                            show_setting(ui, setting);
+                        }
+                    });
+                }
                 ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.");
             });
         });
+    }
+
+    fn physics_menu(&mut self, ui: &mut Ui) {
+        let max_jobs = std::thread::available_parallelism().map_or(1, |n| n.get() as i32);
+        let mut jobs = self.pool.job_system().max_concurrency() as i32;
+        if show_setting(ui, int("Max Concurrent Jobs", &mut jobs, 1, max_jobs)) {
+            self.set_threads(jobs as usize - 1);
+        }
+
+        let mut world = self.world;
+        let physics = &mut world.physics;
+        let mut gravity = -world.gravity.get_y();
+        let mut collision_steps = world.collision_steps as i32;
+        let mut velocity_steps = physics.num_velocity_steps as i32;
+        let mut position_steps = physics.num_position_steps as i32;
+        let mut is_changed = false;
+        for setting in [
+            float("Gravity (m/s^2)", &mut gravity, 0.0, 20.0, 1.0),
+            float("Update Frequency (Hz)", &mut world.update_frequency, 7.5, 300.0, 2.5),
+            int("Num Collision Steps", &mut collision_steps, 1, 4),
+            int("Num Velocity Steps", &mut velocity_steps, 0, 30),
+            int("Num Position Steps", &mut position_steps, 0, 30),
+            float("Baumgarte Stabilization Factor", &mut physics.baumgarte, 0.01, 1.0, 0.05),
+            float("Speculative Contact Distance (m)", &mut physics.speculative_contact_distance, 0.0, 0.1, 0.005),
+            float("Penetration Slop (m)", &mut physics.penetration_slop, 0.0, 0.1, 0.005),
+            float("Linear Cast Threshold", &mut physics.linear_cast_threshold, 0.0, 1.0, 0.05),
+            float("Min Velocity For Restitution (m/s)", &mut physics.min_velocity_for_restitution, 0.0, 10.0, 0.1),
+            float("Time Before Sleep (s)", &mut physics.time_before_sleep, 0.1, 1.0, 0.1),
+            float("Point Velocity Sleep Threshold (m/s)", &mut physics.point_velocity_sleep_threshold, 0.01, 1.0, 0.01),
+            check("Constraint Warm Starting", &mut physics.constraint_warm_start),
+            check("Use Body Pair Contact Cache", &mut physics.use_body_pair_contact_cache),
+            check("Contact Manifold Reduction", &mut physics.use_manifold_reduction),
+            check("Use Large Island Splitter", &mut physics.use_large_island_splitter),
+            check("Allow Sleeping", &mut physics.allow_sleeping),
+            check("Check Active Triangle Edges", &mut physics.check_active_edges),
+        ] {
+            is_changed |= show_setting(ui, setting);
+        }
+        if is_changed {
+            world.gravity = Vec3::new(0.0, -gravity, 0.0);
+            world.collision_steps = collision_steps as u32;
+            physics.num_velocity_steps = velocity_steps as u32;
+            physics.num_position_steps = position_steps as u32;
+            self.set_world(world);
+        }
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
