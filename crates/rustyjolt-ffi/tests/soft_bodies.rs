@@ -42,6 +42,7 @@ fn body(shape: Shape, motion_type: MotionType, position: RVec3) -> BodySettings 
         is_sensor: false,
         allow_sleeping: true,
         user_data: 0,
+        collision_group: None,
         mass: None,
         linear_damping: 0.05,
         angular_damping: 0.05,
@@ -118,6 +119,7 @@ fn soft(shared: SoftBodySharedSettings, position: RVec3) -> SoftBodySettings {
         allow_sleeping: true,
         faces_double_sided: false,
         user_data: 0,
+        collision_group: None,
     }
 }
 
@@ -428,6 +430,24 @@ fn force_limit() {
     world.set_soft_body_masses(id, &masses(0.01), true).unwrap();
     is_invalid(world.add_force(id, x(1.001e5 * 25.0 * 0.01)));
     world.add_force(id, x(0.999e5 * 25.0 * 0.01)).unwrap();
+}
+
+/// A cloth falls through a box of its group.
+#[test]
+fn collision_group() {
+    let filter = Arc::new(GroupFilter::new(2, vec![SubGroupPair { sub_group1: 0, sub_group2: 1 }]).unwrap());
+    let group = |group, sub_group| Some(CollisionGroup { filter: filter.clone(), group, sub_group });
+    for (other, is_through) in [(group(1, 1), true), (group(2, 1), false), (None, false)] {
+        let world = world(1);
+        let cloth = from_faces(grid(9, 0.25, 1.0, 1.0), None).unwrap();
+        let cloth = soft(cloth, rvec3(0.0, 3.0, 0.0));
+        is_invalid(world.create_soft_body(SoftBodySettings { collision_group: group(1, 2), ..cloth.clone() }));
+        let id = add_soft(&world, SoftBodySettings { collision_group: group(1, 0), ..cloth });
+        let table = Shape::new_box(Vec3 { x: 1.5, y: 0.5, z: 1.5 }, 0.05).unwrap();
+        add(&world, BodySettings { collision_group: other, ..body(table, MotionType::Static, rvec3(0.0, 1.0, 0.0)) });
+        (0..180).for_each(|_| world.step(DELTA_TIME, 1).unwrap());
+        assert_eq!(world.body_state(id).unwrap().position.y < 0.5, is_through);
+    }
 }
 
 /// A cloth that hangs at a corner.

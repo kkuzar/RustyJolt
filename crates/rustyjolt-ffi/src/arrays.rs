@@ -5,7 +5,7 @@
 //! [`position_size`] bytes, an ID is a `u64` and all other numbers are `f32`.
 
 use crate::types::*;
-use crate::world::{World, activation, any_body};
+use crate::world::{NewBody, World, activation, any_body};
 use rustyjolt::math::{self, Real};
 use rustyjolt::physics::*;
 use std::collections::BTreeMap;
@@ -171,11 +171,19 @@ impl World {
     #[uniffi::method(default(activate = true))]
     pub fn create_and_add_bodies(&self, settings: Vec<BodySettings>, activate: bool) -> Result<Vec<u64>> {
         let settings = settings.into_iter().map(|s| self.check_body(s)).collect::<Result<Vec<_>>>()?;
+        self.system()?;
+        let _changes = self.lock_changes();
+        Ok(self.add_new_bodies(&settings, activate)?.into_iter().map(|id| self.user_id(id)).collect())
+    }
+}
+
+impl World {
+    /// The caller has the lock of the changes.
+    pub(crate) fn add_new_bodies(&self, settings: &[NewBody], activate: bool) -> Result<Vec<BodyID>> {
         if settings.is_empty() {
             return Ok(Vec::new());
         }
         let bodies = self.system()?.get_body_interface();
-        let _changes = self.lock_changes();
         let mut ids = Vec::with_capacity(settings.len());
         let result = settings.iter().try_for_each(|body| {
             ids.push(self.new_body(body)?);
@@ -189,6 +197,6 @@ impl World {
         if result.is_err() {
             bodies.destroy_bodies(&ids);
         }
-        result.map(|()| ids.into_iter().map(|id| self.user_id(id)).collect())
+        result.map(|()| ids)
     }
 }

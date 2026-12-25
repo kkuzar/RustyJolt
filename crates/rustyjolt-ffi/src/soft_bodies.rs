@@ -359,6 +359,9 @@ pub struct SoftBodySettings {
     /// A value of the user.
     #[uniffi(default = 0)]
     pub user_data: u64,
+    /// As for a body.
+    #[uniffi(default)]
+    pub collision_group: Option<CollisionGroup>,
 }
 
 const NO_SOFT_BODY: &str = "it is not a soft body";
@@ -400,6 +403,7 @@ impl World {
         self.layers(vec![settings.object_layer])?;
         check((1..=100).contains(&settings.num_iterations), "num_iterations is not from 1 to 100")?;
         let shared = &settings.shared.0;
+        let collision_group = settings.collision_group.map(CollisionGroup::checked).transpose()?;
         let body = SoftBodyCreationSettings {
             settings: Some(settings.shared.0.clone()),
             position: settings.position.checked("position")?,
@@ -415,6 +419,7 @@ impl World {
             allow_sleeping: settings.allow_sleeping,
             faces_double_sided: settings.faces_double_sided,
             user_data: settings.user_data,
+            collision_group: collision_group.unwrap_or_default(),
             max_linear_velocity: MAX_VERTEX_SPEED,
             ..Default::default()
         };

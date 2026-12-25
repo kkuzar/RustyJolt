@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Vehicles are not there yet.
+It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Hair is not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -199,7 +199,7 @@ let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntrie
 
 - `FaceConstraints` makes the edges from the faces. Without it a body has only the `edges` and `volumes` that you give, for example a rope. `SoftBodySharedSettings.cube` is jelly.
 - Many bodies can share the settings: to make them is slow, because it sorts the constraints for several threads.
-- A vertex with a mass of 0 is pinned. It moves only with its velocity. For a long cloth with pinned vertices use a long range attachment, or it stretches. It needs faces: `edges` do not count for it, so a rope cannot have it.
+- A vertex with a mass of 0 is pinned. It moves only with its velocity, and goes through other bodies. For a long cloth with pinned vertices use a long range attachment, or it stretches. It needs faces: `edges` do not count for it, so a rope cannot have it.
 - Only a closed body can have a pressure, as a balloon. The front of its faces must be outside.
 - `vertex_radius` keeps the vertices away from other bodies, so that a cloth is not in them when you draw it.
 - `add_body`, `remove_body`, `destroy_body`, `body_state`, `set_position_and_rotation`, `add_force` and queries work as for other bodies. `active_soft_bodies` has the ones that move, and `active_bodies` does not.
@@ -223,12 +223,13 @@ let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntrie
 
 - As in Jolt, a change of a constraint does not wake the bodies up. Call `activate_body` after you add or remove one, or start a motor.
 - While a constraint uses a body, `destroy_body` gives an error, and while it is also enabled, `remove_body`. Remove or disable the constraint first. The bodies of the hinges of a gear also count.
-- Two connected bodies still collide with each other. Put them in layers that do not.
+- Two connected bodies still collide with each other. Give both the same `CollisionGroup` in their `BodySettings`: one `GroupFilter` object, one number for the group and one sub group. For a chain, give each link its own sub group, and the filter the pairs that ignore each other. Two groups collide.
 - To break a constraint, read `constraint_state` after a step: the impulse divided by the time of the step is the force.
 - When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 2 is farther from the axis or the path than about 80 times the size of body 1.
 - Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next collision step starts from 0 again.
 - These two checks run before each collision step for each enabled constraint with a body that is awake. With an enabled constraint, a step in which all bodies sleep is a full step, as with a step listener in Jolt. So when you change the time of the step while they sleep, the first step after that can be a little different from Jolt without a listener.
 - To lock a door, use `set_limits` with 0 and 0.
+- With debug assertions, the engine can panic when a cone or swing-twist constraint is turned by exactly 180°, except for an error of about 1e-21, as in Jolt. A release build has no problem with it.
 
 What `add_constraint` refuses, and why:
 
@@ -249,6 +250,26 @@ What `add_constraint` refuses, and why:
 | A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |
 | A kinematic body in a pulley, and a body that is not dynamic in a gear | The engine does not support them. A static body is allowed in a pulley |
 | A hinge of a gear whose body 1 is dynamic | The result would depend on the number of threads. Leave `constraint1` and `constraint2` out: then the teeth can drift |
+
+## Vehicles
+
+`add_vehicle` makes a vehicle of a dynamic body: a car or a motorcycle with `VehicleDrive::Wheels`, or a tank with `VehicleDrive::Tracks`. It returns the ID of a constraint, so `remove_constraint`, `set_constraint_enabled` and the rules for the bodies are as above.
+
+- In the space of the body, forward is +Z, up is +Y, **left is +X and right is -X**: this is for `left_wheel`, `left_right_split`, the tracks and `DriverInput.right`. The wheels are not bodies: `vehicle_state` tells where to draw them.
+- `WheelTest::Ray` and `Sphere` need gravity along -Y. No wheel test looks at collision groups, or finds soft bodies: the wheels stand on the ground below a cloth, and only the chassis touches it.
+- `set_driver_input` stays until the next call, and a change of it wakes the body up. `set_gear` is for a manual gear box.
+- The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient. For example, a motorcycle whose only shape is a frame of 6 x 10 cm. It also refuses a body that cannot turn on any axis, such as that of a character. Give the chassis its `mass`, and lower its center with `Shape.offsetCenterOfMass`, so that it does not roll over.
+- A motorcycle is a vehicle with two wheels and `lean`. The damping of the lean, multiplied by the time of a collision step, must be less than about 0.8 times the inertia of the body around Z, else the motorcycle spins. The default of Jolt, 1000, needs 21 kg m² with 1/60 s: for a box of 300 kg, 50 cm wide and 60 cm high, use 700 or less.
+- A wheel can be in one differential only.
+- Not there yet: camber, toe, an own steering axis or force point of a wheel, the preload of a suspension, the integral part of the lean and a motorcycle that does not lean for a time, an own gravity of a vehicle, and the callback that changes the impulses of a tire. Use the friction curves instead of the last one.
+
+## Ragdolls
+
+`create_ragdoll` creates bodies and the joints to their parents in one call, or nothing after an error. The parts are ordinary bodies and constraints, and there is no object for the ragdoll: keep the IDs.
+
+- A body does not collide with its parent, when no part has a `collision_group`. Give each ragdoll another `group`: two ragdolls with the same one do not collide, and `CollisionGroup` uses the same numbers.
+- `is_stabilized` moves mass and inertia between neighbors, as Jolt does, so that thin arms do not stretch.
+- `drive_to_pose` turns the motors of swing-twist constraints and hinges on. To follow an animation without physics, create kinematic bodies with `create_and_add_bodies`, without joints, and use `move_kinematic`: two kinematic bodies cannot have a joint.
 
 ## Contact listener
 
