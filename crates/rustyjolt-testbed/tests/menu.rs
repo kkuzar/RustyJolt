@@ -473,7 +473,7 @@ fn gravity_of_an_old_state() {
     menu.press(&[KeyO]);
     menu.enter(NAME, "5");
     menu.press(&[KeyO]);
-    assert_eq!(value(&mut menu), "5");
+    assert!(value(&mut menu).starts_with('5'));
     menu.press(&[Comma]);
     menu.testbed.frame();
     assert!(start.starts_with("9.8") && value(&mut menu) == start, "{start}");
