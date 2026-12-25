@@ -126,6 +126,17 @@ impl World {
         body.is_sensor = settings.is_sensor;
         body.allow_sleeping = settings.allow_sleeping;
         body.user_data = settings.user_data;
+        if let Some(mass) = settings.mass {
+            body.override_mass_properties = EOverrideMassProperties::CalculateInertia;
+            body.mass_properties_override.mass = check_range(mass, MIN_MASS..=MAX_MASS, "mass")?;
+        }
+        body.linear_damping = check_range(settings.linear_damping, 0.0..=MAX_DAMPING, "linear_damping")?;
+        body.angular_damping = check_range(settings.angular_damping, 0.0..=MAX_DAMPING, "angular_damping")?;
+        body.allowed_dofs = settings.freedom.checked()?;
+        if settings.linear_cast {
+            body.motion_quality = EMotionQuality::LinearCast;
+        }
+        body.enhanced_internal_edge_removal = settings.enhanced_internal_edge_removal;
         check_shape(&mut body)?;
         Ok((body, [linear_velocity, angular_velocity]))
     }
