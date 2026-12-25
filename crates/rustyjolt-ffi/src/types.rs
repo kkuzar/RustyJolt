@@ -234,7 +234,7 @@ pub struct LayerPair {
     pub layer2: u16,
 }
 
-/// The arguments of [`World::new`]. The memory for the maximum numbers is taken at once.
+/// The arguments of `World::new`. The memory for the maximum numbers is taken at once.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct WorldSettings {
     /// The broad phase layer of each object layer: at least 1 and at most 1024 layers, with numbers below 254. Give static
@@ -352,7 +352,7 @@ impl Freedom {
     }
 }
 
-/// The arguments of [`World::create_body`].
+/// The arguments of `World::create_body`.
 #[derive(Clone, uniffi::Record)]
 pub struct BodySettings {
     /// Many bodies can have the same shape.
