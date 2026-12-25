@@ -16,11 +16,12 @@ use rustyjolt_debug::{CastShadow, CullMode, DebugRenderer, DrawMode, Geometry, G
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Color, RMat44, RVec3, Vec3, tan};
 use rustyjolt_physics::*;
-use rustyjolt_samples::{CameraState, Keyboard, Runner};
+use rustyjolt_samples::{CameraState, Keyboard, Runner, WorldSettings};
 use rustyjolt_testbed::{BACKGROUND, DrawOptions, Drawing, Picture, Scene, find_scene, turn};
 
 fn open(name: &str, pool: &JobSystemThreadPool) -> Scene {
-    Scene::new(find_scene(name).unwrap().create().unwrap(), pool.job_system(), &DrawOptions::default())
+    let create = find_scene(name).unwrap().create().unwrap();
+    Scene::new(create, pool.job_system(), &DrawOptions::default(), WorldSettings::default())
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
