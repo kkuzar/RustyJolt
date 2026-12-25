@@ -913,7 +913,9 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], toleranc
             matrix = across.multiply_3x3_mat(matrix).multiply_3x3_mat(across);
             matrix = matrix + along * (0.5 * trace(matrix));
         }
-        is_good(body.get_inverse_inertia(), is_rotation_fixed) && is_good(matrix, is_point_fixed)
+        let inertia = body.get_inverse_inertia();
+        // A body that cannot turn, as a character, adds nothing to the matrix for the rotation
+        (trace(inertia) == 0.0 || is_good(inertia, is_rotation_fixed)) && is_good(matrix, is_point_fixed)
     })
 }
 
@@ -1236,13 +1238,23 @@ impl World {
         let mut constraint = checked.create(pair[0], pair[1]);
         check(
             is_solvable(&*constraint, pair, 1.0),
-            "a body is too small, too large or too thin for this constraint, or its point is too far from it: \
-             see `What add_constraint refuses` in the README",
+            "a body is too small, too large or too thin for this constraint, some of its turns are locked, or its point \
+             is too far from it: see `What add_constraint refuses` in the README",
         )?;
         if let Some(hinge) = (&*constraint as &dyn Any).downcast_ref::<jolt::HingeConstraint>() {
             let axis1 = pair[0].get_rotation() * hinge.get_constraint_to_body1_matrix().get_axis_x();
             let axis2 = pair[1].get_rotation() * hinge.get_constraint_to_body2_matrix().get_axis_x();
             check(axis1.dot(axis2).abs() > 0.01, "the two axes of the hinge are perpendicular")?;
+            // How easily the bodies turn around X, Y and Z
+            let turns = pair
+                .iter()
+                .filter(|body| body.is_dynamic())
+                .fold(math::Vec3::zero(), |sum, body| sum + body.get_inverse_inertia().get_diagonal3());
+            let num_free = [turns.get_x(), turns.get_y(), turns.get_z()].iter().filter(|&&turn| turn > 0.0).count();
+            check(
+                num_free != 1 || axis1.dot(turns).abs() > 0.9999 * turns.reduce_sum(),
+                "the bodies can turn around one axis only, and the hinge has another one",
+            )?;
         }
         let mut pulley = None;
         if let ConstraintKind::Pulley(s) = settings.kind {
