@@ -1,22 +1,55 @@
 # RustyJolt
 
-A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwe.
+[![CI](https://github.com/kkuzar/RustyJolt/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/kkuzar/RustyJolt/actions/workflows/ci.yml)
+[![Proofs](https://github.com/kkuzar/RustyJolt/actions/workflows/proofs.yml/badge.svg?branch=master)](docs/verification.md)
+[![Bindings](https://github.com/kkuzar/RustyJolt/actions/workflows/bindings.yml/badge.svg?branch=master)](crates/rustyjolt-ffi/README.md)
+[![Android](https://github.com/kkuzar/RustyJolt/actions/workflows/android.yml/badge.svg?branch=master)](https://github.com/kkuzar/RustyJolt/actions/workflows/android.yml)
+[![Rust version](https://img.shields.io/badge/rust-1.93%2B-orange)](Cargo.toml)
+[![Unsafe code](https://img.shields.io/badge/unsafe-forbidden-success)](docs/verification.md)
+[![Licence](https://img.shields.io/github/license/kkuzar/RustyJolt)](LICENSE)
 
-## Status
+A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwe, for games and simulations. It gives the same results as the C++ library, bit for bit.
 
-- There is no release. Nothing is on crates.io. The API can change.
-- The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
-- Not there yet: most of the bindings for other languages ([a first part for Swift](crates/rustyjolt-ffi/README.md) works). In the window of the samples: physics settings, the mouse probe, "Run All Tests", the options of "Shoot Object", dragging a body with Space, playback with comma and period, and Alt+H.
-- Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
-- On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
+| What | State |
+|---|---|
+| Physics | Shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair |
+| Results | Equal bits to Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`, in single and double precision |
+| Unit tests of Jolt | 689 of 694 are ported. The other 5 test C++ allocators and the floating point mode, which RustyJolt does not have |
+| Samples of Jolt | All 145 are ported. The state of 144 is compared with C++ after each frame, and `MultithreadedTest` has its own test |
+| Safety | No `unsafe` in our code. Only the macros of UniFFI write some, into `rustyjolt-ffi`. The physics crates depend only on `std` and the crate `wide` |
+| Speed | Slower than C++: with one thread a step takes 1.00 to 1.45 times as long, and with 8 threads up to 1.49 times. [BENCHMARKS.md](BENCHMARKS.md) has the numbers |
+| Other languages | [Swift](crates/rustyjolt-ffi/README.md): worlds, bodies, shapes, queries, constraints and events |
 
-## Use it
+**There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
+
+- Swift: characters, vehicles, ragdolls, soft bodies, hair, compounds that can change, saving a world, and a package for Xcode. Other languages: everything.
+- The window of the samples: physics settings, the mouse probe, "Run All Tests", the options of "Shoot Object", dragging a body with Space, playback with comma and period, and Alt+H.
+
+## Install
+
+You need Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
 
     cargo add rustyjolt --git https://github.com/kkuzar/RustyJolt
 
-The documentation of the crate (`cargo doc --open`) starts with an example. More are in [crates/rustyjolt/examples](crates/rustyjolt/examples): `hello_world`, `character`, `vehicle`, `ragdoll` and `save_restore`. If you know Jolt, read [docs/migration.md](docs/migration.md).
+| Feature | What it does |
+|---|---|
+| `double-precision` | Positions have `f64`, for large worlds |
+| `object-layer-32` | An object layer has 32 bits and not 16 |
+| `debug-renderer` | The `draw` functions |
+
+On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
+
+## Use
+
+Make a world, add bodies and call `update` for each frame. The documentation of the crate starts with a complete example:
+
+    cargo doc --open -p rustyjolt
+
+The [examples](crates/rustyjolt/examples) are `hello_world`, `character`, `vehicle`, `ragdoll` and `save_restore`:
 
     cargo run --release -p rustyjolt --example vehicle
+
+If you know Jolt, read [docs/migration.md](docs/migration.md).
 
 ## Crates
 
@@ -30,12 +63,12 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
 | `rustyjolt-stream` | Saving and loading |
 | `rustyjolt-debug` | The debug renderer interface |
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
-| `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it |
-| `rustyjolt-ffi` | The interface for other languages. Swift works; it has worlds, bodies, three shapes, arrays and events |
+| `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it. Its results are close to those of the CPU, but not bit-equal |
+| `rustyjolt-ffi` | The interface for other languages, now only Swift |
 | `rustyjolt-testbed` | A window that shows the samples. Not for users |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
 
-## Tests and samples
+## Test
 
 You need Rust: `rustup` installs the right version by itself. Start with the quick test, then run all tests:
 
@@ -58,6 +91,8 @@ You need Rust: `rustup` installs the right version by itself. Start with the qui
 
 To run one test, give a part of its name: `cargo test -p rustyjolt-physics hinge`. The build output is in `target/` and can become several GB: `cargo clean` removes it.
 
+## Samples
+
 A window shows the samples with a menu and most keys of the C++ samples. It starts with `HelloWorld`, `Pyramid`, or the class of a sample. The menu starts another one, and has its settings and the drawing options. C++ hides the menu at the start, here Esc hides it: then the mouse looks around. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. `HairTest` needs files that its error names, and `LoadSnapshotTest` the file `snapshot.bin`, which "Take Snapshot" writes in the current folder. This crate needs Rust 1.95:
 
     make window SCENE=Pyramid
@@ -68,18 +103,14 @@ The command `samples` needs no window. `check` compares one with C++, and `dump`
     cargo run --release -p rustyjolt-samples -- check StackTest
     cargo run --release -p rustyjolt-samples -- dump StackTest 60 1 stack.jgt
 
-[docs/verification.md](docs/verification.md) says what is proved, what is only tested and what is not covered.
+## How the results are checked
 
-## Goals
-
-- No `unsafe` in our code. Only the macros of UniFFI write some, into `rustyjolt-ffi`. The physics core depends only on `std` and the crate `wide`.
-- Bit-equal results to Jolt built with `CROSS_PLATFORM_DETERMINISTIC=ON`, in single and double precision.
-- All Jolt unit tests and samples pass (the goal; `tests/manifest.txt` lists the tests).
-
-[BENCHMARKS.md](BENCHMARKS.md) compares the results and the speed with C++.
+- **Recorded results of C++.** `golden/` has them, and the tests compare each bit. For each pull request, CI also builds Jolt and compares new inputs, on arm64 and x86-64.
+- **Proofs.** Some parts have proofs with Lean or Kani, or a model check with loom. [docs/verification.md](docs/verification.md) says what is proved, what is only tested and what is not covered.
+- **The list of tests.** `tests/manifest.txt` has the number of ported tests. A lost test fails CI.
 
 `legacy/` holds the original C++ source, unchanged. It is the reference that every Rust module is compared with.
 
-## License
+## Licence
 
 MIT, as Jolt Physics. See [LICENSE](LICENSE).
