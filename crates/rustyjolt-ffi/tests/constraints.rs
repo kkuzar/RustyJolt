@@ -313,13 +313,19 @@ fn locked_turns() {
     };
     let frame1 = |axis, normal| frame(point(0.5, 6.0, 0.0), axis, normal);
     let tilted = frame1(vec3(0.0, 0.6, 0.8), X);
+    // 0.5° from Z
+    let almost = Hinge(along(frame1(vec3(0.0, 0.0087262, 0.9999619), X)));
     let fixed = Fixed(FixedSettings { frame1: Some(frame1(X, Y)), frame2: None });
     let ball = Point(PointSettings { point1: point(0.5, 6.0, 0.0), point2: None });
     let [hinge, slider, tilted] = [Hinge(along(frame1(Z, X))), Slider(along(frame1(X, Y))), Hinge(along(tilted))];
     let cases = [
         ((false, false), vec![ball.clone(), fixed.clone(), slider.clone(), hinge.clone(), tilted.clone()], vec![]),
-        ((false, true), vec![ball.clone(), hinge.clone()], vec![fixed.clone(), slider.clone(), tilted.clone()]),
-        ((true, true), vec![ball, hinge, tilted], vec![fixed, slider]),
+        (
+            (false, true),
+            vec![ball.clone(), hinge.clone()],
+            vec![fixed.clone(), slider.clone(), tilted.clone(), almost.clone()],
+        ),
+        ((true, true), vec![ball], vec![fixed, slider, hinge, tilted, almost]),
     ];
     for ((turn_x, turn_z), allowed, refused) in cases {
         let body = add(turn_x, turn_z);
@@ -331,6 +337,7 @@ fn locked_turns() {
             world.set_position_and_rotation(body, point(0.0, 6.0, 0.0), ONE, true).unwrap();
             world.set_velocity(body, Vec3::default(), Vec3::default()).unwrap();
             let id = world.add_constraint(join(kind.clone(), None, Some(body))).unwrap();
+            let mut is_turned = false;
             for step in 0..120 {
                 run(&world, 1);
                 let BodyState { position: p, rotation: q, .. } = world.body_state(body).unwrap();
@@ -343,8 +350,10 @@ fn locked_turns() {
                 let y = p.y + f64::from(q.x * q.y + q.w * q.z);
                 let z = p.z + f64::from(q.x * q.z - q.w * q.y);
                 let is_held = [x - 0.5, y - 6.0, z].iter().all(|error| error.abs() < 0.02);
+                is_turned |= q.z.abs() > 0.3;
                 assert!(is_held, "{kind:?}, step {step}: {p:?} {q:?}");
             }
+            assert_eq!(is_turned, turn_z, "{kind:?}: the weight of the body turns it");
             world.remove_constraint(id).unwrap();
         }
         world.remove_body(body).unwrap();
