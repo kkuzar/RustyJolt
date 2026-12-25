@@ -11,7 +11,7 @@
 #   release.sh android        The AARs of android/build.sh
 #   release.sh check v1.2.3   Fails if the tag does not fit the version
 set -euo pipefail
-shopt -s extglob
+shopt -s extglob nocaseglob # Some crates call it `license-mit`
 cd "$(dirname "$0")"
 version=$(sed -nE 's/^version = "(.*)"$/\1/p' ../../Cargo.toml)
 
