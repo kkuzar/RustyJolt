@@ -143,7 +143,7 @@ jobs:
       - name: The pictures of the testbed, drawn by the CPU
         run: |
           sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
-          cargo test --release -p rustyjolt-testbed
+          cargo test -p rustyjolt-testbed # With the assertions of a debug build
           cargo test --release -p rustyjolt-testbed --features double-precision
 
   # Builds C++ Jolt. On x64 its SSE4.1 code, the reference, judges Rust on inputs without limits. On arm64 the committed
