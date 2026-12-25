@@ -327,7 +327,7 @@ World(settings).use { world ->
 // settings.gradle.kts, in dependencyResolutionManagement
 repositories { google(); mavenCentral(); maven("<RustyJolt>/target/android/maven") }
 // build.gradle.kts of the app
-dependencies { implementation("rustyjolt:rustyjolt:0.0.0") }
+dependencies { implementation("rustyjolt:rustyjolt:0.1.0") }
 ```
 
 - The lowest version is Android 9 (API 28), because older ones do not have `Reference.reachabilityFence`.
