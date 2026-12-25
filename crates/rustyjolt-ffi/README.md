@@ -1,13 +1,13 @@
 # rustyjolt-ffi
 
-The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
+The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Swift, and Kotlin on the JVM, are tested. Kotlin on Android is not yet.
 
 It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Hair is not there yet.
 
     swift/test.sh
-    swift/test.sh --features double-precision
+    kotlin/test.sh --features double-precision
 
-This writes the Swift files to `target/swift`, builds a test program with them and compares the hashes of its scenes with Rust. The files are not in git. The library with double precision is another library with the same interface.
+This writes the Swift or Kotlin files to `target/swift` or `target/kotlin`, builds a test program with them and compares the hashes of its scenes with Rust. The files are not in git. The library with double precision is another library with the same interface.
 
 ## Rules
 
@@ -52,7 +52,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
-In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift. A release build has no such checks, and goes on without NaN. The exception is a soft body: see its section.
+In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift and an `InternalException` in Kotlin. A release build has no such checks, and goes on without NaN. The exception is a soft body: see its section.
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
 
@@ -85,7 +85,7 @@ For many bodies use one call with an array, not one call for each body. An array
 
 `create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. Only after a panic in the engine, which would be a bug, the first bodies of the list can stay. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
-In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays, and those of shapes and rays.
+Copy [swift/arrays.swift](swift/arrays.swift) or [kotlin/arrays.kt](kotlin/arrays.kt) into your project: it reads and writes these arrays, and those of shapes and rays.
 
 ## Settings of a body
 
@@ -207,8 +207,8 @@ let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntrie
 - The vertices give the velocity of the body. So `set_velocity` and `add_impulse` only wake it up: use `set_soft_body_vertices`.
 - Soft bodies do not collide with each other, and there are no contact events for them and no calls of the contact listener.
 - `state_hash` has the positions and velocities of the vertices, but not their masses and not the pressure.
-- As in Jolt, a soft body can break: a vertex goes very far away, or its numbers become NaN. The release build does not stop this. In random scenes with normal values and rigid bodies that hit the cloth, a vertex was more than 1 km away in about 1 of 240 scenes. NaN came in about 1 of 10000, mostly with `BendType.dihedral`. It is about 70 times more often with a `delta_time` up to 1 s, so use steps of 1/60 s, and more often with velocities of 1e5 m/s or a new mass or pressure while it moves.
-- NaN does not stay in the soft body. In about 1 of 4 scenes with NaN, a rigid body that touched it had NaN too, and sometimes a character. Such a body can also disturb collisions and queries of others. When it matters, look at the position and velocity in `body_state` after each step. Destroy the soft body when it is NaN or far away, and each body and character that has NaN.
+- As in Jolt, a soft body can break: a vertex goes very far away, or its numbers become NaN. The release build does not stop this. In random scenes with normal values and rigid bodies that hit the cloth, a vertex was more than 1 km away in about 1 of 240 scenes. NaN came in about 1 of 10000, mostly with `BendType.dihedral`. It is 70 to 90 times more often with a `delta_time` up to 1 s, so use steps of 1/60 s, and more often with velocities of 1e5 m/s or a new mass or pressure while it moves.
+- NaN does not stay in the soft body. In about 1 of 4 scenes with NaN, a rigid body that touched it had NaN too, and sometimes a character. Such a body can also disturb collisions and queries of others. When it matters, look at the position and velocity in `body_state` after each step. Destroy the soft body when it is NaN or far away, and each body and character that has NaN. Before you destroy such a body, remove its constraints.
 - Skinned vertices, rods and own bend constraints are not possible yet.
 
 ## Events
@@ -280,7 +280,7 @@ What `add_constraint` refuses, and why:
 
 Only for decisions inside the step: refuse a contact, or change its friction, bounce, masses or surface velocity. `set_contact_listener` takes the object layers that need it, and all other contacts do not call it.
 
-- Several threads call it at the same time, and the step waits. A call in Swift costs about 5 µs, so 1000 contacts cost some ms.
+- Several threads call it at the same time, and the step waits. A call costs about 5 µs in Swift and 14 µs in Kotlin, so 1000 contacts cost some ms.
 - It must not use a `World`: that gives `Busy`.
 - **It must not wait for another thread that uses the same `World`. Then the step never ends, and nothing can find it.**
 - For equal runs it must give the same answer for the same contact.
@@ -289,6 +289,26 @@ Only for decisions inside the step: refuse a contact, or change its friction, bo
 - It can make a contact a sensor, but it cannot make a sensor collide.
 - `set_contact_listener` does not wait for a step in another thread, which can still call the old listener.
 - A listener that keeps the `World` is never freed. Remove it at the end with an empty `set_contact_listener`.
+
+## Kotlin
+
+The program needs three things: the library, which is `librustyjolt_ffi.so` on Linux, the generated `rustyjolt.kt` with `arrays.kt`, and the jar of [JNA](https://github.com/java-native-access/jna) 5.12 or newer. [kotlin/test.sh](kotlin/test.sh) shows the commands.
+
+```kotlin
+World(settings).use { world ->
+    val ball = world.createBody(BodySettings(Shape.sphere(0.5f), MotionType.DYNAMIC, objectLayer = 1u, position = RVec3(y = 2.0)))
+    world.addBody(ball)
+    world.step(1f / 60f)
+    for (body in world.activeBodyEntries()) println(body.position)
+}
+```
+
+- `close` frees an object, and `use` calls it. Without it the garbage collector does this, but it does not know how large a `World` is. A call after `close` gives an `IllegalStateException`. A `Shape` can be closed when the bodies have it.
+- Records with a `Shape`, such as `BodySettings`, have `destroy`: it closes the shape too, also when other records use it.
+- The errors are the classes of `JoltException`.
+- A call costs about 10 µs: 1000 `bodyState` take 9 ms, and `activeBodyEntries` for 1000 bodies 0.3 ms. So use the arrays.
+- Without `arrays.kt`: an array is a direct `ByteBuffer`, little endian, with its position at 0. With another position UniFFI 0.32 reads the wrong bytes.
+- A contact listener can throw an `Exception`, which gives `JoltException.Callback`. It must not throw an `Error`, such as that of `TODO()`: UniFFI does not catch it, and then `validate` refuses the contact without an error of `step`.
 
 ## `unsafe`
 
@@ -301,3 +321,4 @@ This crate is MIT. UniFFI has the [Mozilla Public License 2.0](https://www.mozil
 - Your own code can keep its licence, also when it is closed.
 - When you give the library or an app with it to others, tell them that it has UniFFI under MPL-2.0, and where its source is: <https://github.com/mozilla/uniffi-rs>, version 0.32.2. The notice file of your app is the place for this, next to the MIT texts of RustyJolt and the licences of the other crates.
 - When you change the files of UniFFI itself, publish the changed files under MPL-2.0. RustyJolt does not change them.
+- With Kotlin your program also has JNA, which has the licences LGPL-2.1-or-later and Apache-2.0: you can select one.
