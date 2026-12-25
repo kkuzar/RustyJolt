@@ -381,8 +381,8 @@ fn limits_of_the_bodies() {
 #[test]
 fn constraints_that_contradict_each_other() {
     let (world, body) = floating_box();
-    for (y, axis, normal) in [(6.0, X, Y), (9.0, Z, Y)] {
-        let frame2 = Some(frame(point(0.0, 6.0, 0.0), Y, X));
+    for (y, axis, normal) in [(6.0, X, Y), (9.0, vec3(0.6, 0.8, 0.0), Z)] {
+        let frame2 = Some(frame(point(0.0, 6.0, 0.0), X, Y));
         let hinge = AxisSettings { frame2, ..along(frame(point(0.0, y, 0.0), axis, normal)) };
         world.add_constraint(join(Hinge(hinge), None, Some(body))).unwrap();
     }
@@ -569,6 +569,11 @@ fn wrong_numbers_and_kinds() {
         refuse(Gear(GearSettings { ratio, ..gear(Z, None) }));
         refuse(Pulley(PulleySettings { ratio, ..pulley(0.0) }));
     }
+    let opposite = Some(frame(center, vec3(-1.0, 0.0, 0.0), Y));
+    refuse_for("opposite", pair(Cone(ConeSettings { frame1: good, frame2: opposite, half_angle: 1.0 })));
+    refuse_for("opposite", pair(SwingTwist(SwingTwistSettings { frame2: opposite, ..swing_twist(good) })));
+    let perpendicular = Some(frame(center, Z, Y));
+    refuse_for("perpendicular", pair(Hinge(AxisSettings { frame2: perpendicular, ..along(good) })));
     refuse_for("0 is not inside", pair(Hinge(AxisSettings { limits: limits(1.0, 2.0), ..along(good) })));
     refuse_for("fixed constraint", pair(Slider(AxisSettings { limits: limits(0.0, 0.0), ..along(good) })));
     refuse_for("6 limits", pair(SixDof(SixDofSettings { limits: vec![None; 5], ..six_dof(good) })));
@@ -693,7 +698,8 @@ fn corners() {
                     }
                 }
             }
-            assert_eq!(num_accepted, 12, "{size}");
+            // A slider and a path refuse so light a body 1
+            assert_eq!(num_accepted, if size < 0.001 { 10 } else { 12 }, "{size}");
         }
     }
 }
