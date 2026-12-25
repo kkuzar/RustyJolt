@@ -1,0 +1,45 @@
+# RustyJolt (https://github.com/kkuzar/RustyJolt)
+# SPDX-FileCopyrightText: 2026 kuzar
+# SPDX-License-Identifier: MIT
+
+# Short names for the commands of README.md. `make` lists them.
+.PHONY: help test test-single test-double test-quick test-loom test-swift test-cpp lint window
+
+SCENE ?= Pyramid
+DOUBLE = --features double-precision
+CPP_GOLDEN = $(CURDIR)/target/golden-new
+
+help: ## Lists the commands
+	@sed -n 's/^\([a-z-]*\):.*## /\1|/p' Makefile | awk -F'|' '{ printf "make %-12s %s\n", $$1, $$2 }'
+
+test: test-single test-double ## All tests, in both precisions
+
+test-single: ## All tests, in single precision
+	cargo test --workspace
+
+test-double: ## All tests, in double precision
+	cargo test --workspace $(DOUBLE)
+
+test-quick: ## Only the physics engine, in single precision. Needs no graphics adapter
+	cargo test -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
+
+test-loom: ## Tries the orders of the threads in the lock-free code
+	RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core -p rustyjolt-compute -p rustyjolt-physics --test 'loom*'
+
+test-swift: ## The interface for Swift, in both precisions. Needs macOS with Xcode
+	crates/rustyjolt-ffi/swift/test.sh
+	crates/rustyjolt-ffi/swift/test.sh $(DOUBLE)
+
+test-cpp: ## Builds the C++ Jolt and compares new inputs with it. Needs cmake, ninja and clang
+	PRECISION=f oracle/golden.sh "$(CPP_GOLDEN)" 5000 2
+	RUSTYJOLT_GOLDEN="$(CPP_GOLDEN)" cargo test --release -p rustyjolt-physics --features debug-renderer --tests
+
+lint: ## Format, clippy, and the list of the ported C++ tests
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy --workspace --all-targets $(DOUBLE) -- -D warnings
+	cargo xtask manifest --check
+	cargo xtask ffi
+
+window: ## Shows a sample in a window: make window SCENE=TankTest
+	cargo run --release -p rustyjolt-testbed -- $(SCENE)
