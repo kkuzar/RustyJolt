@@ -66,6 +66,7 @@ impl DrawOptions {
                 }
             },
         );
+        let had_direction = bodies.draw_support_direction;
         let switches = &mut bodies.switches;
         for (value, name) in [
             (&mut bodies.draw_get_support_function, "Draw GetSupport + Cvx Radius (Shift+H)"),
@@ -101,6 +102,8 @@ impl DrawOptions {
         ] {
             ui.checkbox(value, name);
         }
+        // It is a part of the other drawing
+        bodies.draw_get_support_function |= bodies.draw_support_direction && !had_direction;
         ui.label("Soft Body");
         for (value, name) in [
             (&mut bodies.draw_soft_body_vertices, "Draw Vertices"),
@@ -152,6 +155,10 @@ fn show_setting(ui: &mut Ui, Setting { name, value, .. }: Setting) -> bool {
 impl Testbed {
     /// Shows the menu and does what the user selects.
     pub fn menu(&mut self, ui: &mut Ui) {
+        // Not at each step of a slider or each digit of a number, but when the pointer or the cursor leaves it
+        if self.must_restart && !ui.ctx().egui_is_using_pointer() && !ui.ctx().egui_wants_keyboard_input() {
+            self.restart();
+        }
         let status = self.scene.as_ref().map_or_else(String::new, |scene| scene.runner.sample().get_status_string());
         if !self.show_menu {
             ui.label(format!("{status}\n{}", self.message));
@@ -201,7 +208,7 @@ impl Testbed {
                 });
                 CollapsingHeader::new("Test Settings").default_open(true).show(ui, |ui| self.settings_menu(ui));
                 CollapsingHeader::new("Drawing Options").show(ui, |ui| self.options.menu(ui));
-                ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks.");
+                ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.");
             });
         });
     }
@@ -211,14 +218,16 @@ impl Testbed {
         let (mut is_changed, mut must_restart) = (false, false);
         for setting in scene.runner.settings() {
             let restart = setting.restart;
+            let is_number = matches!(setting.value, Value::Float { .. } | Value::Int { .. });
             if show_setting(ui, setting) {
                 is_changed = true;
-                must_restart |= restart;
+                must_restart |= restart && !is_number;
+                self.must_restart |= restart && is_number;
             }
         }
         if must_restart {
             self.restart();
-        } else if is_changed {
+        } else if is_changed && !self.must_restart {
             scene.runner.settings_changed();
         }
     }

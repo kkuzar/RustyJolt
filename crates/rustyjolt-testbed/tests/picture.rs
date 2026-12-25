@@ -147,7 +147,7 @@ fn run(name: &str, max_edge: usize) -> [Vec<usize>; 3] {
     }
     let last = check(&other, &pixels, max_edge);
 
-    turn(&mut drawn.runner.camera, 1.0, -0.3, 0.7);
+    turn(&mut drawn.runner.camera, 1.0, -0.3, 0.7, 1.0);
     other.camera = drawn.runner.camera;
     let turned = check(&other, &draw(&mut picture, &drawn), max_edge);
 

@@ -15,7 +15,7 @@ use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_debug::DebugRendererRecorder;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3};
 use rustyjolt_physics::*;
-use rustyjolt_samples::{CATEGORIES, CameraState, Key, Keyboard, Runner, check};
+use rustyjolt_samples::{CATEGORIES, CameraState, Key, Keyboard, Runner, Value, check};
 use rustyjolt_testbed::{MenuPicture, Testbed, find_scene, look, turn};
 use std::sync::Arc;
 use wgpu::TextureFormat;
@@ -79,8 +79,8 @@ impl Menu {
     }
 
     fn press(&mut self, keys: &[KeyCode]) {
-        keys.iter().for_each(|key| self.testbed.key(*key, true));
-        keys.iter().for_each(|key| self.testbed.key(*key, false));
+        keys.iter().for_each(|key| self.testbed.key(*key, true, false, false));
+        keys.iter().for_each(|key| self.testbed.key(*key, false, false, false));
     }
 
     fn state(&self) -> Vec<u8> {
@@ -185,6 +185,98 @@ fn keys_of_the_testbed() {
     assert!(menu.has("Very basic test"));
 }
 
+/// Keys that the system repeats or invents, and keys together with Cmd.
+#[test]
+fn keys_that_do_not_count() {
+    use KeyCode::*;
+    let mut menu = Menu::new("SimpleTest");
+    let start = menu.state();
+    // Also if the key went down in another window
+    for (is_repeated, is_synthetic) in [(true, false), (false, true)] {
+        for key in [KeyP, KeyB, KeyW, ArrowUp] {
+            menu.testbed.key(key, true, is_repeated, is_synthetic);
+        }
+        assert!(menu.testbed.paused && menu.state() == start && menu.testbed.keyboard() == Keyboard::default());
+    }
+    menu.testbed.key(KeyO, true, false, true);
+    assert!(menu.state() == start);
+    menu.testbed.key(KeyO, true, true, false);
+    assert!(menu.state() != start);
+
+    for key in [SuperLeft, SuperRight] {
+        let state = menu.state();
+        menu.testbed.key(ArrowUp, true, false, false);
+        menu.testbed.key(key, true, false, false);
+        [KeyP, KeyO, KeyB, ArrowDown].iter().for_each(|key| menu.testbed.key(*key, true, false, false));
+        assert!(menu.testbed.paused && menu.state() == state && menu.testbed.keyboard() == Keyboard::default());
+        menu.testbed.key(key, false, false, false);
+        menu.press(&[KeyO]);
+        assert!(menu.state() != state);
+    }
+}
+
+/// A number that needs a new start: the sample waits for the end of the edit, then it starts once.
+#[test]
+fn numbers() {
+    const NAME: &str = "Motor Max Acceleration (m/s^2)";
+    let value = |menu: &mut Menu| {
+        let settings = menu.testbed.scene.as_mut().unwrap().runner.settings();
+        match settings.into_iter().find(|setting| setting.name == NAME).unwrap().value {
+            Value::Float { value, .. } => *value,
+            _ => panic!(),
+        }
+    };
+    let mut menu = Menu::new("SixDOFConstraintTest");
+    let start = menu.state();
+    let texts = menu.texts();
+    let name = texts.iter().find(|line| line.0 == NAME).unwrap().1;
+    // The slider, its number and its name are in one row
+    let number = texts.iter().find(|line| (line.1.y - name.y).abs() < 2.0 && line.1.x < name.x).unwrap().1;
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let run = |menu: &mut Menu, events| {
+        menu.run(pos2(1000.0, 9000.0), events).drop_without_applying_deltas();
+        menu.testbed.frame();
+    };
+
+    menu.testbed.paused = false;
+    for _ in 0..3 {
+        menu.testbed.frame();
+    }
+    let (moved, mut last) = (menu.state(), value(&mut menu));
+    assert!(moved != start);
+    let slider = |x: f32| pos2(number.x - 80.0 + x, number.y);
+    run(&mut menu, vec![Event::PointerMoved(slider(0.0)), button(slider(0.0), true)]);
+    for x in [10.0, 20.0, 30.0] {
+        run(&mut menu, vec![Event::PointerMoved(slider(x))]);
+        assert!(value(&mut menu) != last && menu.state() == moved, "{x}");
+        last = value(&mut menu);
+    }
+    menu.testbed.paused = true;
+    run(&mut menu, vec![button(slider(30.0), false)]);
+    assert!(menu.state() == start && value(&mut menu) == last);
+
+    run(&mut menu, vec![Event::PointerMoved(number), button(number, true)]);
+    run(&mut menu, vec![button(number, false)]);
+    menu.press(&[KeyCode::KeyO]);
+    let moved = menu.state();
+    menu.testbed.paused = false;
+    for (text, expected) in [("1", 1.0), ("2", 12.0)] {
+        run(&mut menu, vec![Event::Text(text.into())]);
+        assert_eq!(value(&mut menu), expected);
+        assert!(menu.state() == moved);
+    }
+    menu.testbed.paused = true;
+    let (key, modifiers) = (egui::Key::Enter, Modifiers::NONE);
+    run(&mut menu, vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+    menu.texts();
+    assert!(menu.state() == start && value(&mut menu) == 12.0);
+}
+
 /// The keys of C++ for the drawing, each twice. The check box in the menu shows the same value.
 #[test]
 fn keys_of_the_drawing() {
@@ -218,6 +310,12 @@ fn keys_of_the_drawing() {
     menu.click("Drawing Options");
     menu.click("Draw Constraints (C)");
     assert!(menu.testbed.options.constraints);
+    // The direction needs the function, as in C++
+    for (is_direction, is_function) in [(true, true), (false, true)] {
+        menu.click("Draw GetSupport Direction");
+        let bodies = &menu.testbed.options.bodies;
+        assert_eq!((bodies.draw_support_direction, bodies.draw_get_support_function), (is_direction, is_function));
+    }
 }
 
 /// The samples get the type that also `keys.txt` fills.
@@ -239,9 +337,9 @@ fn keys_of_the_samples() {
     ] {
         let mut expected = Keyboard::default();
         expected.press(key);
-        menu.testbed.key(code, true);
+        menu.testbed.key(code, true, false, false);
         assert_eq!(menu.testbed.keyboard(), expected);
-        menu.testbed.key(code, false);
+        menu.testbed.key(code, false, false, false);
         assert_eq!(menu.testbed.keyboard(), Keyboard::default());
     }
 
@@ -259,7 +357,7 @@ fn keys_of_the_samples() {
         state(&runner)
     };
     menu.press(&[KeyR, KeyP]);
-    menu.testbed.key(ArrowUp, true);
+    menu.testbed.key(ArrowUp, true, false, false);
     for _ in 0..60 {
         menu.testbed.frame();
     }
@@ -289,7 +387,7 @@ fn camera() {
     ] {
         let camera = CameraState { forward: Vec3::axis_x(), ..Default::default() };
         menu.testbed.scene.as_mut().unwrap().runner.camera = camera;
-        keys.iter().for_each(|key| menu.testbed.key(*key, true));
+        keys.iter().for_each(|key| menu.testbed.key(*key, true, false, false));
         menu.testbed.frame();
         menu.testbed.release_keys();
         let pos = menu.testbed.scene.as_ref().unwrap().runner.camera.pos;
@@ -306,8 +404,30 @@ fn camera() {
     assert!(camera.forward.get_y() > 0.999);
     // Around the point at a distance of 10 m, which is the origin here
     camera = start;
-    turn(&mut camera, 0.5 * JPH_PI, 0.0, 2.0);
+    turn(&mut camera, 0.5 * JPH_PI, 0.0, 2.0, 1.0);
     assert!(is_near(camera.pos, RVec3::new(0.0, 0.0, 20.0)), "{camera:?}");
+
+    // Without a zoom the distance stays, also in small worlds and for a camera at the origin of a character
+    for (name, limits) in [("HairGravityPreloadTest", [0.01, 5.0]), ("CharacterTest", [0.2, 100.0])] {
+        menu.testbed.start(find_scene(name).unwrap());
+        let runner = &menu.testbed.scene.as_ref().unwrap().runner;
+        let (start, world_scale) = (runner.camera, runner.context().world_scale);
+        let distance = |camera: &CameraState| Vec3::from(camera.pos).length();
+        let mut camera = start;
+        turn(&mut camera, 0.5, 0.0, 1.0, world_scale);
+        assert!((distance(&camera) - distance(&start)).abs() < 1.0e-3 && camera.forward != start.forward, "{name}");
+        // Each step out or in is a part of the distance, up to the limits
+        for (zoom, limit) in [(0.5, limits[0]), (2.0, limits[1])] {
+            let forward = Vec3::axis_x();
+            let mut camera = CameraState { pos: RVec3::from(-world_scale * 10.0 * forward), forward, ..start };
+            turn(&mut camera, 0.0, 0.0, zoom, world_scale);
+            assert!((distance(&camera) - zoom * 10.0 * world_scale).abs() < 1.0e-3, "{name} {camera:?}");
+            for _ in 0..20 {
+                turn(&mut camera, 0.0, 0.0, zoom, world_scale);
+            }
+            assert!((distance(&camera) - limit).abs() < 1.0e-3 * limit, "{name} {camera:?}");
+        }
+    }
 }
 
 /// The menu covers the left side of a picture and leaves the right side as it is.
