@@ -20,7 +20,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 | Speed | Slower than C++: with one thread a step takes 1.00 to 1.45 times as long, and with 8 threads up to 1.49 times. [BENCHMARKS.md](BENCHMARKS.md) has the numbers |
 | Other languages | [Swift, and Kotlin (experimental)](crates/rustyjolt-ffi/README.md): worlds, bodies, shapes, queries, constraints, characters, vehicles, ragdolls, soft bodies and events |
 
-**There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
+The version is 0.1.0. It is on GitHub and not on crates.io, and the API can change. The [roadmap](ROADMAP.md) says what can come next. Not there yet:
 
 - Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and published packages (`make swift-package` makes one for Xcode, and `crates/rustyjolt-ffi/android/build.sh` one for Android). Other languages: everything.
 - The window of the samples: "Use GPU Compute System" in the physics settings. Hair runs on the CPU there.
@@ -29,7 +29,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 You need Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
 
-    cargo add rustyjolt --git https://github.com/kkuzar/RustyJolt
+    cargo add rustyjolt --git https://github.com/kkuzar/RustyJolt --tag v0.1.0
 
 | Feature | What it does |
 |---|---|
