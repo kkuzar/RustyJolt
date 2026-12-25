@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: MIT
 // The tests of the arrays, the events, the contact listener and the lifetimes, and their times.
 
+import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
 import kotlin.time.measureTime
@@ -132,11 +134,10 @@ fun testListener() {
     }
 }
 
-/** A function of its own: a variable of a caller would keep the listener. */
-fun setListener(world: World): WeakReference<Listener> {
+fun setListener(world: World, freed: ReferenceQueue<Listener>): WeakReference<Listener> {
     val listener = Listener(Mode.SAME, world)
     world.setContactListener(listener, objectLayers = listOf(1u))
-    return WeakReference(listener)
+    return WeakReference(listener, freed)
 }
 
 fun testLifetimes() {
@@ -146,15 +147,17 @@ fun testLifetimes() {
     world.steps(10)
 
     // `close` frees the listener, and a second one does nothing
-    val old = setListener(world)
+    val freed = ReferenceQueue<Listener>()
+    var old: WeakReference<Listener>? = null
+    // A thread of its own: a variable of this one would keep the listener, and also a call of `old.get()`
+    thread { old = setListener(world, freed) }.join()
     world.close()
     world.close()
-    for (i in 0..<100) {
-        if (old.get() == null) break
+    val isFreed = (0..<100).any {
         System.gc()
-        Thread.sleep(10)
+        freed.remove(10) != null
     }
-    check(old.get() == null) { "the listener is not freed" }
+    check(isFreed && old != null) { "the listener is not freed" }
     try {
         world.stateHash()
         error("a closed world gives no error")
