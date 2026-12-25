@@ -240,14 +240,14 @@ fn states() {
     let is_near = |value: f32, expected: f32| (value - expected).abs() < 0.05;
     for (i, &id) in ids.iter().enumerate() {
         let state = world.constraint_state(id).unwrap();
-        assert!(state.is_enabled);
+        assert!(state.is_enabled && !state.is_paused);
         // The two bodies of the fixed and the point constraint fall together
         let holds = state.linear_impulse != Vec3::default() || state.angular_impulse != Vec3::default();
         assert!(holds || i < 2, "{i}: {state:?}");
     }
     assert!((1.0..1.6).contains(&state(2).value));
     let speed = world.body_state(rows[4][0]).unwrap().angular_velocity.z;
-    assert!(is_near(speed, 2.0) && state(4).motor_impulse.x != 0.0, "{speed}");
+    assert!(is_near(speed, 2.0) && state(4).motor_angular_impulse.x != 0.0, "{speed}");
     assert!(is_near(state(5).value, 1.5), "{:?}", state(5));
     assert!(is_near(state(7).position.x, 1.0), "{:?}", state(7));
     assert!((0.1..1.0).contains(&state(8).value), "{:?}", state(8));
@@ -272,8 +272,121 @@ fn states() {
     world.set_max_friction(ids[5], 1.0e6, 0).unwrap();
     world.activate_body(rows[5][0]).unwrap();
     run(&world, 120);
-    let state = state(5);
-    assert!(is_near(state.value, 0.5), "{state:?}");
+    assert!(is_near(state(5).value, 0.5), "{:?}", state(5));
+
+    // A hinge is locked with 0 and 0
+    world.set_limits(ids[4], Some(Limits { min: 0.0, max: 0.0 }), 0).unwrap();
+    run(&world, 120);
+    assert!(is_near(state(4).value, 0.0), "{:?}", state(4));
+}
+
+/// A box of 1 m at (0, 6, 0) without gravity.
+fn floating_box() -> (World, u64) {
+    let world = world(1);
+    world.set_gravity(Vec3::default()).unwrap();
+    let id =
+        create(&world, Shape::new_box(vec3(0.5, 0.5, 0.5), 0.05).unwrap(), MotionType::Dynamic, point(0.0, 6.0, 0.0));
+    world.add_body(id, true).unwrap();
+    (world, id)
+}
+
+/// The normal angle limits the swing around the plane axis (X), and the plane angle that around the third axis (Z).
+#[test]
+fn swing_around_each_axis() {
+    for (axis, normal_half_angle, plane_half_angle) in [(X, 0.25, 1.0), (Z, 1.0, 0.25)] {
+        for is_changed_later in [false, true] {
+            let (world, body) = floating_box();
+            let mut settings = swing_twist(frame(point(0.0, 6.0, 0.0), Y, X));
+            if !is_changed_later {
+                (settings.normal_half_angle, settings.plane_half_angle) = (normal_half_angle, plane_half_angle);
+            }
+            settings.max_friction = 0.0;
+            let id = world.add_constraint(join(SwingTwist(settings), None, Some(body))).unwrap();
+            if is_changed_later {
+                for (index, max) in [(1, normal_half_angle), (2, plane_half_angle)] {
+                    world.set_limits(id, Some(Limits { min: -max, max }), index).unwrap();
+                }
+            }
+            // The other axis has a limit of 1, so this one stops first
+            let mut largest = 0.0_f32;
+            for _ in 0..60 {
+                world.set_velocity(body, Vec3::default(), vec3(2.0 * axis.x, 0.0, 2.0 * axis.z)).unwrap();
+                run(&world, 1);
+                let q = world.body_state(body).unwrap().rotation;
+                // 2 times the sine of the half angle
+                let angle = 2.0 * (q.x * q.x + q.z * q.z).sqrt();
+                largest = if angle > largest { angle } else { largest };
+            }
+            assert!((0.2..0.35).contains(&largest), "{axis:?} {is_changed_later}: {largest}");
+        }
+    }
+}
+
+#[test]
+fn a_constraint_pauses_and_holds_again() {
+    let (world, body) = floating_box();
+    let settings = PointSettings { point1: point(0.0, 6.0, 0.0), point2: None };
+    let id = world.add_constraint(join(Point(settings), None, Some(body))).unwrap();
+    let push_to = |x| {
+        world.set_position_and_rotation(body, point(x, 6.0, 0.0), ONE, true).unwrap();
+        for _ in 0..30 {
+            world.set_velocity(body, vec3(0.0, 5.0, 0.0), Vec3::default()).unwrap();
+            run(&world, 1);
+        }
+        let (body, state) = (world.body_state(body).unwrap(), world.constraint_state(id).unwrap());
+        assert!(state.is_enabled);
+        (state.is_paused, body.position.y > 7.0)
+    };
+    assert_eq!([0.0, 2.0e5, 0.0].map(push_to), [(false, false), (true, true), (false, false)]);
+    world.set_position_and_rotation(body, point(2.0e5, 6.0, 0.0), ONE, true).unwrap();
+    run(&world, 1);
+    world.set_constraint_enabled(id, false).unwrap();
+    let state = world.constraint_state(id).unwrap();
+    assert!(!state.is_enabled && !state.is_paused);
+}
+
+/// One value on each side of the limits in the README.
+#[test]
+fn limits_of_the_bodies() {
+    let world = world(1);
+    let is_allowed = |half_extent: Vec3, arm: f64, is_slider: bool| {
+        let shape = Shape::new_box(half_extent, 0.0).unwrap();
+        let body = create(&world, shape, MotionType::Dynamic, RVec3::default());
+        world.add_body(body, true).unwrap();
+        let frame1 = frame(point(0.0, arm, 0.0), X, Y);
+        let kind = if is_slider { Slider(along(frame1)) } else { Hinge(along(frame1)) };
+        match world.add_constraint(join(kind, None, Some(body))) {
+            Err(JoltError::InvalidArgument { text }) => {
+                assert!(text.contains("README"), "{text}");
+                false
+            }
+            result => result.is_ok(),
+        }
+    };
+    let cube = |size: f32| vec3(0.5 * size, 0.5 * size, 0.5 * size);
+    let rod = |length: f32| vec3(0.005, 0.5 * length, 0.005);
+    assert_eq!([6.0, 7.0].map(|arm| is_allowed(cube(0.1), arm, false)), [true, false]);
+    assert_eq!([0.6, 1.0].map(|length| is_allowed(rod(length), 0.0, true)), [true, false]);
+    assert!(is_allowed(rod(1.0), 0.0, false));
+    // The engine gives a cube below 1.86 mm the inertia of a sphere of 1 m, but not a needle
+    assert!(is_allowed(cube(0.0015), 0.0, false) && is_allowed(cube(0.002), 0.0, false));
+    assert!(!is_allowed(vec3(0.0005, 0.0015, 0.0005), 0.0, false));
+}
+
+/// Two hinges at two places, and many steps between two checks of the impulses.
+#[test]
+fn constraints_that_contradict_each_other() {
+    let (world, body) = floating_box();
+    for (y, axis, normal) in [(6.0, X, Y), (9.0, Z, Y)] {
+        let frame2 = Some(frame(point(0.0, 6.0, 0.0), Y, X));
+        let hinge = AxisSettings { frame2, ..along(frame(point(0.0, y, 0.0), axis, normal)) };
+        world.add_constraint(join(Hinge(hinge), None, Some(body))).unwrap();
+    }
+    for _ in 0..60 {
+        world.step(1.0, 64).unwrap();
+        let state = world.body_state(body).unwrap();
+        assert!(state.position.y.is_finite() && state.rotation.w.is_finite(), "{state:?}");
+    }
 }
 
 #[test]
@@ -352,18 +465,22 @@ fn wrong_numbers_and_kinds() {
     let is_invalid = |result: Result<(), JoltError>| {
         assert!(matches!(result, Err(JoltError::InvalidArgument { .. })), "{result:?}");
     };
-    let refuse = |kind: ConstraintKind| {
-        let text = format!("{kind:?}");
-        let result = world.add_constraint(join(kind, Some(rows[0][0]), Some(rows[0][1])));
-        assert!(matches!(result, Err(JoltError::InvalidArgument { .. })), "{text}");
+    let refuse_for = |part: &str, settings: ConstraintSettings| {
+        let name = format!("{settings:?}");
+        match world.add_constraint(settings) {
+            Err(JoltError::InvalidArgument { text }) => assert!(text.contains(part), "{name}: {text}"),
+            result => panic!("{name}: {result:?}"),
+        }
     };
+    let pair = |kind| join(kind, Some(rows[0][0]), Some(rows[0][1]));
+    let refuse = |kind| refuse_for("", pair(kind));
     let center = point(1.0, 6.0, 0.0);
     let good = frame(center, X, Y);
     let bad_frames = [
         frame(point(f64::NAN, 0.0, 0.0), X, Y),
         frame(point(1.0e13, 0.0, 0.0), X, Y),
-        // 10 km from the boxes
-        frame(point(1.0e4, 6.0, 0.0), X, Y),
+        // 10 km from the boxes, and across the axis for the slider
+        frame(point(1.0, 1.0e4, 0.0), X, Y),
         frame(center, vec3(2.0, 0.0, 0.0), Y),
         frame(center, Vec3::default(), Y),
         frame(center, X, X),
@@ -374,8 +491,21 @@ fn wrong_numbers_and_kinds() {
         refuse(Hinge(along(frame1)));
         refuse(Slider(AxisSettings { frame2: Some(frame1), ..along(good) }));
         refuse(SwingTwist(swing_twist(frame1)));
-        refuse(SixDof(six_dof(frame1)));
+        let limits = vec![Some(Limits { min: 0.0, max: 0.0 }); 6];
+        refuse(SixDof(SixDofSettings { limits, ..six_dof(frame1) }));
     }
+    let point1 = RVec3::default();
+    for kind in [
+        Point(PointSettings { point1, point2: None }),
+        Hinge(along(good)),
+        SwingTwist(swing_twist(good)),
+        Fixed(FixedSettings { frame1: Some(good), frame2: None }),
+    ] {
+        refuse_for("is_local", ConstraintSettings { is_local: true, ..pair(kind) });
+    }
+    refuse_for("README", pair(Point(PointSettings { point1: point(1.0e4, 6.0, 0.0), point2: None })));
+    refuse_for("not 1", pair(Hinge(along(frame(center, vec3(2.0, 0.0, 0.0), Y)))));
+    refuse_for("perpendicular", pair(Hinge(along(frame(center, X, X)))));
     let limits = |min, max| Some(Limits { min, max });
     let bad_limits = [(1.0, 2.0), (-2.0, -1.0), (0.0, f32::NAN), (-1.0e7, 1.0), (0.0, 0.0), (0.5, -0.5)];
     for (min, max) in bad_limits {
@@ -402,7 +532,9 @@ fn wrong_numbers_and_kinds() {
         refuse(Gear(GearSettings { ratio, ..gear(Z, None) }));
         refuse(Pulley(PulleySettings { ratio, ..pulley(0.0) }));
     }
-    refuse(SixDof(SixDofSettings { limits: vec![None; 5], ..six_dof(good) }));
+    refuse_for("0 is not inside", pair(Hinge(AxisSettings { limits: limits(1.0, 2.0), ..along(good) })));
+    refuse_for("fixed constraint", pair(Slider(AxisSettings { limits: limits(0.0, 0.0), ..along(good) })));
+    refuse_for("6 limits", pair(SixDof(SixDofSettings { limits: vec![None; 5], ..six_dof(good) })));
     refuse(SixDof(SixDofSettings { max_friction: vec![0.0], ..six_dof(good) }));
     let mut lopsided = six_dof(good);
     lopsided.limits[5] = limits(0.0, 0.5);
@@ -420,7 +552,7 @@ fn wrong_numbers_and_kinds() {
         bad_paths.push(vec![good.points[0], PathPoint { position, tangent, normal }]);
     }
     for points in bad_paths {
-        refuse(Path(PathSettings { points, ..good.clone() }));
+        refuse_for("path", pair(Path(PathSettings { points, ..good.clone() })));
     }
     refuse(Path(PathSettings { fraction: 2.5, ..good.clone() }));
     refuse(Path(PathSettings { is_looping: true, ..good }));
@@ -454,7 +586,8 @@ fn corners() {
     for size in [1.0e-4, 0.01, 1.0, 50.0_f32] {
         for step in [1.0e-6, 1.0 / 60.0, 1.0] {
             let world = world(1);
-            let arm = f64::from(size) * 100.0;
+            let mut num_accepted = 0;
+            let arm = if size < 5.0 { f64::from(size) * 100.0 } else { 500.0 };
             for i in 0..12 {
                 let z = 1.0e3 * f64::from(i);
                 let bodies = [0.0, 1.0].map(|x| {
@@ -464,7 +597,7 @@ fn corners() {
                     world.set_velocity(id, vec3(500.0, -500.0, 0.0), vec3(0.0, 47.0, 0.0)).unwrap();
                     id
                 });
-                let frame1 = frame(point(0.0, if arm < 500.0 { arm } else { 500.0 }, z), X, Y);
+                let frame1 = frame(point(0.0, arm, z), X, Y);
                 let spring = Some(Spring { mode: SpringMode::Stiffness, stiffness: 1.0e12, damping: 0.01 });
                 let motor = Some(MotorSettings { spring, force: limits(f32::MAX) });
                 let axis = |max| AxisSettings {
@@ -493,15 +626,20 @@ fn corners() {
                         ..swing_twist(frame1)
                     }),
                     7 => SixDof(SixDofSettings { max_friction: vec![f32::MAX; 6], ..six_dof(frame1) }),
-                    8 => Path(PathSettings { max_friction: f32::MAX, motor, ..path(0.0) }),
+                    8 => Path(PathSettings {
+                        max_friction: f32::MAX,
+                        motor,
+                        position: vec3(0.0, arm as f32, 0.0),
+                        ..path(0.0)
+                    }),
                     9 => {
                         Pulley(PulleySettings { point1: frame1.point, point2: frame1.point, ratio: 100.0, ..pulley(z) })
                     }
                     10 => Gear(GearSettings { ratio: 1.0e3, ..gear(Z, None) }),
                     _ => RackAndPinion(GearSettings { ratio: 1.0e-3, ..gear(X, None) }),
                 };
-                // Not each kind can have so small bodies
                 if let Ok(id) = world.add_constraint(join(kind, Some(bodies[0]), Some(bodies[1]))) {
+                    num_accepted += 1;
                     _ = world.set_motor(id, MotorState::PositionAndVelocity, 0.0, 1.0e5);
                 }
                 for j in 0..10 {
@@ -518,6 +656,7 @@ fn corners() {
                     }
                 }
             }
+            assert_eq!(num_accepted, 12, "{size}");
         }
     }
 }
@@ -564,6 +703,7 @@ fn many_threads() {
     let (world, ids, rows) = scene(4);
     std::thread::scope(|s| {
         s.spawn(|| run(&world, 200));
+        s.spawn(|| run(&world, 200));
         for i in [0, 2, 9] {
             let (world, id, body) = (&world, ids[i], rows[i][0]);
             s.spawn(move || {
@@ -578,4 +718,5 @@ fn many_threads() {
             });
         }
     });
+    assert!(ids.iter().all(|&id| !world.constraint_state(id).unwrap().is_paused));
 }
