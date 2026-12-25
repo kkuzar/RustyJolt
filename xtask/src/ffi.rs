@@ -24,6 +24,10 @@ pub fn check() -> Result<(), String> {
         }
     }
 
+    if !read(&root.join("crates/rustyjolt-ffi/Cargo.toml"))?.contains("[\"macro-scaffolding\"]") {
+        return Err("rustyjolt-ffi: without the feature `macro-scaffolding` UniFFI exports nothing".into());
+    }
+
     let mut paths = Vec::new();
     files(&root.join("crates/rustyjolt-ffi/src"), "rs", &mut paths)?;
     let mut num_functions = 0;

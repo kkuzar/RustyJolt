@@ -286,7 +286,7 @@ What `add_constraint` refuses, and why:
 
 Only for decisions inside the step: refuse a contact, or change its friction, bounce, masses or surface velocity. `set_contact_listener` takes the object layers that need it, and all other contacts do not call it.
 
-- Several threads call it at the same time, and the step waits. A call costs about 5 µs in Swift and 14 µs in Kotlin, so 1000 contacts cost some ms.
+- Several threads call it at the same time, and the step waits. A call costs about 5 µs in Swift and 12 µs in Kotlin, so 1000 contacts cost some ms.
 - It must not use a `World`: that gives `Busy`.
 - **It must not wait for another thread that uses the same `World`. Then the step never ends, and nothing can find it.**
 - For equal runs it must give the same answer for the same contact.
@@ -298,10 +298,7 @@ Only for decisions inside the step: refuse a contact, or change its friction, bo
 
 ## Kotlin
 
-**This is experimental. Do not use it in a product yet:** UniFFI 0.32 can read memory that is already free, and then the program crashes or damages its data. There are two ways:
-
-- The garbage collector can free an object while it is an argument or in a record that is an argument, if nothing uses the object later. `BodySettings(Shape.sphere(0.5f), ...)` has this problem ([issue 3103](https://github.com/mozilla/uniffi-rs/issues/3103), corrected in UniFFI 0.33). Keep the object and use it after the call, as `use` does in the example below.
-- Never give a closed object to a function or a record. There is no check ([issue 3034](https://github.com/mozilla/uniffi-rs/issues/3034), also in 0.33). `destroy` of a record closes the objects in it, also when other records use them.
+**This is experimental**, because one mistake can crash the program or damage its data: never give a closed object to a function or a record. UniFFI 0.33 does not check it ([issue 3034](https://github.com/mozilla/uniffi-rs/issues/3034)). `destroy` of a record closes the objects in it, also when other records use them.
 
 The program needs three things: the library, which is `librustyjolt_ffi.so` on Linux, the generated `rustyjolt.kt` with `arrays.kt`, and the jar of [JNA](https://github.com/java-native-access/jna) 5.12 or newer. [kotlin/test.sh](kotlin/test.sh) shows the commands.
 
@@ -318,8 +315,8 @@ World(settings).use { world ->
 
 - `close` frees an object, and `use` calls it. Without it the garbage collector does this, but it does not know how large a `World` is. A function of a closed object gives an `IllegalStateException`. A `Shape` can be closed when the bodies have it.
 - The errors are the classes of `JoltException`.
-- A call costs about 10 µs: 1000 `bodyState` take 9 ms, and `activeBodyEntries` for 1000 bodies 0.3 ms. So use the arrays.
-- Without `arrays.kt`: an array that you give is a direct `ByteBuffer`, little endian, with its position at 0. With another position UniFFI 0.32 reads the wrong bytes. Call `Reference.reachabilityFence(buffer)` after the function, or the garbage collector can free the buffer too early. An array that you get is a `ByteArray`.
+- A call costs 0.4 µs with only numbers, and 3 to 30 µs with records: 1000 `bodyState` take 3 ms, and `activeBodyEntries` for 1000 bodies 0.2 ms. So use the arrays.
+- Without `arrays.kt`: an array that you give is a direct `ByteBuffer`, little endian, from its position to its limit. Call `Reference.reachabilityFence(buffer)` after the function, or the garbage collector can free the buffer too early. An array that you get is a `ByteArray`.
 - A contact listener can throw an `Exception`, which gives `JoltException.Callback`. It must not throw an `Error`, such as that of `TODO()`: UniFFI does not catch it, and then `validate` refuses the contact without an error of `step`. After one in `adjust`, `step` gives an error that does not name it.
 
 ### Android
@@ -345,6 +342,6 @@ RustyJolt has no `unsafe` code of its own, and `forbid(unsafe_code)` is on in th
 This crate is MIT. UniFFI has the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/) (MPL-2.0), and its code is in the library that you build. In short, and not as legal advice:
 
 - Your own code can keep its licence, also when it is closed.
-- When you give the library or an app with it to others, tell them that it has UniFFI under MPL-2.0, and where its source is: <https://github.com/mozilla/uniffi-rs>, version 0.32.2. The notice file of your app is the place for this, next to the MIT texts of RustyJolt and the licences of the other crates.
+- When you give the library or an app with it to others, tell them that it has UniFFI under MPL-2.0, and where its source is: <https://github.com/mozilla/uniffi-rs>, version 0.33.0. The notice file of your app is the place for this, next to the MIT texts of RustyJolt and the licences of the other crates.
 - When you change the files of UniFFI itself, publish the changed files under MPL-2.0. RustyJolt does not change them.
 - With Kotlin your program also has JNA, which has the licences LGPL-2.1-or-later and Apache-2.0: you can select one.

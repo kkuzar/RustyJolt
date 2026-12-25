@@ -40,7 +40,7 @@ private fun makeVehicles(numThreads: UInt): Triple<World, List<ULong>, List<ULon
     val large = vec(0.75, 0.25, 2)
     val bodies = listOf(Triple(large, 1500f, 0), Triple(vec(0.25, 0.3, 0.5), 240f, 20), Triple(large, 4000f, -20))
         .map { (size, mass, x) ->
-            val shape = Shape.offsetCenterOfMass(Shape.box(size).kept(), vec(y = -0.125)).kept()
+            val shape = Shape.offsetCenterOfMass(Shape.box(size), vec(y = -0.125))
             val settings = BodySettings(shape, MotionType.DYNAMIC, objectLayer = 1u, position = place(x, 1), mass = mass)
             world.createBody(settings).also { world.addBody(it) }
         }
