@@ -6,7 +6,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 - There is no release. Nothing is on crates.io. The API can change.
 - The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
-- Not there yet: most of the bindings for other languages ([a first part for Swift](crates/rustyjolt-ffi/README.md) works), a window with graphics, a GPU backend for compute shaders.
+- Not there yet: most of the bindings for other languages ([a first part for Swift](crates/rustyjolt-ffi/README.md) works), and a window with the menus, keys, lines and texts of the samples.
 - Rust 1.93 or newer.
 - On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
@@ -30,7 +30,9 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
 | `rustyjolt-stream` | Saving and loading |
 | `rustyjolt-debug` | The debug renderer interface |
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
+| `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it |
 | `rustyjolt-ffi` | The interface for other languages. Swift works; it has worlds, bodies and three shapes |
+| `rustyjolt-testbed` | A window that shows the samples. Not for users |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
 
 ## Tests and samples
@@ -38,7 +40,13 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
     cargo test --workspace
     cargo test --workspace --features double-precision
 
-The samples have no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
+The tests of `rustyjolt-compute-wgpu` and `rustyjolt-testbed` need a graphics adapter. On Linux without one, install `mesa-vulkan-drivers`.
+
+A window shows a scene: `HelloWorld`, `Pyramid`, or the class of a sample (`RigPileTest` is too large for it). It draws the bodies, but not the lines and texts of a sample, and a sample gets no keys. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. Drag to turn the camera, and scroll to change the distance. P is pause, O one step, R a new start and Esc the end:
+
+    cargo run --release -p rustyjolt-testbed -- Pyramid
+
+The command `samples` needs no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
 
     cargo run --release -p rustyjolt-samples -- list
     cargo run --release -p rustyjolt-samples -- check StackTest
