@@ -8,7 +8,7 @@
 mod scene_hashes;
 
 use rustyjolt_ffi::*;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 
 const ONE: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
@@ -523,24 +523,30 @@ fn mass_scales() {
 fn listener_does_not_depend_on_threads() {
     let run = |num_threads| {
         let (world, _) = pile(num_threads);
-        let low = |id: u64| id as u32;
+        let place = |id: u64| id as u32 & 0x7f_ffff;
+        let has_sensor = Arc::new(AtomicBool::new(false));
+        let sensor = has_sensor.clone();
         let listener = listener(
-            move |c: Contact| Ok((low(c.body1) + low(c.body2)) % 11 != 0),
+            move |c: Contact| Ok((place(c.body1) + place(c.body2)) % 11 != 0),
             move |c: Contact, settings| {
-                let scale = |id| [0.1, 0.5, 1.0, 10.0][low(id) as usize % 4];
+                let is_sensor = place(c.body1) == 9;
+                sensor.fetch_or(is_sensor, Relaxed);
+                let scale = |id| [0.1, 0.5, 1.0, 10.0][place(id) as usize % 4];
                 Ok(ContactSettings {
                     friction: (c.penetration_depth.abs() * 10.0).sqrt() % 1.0,
-                    restitution: 0.1 * (low(c.body2) % 5) as f32,
+                    restitution: 0.1 * (place(c.body2) % 5) as f32,
                     inv_mass_scale1: scale(c.body1),
                     inv_mass_scale2: scale(c.body2),
-                    is_sensor: low(c.body1) == 9,
+                    is_sensor,
                     linear_surface_velocity: vec3(c.normal.y, 0.0, 0.5),
                     ..settings
                 })
             },
         );
         world.set_contact_listener(Some(listener), vec![0, 1]).unwrap();
-        hash_after_steps(&world)
+        let hash = hash_after_steps(&world);
+        assert!(has_sensor.load(Relaxed));
+        hash
     };
     let hash = run(1);
     assert_eq!(hash, run(4));
