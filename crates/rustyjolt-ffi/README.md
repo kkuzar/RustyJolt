@@ -79,9 +79,9 @@ In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it re
 - While a constraint uses a body, `destroy_body` gives an error, and while it is also enabled, `remove_body`. Remove or disable the constraint first. The bodies of the hinges of a gear also count.
 - Two connected bodies still collide with each other. Put them in layers that do not.
 - To break a constraint, read `constraint_state` after a step: the impulse divided by the time of the step is the force.
-- When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 1 is so small for the distance that the precision is not sufficient, for example a box of 1 cm after some 100 m. Let the larger body be body 1.
-- Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next step starts from 0 again.
-- These two checks run before each step for each enabled constraint with a body that is awake.
+- When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 2 is farther from the axis or the path than about 60 times the size of body 1.
+- Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next collision step starts from 0 again.
+- These two checks run before each collision step for each enabled constraint with a body that is awake.
 - To lock a door, use `set_limits` with 0 and 0.
 
 What `add_constraint` refuses, and why:
@@ -90,10 +90,12 @@ What `add_constraint` refuses, and why:
 |---|---|
 | A point that is too far from a small body, for example more than about 6 m from a box of 10 cm | The solver inverts a matrix, and with `f32` its result would have a wrong sign: the bodies explode. Use a distance constraint, which has no limit |
 | A very thin rod, longer than about 70 times its thickness, in a fixed, slider or path constraint, or a six-DOF constraint without a free rotation: for example an arrow of 0.8 m and 6 mm | The same. Give it a thicker shape |
+| A dynamic box smaller than about 1 cm as body 1 of a slider or a path | The precision of `f32` is not sufficient when the points move apart. Exchange the bodies |
 | A dynamic body with an extremely small inertia, less than about 3e-12 kg m²: for example a needle of 3 mm and 1 mm | A product becomes infinite |
 | A ratio of a pulley that is not from 0.01 to 100 | Several pulleys make the error of a position larger by this ratio, until it is NaN |
 | `is_local` without the second frame or point | The first one is relative to body 1, so it is wrong for body 2 |
 | A force of a motor that cannot be 0 | It would push also when it is at its target |
+| Two axes of a cone or swing-twist constraint in opposite directions, or two perpendicular axes of a hinge | The direction of the correction is not defined. The constraint also pauses while a body has such a rotation later |
 | Limits of a hinge or slider without 0, and at the creation both 0 without a spring | The position at the start is 0. Use a fixed constraint for the second, or `set_limits` later |
 | A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |
 | A kinematic body in a pulley, and a body that is not dynamic in a gear | The engine does not support them. A static body is allowed in a pulley |

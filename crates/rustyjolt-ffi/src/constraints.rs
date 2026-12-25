@@ -8,7 +8,9 @@ use crate::types::*;
 use crate::world::World;
 use rustyjolt::math;
 use rustyjolt::physics as jolt;
-use rustyjolt::physics::{BodyID, BodyRef, EConstraintSpace, EMotorState, ESpringMode, TwoBodyConstraint};
+use rustyjolt::physics::{
+    BodyID, BodyRef, EConstraintSpace, EMotorState, ESpringMode, PhysicsStepListener, TwoBodyConstraint,
+};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::PI;
@@ -23,6 +25,8 @@ const MIN_EIGENVALUE: f32 = 2.0e-5;
 /// The product of 3 of these numbers must fit into an `f32` (1/kg, and 1/(kg m²) for the inertia). This is also so when the
 /// points move apart in a step.
 const MAX_INVERSE_MASS: f32 = 1.0e12;
+/// For body 1 of a slider or a path (1/(kg m²)).
+const MAX_INVERSE_INERTIA: f32 = 1.0e8;
 /// How far apart the two points can be in a step, relative to the radius of gyration of a body.
 const MAX_DISTANCE_RATIO: f32 = 1.0e6;
 /// The same in m.
@@ -41,15 +45,43 @@ pub(crate) struct Constraints {
     num_added: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Entry {
     id: jolt::ConstraintId,
     /// Body 1 and 2, then body 1 of the two hinges of a gear. The world has an invalid ID.
     bodies: [BodyID; 4],
     /// What the user wants. The engine has `false` also while the constraint pauses.
     enabled: bool,
+    /// The engine has it only while the constraint is enabled.
+    listener: Arc<dyn PhysicsStepListener>,
+}
+
+/// Turns a constraint off before a collision step when the solver cannot calculate it, and on again.
+struct Check {
+    id: jolt::ConstraintId,
+    bodies: [BodyID; 2],
     /// The fixed points and the ratio of a pulley.
     pulley: Option<([math::RVec3; 2], f32)>,
+}
+
+impl PhysicsStepListener for Check {
+    fn on_step(&self, context: &jolt::StepListenerContext) {
+        let body =
+            |id: BodyID| if id.is_invalid() { Some(jolt::Body::fixed_to_world()) } else { context.step.body(id) };
+        let [Some(body1), Some(body2)] = self.bodies.map(body) else { return };
+        // The engine does not solve it when both sleep
+        if !body1.is_active() && !body2.is_active() {
+            return;
+        }
+        context.with_constraint(self.id, |constraint| {
+            let bodies = [body1, body2];
+            let is_near = is_near(constraint, bodies, self.pulley) && has_good_axes(constraint, bodies);
+            constraint.base_mut().enabled = is_near;
+            if !is_near || !has_good_impulses(constraint, bodies) {
+                constraint.reset_warm_start();
+            }
+        });
+    }
 }
 
 /// Where a constraint holds a body.
@@ -396,7 +428,8 @@ pub struct MotorTargets {
 pub struct ConstraintState {
     /// What the settings or [`World::set_constraint_enabled`] say.
     pub is_enabled: bool,
-    /// If it did nothing in the last step, because its bodies were too far apart.
+    /// If it did nothing in the last step, because its bodies were too far apart, or its two axes were opposite (hinge:
+    /// perpendicular).
     pub is_paused: bool,
     /// Hinge: the angle. Slider: the position. Path: the fraction. Distance and pulley: the length.
     pub value: f32,
@@ -857,6 +890,10 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool 
         arms[0] = arms[1]
             + math::Vec3::from(bodies[1].get_center_of_mass_position() - bodies[0].get_center_of_mass_position());
     }
+    // A small error of the arm of body 1, which is long when the points move apart, turns it too much
+    if axis.is_some() && bodies[0].is_dynamic() && trace(bodies[0].get_inverse_inertia()) > MAX_INVERSE_INERTIA {
+        return false;
+    }
     let is_good = |matrix: math::Mat44, is_inverted: bool| {
         (1.0 / MAX_INVERSE_MASS..=MAX_INVERSE_MASS).contains(&trace(matrix)) && (!is_inverted || is_exact(matrix))
     };
@@ -874,17 +911,30 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool 
     })
 }
 
+/// If the solver can calculate the rotation from one axis to the other. When those of a cone or a swing-twist constraint are
+/// opposite, the swing has no direction, and when those of a hinge are perpendicular, a matrix has no inverse.
+fn has_good_axes(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool {
+    let any = constraint as &dyn Any;
+    let is_hinge = any.is::<jolt::HingeConstraint>();
+    let has_axes = is_hinge || any.is::<jolt::ConeConstraint>() || any.is::<jolt::SwingTwistConstraint>();
+    let Some(two_bodies) = constraint.as_two_body_constraint().filter(|_| has_axes) else { return true };
+    let axis1 = bodies[0].get_rotation() * two_bodies.get_constraint_to_body1_matrix().get_axis_x();
+    let axis2 = bodies[1].get_rotation() * two_bodies.get_constraint_to_body2_matrix().get_axis_x();
+    let cos = axis1.dot(axis2);
+    if is_hinge { cos.abs() > 0.01 } else { cos > 0.0 || axis1.cross(axis2).length_sq() > 1.0e-10 }
+}
+
 /// If the solver can calculate a constraint in the next step. When the points are too far apart, the correction of the
 /// positions is a rotation by so large an angle that its sine is NaN.
 #[allow(clippy::useless_conversion)] // `RVec3` can be `Vec3`
-fn is_near(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], entry: &Entry) -> bool {
+fn is_near(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], pulley: Option<([math::RVec3; 2], f32)>) -> bool {
     let Some(two_bodies) = constraint.as_two_body_constraint() else { return true };
     let point1 =
         bodies[0].get_center_of_mass_transform() * two_bodies.get_constraint_to_body1_matrix().get_translation();
     let point2 =
         bodies[1].get_center_of_mass_transform() * two_bodies.get_constraint_to_body2_matrix().get_translation();
     let distance = |from: math::RVec3, to: math::RVec3| math::Vec3::from(to - from).length();
-    let distance = match entry.pulley {
+    let distance = match pulley {
         // The solver divides the length of the rope by a ratio below 1
         Some(([fixed1, fixed2], ratio)) => {
             let length = distance(point1, fixed1) + ratio * distance(point2, fixed2);
@@ -1023,7 +1073,7 @@ impl World {
     }
 
     fn constraint(&self, id: u64) -> Result<Entry> {
-        self.constraints().entries.get(&id).copied().ok_or(JoltError::NoSuchConstraint)
+        self.constraints().entries.get(&id).cloned().ok_or(JoltError::NoSuchConstraint)
     }
 
     /// Reads or changes a constraint.
@@ -1044,34 +1094,6 @@ impl World {
         let body = |i: usize| if ids[i].is_invalid() { Some(jolt::Body::fixed_to_world()) } else { lock.body(i) };
         let (body1, body2) = body(0).zip(body(1)).ok_or(JoltError::NoSuchConstraint)?;
         system.with_constraint(id, |c| f(c, [body1, body2])).ok_or(JoltError::NoSuchConstraint)
-    }
-
-    /// Turns the constraints off that the solver cannot calculate in the next step, and the others on. The caller has the lock
-    /// of the changes until the end of the step, so nobody moves the bodies before it.
-    pub(crate) fn pause_constraints(&self, num_steps: u32) -> Result<()> {
-        let system = self.system()?;
-        let entries: Vec<_> = self.constraints().entries.values().filter(|entry| entry.enabled).copied().collect();
-        let ids: Vec<_> = entries.iter().flat_map(|entry| [entry.bodies[0], entry.bodies[1]]).collect();
-        let lock = system.get_body_lock_interface().read_multi(&ids);
-        for (i, entry) in entries.iter().enumerate() {
-            // The bodies of a constraint exist, so a missing one is the world
-            let bodies = [2 * i, 2 * i + 1].map(|i| match lock.body(i) {
-                Some(body) => body,
-                None => jolt::Body::fixed_to_world(),
-            });
-            // The engine does not solve it when both sleep, but a later one of several steps can wake them up
-            if num_steps == 1 && !bodies.iter().any(|body| body.is_active()) {
-                continue;
-            }
-            system.with_constraint(entry.id, |constraint| {
-                let is_near = is_near(constraint, bodies, entry);
-                constraint.base_mut().enabled = is_near;
-                if !is_near || !has_good_impulses(constraint, bodies) {
-                    constraint.reset_warm_start();
-                }
-            });
-        }
-        Ok(())
     }
 
     /// The bodies must be in the world while a constraint works.
@@ -1106,6 +1128,53 @@ impl World {
         )?;
         Ok((body1, reference))
     }
+
+    /// Adds a constraint with the listener that it needs. The caller has the lock of the changes.
+    fn insert_constraint(
+        &self,
+        mut constraint: Box<dyn jolt::Constraint>,
+        bodies: [BodyID; 4],
+        is_enabled: bool,
+        listener: impl FnOnce(jolt::ConstraintId) -> Arc<dyn PhysicsStepListener>,
+    ) -> Result<u64> {
+        let system = self.system()?;
+        let num_added = self.constraints().num_added;
+        // The highest bit, so that it is never the ID of a body
+        check(num_added < 1 << 31, "the world had too many constraints")?;
+        let id = self.user_id(BodyID::new(num_added)) | u64::from(BodyID::BROAD_PHASE_BIT);
+        constraint.base_mut().enabled = false;
+        let constraint = system.add_constraint(constraint);
+        let entry = Entry { id: constraint, bodies, enabled: false, listener: listener(constraint) };
+        let mut constraints = self.constraints();
+        constraints.num_added += 1;
+        let used = bodies.into_iter().filter(|body| !body.is_invalid());
+        constraints.of_body.extend(used.map(|body| (body, id)));
+        constraints.entries.insert(id, entry);
+        drop(constraints);
+        self.enable(id, is_enabled)?;
+        Ok(id)
+    }
+
+    /// The caller has the lock of the changes.
+    fn enable(&self, id: u64, is_enabled: bool) -> Result<()> {
+        let system = self.system()?;
+        let Entry { enabled, listener, .. } = self.constraint(id)?;
+        if is_enabled == enabled {
+            return Ok(());
+        }
+        // The listener is there first, so that no step solves the constraint without its check
+        if is_enabled {
+            system.add_step_listener(listener);
+        } else {
+            system.remove_step_listener(&listener);
+        }
+        self.with(id, |constraint| {
+            constraint.base_mut().enabled = is_enabled;
+            Ok(())
+        })?;
+        self.constraints().entries.get_mut(&id).ok_or(JoltError::NoSuchConstraint)?.enabled = is_enabled;
+        Ok(())
+    }
 }
 
 #[uniffi::export]
@@ -1133,6 +1202,7 @@ impl World {
             "a body is too small, too large or too thin for this constraint, or its point is too far from it: \
              see `What add_constraint refuses` in the README",
         )?;
+        check(has_good_axes(&*constraint, pair), "the two axes are opposite, or those of a hinge are perpendicular")?;
         let mut pulley = None;
         if let ConstraintKind::Pulley(s) = settings.kind {
             check(!pair.iter().any(|body| body.is_kinematic()), "a pulley cannot have a kinematic body")?;
@@ -1166,18 +1236,9 @@ impl World {
             }
         }
 
-        let mut constraints = self.constraints();
-        // The highest bit, so that it is never the ID of a body
-        check(constraints.num_added < 1 << 31, "the world had too many constraints")?;
-        let id = self.user_id(BodyID::new(constraints.num_added)) | u64::from(BodyID::BROAD_PHASE_BIT);
-        constraints.num_added += 1;
-        drop(constraints);
-        let entry = Entry { id: system.add_constraint(constraint), bodies, enabled: settings.is_enabled, pulley };
-        let mut constraints = self.constraints();
-        let used = entry.bodies.into_iter().filter(|body| !body.is_invalid());
-        constraints.of_body.extend(used.map(|body| (body, id)));
-        constraints.entries.insert(id, entry);
-        Ok(id)
+        self.insert_constraint(constraint, bodies, settings.is_enabled, |id| {
+            Arc::new(Check { id, bodies: [bodies[0], bodies[1]], pulley })
+        })
     }
 
     /// Removes a constraint. It does not wake the bodies up.
@@ -1185,6 +1246,7 @@ impl World {
         let system = self.system()?;
         let _changes = self.lock_changes();
         let entry = self.constraint(id)?;
+        self.enable(id, false)?;
         system.remove_constraint(entry.id).ok_or(JoltError::NoSuchConstraint)?;
         let mut constraints = self.constraints();
         constraints.entries.remove(&id);
@@ -1201,19 +1263,15 @@ impl World {
         if is_enabled {
             self.check_added(&self.constraint(id)?.bodies)?;
         }
-        self.with(id, |constraint| {
-            constraint.base_mut().enabled = is_enabled;
-            Ok(())
-        })?;
-        self.constraints().entries.get_mut(&id).ok_or(JoltError::NoSuchConstraint)?.enabled = is_enabled;
-        Ok(())
+        self.enable(id, is_enabled)
     }
 
     /// What a constraint is doing.
     pub fn constraint_state(&self, id: u64) -> Result<ConstraintState> {
         let entry = self.constraint(id)?;
+        let enabled = entry.enabled;
         let state = self.with_bodies(entry, state)??;
-        Ok(ConstraintState { is_enabled: entry.enabled, is_paused: entry.enabled && !state.is_enabled, ..state })
+        Ok(ConstraintState { is_enabled: enabled, is_paused: enabled && !state.is_enabled, ..state })
     }
 
     /// Changes the limits of a constraint. Hinge and slider: without limits it is free. Distance and pulley: the length.
