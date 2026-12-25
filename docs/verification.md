@@ -10,7 +10,7 @@ No part of RustyJolt is proved as a whole. This page says which of these checks 
 | loom | No wrong result in the orders of threads that it tries, for a few threads and a limited number of preemptions | More threads or more preemptions |
 | Tests | The result for the inputs of the test | Other inputs |
 
-The compiler forbids `unsafe` in all crates of this repository. `wide` and the standard library contain `unsafe`, and nobody checks them here.
+The compiler forbids `unsafe` in all crates of this repository. One exception is not our code: the macros of UniFFI write `unsafe` into `rustyjolt-ffi`, see [its README](../crates/rustyjolt-ffi/README.md). `wide` and the standard library contain `unsafe`, and nobody checks them here.
 
 ## By part
 
