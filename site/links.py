@@ -11,12 +11,14 @@ links.py check SITE   fails on a broken internal link of the landing page and th
 
 import os
 import re
+import subprocess
 import sys
 from html.parser import HTMLParser
 from urllib.parse import unquote, urljoin, urlsplit
 
 REPO = "https://github.com/kkuzar/RustyJolt"
 SITE = "https://kkuzar.github.io/RustyJolt/"
+JOLT = "third_party/JoltPhysics"  # The submodule with the C++ source
 
 # Pages that are elsewhere in the repository, by their name in the book
 REFERENCE = {
@@ -43,6 +45,10 @@ def prepare(out):
             target = os.path.normpath(os.path.join(os.path.dirname(source), path))
             if target in in_book:
                 return before + in_book[target] + mark + anchor
+            if target == JOLT or target.startswith(JOLT + "/"):
+                # To the repository of Jolt, at the commit of the submodule
+                commit = subprocess.check_output(["git", "rev-parse", "HEAD:" + JOLT], text=True).strip()
+                return f"{before}https://github.com/jrouwe/JoltPhysics/tree/{commit}{target[len(JOLT) :]}{mark}{anchor}"
             if os.path.exists(target):
                 kind = "tree" if os.path.isdir(target) else "blob"
                 return f"{before}{REPO}/{kind}/master/{target}{mark}{anchor}"
