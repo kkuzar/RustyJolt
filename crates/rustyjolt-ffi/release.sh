@@ -128,7 +128,7 @@ for suffix in "" -double; do
     rm -rf "${work:?}"
     mkdir -p "$out/lib" "$out/swift" "$out/kotlin"
 
-    cargo rustc --locked --release --lib --crate-type cdylib,staticlib --target "$triple" \
+    cargo rustc --color never --locked --release --lib --crate-type cdylib,staticlib --target "$triple" \
         ${features[@]+"${features[@]}"} -- "${rustc_args[@]}" 2>&1 | tee "$work/build.log"
     native=$(sed -n 's/.*native-static-libs: //p' "$work/build.log" | tail -1 | tr -d '\r')
     [[ -n $native ]]
