@@ -4,6 +4,7 @@
 
 //! The world and its bodies.
 
+use crate::characters::Characters;
 use crate::events::{ContactListener, Event, Events, check_not_in_listener};
 use crate::shapes::check_shape;
 use crate::types::*;
@@ -37,6 +38,7 @@ pub struct World {
     num_object_layers: usize,
     /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
     changes: Mutex<()>,
+    pub(crate) characters: Characters,
 }
 
 impl World {
@@ -215,6 +217,7 @@ impl World {
             number,
             num_object_layers: layers.len(),
             changes: Mutex::default(),
+            characters: Characters::default(),
         })
     }
 
@@ -277,7 +280,10 @@ impl World {
 
     /// Takes a body out of the world. It keeps its ID and can come back.
     pub fn remove_body(&self, id: u64) -> Result<()> {
-        let is_added = |body: BodyRef, _: &()| check(body.is_in_broad_phase(), "the body is not in the world");
+        let is_added = |body: BodyRef, _: &()| {
+            check(body.is_in_broad_phase(), "the body is not in the world")?;
+            self.characters.check_free(body.get_id())
+        };
         self.change(&[(id, ())], is_added, |bodies, id, _| {
             bodies.remove_body(id);
             Ok(())

@@ -48,7 +48,7 @@ pub enum JoltError {
         /// The bits of `EPhysicsUpdateError`: 1 and 4 for the contacts, 2 for the pairs of bodies.
         flags: u32,
     },
-    /// A contact listener used a `World`.
+    /// A contact listener used a `World` or a character, or another thread uses the character now.
     Busy,
     /// The step is done, but the contact listener gave an error.
     Callback {
