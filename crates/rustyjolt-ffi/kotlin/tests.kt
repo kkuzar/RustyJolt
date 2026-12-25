@@ -154,7 +154,7 @@ fun testLifetimes() {
     world.close()
     world.close()
     val isFreed = (0..<100).any {
-        System.gc()
+        Runtime.getRuntime().gc() // On Android `System.gc` does nothing here
         freed.remove(10) != null
     }
     check(isFreed && old != null) { "the listener is not freed" }
