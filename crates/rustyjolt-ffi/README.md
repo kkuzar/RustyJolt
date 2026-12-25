@@ -333,6 +333,7 @@ dependencies { implementation("rustyjolt:rustyjolt:0.0.0") }
 - The lowest version is Android 9 (API 28), because older ones do not have `Reference.reachabilityFence`.
 - [android/test.sh](android/test.sh) runs the scenes of `kotlin/main.kt` in an app with this AAR and compares their hashes with Rust. It needs a running emulator or device.
 - With `--features double-precision` both scripts use double precision.
+- In the emulator, 1000 `bodyState` take 3 to 5 ms in a release build. A debug build is slower.
 
 ## `unsafe`
 
