@@ -19,7 +19,7 @@ cp site/SUMMARY.md target/site-book/src/
 # The crates that users need: `rustyjolt`, the crates that it gives a name, the GPU backend and the FFI
 crates=(rustyjolt rustyjolt-compute rustyjolt-core rustyjolt-debug rustyjolt-geometry rustyjolt-math
     rustyjolt-physics rustyjolt-stream rustyjolt-compute-wgpu rustyjolt-ffi)
-cargo doc --no-deps "${crates[@]/#/--package=}" --features rustyjolt/debug-renderer,rustyjolt/profile
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps "${crates[@]/#/--package=}" --features rustyjolt/debug-renderer,rustyjolt/profile
 cp -R "$target/doc" "$out/api"
 rm -f "$out/api/.lock"
 echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=rustyjolt/index.html"><title>RustyJolt API</title><a href="rustyjolt/index.html">RustyJolt API</a>' > "$out/api/index.html"
