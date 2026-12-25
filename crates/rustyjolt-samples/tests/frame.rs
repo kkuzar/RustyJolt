@@ -419,7 +419,7 @@ fn a_frame_has_the_order_of_c_plus_plus() {
     drop(system);
 }
 
-/// The terrains against the formulas of `Test.cpp`, because no sample with one is ported yet.
+/// The terrains against the formulas of `Test.cpp`.
 #[test]
 fn terrains() {
     /// The highest point of a terrain with n * n points.
