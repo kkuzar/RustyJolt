@@ -222,3 +222,16 @@ fn a_lost_device_is_an_error() {
     assert!(test.queue.execute_and_wait().is_err());
     assert!(test.system.create_compute_buffer(EBufferType::Buffer, 1, 1, None).is_err());
 }
+
+#[test]
+fn a_dispatch_on_a_lost_device_is_an_error() {
+    for wait in [true, false] {
+        let mut test = Test::new();
+        let out = test.buffer(EBufferType::RWBuffer, 1);
+        test.add(None, None, None, Some(&out));
+        test.system.get_device().destroy();
+        let queue = &mut test.queue;
+        let result = queue.execute().and_then(|()| if wait { queue.wait() } else { queue.try_wait().map(|_| ()) });
+        assert!(matches!(result, Err(ComputeError::Device(_))), "{result:?}");
+    }
+}
