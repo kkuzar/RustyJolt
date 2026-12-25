@@ -212,6 +212,10 @@ impl Testbed {
                         self.paused = true;
                         self.step();
                     }
+                    #[cfg(feature = "profile")]
+                    if ui.button("Profile (T)").clicked() {
+                        rustyjolt_core::profiler::start();
+                    }
                     if ui.button("Run All Tests").clicked() {
                         self.run_all();
                     }

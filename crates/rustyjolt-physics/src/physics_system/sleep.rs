@@ -41,6 +41,8 @@ impl BodiesToSleep {
 
 /// After the last position iteration of an island: updates the bounding boxes, and finds out if the island can sleep.
 pub fn check_sleep_and_update_bounds(world: &StepWorld, step: &Step, island: u32, to_sleep: &mut BodiesToSleep) {
+    // C++ ends these before it calls the broad phase
+    profile!(if step.is_last { "Check Sleeping" } else { "Update Bounds" });
     let (bodies, settings) = (world.bodies(), &world.options.settings);
     // Only the last step looks at sleep and resets the forces, which each step uses
     let mut all_can_sleep = step.is_last && settings.allow_sleeping;

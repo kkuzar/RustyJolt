@@ -105,7 +105,7 @@ pub fn stop() {
 }
 
 /// Takes the samples since the last call, or since [`start`]. Call it once for each frame, or the threads soon have
-/// [`MAX_SAMPLES`].
+/// [`MAX_SAMPLES`]. A thread that ended stays in the memory until this is called.
 pub fn next_frame() -> ProfileFrame {
     let mut threads = Vec::new();
     lock(&THREADS).retain_mut(|thread| {
@@ -114,6 +114,7 @@ pub fn next_frame() -> ProfileFrame {
         let mut state = lock(&thread.state);
         state.frame += 1;
         let (mut samples, num_lost) = (std::mem::take(&mut state.samples), std::mem::take(&mut state.num_lost));
+        state.samples = Vec::with_capacity(samples.len()); // The next frame is probably like this one
         if !samples.is_empty() {
             let end = now();
             samples.iter_mut().filter(|sample| sample.end == OPEN).for_each(|sample| sample.end = end);

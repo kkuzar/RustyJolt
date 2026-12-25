@@ -240,6 +240,7 @@ pub fn solve_position_constraints(world: &StepWorld, step: &Step, scope: &JobSco
             match large.fetch_next_batch() {
                 Fetch::Batch(batch) => {
                     if !batch.constraints.is_empty() {
+                        profile!("ConstraintManager::sSolvePositionConstraints");
                         let constraints = &mut lock(&step.batches(large)[batch.batch as usize]).constraints;
                         if batch.iteration == 0 {
                             world.constraints.take_batch(batch.constraints, constraints);
@@ -272,13 +273,17 @@ pub fn solve_position_constraints(world: &StepWorld, step: &Step, scope: &JobSco
             if step.splitter.get().is_some_and(|splitter| splitter.is_large_island(island)) {
                 continue;
             }
+            profile!("Island");
             let (constraints, handles) = (islands.constraints(island), islands.contacts(island));
             if !constraints.is_empty() || !handles.is_empty() {
                 world.constraints.lock_island(constraints, &mut locked);
                 for _ in 0..islands.num_position_steps(island) {
                     let mut applied_impulse = false;
-                    for constraint in &mut locked {
-                        applied_impulse |= constraint.solve_position_constraint(bodies, delta_time, baumgarte);
+                    {
+                        profile!("ConstraintManager::sSolvePositionConstraints");
+                        for constraint in &mut locked {
+                            applied_impulse |= constraint.solve_position_constraint(bodies, delta_time, baumgarte);
+                        }
                     }
                     if !(contacts.solve_position(handles, bodies, settings) | applied_impulse) {
                         break;
