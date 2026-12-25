@@ -12,13 +12,13 @@ packages=$(cd "${CARGO_TARGET_DIR:-../../target}/swift-package" && pwd)
 new=$(mktemp -d)
 devices=$(xcrun simctl list devices available)
 phone=$(sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' <<< "$devices" | tail -1)
-trap 'xcrun simctl shutdown "$phone" 2> /dev/null || true; rm -rf "$new"' EXIT
+trap '[[ $devices == *"$phone) (Booted)"* ]] || xcrun simctl shutdown "$phone" 2> /dev/null || true; rm -rf "$new"' EXIT
 
 for name in RustyJolt RustyJoltDouble; do
     features=()
     [[ $name == RustyJolt ]] || features=(--features double-precision)
     hashes=$(for file in examples/*_hashes.rs; do
-        cargo run --release --example "$(basename "$file" .rs)" ${features[@]+"${features[@]}"} || exit
+        cargo run --locked --release --example "$(basename "$file" .rs)" ${features[@]+"${features[@]}"} || exit
     done)
 
     unzip -q "$packages/$name.zip" -d "$new"
