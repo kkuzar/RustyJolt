@@ -108,6 +108,8 @@ fn a_step_is_measured_and_does_not_change() {
                 "SolveVelocityConstraints",
                 "BroadPhaseQuadTree::FindCollidingPairs",
                 "ConstraintManager::sSolveVelocityConstraints",
+                "ConstraintManager::sSolvePositionConstraints",
+                "Check Sleeping",
                 "SoftBodyMotionProperties::ApplyEdgeConstraints",
             ] {
                 assert!(count(name) > 0, "{name}");
