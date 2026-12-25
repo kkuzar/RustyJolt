@@ -11,7 +11,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 
 ## Rules
 
-- Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, `tests/world.rs` the second.
+- Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, the tests of the crate the second.
 - All threads can use a `World` at the same time. While a step runs, all calls wait, except `gravity`, `set_gravity`, `take_events` and `set_contact_listener`.
 - An ID of a destroyed body or of another world gives the error `NoSuchBody`. After 256 bodies had the same place, an old ID can name a new body.
 - Do not save IDs and do not compare them between runs: they contain the number of the world, so the same body has another ID in the next world or run. `state_hash` does not depend on it.
@@ -37,7 +37,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
-In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics, which is an error in Swift. A release build has no such check.
+In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift. A release build has no such checks, and goes on without NaN.
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
 
