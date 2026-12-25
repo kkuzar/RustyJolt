@@ -11,7 +11,7 @@ private val y = vec(y = 1)
 private fun makeRagdoll(i: Int): RagdollSettings {
     fun at(x: Double, y: Double) = place(x + listOf(0.0, 1.1875, 4.0, 5.1875)[i], y + 1)
     fun part(size: Vec3, center: RVec3, joint: RagdollJoint? = null) = RagdollPart(
-        BodySettings(Shape.box(size, convexRadius = 0.03125f).kept(), MotionType.DYNAMIC, 1u, position = center),
+        BodySettings(Shape.box(size, convexRadius = 0.03125f), MotionType.DYNAMIC, 1u, position = center),
         joint)
     fun ball(parent: UInt, point: RVec3, axis: Vec3) = RagdollJoint(
         parent, ConstraintKind.SwingTwist(SwingTwistSettings(
@@ -34,7 +34,7 @@ private fun makeRagdoll(i: Int): RagdollSettings {
     )
     if (i == 0) {
         val pairs = listOf(2 to 1, 3 to 1, 4 to 1, 5 to 0, 6 to 5, 7 to 0, 8 to 7)
-        val filter = GroupFilter(9u, pairs.map { (a, b) -> SubGroupPair(a.toUInt(), b.toUInt()) }).kept()
+        val filter = GroupFilter(9u, pairs.map { (a, b) -> SubGroupPair(a.toUInt(), b.toUInt()) })
         parts.forEachIndexed { part, settings ->
             settings.body.collisionGroup = CollisionGroup(filter, group = 7u, subGroup = part.toUInt())
         }
