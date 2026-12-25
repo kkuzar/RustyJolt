@@ -32,7 +32,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Shapes in shapes | 100 levels, and 65536 parts in total |
 | Direction of a ray or cast | 1e6 m on each axis |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
-| Character: `delta_time` | 1e-4 to 1 s |
+| Character: `delta_time` | 0, or 1e-4 to 1 s |
 | `CharacterVirtual`: mass, strength | 1e4 kg, 1e5 N |
 | `CharacterVirtual`: mass × gravity × `delta_time` | 1e4 kg m/s |
 | `CharacterVirtual`: padding, contact distance | 1e-3 to 10 m |
@@ -75,8 +75,8 @@ In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it re
 ## Settings of a body
 
 - `mass` changes the mass, and the shape gives the moments of inertia for it.
-- `freedom` locks axes of the world, for example for a game in 2D. At least one of the three axes to move must be free.
-- `linear_cast` is for small and fast bodies, such as bullets: they do not go through thin walls. It needs a shape without a tip (a cone) and without a negative scale. The hit of such a body can call the contact listener a second time in one step, and the surface velocity does nothing for it. A contact event can name a hit that did not happen, because the other body was stopped before.
+- `freedom` locks axes of the world, for example for a game in 2D. At least one of the three axes to move must be free. It is also for kinematic bodies.
+- `linear_cast` is for small and fast bodies, such as bullets: they do not go through thin walls. It needs a shape without a tip (a cone) and without a negative scale. The hit of such a body can call the contact listener a second time in one step, and the surface velocity does nothing for it. A contact event can name a hit that did not happen, because the other body was stopped before. Such a body does not find sensors on its way, and `linear_cast` does nothing for a sensor.
 - `enhanced_internal_edge_removal` lets a body slide over a mesh without bumps.
 
 ## Shapes
@@ -136,7 +136,7 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 | What it is | A dynamic body that does not turn | No body, only `update` and `extended_update` move it |
 | Good for | Many simple characters | The player |
 | Stairs, stays on the floor | No | With `extended_update` |
-| Bodies push it | Yes | Only when it stands on them, or with an inner body |
+| Moving bodies push it | Yes | Only in its own `update` |
 
 ```swift
 let base = CharacterBaseSettings(shape: capsule, objectLayer: 1, supportHeight: 0.3)
@@ -157,10 +157,14 @@ try world.step(deltaTime: deltaTime)
 
 - Put the origin of the shape at the feet: `Shape.moved` with the capsule moved up. Otherwise `support_height` and the steps are hard to understand.
 - `update` does not change the velocity, also when the character hits a wall or the floor. So set it before each update, with the gravity.
-- `inner_body_layer` gives a `CharacterVirtual` a body, so that rays, sensors and other bodies find it.
-- The body of a character is removed with the last reference to the character. `remove_body` and `destroy_body` refuse it. When the last reference goes in a contact listener, the body stays in the world as a normal one.
-- A character keeps its `World`. For equal runs, make and update the characters in the same order. `state_hash` of the world does not have a `CharacterVirtual`, which has its own.
-- There is no listener for the contacts of a character: `contacts` gives them after the update. It is also not possible yet to change `up`, or to ignore some bodies.
+- `extended_update` takes away the part of the velocity that goes into a slope that is too steep.
+- To turn a `CharacterVirtual` in each frame use `set_rotation`: `set_position_and_rotation` also searches all contacts.
+- `inner_body_layer` gives a `CharacterVirtual` a body. With it rays and sensors find the character, and other bodies collide with it.
+- The body of a character is removed with the last reference to the character. `remove_body` and `destroy_body` refuse it. That waits for a step in another thread. When the last reference goes in a contact listener, `step` removes the body at its end.
+- A character keeps its `World`. For equal runs, make and update the characters in the same order. `state_hash` of the world does not have a `CharacterVirtual`, which has its own. That one can differ between processors while the character stands on something so thin that `ground.normal` is 0.
+- There is no listener for the contacts of a character: `contacts` gives those at the end of the update. After `set_shape` and `set_position_and_rotation` it has no sensors until the next update.
+- After a step up or down in a sensor, `ground.body` can be the sensor until the next update.
+- `set_ignored_bodies` is for a body that the character carries. It is not possible yet to change `up` or `max_strength`.
 
 ## Events
 

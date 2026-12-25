@@ -138,6 +138,11 @@ fn add_stairs(world: &World) {
 fn scene(num_threads: u32) -> [(&'static str, u64); 2] {
     let world = world(num_threads);
     add_stairs(&world);
+    let corners = [[-10.0, -5.0], [-10.0, 10.0], [18.0, -5.0], [18.0, 10.0]];
+    let vertices: Vec<_> = corners.iter().flat_map(|&[x, z]| [x, 0.015625_f32, z]).flat_map(f32::to_le_bytes).collect();
+    let indices: Vec<_> = [0, 1, 2, 2, 1, 3].into_iter().flat_map(u32::to_le_bytes).collect();
+    let mesh = Arc::new(Shape::mesh(&vertices, &indices).unwrap());
+    add(&world, body(mesh, MotionType::Static, RVec3::default()));
     let cube = box_shape(0.5, 0.5, 0.5);
     let heavy = BodySettings {
         mass: Some(20.0),
@@ -148,6 +153,10 @@ fn scene(num_threads: u32) -> [(&'static str, u64); 2] {
     let freedom = Freedom { turn_x: false, turn_z: false, ..Freedom::default() };
     add(&world, BodySettings { position: rvec3(3.0, 0.5, 4.25), freedom, ..heavy.clone() });
     add(&world, heavy);
+    let small = Arc::new(Shape::sphere(0.125).unwrap());
+    add(&world, body(small, MotionType::Dynamic, rvec3(1.0, 0.15625, 0.125)));
+    let plate = body(box_shape(0.125, 0.0625, 0.5), MotionType::Dynamic, rvec3(9.0, 0.09375, 0.125));
+    add(&world, plate);
     let ball = body(Arc::new(Shape::sphere(0.1).unwrap()), MotionType::Dynamic, rvec3(0.0, 1.0, 20.0));
     let linear_velocity = vec3(10.0, 0.0, -100.0);
     let (linear_cast, enhanced_internal_edge_removal) = (true, true);
@@ -159,11 +168,21 @@ fn scene(num_threads: u32) -> [(&'static str, u64); 2] {
     let first = CharacterVirtualSettings {
         max_strength: 500.0,
         inner_body_layer: Some(1),
-        ..virtual_settings(CharacterBaseSettings { support_height: Some(0.3), ..base(0.0, 0.0, 0.0) })
+        ..virtual_settings(CharacterBaseSettings { support_height: Some(0.1), ..base(0.0, 0.0, 0.0) })
     };
     let first = CharacterVirtual::new(world.clone(), first).unwrap();
-    let second = walker(&world, 9.0, 0.0, 0.125);
-    let pusher = body_character(&world, base(0.0, 0.0, 4.0)).unwrap();
+    let without_edges = |base| CharacterBaseSettings { enhanced_internal_edge_removal: true, ..base };
+    let second = CharacterVirtualSettings {
+        mass: 90.0,
+        padding: 0.03,
+        predictive_contact_distance: 0.15,
+        penetration_recovery_speed: 0.75,
+        ..virtual_settings(without_edges(base(9.0, 0.15625, 0.125)))
+    };
+    let second = CharacterVirtual::new(world.clone(), second).unwrap();
+    let pusher =
+        CharacterSettings { base: without_edges(base(0.0, 0.0, 4.0)), mass: 60.0, friction: 0.5, gravity_factor: 1.25 };
+    let pusher = Character::new(world.clone(), pusher).unwrap();
     let id = pusher.body_id().unwrap();
     world.optimize_broad_phase().unwrap();
 
@@ -364,6 +383,65 @@ fn contacts() {
     assert!(x[0] > 1.3 && x[1] < 1.01, "{x:?}");
 }
 
+/// A body that moves pushes a character that stands still, but only in the update of the character.
+#[test]
+fn bodies_push_a_character() {
+    let world = world(1);
+    let cube = body(box_shape(0.5, 0.5, 0.5), MotionType::Kinematic, rvec3(-1.0, 0.6, 0.0));
+    let cube = BodySettings { linear_velocity: vec3(1.0, 0.0, 0.0), ..cube };
+    let id = add(&world, cube);
+    let walker = walker(&world, 0.0, 0.0, 0.0);
+    let x = || walker.state().unwrap().position.x;
+    for _ in 0..60 {
+        let before = x();
+        world.step(DELTA_TIME, 1).unwrap();
+        assert_eq!(x(), before);
+        walk(&walker, 0.0, 0.0, None);
+    }
+    assert!((x() - 0.8).abs() < 0.05, "{}", x());
+
+    // It carries the body: they do not touch each other
+    walker.set_ignored_bodies(vec![id]).unwrap();
+    for _ in 0..30 {
+        walk(&walker, -2.0, 0.0, None);
+        assert!(walker.contacts().unwrap().iter().all(|contact| contact.body != Some(id)));
+    }
+    assert!((x() + 0.2).abs() < 0.05, "{}", x());
+    walker.set_ignored_bodies(vec![]).unwrap();
+    walk(&walker, 0.0, 0.0, None);
+    assert!(walker.contacts().unwrap().iter().any(|contact| contact.body == Some(id)));
+    assert_eq!(walker.set_ignored_bodies(vec![id, 5]), Err(JoltError::NoSuchBody));
+}
+
+/// A sensor is no ground, also when the character turns, jumps to another place or ducks in it.
+#[test]
+fn in_a_trigger() {
+    let world = world(1);
+    let trigger = body(box_shape(5.0, 5.0, 5.0), MotionType::Static, rvec3(0.0, 10.0, 0.0));
+    let trigger = add(&world, BodySettings { is_sensor: true, ..trigger });
+    // Its lower end is inside, so that the normal of the contact with the top or the side can point up
+    for y in [5.5, 10.0, 14.9] {
+        let walker = walker(&world, 0.0, y, 0.0);
+        let turned = Quat { x: 0.0, y: 0.6, z: 0.0, w: 0.8 };
+        let has_sensor = || walker.contacts().unwrap().iter().any(|contact| contact.body == Some(trigger));
+        let is_in_air = || walker.state().unwrap().ground.state == GroundState::InAir;
+        let moves: [&dyn Fn(); 4] = [
+            &|| walker.set_rotation(turned).unwrap(),
+            &|| walker.set_position_and_rotation(rvec3(0.1, y, 0.0), turned).unwrap(),
+            &|| assert_eq!(walker.set_shape(capsule(0.2), 0.03), Ok(true)),
+            &|| assert_eq!(walker.set_shape(capsule(0.5), 0.03), Ok(true)),
+        ];
+        for (i, change) in moves.iter().enumerate() {
+            walker.set_linear_velocity(Vec3::default()).unwrap();
+            walker.update(DELTA_TIME).unwrap();
+            assert!(is_in_air() && has_sensor(), "{y} {i}");
+            change();
+            assert!(is_in_air() && has_sensor() == (i == 0), "{y} {i}");
+        }
+        assert_eq!(walker.state().unwrap().rotation, turned);
+    }
+}
+
 /// With and without `collides_with_characters`, and in the order of their numbers.
 #[test]
 fn characters_and_characters() {
@@ -553,6 +631,12 @@ fn wrong_input() {
         }
     }
     is_invalid(walker.update(0.9e-4));
+    // A game that pauses
+    let paused = walker.state_hash();
+    walker.update(0.0).unwrap();
+    walker.extended_update(0.0, None).unwrap();
+    assert_eq!(walker.state_hash(), paused);
+    is_invalid(walker.set_rotation(Quat { w: 0.5, ..ONE }));
     is_invalid(walker.set_shape(plane.clone(), 0.03));
     is_invalid(walker.set_linear_velocity(vec3(0.0, 1.1e5, 0.0)));
     is_invalid(walker.set_position_and_rotation(rvec3(0.0, 1.1e12, 0.0), ONE));
@@ -605,6 +689,8 @@ fn busy_in_a_listener() {
         call(&walker, CharacterVirtual::update_ground_velocity),
         call(&walker, |w| w.set_linear_velocity(Vec3::default())),
         call(&walker, |w| w.set_position_and_rotation(RVec3::default(), ONE)),
+        call(&walker, |w| w.set_rotation(ONE)),
+        call(&walker, |w| w.set_ignored_bodies(vec![])),
         call(&walker, |w| w.set_shape(capsule(0.2), 0.03)),
         call(&walker, |w| w.update(DELTA_TIME)),
         call(&walker, |w| w.extended_update(DELTA_TIME, None)),
@@ -619,11 +705,9 @@ fn busy_in_a_listener() {
     world.step(DELTA_TIME, 1).unwrap();
     world.set_contact_listener(None, vec![]).unwrap();
     let results = std::mem::take(&mut *listener.1.lock().unwrap());
-    assert!(results.len() >= 15 && results.iter().all(|result| *result == Err(JoltError::Busy)), "{results:?}");
-    // The body of the last one is a normal body now
-    assert!(world.body_state(last_id).unwrap().is_added);
-    world.remove_body(last_id).unwrap();
-    world.destroy_body(last_id).unwrap();
+    assert!(results.len() >= 17 && results.iter().all(|result| *result == Err(JoltError::Busy)), "{results:?}");
+    // The step removed the body of the last one
+    assert_eq!(world.body_state(last_id), Err(JoltError::NoSuchBody));
     walker.update(DELTA_TIME).unwrap();
 }
 

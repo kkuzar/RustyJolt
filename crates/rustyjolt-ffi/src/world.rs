@@ -232,7 +232,9 @@ impl World {
         let system = self.system()?;
         self.events.begin_step();
         let EPhysicsUpdateError(flags) = system.update(delta_time, collision_steps, &self.jobs);
-        match self.events.end_step() {
+        let error = self.events.end_step();
+        self.destroy_ended_characters();
+        match error {
             Some(text) => Err(JoltError::Callback { text, flags }),
             None if flags != 0 => Err(JoltError::StepIncomplete { flags }),
             None => Ok(()),

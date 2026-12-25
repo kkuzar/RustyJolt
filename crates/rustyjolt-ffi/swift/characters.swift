@@ -19,6 +19,11 @@ func addStairsAndBodies(_ world: World) throws {
             position: RVec3(x: 2.25 + 0.5 * Double(i), y: Double(height))))
         try world.addBody(id: step, activate: false)
     }
+    let corners: [(Float, Float)] = [(-10, -5), (-10, 10), (18, -5), (18, 10)]
+    let vertices = corners.map { Vec3(x: $0.0, y: 0.015625, z: $0.1) }
+    let mesh = try world.createBody(settings: BodySettings(
+        shape: Shape.mesh(vertices: vertices, indices: [0, 1, 2, 2, 1, 3]), motionType: .static, objectLayer: 0))
+    try world.addBody(id: mesh, activate: false)
     let box = try Shape.box(halfExtent: Vec3(x: 0.5, y: 0.5, z: 0.5))
     let heavy = try world.createBody(settings: BodySettings(
         shape: box, motionType: .dynamic, objectLayer: 1, position: RVec3(x: 3, y: 0.5, z: 4.25), mass: 20,
@@ -28,6 +33,9 @@ func addStairsAndBodies(_ world: World) throws {
         shape: box, motionType: .dynamic, objectLayer: 1, position: RVec3(x: 10, y: 0.5, z: 0.25), mass: 20,
         linearDamping: 0.5, angularDamping: 1))
     try world.addBody(id: light)
+    _ = try add(world, Shape.sphere(radius: 0.125), RVec3(x: 1, y: 0.15625, z: 0.125))
+    let plate = try Shape.box(halfExtent: Vec3(x: 0.125, y: 0.0625, z: 0.5))
+    _ = try add(world, plate, RVec3(x: 9, y: 0.09375, z: 0.125))
     let ball = try world.createBody(settings: BodySettings(
         shape: Shape.sphere(radius: 0.1), motionType: .dynamic, objectLayer: 1, position: RVec3(y: 1, z: 20),
         linearVelocity: Vec3(x: 10, z: -100), restitution: 0.5, linearCast: true, enhancedInternalEdgeRemoval: true))
@@ -39,12 +47,16 @@ func testCharacters() throws {
         let world = try makeWorld(numThreads: numThreads, floorSize: 50)
         try addStairsAndBodies(world)
         let first = try CharacterVirtual(world: world, settings: CharacterVirtualSettings(
-            base: CharacterBaseSettings(shape: standing(0.5), objectLayer: 1, supportHeight: 0.3),
+            base: CharacterBaseSettings(shape: standing(0.5), objectLayer: 1, supportHeight: 0.1),
             maxStrength: 500, innerBodyLayer: 1))
         let second = try CharacterVirtual(world: world, settings: CharacterVirtualSettings(
-            base: CharacterBaseSettings(shape: standing(0.5), objectLayer: 1, position: RVec3(x: 9, z: 0.125))))
+            base: CharacterBaseSettings(
+                shape: standing(0.5), objectLayer: 1, position: RVec3(x: 9, y: 0.15625, z: 0.125), enhancedInternalEdgeRemoval: true),
+            mass: 90, padding: 0.03, predictiveContactDistance: 0.15, penetrationRecoverySpeed: 0.75))
         let pusher = try Character(world: world, settings: CharacterSettings(
-            base: CharacterBaseSettings(shape: standing(0.5), objectLayer: 1, position: RVec3(z: 4))))
+            base: CharacterBaseSettings(
+                shape: standing(0.5), objectLayer: 1, position: RVec3(z: 4), enhancedInternalEdgeRemoval: true),
+            mass: 60, friction: 0.5, gravityFactor: 1.25))
         try world.optimizeBroadPhase()
 
         let update = ExtendedUpdateSettings(maxAngleToStep: 1.25, stepDownExtra: 0.125)
@@ -79,8 +91,10 @@ func testCharacters() throws {
             check(CommandLine.arguments.contains(result), "Rust has another hash: \(CommandLine.arguments.dropFirst())")
         }
         check(try first.contacts().contains { $0.body != nil }, "contacts")
-        isInvalid("a wrong time") { try first.update(deltaTime: 0) }
+        isInvalid("a wrong time") { try first.update(deltaTime: -1) }
+        try first.setRotation(rotation: Quat(x: 0, y: 1, z: 0, w: 0))
         guard let inner = try first.innerBodyId() else { return check(false, "no inner body") }
+        try second.setIgnoredBodies(ids: [inner])
         isInvalid("the body of a character") { try world.removeBody(id: inner) }
     }
 
