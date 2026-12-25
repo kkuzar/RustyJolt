@@ -42,12 +42,17 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Constraint: ratio of a gear or a rack, of a pulley | 1e-3 to 1e3, 0.01 to 100 |
 | Soft body: vertices | 100000, at most 1000 m from the origin on each axis at the start |
 | Soft body: mass of a vertex | 1e-6 to 1e6 kg, or 0 to pin it |
+| Soft body: entries of `faces`, `edges` or `volumes` | 1.6 million each |
+| Soft body: vertices that constraints connect to one vertex | 256. Long range attachments do not count |
+| Soft body: vertices × (connections of a vertex)², vertices × separate pieces | 1e8 each, or `SoftBodySharedSettings` takes minutes. A vertex without a constraint is a piece |
 | Soft body: distance of connected vertices | at least 1e-4 m |
 | Soft body: compliance, pressure × volume | 1e6 m/N, 1e6 J |
+| Soft body: acceleration of a vertex by the forces of a step or by the pressure at the start | 1e5 m/s². Each vertex gets an equal part of a force |
+| Soft body: `vertex_radius`, `num_iterations` | 0 to 10 m, 1 to 100 |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
-In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift. A release build has no such checks, and goes on without NaN.
+In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift. A release build has no such checks, and goes on without NaN. The exception is a soft body: see its section.
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
 
@@ -194,13 +199,14 @@ let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntrie
 
 - `FaceConstraints` makes the edges from the faces. Without it a body has only the `edges` and `volumes` that you give, for example a rope. `SoftBodySharedSettings.cube` is jelly.
 - Many bodies can share the settings: to make them is slow, because it sorts the constraints for several threads.
-- A vertex with a mass of 0 is pinned. It moves only with its velocity. For a long cloth with pinned vertices use a long range attachment, or it stretches.
-- A closed body can have a pressure, as a balloon. The front of its faces must be outside.
+- A vertex with a mass of 0 is pinned. It moves only with its velocity. For a long cloth with pinned vertices use a long range attachment, or it stretches. It needs faces: `edges` do not count for it, so a rope cannot have it.
+- Only a closed body can have a pressure, as a balloon. The front of its faces must be outside.
 - `vertex_radius` keeps the vertices away from other bodies, so that a cloth is not in them when you draw it.
 - `add_body`, `remove_body`, `destroy_body`, `body_state`, `set_position_and_rotation`, `add_force` and queries work as for other bodies. `active_soft_bodies` has the ones that move, and `active_bodies` does not.
 - The vertices give the velocity of the body. So `set_velocity` and `add_impulse` only wake it up: use `set_soft_body_vertices`.
 - Soft bodies do not collide with each other, and there are no contact events for them and no calls of the contact listener.
 - `state_hash` has the positions and velocities of the vertices, but not their masses and not the pressure.
+- As in Jolt, a soft body can break: a vertex goes very far away, or its numbers become NaN. The release build does not stop this. In random scenes with normal values and rigid bodies that hit the cloth, NaN came about once in 10000 scenes, mostly with `BendType.dihedral`. It is about 70 times more often with a `delta_time` up to 1 s, so use steps of 1/60 s, and more often with velocities of 1e5 m/s or a new mass or pressure while it moves. When it matters, look at the position in `body_state`, and destroy the body when it is NaN or far away.
 - Skinned vertices, rods and own bend constraints are not possible yet.
 
 ## Events

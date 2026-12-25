@@ -391,7 +391,91 @@ fn cube() {
     assert!((y - 0.5).abs() < 0.1, "{y}");
 }
 
-/// As many vertices as possible: it takes no minutes.
+/// The force of a step has a limit for each vertex, also when the masses change after it.
+#[test]
+fn force_limit() {
+    let world = world(1);
+    let heavy = from_faces(grid(5, 0.5, 0.0, 2.0), None).unwrap();
+    let id = add_soft(&world, soft(heavy, rvec3(0.0, 9.0, 0.0)));
+    // 25 vertices, the lightest has 2 kg
+    let max = 1.0e5 * 25.0 * 2.0;
+    let x = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+    for bad in [f32::MAX, 1.001 * max] {
+        is_invalid(world.add_force(id, x(bad)));
+        is_invalid(world.add_forces(&[&id.to_le_bytes()[..], &floats(&[[bad, 0.0, 0.0, 0.0]])[..12]].concat()));
+    }
+    is_invalid(world.add_impulse(id, x(f32::MAX)));
+    world.add_force(id, x(0.6 * max)).unwrap();
+    is_invalid(world.add_force(id, x(0.6 * max)));
+
+    let masses = |light: f32| -> Vec<u8> {
+        let mass = |i| {
+            if i == 0 {
+                0.0
+            } else if i == 7 {
+                light
+            } else {
+                2.0
+            }
+        };
+        (0..25).flat_map(|i| f32::to_le_bytes(mass(i))).collect()
+    };
+    is_invalid(world.set_soft_body_masses(id, &masses(1.0), true));
+    world.set_soft_body_masses(id, &masses(1.25), true).unwrap();
+    world.step(DELTA_TIME, 1).unwrap();
+    assert!(vertices(&world, id).iter().flatten().all(|x| x.is_finite()));
+    // The step used the force
+    world.set_soft_body_masses(id, &masses(0.01), true).unwrap();
+    is_invalid(world.add_force(id, x(1.001e5 * 25.0 * 0.01)));
+    world.add_force(id, x(0.999e5 * 25.0 * 0.01)).unwrap();
+}
+
+/// A cloth that hangs at a corner.
+#[test]
+fn long_range_attachment() {
+    let length = |long_range_attachment| {
+        let world = world(1);
+        let cloth = FaceConstraints { compliance: 1.0e-3, long_range_attachment, ..SIMPLE };
+        let cloth = from_faces(grid(15, 0.25, 0.0, 1.0), Some(cloth)).unwrap();
+        let id = add_soft(&world, SoftBodySettings { num_iterations: 1, ..soft(cloth, rvec3(0.0, 20.0, 0.0)) });
+        (0..300).for_each(|_| world.step(DELTA_TIME, 1).unwrap());
+        let all = vertices(&world, id);
+        let from_pin = |v: &[f32; 6]| (0..3).map(|i| (v[i] - all[0][i]) * (v[i] - all[0][i])).sum::<f32>().sqrt();
+        all.iter().map(from_pin).fold(0.0, |max, x| if x > max { x } else { max })
+    };
+    let [without, straight, edges] =
+        [LongRangeAttachment::None, LongRangeAttachment::Straight, LongRangeAttachment::AlongEdges].map(length);
+    // The diagonal of the cloth
+    let diagonal = 14.0 * 0.25 * 2.0_f32.sqrt();
+    assert!(straight < 1.01 * diagonal && edges < 1.05 * diagonal, "{straight} {edges}");
+    assert!(without > 1.06 * diagonal, "{without}");
+}
+
+/// The largest bodies that are allowed: none takes minutes.
+#[test]
+fn slowest() {
+    let slow = |name: &str, num_vertices: u32, edges: &[[u32; 2]]| {
+        let place = |i: u32| [i % 100, i / 100 % 100, i / 10000].map(|x| 0.5 * f32::from(x as u8));
+        let vertices: Vec<_> = (0..num_vertices).map(|i| [place(i)[0], place(i)[1], place(i)[2], 1.0]).collect();
+        let edges: Vec<_> = edges.iter().map(|&edge| (edge, 0.0)).collect();
+        let start = std::time::Instant::now();
+        SoftBodySharedSettings::new(&floats(&vertices), &[], &constraints(&edges), &[], None).unwrap();
+        println!("{name}: {:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 60);
+    };
+    slow("alone", 10_000, &[]);
+    let pairs: Vec<_> = (0..7000).map(|i| [2 * i, 2 * i + 1]).collect();
+    slow("pairs", 14_000, &pairs);
+    // Each with the next `n`, so with 2 `n`
+    let ring = |num_vertices, n| -> Vec<[u32; 2]> {
+        (0..num_vertices).flat_map(|i| (1..=n).map(move |k| [i, (i + k) % num_vertices])).collect()
+    };
+    slow("256 connections", 1520, &ring(1520, 128));
+    slow("100 connections", 9900, &ring(9900, 50));
+    slow("30 connections", 100_000, &ring(100_000, 15));
+}
+
+/// As many vertices as possible.
 #[test]
 fn largest() {
     let world = world(4);
@@ -411,6 +495,7 @@ fn largest() {
     add_soft(&world, soft(cloth, rvec3(0.0, 9.0, 0.0)));
     world.step(DELTA_TIME, 1).unwrap();
     println!("steps: {:?}", start.elapsed());
+    assert!(start.elapsed().as_secs() < 60);
 }
 
 #[track_caller]
@@ -471,6 +556,17 @@ fn wrong_input() {
             is_invalid(new(&good, &[[0, 1, 2]], &[], &[], Some(bad)));
         }
     }
+    // An attachment needs faces
+    let attached = Some(FaceConstraints { long_range_attachment: LongRangeAttachment::AlongEdges, ..SIMPLE });
+    is_invalid(new(&good, &[], &[([0, 1], 0.0)], &[], attached));
+    // Too many connections or pieces
+    let many = |n: u16| -> Vec<_> { (0..n).map(|i| [f32::from(i % 200), f32::from(i / 200), 0.0, 1.0]).collect() };
+    let star = |n: u32| -> Vec<_> { (1..=n).map(|i| ([0, i], 0.0)).collect() };
+    new(&many(257), &[], &star(256), &[], None).unwrap();
+    is_invalid(new(&many(258), &[], &star(257), &[], None));
+    is_invalid(new(&many(10_001), &[], &[], &[], None));
+    let next = |i: u32| (1..=128).map(move |k| ([i, (i + k) % 1530], 0.0));
+    is_invalid(new(&many(1530), &[], &(0..1530).flat_map(next).collect::<Vec<_>>(), &[], None));
     is_invalid(SoftBodySharedSettings::new(&[0; 17], &[], &[], &[], None));
     is_invalid(SoftBodySharedSettings::new(&floats(&good), &[0; 11], &[], &[], None));
     is_invalid(SoftBodySharedSettings::new(&vec![0; 1_600_016], &[], &[], &[], None));
@@ -501,6 +597,23 @@ fn wrong_input() {
         change(&mut settings);
         is_invalid(world.create_soft_body(settings));
     }
+    // The pressure is only for closed bodies, and must fit to the volume and the masses
+    let (corners, faces) = box_ball();
+    let ball = |faces: &[[u32; 3]], pressure| {
+        let ball = from_faces((corners.clone(), faces.to_vec()), None).unwrap();
+        world.create_soft_body(SoftBodySettings { pressure, ..soft(ball, RVec3::default()) }).map(|_| ())
+    };
+    is_invalid(ball(&faces[1..], 1.0));
+    is_invalid(ball(&faces.iter().map(|&[a, b, c]| [a, c, b]).collect::<Vec<_>>(), 1.0));
+    is_invalid(ball(&faces, 1.0e6));
+    ball(&faces, 1.0e5).unwrap();
+    let cube = SoftBodySharedSettings::cube(2, 1.0).unwrap();
+    let cube = world.create_soft_body(SoftBodySettings { pressure: 1.0e5, ..soft(cube, RVec3::default()) }).unwrap();
+    is_invalid(world.set_soft_body_masses(cube, &floats(&[[0.1; 4]; 2]), true));
+    is_invalid(world.set_soft_body_pressure(cube, 1.0e6, true));
+    world.set_soft_body_pressure(cube, 1.0e4, true).unwrap();
+    world.set_soft_body_masses(cube, &floats(&[[0.1; 4]; 2]), true).unwrap();
+
     let all = vertices(&world, id);
     is_invalid(world.set_soft_body_vertices(id, &to_bytes(&all[1..]), true));
     is_invalid(world.set_soft_body_vertices(id, &[0; 25], true));

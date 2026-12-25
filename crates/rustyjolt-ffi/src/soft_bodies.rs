@@ -21,6 +21,10 @@ use std::sync::Arc;
 const MAX_VERTICES: usize = 100_000;
 /// The engine compares all of them with each other.
 const MAX_FACES_OF_AN_EDGE: usize = 16;
+/// For the vertices that constraints connect to one vertex.
+const MAX_CONNECTIONS: usize = 256;
+/// For the time to group the vertices, see [`check_connections`].
+const MAX_WORK: usize = 100_000_000;
 /// For the distance of a vertex from the origin on each axis (m).
 const MAX_VERTEX_POSITION: f64 = 1.0e3;
 /// The same for a body that exists, which can be longer now.
@@ -52,7 +56,8 @@ pub enum BendType {
     Dihedral,
 }
 
-/// Holds each vertex at its closest pinned vertex, so that a long cloth does not stretch.
+/// Holds each vertex at its closest pinned vertex, so that a long cloth does not stretch. Only the edges of faces lead to a
+/// pinned vertex, not `edges`: so a rope cannot have it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum LongRangeAttachment {
     /// Not at all.
@@ -87,6 +92,10 @@ pub struct FaceConstraints {
 
 impl FaceConstraints {
     fn apply(self, settings: &mut engine::SoftBodySharedSettings) -> Result<()> {
+        check(
+            self.long_range_attachment == LongRangeAttachment::None || !settings.faces.is_empty(),
+            "a long range attachment needs faces: it does not use `edges`",
+        )?;
         let compliance = |value, name| check_range(value, 0.0..=MAX_COMPLIANCE, name);
         let attributes = VertexAttributes::new(
             compliance(self.compliance, "compliance")?,
@@ -141,6 +150,89 @@ fn check_faces(settings: &engine::SoftBodySharedSettings) -> Result<()> {
     Ok(())
 }
 
+/// The engine puts connected vertices into groups. It searches all vertices again for each piece of the body, and all
+/// neighbors of all neighbors for each vertex. The long range attachments are not a problem.
+fn check_connections(settings: &engine::SoftBodySharedSettings) -> Result<()> {
+    let num_vertices = settings.vertices.len();
+    let mut pairs = Vec::<[u32; 2]>::new();
+    let mut connect = |vertices: &[u32]| {
+        for (i, &a) in vertices.iter().enumerate() {
+            pairs.extend(vertices[..i].iter().map(|&b| [a.min(b), a.max(b)]));
+        }
+    };
+    settings.edge_constraints.iter().for_each(|c| connect(&c.vertex));
+    settings.dihedral_bend_constraints.iter().for_each(|c| connect(&c.vertex));
+    settings.volume_constraints.iter().for_each(|c| connect(&c.vertex));
+    rustyjolt::core::quick_sort(&mut pairs, |a, b| a < b);
+    pairs.dedup();
+
+    let mut num_connections = vec![0_usize; num_vertices];
+    let mut num_pieces = num_vertices;
+    // Each vertex leads to the first one of its piece
+    let mut parent: Vec<usize> = (0..num_vertices).collect();
+    for pair in pairs {
+        let first = pair.map(|vertex| {
+            let mut vertex = vertex as usize;
+            num_connections[vertex] += 1;
+            while parent[vertex] != vertex {
+                parent[vertex] = parent[parent[vertex]];
+                vertex = parent[vertex];
+            }
+            vertex
+        });
+        if first[0] != first[1] {
+            parent[first[0].max(first[1])] = first[0].min(first[1]);
+            num_pieces -= 1;
+        }
+    }
+    check(num_connections.iter().all(|&n| n <= MAX_CONNECTIONS), "a vertex is connected to more than 256 others")?;
+    check(num_connections.iter().map(|n| n * n).sum::<usize>() <= MAX_WORK, "the vertices have too many connections")?;
+    check(num_pieces * num_vertices <= MAX_WORK, "too many vertices are not connected with the others")
+}
+
+/// The pressure must not give a vertex more than the largest acceleration at the start. Outside of a closed body it has no
+/// meaning.
+fn check_pressure(
+    settings: &engine::SoftBodySharedSettings,
+    inv_masses: impl Iterator<Item = f32>,
+    pressure: f32,
+) -> Result<()> {
+    if pressure == 0.0 {
+        return Ok(());
+    }
+    let mut sums = vec![math::Vec3::zero(); settings.vertices.len()];
+    let (mut six_volume, mut sum, mut area) = (0.0, math::Vec3::zero(), 0.0);
+    let origin = position(settings, 0)?;
+    for face in &settings.faces {
+        let [a, b, c] = face.vertex.map(|v| math::Vec3::from(settings.vertices[v as usize].position) - origin);
+        six_volume += a.cross(b).dot(c);
+        let normal = (b - a).cross(c - a);
+        face.vertex.iter().for_each(|&v| sums[v as usize] += normal);
+        (sum, area) = (sum + normal, area + normal.length());
+    }
+    check(
+        six_volume > 0.0 && sum.length() <= 0.01 * area,
+        "only a closed body with a volume can have a pressure, with the front of its faces outside",
+    )?;
+    let max = inv_masses.zip(sums).fold(0.0, |max, (inv_mass, sum)| math::std_max(max, inv_mass * sum.length()));
+    check(
+        f64::from(pressure) * f64::from(max) <= MAX_SPEED * f64::from(six_volume),
+        "the pressure is too high for the volume and the masses: it gives a vertex more than 1e5 m/s²",
+    )
+}
+
+/// The largest inverse mass that a force on the whole body meets: each vertex gets an equal part of the force.
+pub(crate) fn inverse_mass_for_force(inv_masses: impl ExactSizeIterator<Item = f32>) -> f32 {
+    let num_vertices = inv_masses.len() as f32;
+    inv_masses.fold(0.0, math::std_max) / num_vertices
+}
+
+/// The force of the next step must not give a vertex more than the largest acceleration.
+pub(crate) fn check_force(force: math::Vec3, inv_mass: f32) -> Result<()> {
+    Vec3::from(force * inv_mass).checked(MAX_SPEED, "the sum of the forces or the impulse, divided by the mass")?;
+    Ok(())
+}
+
 fn inv_mass(mass: f32) -> Result<f32> {
     if mass == 0.0 { Ok(0.0) } else { Ok(1.0 / check_range(mass, VERTEX_MASSES, "a mass that is not 0")?) }
 }
@@ -156,7 +248,9 @@ impl SoftBodySharedSettings {
     /// - `edges`: more edges, for example of a rope: two `u32` and a compliance (12 bytes).
     /// - `volumes`: tetrahedra that keep their volume: four `u32` and a compliance (20 bytes).
     ///
-    /// At most 100000 vertices. Connected vertices are at least 1e-4 m apart. At most 16 faces have the same edge.
+    /// At most 100000 vertices, and 1.6 million entries in each other array. Connected vertices are at least 1e-4 m apart. At
+    /// most 16 faces have the same edge, and a vertex is connected to at most 256 others. The README has the limits for very
+    /// large bodies.
     #[uniffi::constructor(default(constraints = None))]
     pub fn new(
         vertices: &[u8],
@@ -167,7 +261,8 @@ impl SoftBodySharedSettings {
     ) -> Result<Self> {
         check(vertices.len() <= MAX_VERTICES * 16, "more than 100000 vertices")?;
         let max = MAX_VERTICES * 16;
-        check(faces.len() / 12 <= max && edges.len() / 12 <= max && volumes.len() / 20 <= max, "an array is too long")?;
+        let fits = faces.len() / 12 <= max && edges.len() / 12 <= max && volumes.len() / 20 <= max;
+        check(fits, "an array has more than 1.6 million entries")?;
         let mut settings = engine::SoftBodySharedSettings::default();
         settings.vertices = Reader::rows(vertices, 16, |r| {
             let position = r.vec3().checked(MAX_VERTEX_POSITION, "a vertex")?.store_float3();
@@ -197,6 +292,7 @@ impl SoftBodySharedSettings {
         })?;
         settings.edge_constraints.extend(edges);
         settings.volume_constraints = volumes;
+        check_connections(&settings)?;
         settings.calculate_edge_lengths()?;
         settings.calculate_volume_constraint_volumes()?;
         settings.optimize()?;
@@ -268,18 +364,16 @@ pub struct SoftBodySettings {
 const NO_SOFT_BODY: &str = "it is not a soft body";
 
 impl World {
-    /// Changes a soft body in one lock. `check` gets the number of its vertices.
+    /// Changes a soft body in one lock.
     fn change_soft_body(
         &self,
         id: u64,
-        check_num: impl Fn(usize) -> Result<()>,
+        check: impl Fn(BodyRef, &engine::SoftBodyMotionProperties) -> Result<()>,
         apply: impl Fn(&mut BodyMut),
     ) -> Result<()> {
         let locks = self.system()?.get_body_lock_interface();
-        let num_vertices = |body: BodyRef, _: &()| {
-            check_num(body.get_soft_body().ok_or_else(|| invalid(NO_SOFT_BODY))?.get_vertices().len())
-        };
-        self.change(&[(id, ())], num_vertices, |_, id, _| {
+        let check = |body: BodyRef, _: &()| check(body, &*body.get_soft_body().ok_or_else(|| invalid(NO_SOFT_BODY))?);
+        self.change(&[(id, ())], check, |_, id, _| {
             let mut lock = locks.write(id).ok_or(JoltError::NoSuchBody)?;
             apply(&mut lock.body());
             Ok(())
@@ -292,8 +386,8 @@ impl World {
 }
 
 /// The error for an array with the wrong number of entries.
-fn check_num(num_vertices: usize, num_entries: usize) -> Result<()> {
-    check(num_vertices == num_entries, "the array does not have one entry for each vertex")
+fn check_num(body: &engine::SoftBodyMotionProperties, num_entries: usize) -> Result<()> {
+    check(body.get_vertices().len() == num_entries, "the array does not have one entry for each vertex")
 }
 
 #[uniffi::export]
@@ -301,10 +395,11 @@ impl World {
     /// Creates a soft body and returns its ID. As for [`Self::create_body`], [`Self::add_body`] puts it into the world.
     ///
     /// The other functions for a body work too, with these differences: its velocity is that of its vertices, so
-    /// [`Self::set_velocity`] and [`Self::add_impulse`] only wake it up, and [`Self::move_kinematic`] gives an error.
+    /// [`Self::set_velocity`] and [`Self::add_impulse`] only wake it up, [`Self::body_state`] shows theirs until the next step, and [`Self::move_kinematic`] gives an error.
     pub fn create_soft_body(&self, settings: SoftBodySettings) -> Result<u64> {
         self.layers(vec![settings.object_layer])?;
         check((1..=100).contains(&settings.num_iterations), "num_iterations is not from 1 to 100")?;
+        let shared = &settings.shared.0;
         let body = SoftBodyCreationSettings {
             settings: Some(settings.shared.0.clone()),
             position: settings.position.checked("position")?,
@@ -323,6 +418,7 @@ impl World {
             max_linear_velocity: MAX_VERTEX_SPEED,
             ..Default::default()
         };
+        check_pressure(shared, shared.vertices.iter().map(|v| v.inv_mass), body.pressure)?;
         Ok(self.user_id(self.system()?.get_body_interface().create_soft_body(&body)?))
     }
 
@@ -345,7 +441,7 @@ impl World {
 
     /// Changes all vertices. The array is that of [`Self::soft_body_vertices`], with positions up to 1e5 m and speeds up to
     /// 1e5 m/s on each axis, which are lowered to 500 m/s. A pinned vertex moves with its velocity. To move the whole body, use
-    /// [`Self::set_position_and_rotation`]: the next step finds collisions near the old positions.
+    /// [`Self::set_position_and_rotation`]: queries and the next step still search near the old positions.
     #[uniffi::method(default(activate = true))]
     pub fn set_soft_body_vertices(&self, id: u64, vertices: &[u8], activate: bool) -> Result<()> {
         let vertices = Reader::rows(vertices, 24, |r| {
@@ -355,24 +451,31 @@ impl World {
             let is_fast = speed > MAX_VERTEX_SPEED;
             Ok((position, if is_fast { velocity * (MAX_VERTEX_SPEED / speed) } else { velocity }))
         })?;
-        let has_all = |num_vertices| check_num(num_vertices, vertices.len());
-        self.change_soft_body(id, has_all, |body| {
-            let Some(mut body) = body.get_soft_body_mut() else { return };
-            for (vertex, &(position, velocity)) in body.get_vertices_mut().iter_mut().zip(&vertices) {
-                (vertex.position, vertex.velocity) = (position, velocity);
-            }
-        })?;
+        self.change_soft_body(
+            id,
+            |_, body| check_num(body, vertices.len()),
+            |body| {
+                let Some(mut body) = body.get_soft_body_mut() else { return };
+                for (vertex, &(position, velocity)) in body.get_vertices_mut().iter_mut().zip(&vertices) {
+                    (vertex.position, vertex.velocity) = (position, velocity);
+                }
+            },
+        )?;
         self.wake_up(id, activate)
     }
 
     /// Changes the masses of all vertices: one `f32` for each, as in [`SoftBodySharedSettings::new`]. A vertex that gets pinned
     /// stops where it is. The long range attachments stay at the vertices that were pinned at the start.
-    /// [`Self::state_hash`] does not have the masses.
+    /// [`Self::state_hash`] does not have the masses. The forces of the next step and the pressure must fit to the new masses.
     #[uniffi::method(default(activate = true))]
     pub fn set_soft_body_masses(&self, id: u64, masses: &[u8], activate: bool) -> Result<()> {
         let inv_masses = Reader::rows(masses, 4, |r| inv_mass(r.f32()))?;
-        let has_all = |num_vertices| check_num(num_vertices, inv_masses.len());
-        self.change_soft_body(id, has_all, |body| {
+        let check = |body: BodyRef, soft: &engine::SoftBodyMotionProperties| {
+            check_num(soft, inv_masses.len())?;
+            check_force(body.get_accumulated_force(), inverse_mass_for_force(inv_masses.iter().copied()))?;
+            check_pressure(soft.get_settings(), inv_masses.iter().copied(), soft.get_pressure())
+        };
+        self.change_soft_body(id, check, |body| {
             if let Some(mut body) = body.get_soft_body_mut() {
                 for (vertex, &inv_mass) in body.get_vertices_mut().iter_mut().zip(&inv_masses) {
                     if inv_mass == 0.0 && vertex.inv_mass != 0.0 {
@@ -387,13 +490,14 @@ impl World {
     }
 
     /// Changes the pressure of the gas in a closed body: the pressure in Pa times the volume in m³ (n R T), from 0 to 1e6. The
-    /// front of the faces must be outside. [`Self::state_hash`] does not have it.
+    /// front of the faces must be outside. With the volume at the start it gives each vertex at most 1e5 m/s².
+    /// [`Self::state_hash`] does not have it.
     #[uniffi::method(default(activate = true))]
     pub fn set_soft_body_pressure(&self, id: u64, pressure: f32, activate: bool) -> Result<()> {
         check_range(pressure, 0.0..=MAX_PRESSURE, "pressure")?;
         self.change_soft_body(
             id,
-            |_| Ok(()),
+            |_, body| check_pressure(body.get_settings(), body.get_vertices().iter().map(|v| v.inv_mass), pressure),
             |body| {
                 if let Some(mut body) = body.get_soft_body_mut() {
                     body.set_pressure(pressure);
