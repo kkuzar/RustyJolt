@@ -10,13 +10,17 @@
 mod arrays;
 mod constraints;
 mod events;
+mod ragdolls;
 mod types;
+mod vehicles;
 mod world;
 
 pub use arrays::position_size;
 pub use constraints::*;
 pub use events::{Contact, ContactListener, ContactSettings, Event};
+pub use ragdolls::*;
 pub use types::*;
+pub use vehicles::*;
 pub use world::World;
 
 uniffi::setup_scaffolding!("rustyjolt");

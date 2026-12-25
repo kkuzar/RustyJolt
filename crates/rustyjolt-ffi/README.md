@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, `Shape` with a sphere, a box and a capsule, the 12 constraints, arrays of bodies, events, a contact listener and `state_hash`. Queries, characters and vehicles are not there yet.
+It has `World` with bodies, `Shape` with a sphere, a box and a capsule, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener and `state_hash`. Queries and characters are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -83,6 +83,7 @@ In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it re
 - Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next collision step starts from 0 again.
 - These two checks run before each collision step for each enabled constraint with a body that is awake. With an enabled constraint, a step in which all bodies sleep is a full step, as with a step listener in Jolt. So when you change the time of the step while they sleep, the first step after that can be a little different from Jolt without a listener.
 - To lock a door, use `set_limits` with 0 and 0.
+- With debug assertions, the engine can panic when a cone or swing-twist constraint is turned by exactly 180°, except for an error of about 1e-21, as in Jolt. A release build has no problem with it.
 
 What `add_constraint` refuses, and why:
 
@@ -100,6 +101,24 @@ What `add_constraint` refuses, and why:
 | A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |
 | A kinematic body in a pulley, and a body that is not dynamic in a gear | The engine does not support them. A static body is allowed in a pulley |
 | A hinge of a gear whose body 1 is dynamic | The result would depend on the number of threads. Leave `constraint1` and `constraint2` out: then the teeth can drift |
+
+## Vehicles
+
+`add_vehicle` makes a vehicle of a dynamic body: a car or a motorcycle with `VehicleDrive::Wheels`, or a tank with `VehicleDrive::Tracks`. It returns the ID of a constraint, so `remove_constraint`, `set_constraint_enabled` and the rules for the bodies are as above.
+
+- The body moves forward along its Z axis, and up is Y. The wheels are not bodies: `vehicle_state` tells where to draw them.
+- `set_driver_input` stays until the next call. `set_gear` is for a manual gear box.
+- The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient.
+- A motorcycle is a vehicle with two wheels and `lean`. The damping of the lean, multiplied by the time of a collision step, must be less than about 0.8 times the inertia of the body around Z, else the motorcycle spins. The default of Jolt, 1000, needs 21 kg m² with 1/60 s: for a box of 300 kg, 50 cm wide and 60 cm high, use 700 or less.
+- A wheel can be in one differential only.
+
+## Ragdolls
+
+`create_ragdoll` creates bodies and the joints to their parents in one call, or nothing after an error. The parts are ordinary bodies and constraints, and there is no object for the ragdoll: keep the IDs.
+
+- A body does not collide with its parent, when no part has a `collision_group`. Give each ragdoll another `group`.
+- `is_stabilized` moves mass and inertia between neighbors, as Jolt does, so that thin arms do not stretch.
+- `drive_to_pose` turns the motors of swing-twist constraints and hinges on. For a pose from an animation without physics, make the bodies kinematic and use `move_kinematic`.
 
 ## Contact listener
 
