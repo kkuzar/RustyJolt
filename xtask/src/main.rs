@@ -7,6 +7,7 @@
 
 mod ffi;
 mod manifest;
+mod wgsl;
 
 use rustyjolt_testkit::Trace;
 use std::process::ExitCode;
@@ -18,8 +19,13 @@ fn main() -> ExitCode {
         ["manifest", "--check"] => manifest::check(),
         ["manifest", "--todo"] => manifest::print_todo(),
         ["ffi"] => ffi::check(),
+        ["wgsl"] => wgsl::make(false),
+        ["wgsl", "--check"] => wgsl::make(true),
         ["diff", first, second] => diff(first, second),
-        _ => Err("usage: cargo xtask manifest --check | manifest --todo | ffi | diff <first.jgt> <second.jgt>".into()),
+        _ => Err(
+            "usage: cargo xtask manifest --check | manifest --todo | ffi | wgsl [--check] | diff <first.jgt> <second.jgt>"
+                .into(),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

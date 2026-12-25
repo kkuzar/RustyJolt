@@ -40,6 +40,7 @@ The compiler forbids `unsafe` in all crates of this repository. One exception is
 | Bodies, motion, filters, collision dispatch, manifolds | `physics.*`, `phys.manifold` | | Everything |
 | Debug renderer and recorder | `debug.*`, `phys.draw_*` | | Everything |
 | CPU backend for compute shaders | `compute.math` | loom: its locks | The shaders: `phys.hair_shaders*` compares them |
+| GPU backend for compute shaders | | | Everything. Its results are not equal bits: the tests compare them with a tolerance, and only on the GPUs of CI |
 
 This list is not complete: a part that is not here has no proof.
 
