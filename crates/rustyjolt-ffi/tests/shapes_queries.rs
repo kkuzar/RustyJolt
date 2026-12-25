@@ -408,6 +408,22 @@ fn limits_of_dynamic_bodies() {
     let moved = |shape: &Arc<Shape>| Arc::new(Shape::moved(shape.clone(), ZERO, Some(ROTATED)).unwrap());
     let good = [rod(0.9), moved(&rod(0.9)), hull(), Arc::new(Shape::scaled(rod(1.0), vec3(5.0, 0.1, 5.0)).unwrap())];
     assert!(good.iter().all(|shape| is_ok(shape, MotionType::Dynamic)));
+    // Along an axis: a box, and a hull with 49 corners, whose inertia has rounding outside of the diagonal
+    let thin_box = |length| Arc::new(Shape::new_box(vec3(length, 0.001, 0.001), 0.0).unwrap());
+    assert!(is_ok(&thin_box(1.0), MotionType::Dynamic) && !is_ok(&thin_box(1.5), MotionType::Dynamic));
+    for (length, is_allowed) in [(0.4, true), (0.7, true), (1.0, false)] {
+        let circle = (0..12).map(|i| f32::from(i as u8) / 12.0).flat_map(|t| {
+            let (x, y) = ((1.0 - t * t) / (1.0 + t * t), 2.0 * t / (1.0 + t * t));
+            [[x, y], [-y, x], [-x, -y], [y, -x]].map(|p| p.map(|v| 0.003 * v))
+        });
+        let rod = circle.flat_map(|[y, z]| [[-length, y, z], [length, y, z]]);
+        let arrow: Vec<_> = rod.chain([[length + 0.02, 0.0, 0.0]]).flatten().collect();
+        let arrow = Arc::new(Shape::convex_hull(&floats(&arrow), 0.0).unwrap());
+        assert_eq!(is_ok(&arrow, MotionType::Dynamic), is_allowed, "{length}");
+    }
+    // Turned: 70 and 85 times longer than thick
+    let round = |half_height| moved(&Arc::new(Shape::cylinder(half_height, 0.01, 0.0).unwrap()));
+    assert!(is_ok(&round(0.7), MotionType::Dynamic) && !is_ok(&round(0.85), MotionType::Dynamic));
     let flat = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0];
     let bad = [
         rod(30.0),
@@ -546,16 +562,103 @@ fn equal_hits() {
     let ids_of = |hits: &[RayHit]| hits.iter().map(|hit| hit.id).collect::<Vec<_>>();
     let sphere = Arc::new(Shape::sphere(0.5).unwrap());
     for first in 0..9 {
-        // Another tree
-        let gone = &ids[..first];
         assert_eq!(world.cast_ray(top, DOWN, None).unwrap().unwrap().id, ids[first]);
         assert_eq!(world.cast_shape(sphere.clone(), top, DOWN, None, None).unwrap().unwrap().id, ids[first]);
         assert_eq!(ids_of(&world.cast_ray_all(top, DOWN, None).unwrap()), &ids[first..]);
         let points = world.collide_point(RVec3::default(), None).unwrap();
-        assert_eq!(points.iter().map(|hit| hit.id).collect::<Vec<_>>(), &ids[first..], "{gone:?}");
+        assert_eq!(points.iter().map(|hit| hit.id).collect::<Vec<_>>(), &ids[first..]);
+        // Another tree
         world.remove_body(ids[first]).unwrap();
         world.optimize_broad_phase().unwrap();
     }
+}
+
+/// The parts of a compound have the numbers of Jolt: their index in the lowest bits, and all other bits are 1.
+#[test]
+fn sub_shapes() {
+    let world = empty_world(1);
+    let child = |x| ChildShape { shape: cube(1.0), position: vec3(x, 0.0, 0.0), rotation: ONE };
+    let compound = |xs: [f32; 2]| Arc::new(Shape::compound(xs.map(child).to_vec()).unwrap());
+    let parts = [u32::MAX - 1, u32::MAX];
+    let id = add(&world, &compound([-2.0, 2.0]), MotionType::Static, RVec3::default());
+    let sphere = Arc::new(Shape::sphere(0.5).unwrap());
+    for (x, sub_shape) in [(-2.0, parts[0]), (2.0, parts[1])] {
+        let (top, inside) = (rvec3(x, 10.0, 0.0), rvec3(x, 0.0, 0.0));
+        let hit = world.cast_ray(top, DOWN, None).unwrap().unwrap();
+        assert_eq!((hit.id, hit.sub_shape, hit.normal), (id, sub_shape, vec3(0.0, 1.0, 0.0)));
+        assert_eq!(world.cast_shape(sphere.clone(), top, DOWN, None, None).unwrap().unwrap().sub_shape, sub_shape);
+        assert_eq!(world.collide_shape(sphere.clone(), inside, None, 0.0, None).unwrap()[0].sub_shape, sub_shape);
+        assert_eq!(world.collide_point(inside, None), Ok(vec![PointHit { id, sub_shape }]));
+    }
+    assert_eq!(world.cast_ray(rvec3(0.0, 10.0, 0.0), DOWN, None), Ok(None));
+
+    // Two parts at one place: the first one is the best hit
+    let world = empty_world(1);
+    let id = add(&world, &compound([0.0, 0.0]), MotionType::Static, RVec3::default());
+    let top = rvec3(0.0, 10.0, 0.0);
+    let hits = world.cast_ray_all(top, DOWN, None).unwrap();
+    assert_eq!(hits.iter().map(|hit| hit.sub_shape).collect::<Vec<_>>(), parts);
+    assert_eq!(world.cast_ray(top, DOWN, None).unwrap(), Some(hits[0]));
+    let hits = world.cast_shape_all(sphere.clone(), top, DOWN, None, None).unwrap();
+    assert_eq!(hits.iter().map(|hit| hit.sub_shape).collect::<Vec<_>>(), parts);
+    assert_eq!(world.cast_shape(sphere, top, DOWN, None, None).unwrap(), Some(hits[0]));
+    let points = parts.map(|sub_shape| PointHit { id, sub_shape });
+    assert_eq!(world.collide_point(RVec3::default(), None).unwrap(), points);
+}
+
+/// A floor of two triangles, as it is and mirrored. A mirror in Y turns the front down.
+#[test]
+fn sides_of_a_mesh() {
+    let vertices = floats(&[-5.0, 0.0, -5.0, -5.0, 0.0, 5.0, 5.0, 0.0, 5.0, 5.0, 0.0, -5.0]);
+    let floor = Arc::new(Shape::mesh(&vertices, &indices(&[0, 1, 2, 0, 2, 3])).unwrap());
+    let sphere = Arc::new(Shape::sphere(0.5).unwrap());
+    for (scale, front) in [([1.0, 1.0, 1.0], 1.0), ([-1.0, 1.0, 1.0], 1.0), ([1.0, -1.0, 1.0], -1.0), ([-1.0; 3], -1.0)]
+    {
+        let world = empty_world(1);
+        let [x, y, z] = scale;
+        let shape = Arc::new(Shape::scaled(floor.clone(), vec3(x, y, z)).unwrap());
+        let id = add(&world, &shape, MotionType::Static, RVec3::default());
+        for side in [1.0, -1.0] {
+            let (start, direction) = (rvec3(1.0, 10.0 * f64::from(side), 2.0), vec3(0.0, -20.0 * side, 0.0));
+            // A ray hits both sides, and the normal is that of the front
+            let hit = world.cast_ray(start, direction, None).unwrap().unwrap();
+            assert_eq!((hit.id, hit.fraction, hit.normal), (id, 0.5, vec3(0.0, front, 0.0)), "{scale:?} {side}");
+            // A shape hits only the front
+            let hit = world.cast_shape(sphere.clone(), start, direction, None, None).unwrap();
+            assert_eq!(hit.map(|hit| hit.id), (side == front).then_some(id), "{scale:?} {side}");
+            let near = rvec3(1.0, 0.25 * f64::from(side), 2.0);
+            let hits = world.collide_shape(sphere.clone(), near, None, 0.0, None).unwrap();
+            assert_eq!(hits.len(), usize::from(side == front), "{scale:?} {side}");
+        }
+    }
+}
+
+#[test]
+fn hole_in_a_height_field() {
+    let world = empty_world(1);
+    let id = add(&world, &height_field(), MotionType::Static, RVec3::default());
+    // Sample (3, 3) at X = Z = -5 is a hole, so its 6 triangles are missing. A square is cut from its lowest X and Z to its
+    // highest.
+    for x in 0..10_u8 {
+        for z in 0..10_u8 {
+            let (x, z) = (f64::from(x) * 0.5 - 7.125, f64::from(z) * 0.5 - 7.25);
+            let hit = world.cast_ray(rvec3(x, 10.0, z), DOWN, None).unwrap();
+            let (dx, dz) = (x + 5.0, z + 5.0);
+            let is_open = dx.abs() < 1.0 && dz.abs() < 1.0 && (dx * dz > 0.0 || dx.abs() + dz.abs() < 1.0);
+            assert_eq!(hit.map(|hit| hit.id), (!is_open).then_some(id), "{x} {z}");
+        }
+    }
+}
+
+/// A cast that does not move finds what the shape touches.
+#[test]
+fn cast_without_direction() {
+    let (world, [a, ..]) = tower();
+    let sphere = Arc::new(Shape::sphere(0.5).unwrap());
+    let cast = |y| world.cast_shape(sphere.clone(), rvec3(0.0, y, 0.0), ZERO, None, None).unwrap();
+    let hit = cast(1.2).unwrap();
+    assert!(hit.id == a && hit.fraction == 0.0 && (hit.penetration_depth - 0.3).abs() < 1.0e-3, "{hit:?}");
+    assert_eq!(cast(10.0), None);
 }
 
 #[test]

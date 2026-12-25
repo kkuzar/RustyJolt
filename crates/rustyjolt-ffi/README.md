@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, all shapes that a game uses, arrays of bodies, events, a contact listener, queries and `state_hash`. Constraints, characters and vehicles are not there yet.
+It has `World` with bodies, all shapes except compounds that can change, arrays of bodies, events, a contact listener, queries and `state_hash`. Constraints, characters and vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -24,7 +24,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Friction, restitution, gravity factor | 10 |
 | Radius, half extent | 1e-4 to 1e5 m |
 | Mass of a dynamic body | 1e9 kg |
-| Length of a dynamic rod | about 1000 times its thickness, or about 100 times if it is not along X, Y or Z of its shape |
+| Length of a dynamic rod | about 1000 times its thickness, about 250 times for a hull, or about 75 times if it is not along X, Y or Z of its shape |
 | Corner of a mesh or hull, height, position of a part, offset | 1e5 m on each axis |
 | Bounds of a shape | 2e5 m from its center of mass |
 | Scale | 1e-3 to 1e3, also negative |
@@ -33,6 +33,8 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
+
+In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin shape in another shape this can fail, about once in 100000 extreme random bodies. Then `create_body` panics, which is an error in Swift. A release build has no such check.
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
 
@@ -60,7 +62,7 @@ For many bodies use one call with an array, not one call for each body. An array
 | `set_velocities` | ID, linear velocity, angular velocity | 32 |
 | `add_forces` | ID, force | 20 |
 
-`create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
+`create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. Only after a panic in the engine, which would be a bug, the first bodies of the list can stay. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
 In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays, and those of shapes and rays.
 
@@ -83,6 +85,7 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 | `mesh`: `indices` | 3 `u32`, counter clockwise when you look at the front | 12 |
 | `height_field`: `samples` | Height, or the largest finite `f32` for a hole. Row by row: X goes first | 4 |
 
+- Meshes, height fields and planes cannot collide with each other, so they cannot be dynamic or sensors. For a dynamic body use a compound of convex shapes, and for a sensor a box or such a compound.
 - A mesh or a height field in a compound makes the whole compound only for the ground.
 - `save` gives the bytes of a shape, and `load` makes the shape again. This is faster than to build a large mesh or hull. Damaged bytes give an error, but `load` is no protection against bytes that somebody made on purpose. Do not load shapes from people that you do not trust.
 - There are no materials, no density and no shapes of your own yet, and a compound cannot change.
@@ -104,8 +107,9 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 
 - A direction has the length of the ray: there are no hits after its end. The fraction is 0 at the origin and 1 at the end.
 - The hits are sorted: the closest or deepest first, and equal ones by the ID and the sub shape. So they are equal with each number of threads.
+- Queries find sensors too. Give sensors their own object layer, and leave it out with a `QueryFilter`.
 - `QueryFilter` selects object layers, and bodies to ignore. An ignored body can already be destroyed.
-- A ray hits both sides of a triangle. `cast_shape` and `collide_shape` hit only its front.
+- A ray hits both sides of a triangle, and the normal is always that of the front. `cast_shape` and `collide_shape` hit only its front.
 - A cast that starts in a contact and moves out of it does not hit that body.
 - The shape of a query cannot have a mesh, a height field or a plane.
 - The numbers have single precision, so a ray of 1e6 m is exact to about 0.1 m.
