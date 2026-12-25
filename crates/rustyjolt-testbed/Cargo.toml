@@ -10,6 +10,8 @@ publish.workspace = true
 
 [features]
 double-precision = ["rustyjolt-samples/double-precision"]
+# The key T writes `profile.json`: how long the parts of the next step take.
+profile = ["rustyjolt-physics/profile"]
 
 # Only this crate has dependencies for a window. `egui` 0.38 needs this version of `wgpu`.
 [dependencies]

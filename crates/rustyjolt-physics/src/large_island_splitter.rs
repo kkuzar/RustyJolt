@@ -234,6 +234,7 @@ impl LargeIslandSplitter {
     /// Reserves space for the large islands (C++ `Prepare`). A parallel batch has up to `batch_size` items, in C++ 16.
     /// The size does not change the results, because the items of a parallel split have no common dynamic body.
     pub fn new(islands: &Islands, num_active_bodies: u32, batch_size: u32) -> Self {
+        profile!("LargeIslandSplitter::Prepare");
         assert!(batch_size > 0);
         let (mut num_items, mut max_batches) = (0, 0);
         let mut large = Vec::new();

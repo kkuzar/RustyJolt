@@ -12,6 +12,7 @@ publish.workspace = true
 double-precision = ["rustyjolt-physics/double-precision"]
 object-layer-32 = ["rustyjolt-physics/object-layer-32"]
 debug-renderer = ["dep:rustyjolt-debug", "rustyjolt-physics/debug-renderer"]
+profile = ["rustyjolt-physics/profile"]
 
 [dependencies]
 rustyjolt-compute.workspace = true

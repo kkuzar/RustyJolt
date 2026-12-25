@@ -198,6 +198,7 @@ impl VehicleConstraint {
     ///
     /// A callback must not add or remove bodies or constraints (that panics). A callback that panics is gone.
     pub fn on_step(&mut self, context: &StepListenerContext) {
+        profile!("VehicleConstraint::OnStep");
         // Step only if we're in the broad phase
         let id = self.vehicle.body;
         let Some(body) = context.body_mut(id).filter(|body| body.is_in_broad_phase() && !body.is_static()) else {

@@ -145,14 +145,15 @@ fn listed(cargo_args: &[&str], filter: &[&str]) -> Result<Vec<String>, String> {
     Ok(text.lines().filter_map(|l| l.strip_suffix(": test")?.rsplit("::").next().map(str::to_string)).collect())
 }
 
-/// Every `#[test]` in the sources must run, in both precisions.
+/// Every `#[test]` in the sources must run, in both precisions. Those of the profiler need `profile`: the job
+/// `golden-avx` runs them.
 fn check_all_run(sources: &str) -> Result<(), String> {
-    for cargo_args in [&[][..], &["--features", "double-precision"]] {
-        let ignored = listed(cargo_args, &["--ignored"])?;
+    for cargo_args in [["--features", "profile"], ["--features", "double-precision,profile"]] {
+        let ignored = listed(&cargo_args, &["--ignored"])?;
         if !ignored.is_empty() {
             return Err(format!("ignored tests are not allowed: {ignored:?}"));
         }
-        let mut running = listed(cargo_args, &[])?;
+        let mut running = listed(&cargo_args, &[])?;
         for test in sources.split("#[test]\n").skip(1) {
             let name = test.split_once("fn ").and_then(|(_, f)| f.split('(').next()).unwrap_or_default();
             let at = running.iter().position(|r| r == name);

@@ -93,6 +93,7 @@ struct Velocity<'a> {
 impl<'a> Velocity<'a> {
     /// Makes the batches of a large island. In C++ this is the first part of `LargeIslandSplitter::SplitIsland`.
     fn split_island(&self, splitter: &LargeIslandSplitter, island: u32) {
+        profile!("LargeIslandSplitter::SplitIsland");
         let (bodies, masks) = (self.world.bodies(), splitter.masks());
         let mut steps = CalculateSolverSteps::new(&self.world.options.settings);
         let contact = |handle: &AtomicU32| {
@@ -175,6 +176,7 @@ impl<'a> Velocity<'a> {
 
     /// Solves an island that is not split.
     fn solve_island(&self, island: u32, solver: &mut ContactSolver, locked: &mut Vec<ConstraintGuard<'a>>) {
+        profile!("Island");
         let (world, contacts, bodies) = (self.world, self.contacts, self.world.bodies());
         let handles = self.islands.contacts(island);
         let ratio = self.warm_start_impulse_ratio;
@@ -192,6 +194,7 @@ impl<'a> Velocity<'a> {
         for _ in 0..steps.get_num_velocity_steps() {
             let mut applied_impulse = false;
             if !locked.is_empty() {
+                profile!("ConstraintManager::sSolveVelocityConstraints");
                 // The solver of the contacts has its own copy of the velocities
                 solver.store_velocities(bodies);
                 for constraint in locked.iter_mut() {
@@ -237,6 +240,7 @@ pub fn solve_position_constraints(world: &StepWorld, step: &Step, scope: &JobSco
             match large.fetch_next_batch() {
                 Fetch::Batch(batch) => {
                     if !batch.constraints.is_empty() {
+                        profile!("ConstraintManager::sSolvePositionConstraints");
                         let constraints = &mut lock(&step.batches(large)[batch.batch as usize]).constraints;
                         if batch.iteration == 0 {
                             world.constraints.take_batch(batch.constraints, constraints);
@@ -269,13 +273,17 @@ pub fn solve_position_constraints(world: &StepWorld, step: &Step, scope: &JobSco
             if step.splitter.get().is_some_and(|splitter| splitter.is_large_island(island)) {
                 continue;
             }
+            profile!("Island");
             let (constraints, handles) = (islands.constraints(island), islands.contacts(island));
             if !constraints.is_empty() || !handles.is_empty() {
                 world.constraints.lock_island(constraints, &mut locked);
                 for _ in 0..islands.num_position_steps(island) {
                     let mut applied_impulse = false;
-                    for constraint in &mut locked {
-                        applied_impulse |= constraint.solve_position_constraint(bodies, delta_time, baumgarte);
+                    {
+                        profile!("ConstraintManager::sSolvePositionConstraints");
+                        for constraint in &mut locked {
+                            applied_impulse |= constraint.solve_position_constraint(bodies, delta_time, baumgarte);
+                        }
                     }
                     if !(contacts.solve_position(handles, bodies, settings) | applied_impulse) {
                         break;

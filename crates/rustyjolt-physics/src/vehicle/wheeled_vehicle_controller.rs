@@ -684,12 +684,14 @@ impl VehicleController for WheeledVehicleController {
     }
 
     fn pre_collide(&mut self, vehicle: &mut Vehicle, _context: &StepListenerContext, _delta_time: f32) {
+        profile!("WheeledVehicleController::PreCollide");
         for (wheel, wv) in vehicle.wheels.iter_mut().zip(&self.wheels) {
             wheel.steer_angle = -self.right_input * wv.settings.max_steer_angle;
         }
     }
 
     fn post_collide(&mut self, vehicle: &mut Vehicle, context: &StepListenerContext, delta_time: f32) {
+        profile!("WheeledVehicleController::PostCollide");
         // To see if the engine speeds up
         let old_engine_rpm = self.engine.get_current_rpm();
 

@@ -88,6 +88,7 @@ impl IslandBuilder {
         constraint_links: &[u32],
         num_contacts: u32,
     ) -> Islands {
+        profile!("IslandBuilder::Finalize");
         // Links go to lower indices, so the island of the other body is known
         let mut num_islands = 0;
         let mut island_of: Vec<u32> = Vec::with_capacity(active_bodies.len());

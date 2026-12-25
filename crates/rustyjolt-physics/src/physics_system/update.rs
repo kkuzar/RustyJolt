@@ -31,6 +31,7 @@ impl PhysicsSystem {
     /// The step listeners of two systems that update at the same time must not use each other's system: both would wait.
     #[must_use]
     pub fn update(&self, delta_time: f32, collision_steps: u32, jobs: &Arc<dyn JobSystem>) -> EPhysicsUpdateError {
+        profile!("PhysicsSystem::Update");
         debug_assert!(collision_steps > 0 && delta_time >= 0.0);
         let shared = &self.shared;
         // What the user replaces during the step is dropped here, after all locks: its `drop` can use this system
@@ -191,6 +192,7 @@ fn num_jobs(num_items: u32, batch_size: u32, max_jobs: u32) -> u32 {
 /// Makes the jobs of all steps, in the order of C++. The first can start before the last exists, so a job must have one
 /// dependency more until all the jobs that it starts exist.
 fn build_jobs(world: &Arc<StepWorld>, scope: &JobScope) {
+    profile!("Build Jobs");
     let active_bodies = world.active_bodies();
     let (settings, max_concurrency) = (&world.options.settings, world.max_concurrency);
     let num_active_bodies = active_bodies.len(EBodyType::RigidBody);

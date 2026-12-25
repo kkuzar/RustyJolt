@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! `PerformanceTest` of Jolt, with the scenes that are ported: the same options, output and hashes. Without the profiler
-//! (`-p`) and the debug renderer (`-r`).
+//! `PerformanceTest` of Jolt, with the scenes that are ported: the same options, output and hashes. Without the debug
+//! renderer (`-r`). The option `-p` needs the feature `profile` and writes trace events, not a web page.
 
 #[path = "../../rustyjolt-physics/tests/common/scene.rs"]
 #[allow(dead_code)] // Only the scenes, without the traces
@@ -25,6 +25,7 @@ const USAGE: &str = "Usage:
 -q=<quality>: Test only with specified quality (Discrete, LinearCast)
 -t=<num threads>: Test only with N threads (default is to iterate over 1 .. num hardware threads)
 -t=max: Test with the number of threads available on the system
+-p: Write a profile of each 100th step (needs the feature `profile`), for https://ui.perfetto.dev
 -f: Record per frame timings
 -no_sleep: Disable sleeping
 -rs: Record state
@@ -47,6 +48,7 @@ fn run() -> Result<(), String> {
     let max_threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let (mut qualities, mut threads) = (vec!["Discrete", "LinearCast"], (1..=max_threads).collect());
     let (mut num_steps, mut repeat, mut validate_hash) = (500, 1, None);
+    let mut profile = false;
     let (mut no_sleep, mut per_frame, mut record, mut validate) = (false, false, false, false);
     for arg in std::env::args().skip(1) {
         let (name, value) = arg.split_once('=').unwrap_or((&arg, ""));
@@ -60,6 +62,8 @@ fn run() -> Result<(), String> {
             "-t" if value == "0" => {} // All numbers, as in C++
             "-t" => threads = vec![number()?],
             "-no_sleep" => no_sleep = true,
+            "-p" if cfg!(feature = "profile") => profile = true,
+            "-p" => return Err("-p needs a build with `--features profile`".into()),
             "-f" => per_frame = true,
             "-rs" => record = true,
             "-vs" => validate = true,
@@ -107,12 +111,20 @@ fn run() -> Result<(), String> {
                 let mut state_file = if record || validate { Some(open(record, state_name)?) } else { None };
                 let mut times = Vec::with_capacity(num_steps);
                 for step in 0..num_steps {
+                    let profile = profile && step % 100 == 0;
+                    if profile {
+                        start_profile();
+                    }
                     let start = Instant::now();
                     if let Some(characters) = &mut characters {
                         characters.update(&scene.system, 1.0 / 60.0);
                     }
                     let error = scene.update(step, &jobs);
                     times.push(start.elapsed());
+                    if profile {
+                        let mut file = open(true, format!("profile_{quality_lower}_th{num_threads}_it{step}.json"))?;
+                        file.write_all(end_profile().as_bytes()).map_err(|e| e.to_string())?;
+                    }
                     assert_eq!(error, EPhysicsUpdateError::NONE);
                     if let Some(file) = &mut state_file {
                         let check = if record { record_state } else { validate_state };
@@ -140,6 +152,26 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "profile")]
+fn start_profile() {
+    rustyjolt_core::profiler::start();
+}
+
+/// The profile since [`start_profile`].
+#[cfg(feature = "profile")]
+fn end_profile() -> String {
+    rustyjolt_core::profiler::stop();
+    rustyjolt_core::profiler::next_frame().to_json()
+}
+
+#[cfg(not(feature = "profile"))]
+fn start_profile() {}
+
+#[cfg(not(feature = "profile"))]
+fn end_profile() -> String {
+    String::new()
 }
 
 fn disable_sleep(system: &PhysicsSystem) {

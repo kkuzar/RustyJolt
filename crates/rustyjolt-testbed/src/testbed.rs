@@ -335,6 +335,8 @@ impl Testbed {
             KeyCode::KeyR => return self.restart(),
             KeyCode::KeyN => return self.next(),
             KeyCode::KeyB => return self.shoot(),
+            #[cfg(feature = "profile")]
+            KeyCode::KeyT => return rustyjolt_core::profiler::start(), // `main.rs` writes the file
             KeyCode::KeyH if shift => &mut options.bodies.draw_get_support_function,
             KeyCode::Comma => return self.playback.back(shift),
             KeyCode::Period => return self.playback.forward(shift),

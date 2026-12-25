@@ -22,7 +22,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
-- Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and published packages (`make swift-package` makes one for Xcode). Other languages: everything.
+- Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and published packages (`make swift-package` makes one for Xcode, and `crates/rustyjolt-ffi/android/build.sh` one for Android). Other languages: everything.
 - The window of the samples: "Use GPU Compute System" in the physics settings. Hair runs on the CPU there.
 
 ## Install
@@ -36,6 +36,7 @@ You need Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
 | `double-precision` | Positions have `f64`, for large worlds |
 | `object-layer-32` | An object layer has 32 bits and not 16 |
 | `debug-renderer` | The `draw` functions |
+| `profile` | Measures the parts of a step in each thread |
 
 On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
@@ -83,6 +84,7 @@ You need Rust: `rustup` installs the right version by itself. Start with the qui
 | `make test-loom` | The orders of the threads in the lock-free code | |
 | `make test-swift` | The interface for Swift | macOS with Xcode |
 | `make test-kotlin` | The interface for Kotlin | kotlinc and Java |
+| `crates/rustyjolt-ffi/android/test.sh` | An app with the AAR for Android | Linux with the Android SDK and NDK, and a running emulator or device |
 | `make lint` | Format, `clippy`, that no ported C++ test is lost, and the rules of the interface for other languages | |
 
 `make` lists all commands. Without `make`, copy the command from the [Makefile](Makefile): `make test` is only

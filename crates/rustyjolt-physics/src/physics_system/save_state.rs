@@ -16,6 +16,7 @@ impl PhysicsSystem {
         state: EStateRecorderState,
         filter: Option<&dyn StateRecorderFilter>,
     ) -> Result<()> {
+        profile!("PhysicsSystem::SaveState");
         let shared = &self.shared;
         let context = shared.bodies.lock_context();
         let _update = self.lock_update("PhysicsSystem::save_state");
@@ -47,6 +48,7 @@ impl PhysicsSystem {
     /// The values are not checked, as in C++: a debug assertion can stop on a damaged number. Check data from
     /// strangers yourself.
     pub fn restore_state(&self, stream: &mut StateRecorder, filter: Option<&dyn StateRecorderFilter>) -> Result<()> {
+        profile!("PhysicsSystem::RestoreState");
         let shared = &self.shared;
         let context = shared.bodies.lock_context();
         let _update = self.lock_update("PhysicsSystem::restore_state");

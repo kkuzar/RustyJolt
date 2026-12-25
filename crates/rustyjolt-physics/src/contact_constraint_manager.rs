@@ -222,6 +222,7 @@ impl ContactConstraintManager {
         expected_num_body_pairs: u32,
         expected_num_manifolds: u32,
     ) {
+        profile!("ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCallbacks");
         let removed = |listener: &Arc<dyn ContactListener>| {
             let listener = listener.clone();
             move |pair: &SubShapeIDPair| listener.on_contact_removed(context, pair)
@@ -599,6 +600,7 @@ impl ContactWriter<'_> {
         body2: BodyRef,
         manifold: &ContactManifold,
     ) {
+        profile!("ContactConstraintManager::AddContactConstraint");
         debug_assert!(manifold.world_space_normal.is_normalized(1.0e-6));
         let is_swapped = body2.get_id() < body1.get_id();
         let (body1, body2, _) = sort_bodies(body1, body2);

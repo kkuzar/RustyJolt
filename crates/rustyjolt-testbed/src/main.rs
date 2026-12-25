@@ -97,6 +97,19 @@ impl View {
     }
 }
 
+/// Writes how long the parts of the first frame after the key T took.
+#[cfg(feature = "profile")]
+fn write_profile() {
+    let frame = rustyjolt_core::profiler::next_frame();
+    if !frame.threads.is_empty() {
+        rustyjolt_core::profiler::stop();
+        match std::fs::write("profile.json", frame.to_json()) {
+            Ok(()) => println!("wrote profile.json, open it with https://ui.perfetto.dev"),
+            Err(error) => eprintln!("profile.json: {error}"),
+        }
+    }
+}
+
 struct App<'a> {
     screen: Box<dyn Screen + 'a>,
     view: Option<View>,
@@ -151,6 +164,8 @@ impl ApplicationHandler for App<'_> {
         if let Some(view) = &self.view {
             self.screen.frame();
             view.window.request_redraw();
+            #[cfg(feature = "profile")]
+            write_profile();
         }
     }
 

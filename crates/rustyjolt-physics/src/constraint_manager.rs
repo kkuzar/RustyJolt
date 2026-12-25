@@ -136,6 +136,7 @@ impl ConstraintList {
 
     /// The active constraints of a part of the list.
     pub fn get_active_constraints(&self, range: std::ops::Range<u32>, bodies: Bodies) -> Vec<u32> {
+        profile!("ConstraintManager::GetActiveConstraints");
         let mut active = Vec::with_capacity(range.len());
         active.extend(range.filter(|&i| self.lock(i).is_active(bodies)));
         active
@@ -149,12 +150,14 @@ impl ConstraintList {
         bodies: Bodies,
         active_bodies: &ActiveBodies,
     ) -> Vec<u32> {
+        profile!("ConstraintManager::sBuildIslands");
         active.iter().map(|&i| self.lock(i).build_islands(builder, bodies, active_bodies)).collect()
     }
 
     /// Changes the indices of an island, which are places in `active`, into places in this list, and sorts them by
     /// priority and place.
     pub fn sort_constraints(&self, active: &[u32], constraints: &[AtomicU32]) {
+        profile!("ConstraintManager::sSortConstraints");
         let mut sorted: Vec<(u32, u32)> = constraints
             .iter()
             .map(|c| active[c.load(Relaxed) as usize])
@@ -166,6 +169,7 @@ impl ConstraintList {
 
     /// See [`Constraint::setup_velocity_constraint`].
     pub fn setup_velocity_constraints(&self, active: &[u32], bodies: Bodies, delta_time: f32) {
+        profile!("ConstraintManager::sSetupVelocityConstraints");
         for &i in active {
             let mut constraint = self.lock(i);
             constraint.setup_velocity_constraint(bodies, delta_time);
