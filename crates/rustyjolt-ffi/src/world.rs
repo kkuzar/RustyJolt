@@ -5,6 +5,7 @@
 //! The world and its bodies.
 
 use crate::characters::Characters;
+use crate::constraints::Constraints;
 use crate::events::{ContactListener, Event, Events, check_not_in_listener};
 use crate::shapes::check_shape;
 use crate::types::*;
@@ -39,6 +40,7 @@ pub struct World {
     /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
     changes: Mutex<()>,
     pub(crate) characters: Characters,
+    pub(crate) constraints: Mutex<Constraints>,
 }
 
 impl World {
@@ -218,6 +220,7 @@ impl World {
             num_object_layers: layers.len(),
             changes: Mutex::default(),
             characters: Characters::default(),
+            constraints: Mutex::default(),
         })
     }
 
@@ -280,11 +283,12 @@ impl World {
         })
     }
 
-    /// Takes a body out of the world. It keeps its ID and can come back.
+    /// Takes a body out of the world. It keeps its ID and can come back. A constraint that is enabled must not use it.
     pub fn remove_body(&self, id: u64) -> Result<()> {
         let is_added = |body: BodyRef, _: &()| {
             check(body.is_in_broad_phase(), "the body is not in the world")?;
-            self.characters.check_free(body.get_id())
+            self.characters.check_free(body.get_id())?;
+            self.check_constraints(body.get_id(), true)
         };
         self.change(&[(id, ())], is_added, |bodies, id, _| {
             bodies.remove_body(id);
@@ -292,9 +296,12 @@ impl World {
         })
     }
 
-    /// Frees a body, which must not be in the world.
+    /// Frees a body, which must not be in the world, and no constraint must use it.
     pub fn destroy_body(&self, id: u64) -> Result<()> {
-        let is_free = |body: BodyRef, _: &()| check(!body.is_in_broad_phase(), "remove the body from the world first");
+        let is_free = |body: BodyRef, _: &()| {
+            check(!body.is_in_broad_phase(), "remove the body from the world first")?;
+            self.check_constraints(body.get_id(), false)
+        };
         self.change(&[(id, ())], is_free, |bodies, id, _| {
             bodies.destroy_body(id);
             Ok(())

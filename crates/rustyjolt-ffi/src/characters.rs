@@ -248,13 +248,13 @@ pub struct CharacterState {
     pub position: RVec3,
     #[allow(missing_docs)]
     pub rotation: Quat,
-    /// The velocity for the next update (m/s). What the character hits does not change it.
+    /// The velocity for the next update (m/s). Only `extended_update` changes it, on a slope that is too steep.
     pub linear_velocity: Vec3,
     #[allow(missing_docs)]
     pub ground: Ground,
 }
 
-/// What a [`CharacterVirtual`] touched in the last update.
+/// What a [`CharacterVirtual`] touches at the end of the last update.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
 pub struct CharacterContact {
     /// The body, or `None` for another character.
@@ -335,6 +335,7 @@ impl World {
             return;
         };
         let _changes = self.lock_changes();
+        self.remove_constraints_of(id);
         let bodies = system.get_body_interface();
         bodies.remove_body(id);
         bodies.destroy_body(id);
@@ -350,8 +351,9 @@ impl World {
 
 /// A character that is a dynamic body which does not turn, usually a capsule: cheap, and it pushes and is pushed as all bodies.
 /// Move it with [`World::set_velocity`] and its [`body_id`](Self::body_id). It belongs to one thread at a time, or its
-/// functions give [`JoltError::Busy`], as in a contact listener. Its body is in the world until this object is gone, or until
-/// the end of the step when that happens in a contact listener. The end of this object waits for a step in another thread.
+/// functions give [`JoltError::Busy`], as in a contact listener. Its body and the constraints of it are in the world until
+/// this object is gone, or until the end of a step of its world when that happens in a contact listener. The end of this
+/// object waits for a step in another thread.
 #[derive(uniffi::Object)]
 pub struct Character {
     world: Arc<World>,
@@ -414,7 +416,8 @@ impl Character {
         let system = self.world.system()?;
         check_character_shape(&shape)?;
         let max_penetration = check_range(max_penetration, 0.0..=MAX_DISTANCE, "max_penetration")?;
-        Ok(try_lock(&self.character)?.set_shape(system, shape.0.clone(), max_penetration))
+        let mut character = try_lock(&self.character)?;
+        self.world.change_shape(self.body_id, || character.set_shape(system, shape.0.clone(), max_penetration))
     }
 }
 
@@ -602,6 +605,7 @@ impl CharacterVirtual {
 
     /// The character goes through these bodies from the next update on, for example the one that it carries, and pushes only the
     /// others. The new list replaces the old one. Its inner body still collides with them.
+    /// It has no effect on other characters: for them there is `collides_with_characters`.
     pub fn set_ignored_bodies(&self, ids: Vec<u64>) -> Result<()> {
         self.world.system()?;
         let ids = ids.into_iter().map(|id| self.world.body_id(id)).collect::<Result<_>>()?;
@@ -628,8 +632,12 @@ impl CharacterVirtual {
         let max_penetration = check_range(max_penetration, 0.0..=MAX_DISTANCE, "max_penetration")?;
         self.run_with(false, |character, system, filters| {
             let is_changed = character.set_shape(system, &shape.0, max_penetration, filters);
-            if is_changed && !character.get_inner_body_id().is_invalid() {
-                character.set_inner_body_shape(system, &shape.0);
+            let inner_body = character.get_inner_body_id();
+            if is_changed && !inner_body.is_invalid() {
+                self.world.change_shape(inner_body, || {
+                    character.set_inner_body_shape(system, &shape.0);
+                    true
+                })?;
             }
             Ok(is_changed)
         })

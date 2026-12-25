@@ -136,23 +136,23 @@ impl SwingTwistConstraint {
         self.constraint_to_body2
     }
 
-    /// The limit of the swing around the normal axis (unit: rad).
+    /// The limit of the swing towards the normal axis, around the plane axis (unit: rad).
     pub fn get_normal_half_cone_angle(&self) -> f32 {
         self.normal_half_cone_angle
     }
 
-    /// Sets the limit of the swing around the normal axis (unit: rad).
+    /// Sets the limit of the swing towards the normal axis, around the plane axis (unit: rad).
     pub fn set_normal_half_cone_angle(&mut self, angle: f32) {
         self.normal_half_cone_angle = angle;
         self.update_limits();
     }
 
-    /// The limit of the swing around the plane axis (unit: rad).
+    /// The limit of the swing towards the plane axis, around the normal axis (unit: rad).
     pub fn get_plane_half_cone_angle(&self) -> f32 {
         self.plane_half_cone_angle
     }
 
-    /// Sets the limit of the swing around the plane axis (unit: rad).
+    /// Sets the limit of the swing towards the plane axis, around the normal axis (unit: rad).
     pub fn set_plane_half_cone_angle(&mut self, angle: f32) {
         self.plane_half_cone_angle = angle;
         self.update_limits();

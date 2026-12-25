@@ -9,6 +9,7 @@
 
 mod arrays;
 mod characters;
+mod constraints;
 mod events;
 mod queries;
 mod shapes;
@@ -18,6 +19,7 @@ mod world;
 
 pub use arrays::position_size;
 pub use characters::*;
+pub use constraints::*;
 pub use events::{Contact, ContactListener, ContactSettings, Event};
 pub use queries::{PointHit, QueryFilter, RayHit, ShapeHit};
 pub use shapes::ChildShape;
