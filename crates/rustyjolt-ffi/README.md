@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, all shapes except compounds that can change, arrays of bodies, events, a contact listener, queries, characters and `state_hash`. Constraints and vehicles are not there yet.
+It has `World` with bodies, all shapes except compounds that can change, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Constraints and vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -37,6 +37,10 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | `CharacterVirtual`: mass × gravity × `delta_time` | 1e4 kg m/s |
 | `CharacterVirtual`: padding, contact distance | 1e-3 to 10 m |
 | Character: height of a step and other distances | 1000 m |
+| Soft body: vertices | 100000, at most 1000 m from the origin on each axis at the start |
+| Soft body: mass of a vertex | 1e-6 to 1e6 kg, or 0 to pin it |
+| Soft body: distance of connected vertices | at least 1e-4 m |
+| Soft body: compliance, pressure × volume | 1e6 m/N, 1e6 J |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
@@ -67,6 +71,8 @@ For many bodies use one call with an array, not one call for each body. An array
 | `set_transforms`, `move_kinematic` | ID, position, rotation | 36 or 48 |
 | `set_velocities` | ID, linear velocity, angular velocity | 32 |
 | `add_forces` | ID, force | 20 |
+| `soft_body_vertices`, `set_soft_body_vertices` | Position, velocity: relative to the body, and always `f32` | 24 |
+| `set_soft_body_masses` | Mass | 4 |
 
 `create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. Only after a panic in the engine, which would be a bug, the first bodies of the list can stay. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
@@ -165,6 +171,33 @@ try world.step(deltaTime: deltaTime)
 - There is no listener for the contacts of a character: `contacts` gives those at the end of the update. After `set_shape` and `set_position_and_rotation` it has no sensors until the next update.
 - After a step up or down in a sensor, `ground.body` can be the sensor until the next update.
 - `set_ignored_bodies` is for a body that the character carries. It is not possible yet to change `up` or `max_strength`.
+
+## Soft bodies
+
+A soft body has vertices with a mass, and constraints between them. Its faces collide.
+
+```swift
+let settings = try SoftBodySharedSettings(
+    vertices: vertices, faces: faces,
+    constraints: FaceConstraints(compliance: 1e-5, bendType: .distance, bendCompliance: 1e-3, longRangeAttachment: .none))
+let cloth = try world.createSoftBody(settings: SoftBodySettings(shared: settings, objectLayer: 1, position: position))
+try world.addBody(id: cloth)
+
+// For each frame
+let state = try world.bodyState(id: cloth)
+let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntries`, relative to `state`
+```
+
+- `FaceConstraints` makes the edges from the faces. Without it a body has only the `edges` and `volumes` that you give, for example a rope. `SoftBodySharedSettings.cube` is jelly.
+- Many bodies can share the settings: to make them is slow, because it sorts the constraints for several threads.
+- A vertex with a mass of 0 is pinned. It moves only with its velocity. For a long cloth with pinned vertices use a long range attachment, or it stretches.
+- A closed body can have a pressure, as a balloon. The front of its faces must be outside.
+- `vertex_radius` keeps the vertices away from other bodies, so that a cloth is not in them when you draw it.
+- `add_body`, `remove_body`, `destroy_body`, `body_state`, `set_position_and_rotation`, `add_force` and queries work as for other bodies. `active_soft_bodies` has the ones that move, and `active_bodies` does not.
+- The vertices give the velocity of the body. So `set_velocity` and `add_impulse` only wake it up: use `set_soft_body_vertices`.
+- Soft bodies do not collide with each other, and there are no contact events for them and no calls of the contact listener.
+- `state_hash` has the positions and velocities of the vertices, but not their masses and not the pressure.
+- Skinned vertices, rods and own bend constraints are not possible yet.
 
 ## Events
 
