@@ -210,11 +210,21 @@ impl Runner {
 
     /// The last part of `step`: the update, without the drawing of the world. C++: `StepPhysics`.
     pub fn simulate(&mut self, camera: CameraState) -> EPhysicsUpdateError {
+        self.pre_update(camera);
+        self.update()
+    }
+
+    /// The first part of `simulate`: the sample can change the world.
+    pub fn pre_update(&mut self, camera: CameraState) {
+        let (draw_switches, pose_draw_settings) = (self.draw_switches, self.pose_draw_settings);
+        let params = PreUpdateParams { delta_time: self.world.delta_time(), camera, pose_draw_settings, draw_switches };
+        self.sample.pre_physics_update(&mut self.context, &params);
+    }
+
+    /// The last part of `simulate`.
+    pub fn update(&mut self) -> EPhysicsUpdateError {
         let delta_time = self.world.delta_time();
         let (sample, context) = (&mut self.sample, &mut self.context);
-        let (draw_switches, pose_draw_settings) = (self.draw_switches, self.pose_draw_settings);
-        let params = PreUpdateParams { delta_time, camera, pose_draw_settings, draw_switches };
-        sample.pre_physics_update(context, &params);
         let error = context.system.update(delta_time, self.world.collision_steps, &context.jobs);
         sample.post_physics_update(context, delta_time);
         error

@@ -100,8 +100,8 @@ impl ContactListener for Contacts {
         base_offset: RVec3,
         result: &CollideShapeResult,
     ) -> ValidateResult {
-        let (type1, type2) = (body1.get_motion_type(), body2.get_motion_type());
-        let is_ordered = type1 > type2 || (type1 == type2 && body1.get_id() < body2.get_id());
+        // Not the IDs of two bodies of the same type: a linear cast has its own body first
+        let is_ordered = body1.get_motion_type() >= body2.get_motion_type();
         self.check(is_ordered, "Bodies are validated in the wrong order");
         let point = base_offset + result.contact_point_on1;
         let direction = result.penetration_axis.normalized_or(Vec3::zero());
