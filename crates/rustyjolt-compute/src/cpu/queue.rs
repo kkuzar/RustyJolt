@@ -56,15 +56,7 @@ impl ComputeQueueCPU {
             let index = shader.bindings.iter().position(|b| b.name == name && b.binding_type == binding_type);
             let index = index.ok_or_else(|| error(format!("{} has no {binding_type:?} {name}", shader.name)))?;
             let buffer = cpu_buffer(buffer)?;
-            let fits = match binding_type {
-                EBindingType::ConstantBuffer => buffer.buffer_type == EBufferType::ConstantBuffer,
-                EBindingType::Buffer => matches!(
-                    buffer.buffer_type,
-                    EBufferType::UploadBuffer | EBufferType::Buffer | EBufferType::RWBuffer
-                ),
-                EBindingType::RWBuffer => buffer.buffer_type == EBufferType::RWBuffer,
-            };
-            if !fits {
+            if !binding_type.accepts(buffer.buffer_type) {
                 return Err(error(format!("{name} cannot be a buffer of type {:?}", buffer.buffer_type)));
             }
             queue.bound[index] = match binding_type {

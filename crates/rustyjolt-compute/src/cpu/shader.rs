@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-use crate::{ShaderType, View, ViewMut};
+use crate::{EBufferType, ShaderType, View, ViewMut};
 
 /// How a shader uses a buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,18 @@ pub enum EBindingType {
     Buffer,
     /// The shader reads and writes it.
     RWBuffer,
+}
+
+impl EBindingType {
+    /// True when a buffer of this type can be used so.
+    pub fn accepts(self, buffer_type: EBufferType) -> bool {
+        use EBufferType::{Buffer, ConstantBuffer, RWBuffer, UploadBuffer};
+        match self {
+            Self::ConstantBuffer => buffer_type == ConstantBuffer,
+            Self::Buffer => matches!(buffer_type, UploadBuffer | Buffer | RWBuffer),
+            Self::RWBuffer => buffer_type == RWBuffer,
+        }
+    }
 }
 
 /// A buffer that a shader needs.

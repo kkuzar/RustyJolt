@@ -5,7 +5,7 @@
 //! What hair draws. See `oracle/src/PhysDrawHair.cpp`.
 
 use super::draw_logger::DrawLogger;
-use super::hair_update::{GRID, HAIR_LAYER, Layers, MOVES, Random, SKIN, Scene};
+use super::hair_scenes::{GRID, HAIR_LAYER, Layers, MOVES, Random, SKIN, Scene};
 use rustyjolt_compute::cpu::ComputeSystemCPU;
 use rustyjolt_compute::{ComputeSystem, EBufferType, create_empty_buffer, hlsl, write_buffer};
 use rustyjolt_math::*;

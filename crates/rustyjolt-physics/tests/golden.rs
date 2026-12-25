@@ -146,6 +146,8 @@ mod vehicle_wheeled;
 
 #[path = "golden/hair_init.rs"]
 mod hair_init;
+#[path = "common/hair_scenes.rs"]
+mod hair_scenes;
 #[path = "golden/hair_settings.rs"]
 mod hair_settings;
 #[path = "golden/hair_shaders_grid.rs"]
