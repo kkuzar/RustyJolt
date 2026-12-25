@@ -10,8 +10,8 @@
 use rustyjolt_core::{JobSystem, JobSystemThreadPool};
 use rustyjolt_math::exp;
 use rustyjolt_physics::EPhysicsUpdateError;
-use rustyjolt_samples::{Create, DELTA_TIME, Keyboard, Runner};
-use rustyjolt_testbed::{Picture, find_scene, start, turn};
+use rustyjolt_samples::{Create, DELTA_TIME};
+use rustyjolt_testbed::{Picture, Scene, find_scene, turn};
 use std::error::Error;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -56,13 +56,13 @@ impl View {
     }
 
     /// The error says that no other picture can follow. Other errors of `wgpu` are a panic with a message.
-    fn draw(&mut self, runner: &Runner) -> Result<(), &'static str> {
+    fn draw(&mut self, scene: &Scene) -> Result<(), &'static str> {
         if self.config.width == 0 || self.config.height == 0 {
             return Ok(());
         }
         match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
-                self.picture.draw(&frame.texture, runner);
+                scene.draw(&mut self.picture, &frame.texture);
                 self.window.pre_present_notify();
                 self.picture.queue.present(frame);
             }
@@ -80,9 +80,9 @@ impl View {
 
 struct App {
     name: String,
-    scene: Create,
+    create: Create,
     jobs: Arc<dyn JobSystem>,
-    runner: Runner,
+    scene: Scene,
     view: Option<View>,
     /// The time of the next frame.
     next: Instant,
@@ -94,7 +94,7 @@ struct App {
 
 impl App {
     fn step(&mut self) {
-        let error = self.runner.step(Keyboard::default(), |_| {});
+        let error = self.scene.step();
         if error != EPhysicsUpdateError::NONE {
             eprintln!("{error:?}");
             self.pause(true);
@@ -120,8 +120,8 @@ impl App {
                 self.pause(true);
                 self.step();
             }
-            "r" if !repeat => match start(self.scene, self.jobs.clone()) {
-                Ok(runner) => self.runner = runner,
+            "r" if !repeat => match Scene::new(self.create, self.jobs.clone()) {
+                Ok(scene) => self.scene = scene,
                 Err(error) => self.fail(event_loop, error.to_string().into()),
             },
             "\u{1b}" => event_loop.exit(),
@@ -159,7 +159,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) => view.resize(),
             WindowEvent::RedrawRequested => {
-                if let Err(error) = view.draw(&self.runner) {
+                if let Err(error) = view.draw(&self.scene) {
                     self.fail(event_loop, error.into());
                 }
             }
@@ -169,7 +169,7 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 20.0,
                 };
-                turn(&mut self.runner.camera, 0.0, 0.0, exp(-0.05 * lines));
+                turn(&mut self.scene.runner.camera, 0.0, 0.0, exp(-0.05 * lines));
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.key(event_loop, &event.logical_key.to_text().unwrap_or("").to_lowercase(), event.repeat);
@@ -182,19 +182,19 @@ impl ApplicationHandler for App {
         if let DeviceEvent::MouseMotion { delta: (x, y) } = event
             && self.dragging
         {
-            turn(&mut self.runner.camera, 0.005 * x as f32, -0.005 * y as f32, 1.0);
+            turn(&mut self.scene.runner.camera, 0.005 * x as f32, -0.005 * y as f32, 1.0);
         }
     }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let name = std::env::args().nth(1).unwrap_or("HelloWorld".into());
-    let scene = find_scene(&name).ok_or("unknown scene: use HelloWorld, Pyramid or the class of a sample")?;
+    let create = find_scene(&name).ok_or("unknown scene: use HelloWorld, Pyramid or the class of a sample")?;
     let pool = JobSystemThreadPool::new(None)?;
     let jobs = pool.job_system();
-    let runner = start(scene, jobs.clone()).map_err(|error| error.to_string())?;
+    let scene = Scene::new(create, jobs.clone()).map_err(|error| error.to_string())?;
     let next = Instant::now();
-    let mut app = App { name, scene, jobs, runner, view: None, next, paused: false, dragging: false, result: Ok(()) };
+    let mut app = App { name, create, jobs, scene, view: None, next, paused: false, dragging: false, result: Ok(()) };
     EventLoop::new()?.run_app(&mut app)?;
     app.result
 }
