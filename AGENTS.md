@@ -5,8 +5,8 @@ A Rust port of Jolt Physics. The C++ source in `legacy/` is the specification: d
 ## Commands
 
 - `cargo test --workspace`, then again with `--features double-precision`. Both must pass.
-- `RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core -p rustyjolt-physics --test 'loom*'`: model checks of the lock-free code.
-- `cargo kani -p rustyjolt-physics`: proofs of the bit packing. Only in CI, because it needs much memory.
+- `RUSTFLAGS="--cfg loom" cargo test --profile loom -p rustyjolt-core -p rustyjolt-compute -p rustyjolt-physics --test 'loom*'`: model checks of the lock-free code.
+- The jobs `kani` (`ci.yml`) and `lean` (`proofs.yml`) check the proofs. Only in CI: Kani needs much memory. `docs/verification.md` says what is proved.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all`.
 - `cargo xtask manifest --check`: which C++ tests are ported. `--todo` lists the rest.
 - `oracle/golden.sh`: builds the C++ reference program and writes `golden/`. Needs cmake, ninja and clang.
@@ -14,7 +14,7 @@ A Rust port of Jolt Physics. The C++ source in `legacy/` is the specification: d
 
 ## Rules
 
-- No `unsafe`, in every crate. The physics crates depend only on `std`.
+- No `unsafe`, in every crate. The physics crates depend only on `std` and `wide`. Outer crates can use `wgpu`, `winit`, `egui` and `pollster`, and `rustyjolt-ffi` can use `uniffi`, whose macros write `unsafe` code there. Ask the owner before you add another dependency.
 - Results are bit-equal to C++ with `CROSS_PLATFORM_DETERMINISTIC`. Port the SSE4.1 branch, not the scalar `#else`: they differ (for example `Mat44::Inversed`).
 - Keep the C++ order of operations. `Vec3` sums as `(x + y) + (z + 0.0)`, `Vec4` as `(x + y) + (z + w)`.
 - `clippy.toml` bans functions that give other bits (`f32::min`, `mul_add`, `sin`) or another order (`sort`, `HashMap`). Do not silence it.
