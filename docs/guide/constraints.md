@@ -110,7 +110,7 @@ Remove a constraint with [`PhysicsSystem::remove_constraint`](../api/rustyjolt_p
 
 Hinge, slider, distance and six-axis constraints have limits. The two angles of a hinge must be from -π to 0 and from 0 to π: 0 is the position in which you made the constraint.
 
-A limit is hard, or it has a [`SpringSettings`](../api/rustyjolt_physics/struct.SpringSettings.html):
+A limit is hard, or it has a [`SpringSettings`](../api/rustyjolt_physics/struct.SpringSettings.html). In a six-axis constraint only the limits of the translation can have one: those of the rotation are always hard.
 
 ```rust
 # use rustyjolt::core::{JobSystem, JobSystemSingleThreaded};

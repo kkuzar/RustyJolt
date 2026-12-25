@@ -118,7 +118,8 @@ assert_eq!(why_not_moving(ball), "it sleeps");
 | Symptom | Cause | Fix |
 |---|---|---|
 | A panic with the name of a function, from a callback | The function needs a lock, and the step has it | [What is allowed](events.md#what-is-allowed) |
-| The same outside of a callback | You hold a body lock, or you are in the closure of `with_constraint` | End the lock first. [Locks](bodies.md#locks) |
+| The same outside of a callback | You are in the closure of `with_constraint` | Do it after the closure |
+| A panic "this thread takes the lock ... while it has ..." | You hold a body lock and call a function that also locks. The message names the two locks, not the function | End the first lock before the call. `RUST_BACKTRACE=1` shows the place. [Locks](bodies.md#locks) |
 | `create_body` gives `Full` | `max_bodies` is too low, or old bodies were only removed and not destroyed | [`BodyInterface::destroy_body`](../api/rustyjolt_physics/struct.BodyInterface.html#method.destroy_body) |
 | `create_body` gives a mass error | A dynamic or kinematic body with a mesh, a plane or a height field | [Mass](shapes.md#mass) |
 | `BoxShape::new` gives an error | A half edge is smaller than the convex radius | A smaller radius |

@@ -122,7 +122,7 @@ A dropped [`Ragdoll`](../api/rustyjolt_physics/struct.Ragdoll.html) leaves its b
 | Function | What it does | Use it for |
 |---|---|---|
 | [`Ragdoll::set_pose`](../api/rustyjolt_physics/struct.Ragdoll.html#method.set_pose) | Moves all bodies at once | The start, for example when an animated figure dies |
-| [`Ragdoll::drive_to_pose_using_kinematics`](../api/rustyjolt_physics/struct.Ragdoll.html#method.drive_to_pose_using_kinematics) | Gives each body the velocity to reach the pose after one step | A figure that follows the animation exactly and pushes others |
+| [`Ragdoll::drive_to_pose_using_kinematics`](../api/rustyjolt_physics/struct.Ragdoll.html#method.drive_to_pose_using_kinematics) | Gives each body the velocity to reach the pose after one step | A figure that follows the animation and pushes others. Only kinematic bodies follow it exactly: gravity, contacts and joints also act on dynamic ones |
 | [`Ragdoll::drive_to_pose_using_motors`](../api/rustyjolt_physics/struct.Ragdoll.html#method.drive_to_pose_using_motors) | The joints pull towards the pose | A figure that follows, but reacts to hits |
 
 Here the root is held in the air, and motors bend the spine:
@@ -207,6 +207,7 @@ target.set_skeleton(skeleton.clone());
 target.joints[1].rotation = bend;
 target.calculate_joint_matrices();
 
+ragdoll.activate(&system); // A ragdoll that sleeps does not react to a new pose
 ragdoll.drive_to_pose_using_motors(&system, &target);
 step(2.0);
 
@@ -222,7 +223,7 @@ assert!(difference > 0.98); // 1 is the same rotation. The weight bends the spin
 # }
 ```
 
-- For an animation, call the function before each step with the pose of that time. [`SkeletalAnimation::sample`](../api/rustyjolt_physics/struct.SkeletalAnimation.html#method.sample) makes a pose from keyframes.
+- For an animation, call the function before each step with the pose of that time. The motors do not wake the bodies: call [`Ragdoll::activate`](../api/rustyjolt_physics/struct.Ragdoll.html#method.activate) first. [`SkeletalAnimation::sample`](../api/rustyjolt_physics/struct.SkeletalAnimation.html#method.sample) makes a pose from keyframes.
 - A motor is a spring, so the weight of the parts pulls the figure away from the pose. A higher frequency makes it stiffer.
 - The motors work only for swing-twist and hinge joints. How strong they are is in the motor settings of the joint: see [Constraints](constraints.md#motors).
 - To let the figure fall, turn the motors off. [`Ragdoll::with_constraint_as`](../api/rustyjolt_physics/struct.Ragdoll.html#method.with_constraint_as) gives you each joint.
