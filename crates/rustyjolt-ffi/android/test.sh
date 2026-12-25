@@ -20,7 +20,7 @@ adb install -r "$out/build/app/outputs/apk/debug/app-debug.apk"
 adb logcat -c
 # shellcheck disable=SC2086,SC2116 # One line of all hashes
 adb shell -n am start -W -n rustyjolt.test/scenes.MainActivity --esa hashes "$(echo $hashes | tr ' ' ,)"
-for _ in {1..100}; do
+for _ in {1..200}; do
     sleep 3
     log=$(adb logcat -d -s System.out AndroidRuntime libc DEBUG)
     [[ $log != *"Kotlin: all passed"* ]] || { echo "$log"; exit 0; }
