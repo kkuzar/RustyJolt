@@ -6,7 +6,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 - There is no release. Nothing is on crates.io. The API can change.
 - The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
-- Not there yet: bindings for other languages, a window with graphics.
+- Not there yet: bindings for other languages, and a window with the menus, keys, lines and texts of the samples.
 - Rust 1.93 or newer.
 - On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
