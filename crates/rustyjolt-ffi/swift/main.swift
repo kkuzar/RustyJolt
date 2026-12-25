@@ -67,7 +67,7 @@ func pile(numThreads: UInt32) throws -> World {
 }
 
 let scenes = [("helloWorld", helloWorld), ("pile", pile)]
-check(CommandLine.arguments.count == scenes.count + 1, "give the hashes of all scenes")
+check(CommandLine.arguments.count == scenes.count + 2, "give the hashes of all scenes")
 for (name, scene) in scenes {
     for numThreads: UInt32 in [1, 4] {
         let world = try scene(numThreads)
@@ -80,6 +80,11 @@ for (name, scene) in scenes {
         check(CommandLine.arguments.contains(result), "Rust has another hash: \(CommandLine.arguments.dropFirst())")
     }
 }
+
+try testArrays()
+try testEvents()
+try testListener()
+try printTimes()
 
 // Wrong input
 let world = try makeWorld(numThreads: 2, floorSize: 10)
