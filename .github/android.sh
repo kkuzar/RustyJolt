@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 kuzar
 # SPDX-License-Identifier: MIT
-# The tests of the libraries on x86-64 Android, with bionic, in an emulator, on an x86-64 Linux runner of GitHub.
+# The tests of the libraries, and an app with the AAR, on x86-64 Android, with bionic, in an emulator, on an x86-64 Linux runner of GitHub.
 # This is not arm64 Android: the emulator of the SDK for Linux exists only for x86-64 and does not run arm64 images there,
 # so arm64 is only type-checked (job `targets` of ci.yml).
 set -euo pipefail
@@ -49,3 +49,4 @@ export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/llv
 export CARGO_TARGET_X86_64_LINUX_ANDROID_RUNNER="$root/.github/android.sh run"
 export CARGO_PROFILE_DEV_DEBUG=0
 cargo test --target x86_64-linux-android -p rustyjolt-math -p rustyjolt-core -p rustyjolt-geometry -p rustyjolt-physics
+crates/rustyjolt-ffi/android/test.sh

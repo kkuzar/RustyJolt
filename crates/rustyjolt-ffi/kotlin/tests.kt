@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: MIT
 // The tests of the arrays, the events, the contact listener and the lifetimes, and their times.
 
+import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
 import kotlin.time.measureTime
@@ -80,7 +82,7 @@ fun testEvents() {
 }
 
 /** What a [Listener] does. */
-enum class Mode { SAME, REJECT, FAIL, FAIL_WITH_OTHER, USE_WORLD }
+enum class Mode { SAME, REJECT, FAIL, FAIL_WITH_OTHER, FAIL_WITH_ERROR, USE_WORLD }
 
 class Listener(val mode: Mode, val world: World) : ContactListener {
     val numCalls = AtomicInteger()
@@ -91,6 +93,7 @@ class Listener(val mode: Mode, val world: World) : ContactListener {
             Mode.SAME, Mode.REJECT -> {}
             Mode.FAIL -> throw JoltException.InvalidArgument("from Kotlin")
             Mode.FAIL_WITH_OTHER -> error("other")
+            Mode.FAIL_WITH_ERROR -> TODO("later")
             Mode.USE_WORLD -> world.bodyState(contact.body1)
         }
         return mode != Mode.REJECT
@@ -118,6 +121,7 @@ fun testListener() {
         val expected = when (mode) {
             Mode.FAIL -> "from Kotlin"
             Mode.FAIL_WITH_OTHER -> "other"
+            Mode.FAIL_WITH_ERROR -> "later"
             Mode.USE_WORLD -> "Busy"
             else -> null
         }
@@ -132,11 +136,10 @@ fun testListener() {
     }
 }
 
-/** A function of its own: a variable of a caller would keep the listener. */
-fun setListener(world: World): WeakReference<Listener> {
+fun setListener(world: World, freed: ReferenceQueue<Listener>): WeakReference<Listener> {
     val listener = Listener(Mode.SAME, world)
     world.setContactListener(listener, objectLayers = listOf(1u))
-    return WeakReference(listener)
+    return WeakReference(listener, freed)
 }
 
 fun testLifetimes() {
@@ -146,15 +149,17 @@ fun testLifetimes() {
     world.steps(10)
 
     // `close` frees the listener, and a second one does nothing
-    val old = setListener(world)
+    val freed = ReferenceQueue<Listener>()
+    var old: WeakReference<Listener>? = null
+    // A thread of its own: a variable of this one would keep the listener, and also a call of `old.get()`
+    thread { old = setListener(world, freed) }.join()
     world.close()
     world.close()
-    for (i in 0..<100) {
-        if (old.get() == null) break
-        System.gc()
-        Thread.sleep(10)
+    val isFreed = (0..<100).any {
+        Runtime.getRuntime().gc() // On Android `System.gc` does nothing here
+        freed.remove(10) != null
     }
-    check(old.get() == null) { "the listener is not freed" }
+    check(isFreed && old != null) { "the listener is not freed" }
     try {
         world.stateHash()
         error("a closed world gives no error")
@@ -170,7 +175,7 @@ fun time(runs: Int = 200, body: () -> Unit): Double =
 /** Only prints: the times depend on the machine. */
 fun printTimes() {
     val world = makeWorld(1u, floorSize = 100f)
-    val shape = Shape.sphere(0.5f).kept()
+    val shape = Shape.sphere(0.5f)
     val ids = world.createAndAddBodies(List(1000) {
         BodySettings(
             shape, MotionType.DYNAMIC, objectLayer = 1u, position = place(it % 32 * 2, 0.49, it / 32 * 2),
