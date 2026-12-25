@@ -18,6 +18,10 @@ bindgen = ["uniffi/cli"]
 crate-type = ["lib", "staticlib"]
 
 [[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[[bin]]
 name = "uniffi-bindgen-swift"
 required-features = ["bindgen"]
 

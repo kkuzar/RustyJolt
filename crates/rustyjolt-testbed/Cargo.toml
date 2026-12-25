@@ -26,5 +26,8 @@ rustyjolt-samples.workspace = true
 wgpu = { version = "30.0", default-features = false, features = ["dx12", "metal", "std", "vulkan", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
+[dev-dependencies]
+rustyjolt-testkit.workspace = true
+
 [lints]
 workspace = true
