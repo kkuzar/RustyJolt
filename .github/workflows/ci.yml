@@ -29,6 +29,7 @@ jobs:
       - run: cargo clippy -p rustyjolt-physics --all-targets --features object-layer-32 -- -D warnings
       - run: cargo clippy -p rustyjolt --all-targets --features debug-renderer,object-layer-32 -- -D warnings
       - run: cargo xtask manifest --check
+      - run: cargo xtask ffi
       - name: The WGSL of the shaders is up to date
         run: |
           curl -sSfLo /tmp/slang.tar.gz https://github.com/shader-slang/slang/releases/download/v2026.24.2/slang-2026.24.2-linux-x86_64-glibc-2.28.tar.gz
