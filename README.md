@@ -3,12 +3,16 @@
 [![CI](https://github.com/kkuzar/RustyJolt/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/kkuzar/RustyJolt/actions/workflows/ci.yml)
 [![Proofs](https://github.com/kkuzar/RustyJolt/actions/workflows/proofs.yml/badge.svg?branch=master)](docs/verification.md)
 [![Bindings](https://github.com/kkuzar/RustyJolt/actions/workflows/bindings.yml/badge.svg?branch=master)](crates/rustyjolt-ffi/README.md)
+[![Docs](https://img.shields.io/badge/docs-guide%20and%20API-blue)](https://kkuzar.github.io/RustyJolt/)
+[![Release](https://img.shields.io/github/v/release/kkuzar/RustyJolt)](https://github.com/kkuzar/RustyJolt/releases/latest)
 [![Android](https://github.com/kkuzar/RustyJolt/actions/workflows/android.yml/badge.svg?branch=master)](https://github.com/kkuzar/RustyJolt/actions/workflows/android.yml)
 [![Rust version](https://img.shields.io/badge/rust-1.93%2B-orange)](Cargo.toml)
 [![Unsafe code](https://img.shields.io/badge/unsafe-forbidden-success)](docs/verification.md)
 [![Licence](https://img.shields.io/github/license/kkuzar/RustyJolt)](LICENSE)
 
 A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwe, for games and simulations. It gives the same results as the C++ library, bit for bit.
+
+Read the [guide](https://kkuzar.github.io/RustyJolt/guide/) and the [API documentation](https://kkuzar.github.io/RustyJolt/api/).
 
 | What | State |
 |---|---|

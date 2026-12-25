@@ -1,0 +1,55 @@
+# RustyJolt (https://github.com/kkuzar/RustyJolt)
+# SPDX-FileCopyrightText: 2026 kuzar
+# SPDX-License-Identifier: MIT
+
+# The site https://kkuzar.github.io/RustyJolt/: see site/build.sh. The source of GitHub Pages must be "GitHub Actions".
+name: Pages
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/master' }}" }
+      - name: Install mdBook
+        run: |
+          curl -sSfLo /tmp/mdbook.tar.gz https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+          echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  /tmp/mdbook.tar.gz" | sha256sum -c
+          mkdir /tmp/mdbook && tar -xf /tmp/mdbook.tar.gz -C /tmp/mdbook
+          echo /tmp/mdbook >> "$GITHUB_PATH"
+      - run: site/build.sh
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: target/site }
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

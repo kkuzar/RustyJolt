@@ -29,3 +29,9 @@ A Rust port of Jolt Physics. The C++ source in `third_party/JoltPhysics` (a subm
 - A ported test has `// CPP: File::Case` directly above `#[test]`. If a C++ file has two tests with one name, the second is `File::Case#2`.
 - Set `ported` in `tests/manifest.txt` to the new count. A new `waived` line needs the approval of the owner.
 - A new module gets an oracle module in `oracle/src/` and a golden test that uses `rustyjolt-testkit`.
+
+## Web site
+
+- `site/index.html` and `site/scene.js` are copies of the Claude artifact "RustyJolt physics engine" of the owner. Change the artifact first, then copy its files here without a change.
+- `cargo run --release -p rustyjolt --example site_scene` writes `site/scene.js`: the animation is a real simulation.
+- The guide comes from `docs/guide/`, whose Rust code is tested. `site/build.sh` makes the full site, and `pages.yml` puts `master` on GitHub Pages.

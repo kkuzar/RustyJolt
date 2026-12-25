@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 # Short names for the commands of README.md. `make` lists them.
-.PHONY: help test test-single test-double test-quick test-loom test-swift test-kotlin swift-package test-cpp lint window viewer
+.PHONY: help test test-single test-double test-quick test-loom test-swift test-kotlin swift-package test-cpp lint window viewer site
 
 SCENE ?= Pyramid
 DOUBLE = --features double-precision
@@ -55,3 +55,6 @@ window: ## Shows a sample in a window: make window SCENE=TankTest
 
 viewer: ## Plays a recording of the debug renderer: make viewer FILE=stack.jor
 	cargo run --release -p rustyjolt-testbed -- view "$(FILE)"
+
+site: ## The site in target/site: landing page, guide and API. Needs mdbook
+	site/build.sh
