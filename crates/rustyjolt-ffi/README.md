@@ -1,6 +1,6 @@
 # rustyjolt-ffi
 
-The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Swift, and Kotlin on the JVM, are tested. Kotlin on Android is not yet.
+The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Swift, and Kotlin on the JVM, are tested. Kotlin is experimental, and on Android it is not tested yet.
 
 It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, vehicles, ragdolls, arrays of bodies, events, a contact listener, queries, characters, soft bodies and `state_hash`. Hair is not there yet.
 
@@ -292,27 +292,33 @@ Only for decisions inside the step: refuse a contact, or change its friction, bo
 
 ## Kotlin
 
+**This is experimental. Do not use it in a product yet:** UniFFI 0.32 can read memory that is already free, and then the program crashes or damages its data. There are two ways:
+
+- The garbage collector can free an object while it is an argument or in a record that is an argument, if nothing uses the object later. `BodySettings(Shape.sphere(0.5f), ...)` has this problem ([issue 3103](https://github.com/mozilla/uniffi-rs/issues/3103), corrected in UniFFI 0.33). Keep the object and use it after the call, as `use` does in the example below.
+- Never give a closed object to a function or a record. There is no check ([issue 3034](https://github.com/mozilla/uniffi-rs/issues/3034), also in 0.33). `destroy` of a record closes the objects in it, also when other records use them.
+
 The program needs three things: the library, which is `librustyjolt_ffi.so` on Linux, the generated `rustyjolt.kt` with `arrays.kt`, and the jar of [JNA](https://github.com/java-native-access/jna) 5.12 or newer. [kotlin/test.sh](kotlin/test.sh) shows the commands.
 
 ```kotlin
 World(settings).use { world ->
-    val ball = world.createBody(BodySettings(Shape.sphere(0.5f), MotionType.DYNAMIC, objectLayer = 1u, position = RVec3(y = 2.0)))
+    val ball = Shape.sphere(0.5f).use { shape ->
+        world.createBody(BodySettings(shape, MotionType.DYNAMIC, objectLayer = 1u, position = RVec3(y = 2.0)))
+    }
     world.addBody(ball)
     world.step(1f / 60f)
     for (body in world.activeBodyEntries()) println(body.position)
 }
 ```
 
-- `close` frees an object, and `use` calls it. Without it the garbage collector does this, but it does not know how large a `World` is. A call after `close` gives an `IllegalStateException`. A `Shape` can be closed when the bodies have it.
-- Records with a `Shape`, such as `BodySettings`, have `destroy`: it closes the shape too, also when other records use it.
+- `close` frees an object, and `use` calls it. Without it the garbage collector does this, but it does not know how large a `World` is. A function of a closed object gives an `IllegalStateException`. A `Shape` can be closed when the bodies have it.
 - The errors are the classes of `JoltException`.
 - A call costs about 10 µs: 1000 `bodyState` take 9 ms, and `activeBodyEntries` for 1000 bodies 0.3 ms. So use the arrays.
-- Without `arrays.kt`: an array is a direct `ByteBuffer`, little endian, with its position at 0. With another position UniFFI 0.32 reads the wrong bytes.
-- A contact listener can throw an `Exception`, which gives `JoltException.Callback`. It must not throw an `Error`, such as that of `TODO()`: UniFFI does not catch it, and then `validate` refuses the contact without an error of `step`.
+- Without `arrays.kt`: an array that you give is a direct `ByteBuffer`, little endian, with its position at 0. With another position UniFFI 0.32 reads the wrong bytes. Call `Reference.reachabilityFence(buffer)` after the function, or the garbage collector can free the buffer too early. An array that you get is a `ByteArray`.
+- A contact listener can throw an `Exception`, which gives `JoltException.Callback`. It must not throw an `Error`, such as that of `TODO()`: UniFFI does not catch it, and then `validate` refuses the contact without an error of `step`. After one in `adjust`, `step` gives an error that does not name it.
 
 ## `unsafe`
 
-RustyJolt has no `unsafe` code of its own, and `forbid(unsafe_code)` is on in this crate too. But the macros of UniFFI write `unsafe` code into this crate, because no other language can call Rust without it. The compiler does not report code of such macros. So for this crate, and only for this one, you also trust UniFFI. The physics crates do not use it.
+RustyJolt has no `unsafe` code of its own, and `forbid(unsafe_code)` is on in this crate too. But the macros of UniFFI write `unsafe` code into this crate, because no other language can call Rust without it. The compiler does not report code of such macros. The Kotlin code of UniFFI can also break the safety of memory: see [Kotlin](#kotlin). So for this crate, and only for this one, you also trust UniFFI. The physics crates do not use it.
 
 ## Licence
 

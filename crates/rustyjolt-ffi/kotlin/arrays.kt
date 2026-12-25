@@ -5,6 +5,7 @@
 
 package rustyjolt
 
+import java.lang.ref.Reference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -54,7 +55,14 @@ private fun ByteBuffer.quat() = Quat(getFloat(), getFloat(), getFloat(), getFloa
 
 private fun ByteBuffer.real() = if (isSingle) getFloat().toDouble() else getDouble()
 
-/** The native code reads only a direct buffer, from its position to its limit. */
+/** UniFFI gives only the address of a buffer to Rust, so this keeps the buffers to the end of `call`. */
+private inline fun <R> withBuffers(vararg buffers: ByteBuffer, call: () -> R): R = try {
+    call()
+} finally {
+    Reference.reachabilityFence(buffers)
+}
+
+/** The buffer must be direct. UniFFI 0.32 reads `remaining()` bytes from its start, so its position must be 0. */
 private fun <T> List<T>.bytes(size: Int, write: ByteBuffer.(T) -> Unit): ByteBuffer {
     val buffer = ByteBuffer.allocateDirect(this.size * size).order(ByteOrder.LITTLE_ENDIAN)
     for (entry in this) buffer.write(entry)
@@ -95,36 +103,45 @@ fun readRayHits(data: ByteArray): List<RayEntry?> = data.entries(28) {
 }
 
 /** Three indices for each triangle, counter clockwise when you look at its front. */
-fun Shape.Companion.mesh(vertices: List<Vec3>, indices: IntArray): Shape = mesh(vertices.vertexBytes(), indices.bytes())
+fun Shape.Companion.mesh(vertices: List<Vec3>, indices: IntArray): Shape {
+    val (points, triangles) = vertices.vertexBytes() to indices.bytes()
+    return withBuffers(points, triangles) { mesh(points, triangles) }
+}
 
-fun Shape.Companion.convexHull(points: List<Vec3>, maxConvexRadius: Float = 0.05f): Shape =
-    convexHull(points.vertexBytes(), maxConvexRadius)
+fun Shape.Companion.convexHull(points: List<Vec3>, maxConvexRadius: Float = 0.05f): Shape {
+    val bytes = points.vertexBytes()
+    return withBuffers(bytes) { convexHull(bytes, maxConvexRadius) }
+}
 
 /** `Float.MAX_VALUE` is a hole. */
-fun Shape.Companion.heightField(sampleCount: UInt, samples: FloatArray, offset: Vec3, scale: Vec3): Shape =
-    heightField(sampleCount, samples.bytes(), offset, scale)
+fun Shape.Companion.heightField(sampleCount: UInt, samples: FloatArray, offset: Vec3, scale: Vec3): Shape {
+    val bytes = samples.bytes()
+    return withBuffers(bytes) { heightField(sampleCount, bytes, offset, scale) }
+}
 
 /** Makes the shape from the bytes of `Shape.save()`. */
 fun Shape.Companion.load(data: ByteArray): Shape {
     val buffer = ByteBuffer.allocateDirect(data.size).put(data)
     buffer.rewind()
-    return load(buffer)
+    return withBuffers(buffer) { load(buffer) }
 }
 
 /** Three indices for each face. */
 fun SoftBodySharedSettings.Companion.of(
     vertices: List<MassPoint>, faces: IntArray = intArrayOf(), edges: List<SoftBodyEdge> = listOf(),
     volumes: List<SoftBodyVolume> = listOf(), constraints: FaceConstraints? = null,
-): SoftBodySharedSettings = SoftBodySharedSettings(
-    vertices.bytes(16) {
+): SoftBodySharedSettings {
+    val points = vertices.bytes(16) {
         put(it.position)
         putFloat(it.mass)
-    },
-    faces.bytes(),
-    edges.bytes(12) { putInt(it.a).putInt(it.b).putFloat(it.compliance) },
-    volumes.bytes(20) { putInt(it.a).putInt(it.b).putInt(it.c).putInt(it.d).putFloat(it.compliance) },
-    constraints,
-)
+    }
+    val triangles = faces.bytes()
+    val lines = edges.bytes(12) { putInt(it.a).putInt(it.b).putFloat(it.compliance) }
+    val tetrahedra = volumes.bytes(20) { putInt(it.a).putInt(it.b).putInt(it.c).putInt(it.d).putFloat(it.compliance) }
+    return withBuffers(points, triangles, lines, tetrahedra) {
+        SoftBodySharedSettings(points, triangles, lines, tetrahedra, constraints)
+    }
+}
 
 fun World.softBodyVertexEntries(id: ULong): List<SoftBodyVertex> =
     softBodyVertices(id).entries(24) { SoftBodyVertex(vec3(), vec3()) }
@@ -134,11 +151,13 @@ fun World.setSoftBodyVertices(id: ULong, vertices: List<SoftBodyVertex>, activat
         put(it.position)
         put(it.velocity)
     }
-    setSoftBodyVertices(id, bytes, activate)
+    withBuffers(bytes) { setSoftBodyVertices(id, bytes, activate) }
 }
 
-fun World.setSoftBodyMasses(id: ULong, masses: FloatArray, activate: Boolean = true) =
-    setSoftBodyMasses(id, masses.bytes(), activate)
+fun World.setSoftBodyMasses(id: ULong, masses: FloatArray, activate: Boolean = true) {
+    val bytes = masses.bytes()
+    withBuffers(bytes) { setSoftBodyMasses(id, bytes, activate) }
+}
 
 /** The first hit of each ray, in the order of the rays. */
 fun World.castRays(rays: List<Ray>, filter: QueryFilter? = null): List<RayEntry?> {
@@ -146,31 +165,40 @@ fun World.castRays(rays: List<Ray>, filter: QueryFilter? = null): List<RayEntry?
         put(it.origin)
         put(it.direction)
     }
-    return readRayHits(castRays(bytes, filter))
+    return readRayHits(withBuffers(bytes) { castRays(bytes, filter) })
 }
 
 /** The bodies that move, in the order of their IDs. */
 fun World.activeBodyEntries(): List<BodyEntry> = readBodies(activeBodies())
 
-fun World.bodyEntries(ids: List<ULong>): List<BodyEntry> = readBodies(bodies(ids.bytes(8) { putLong(it.toLong()) }))
+fun World.bodyEntries(ids: List<ULong>): List<BodyEntry> {
+    val bytes = ids.bytes(8) { putLong(it.toLong()) }
+    return readBodies(withBuffers(bytes) { bodies(bytes) })
+}
 
-fun World.setTransforms(transforms: List<BodyTransform>, activate: Boolean = true) =
-    setTransforms(transforms.transformBytes(), activate)
+fun World.setTransforms(transforms: List<BodyTransform>, activate: Boolean = true) {
+    val bytes = transforms.transformBytes()
+    withBuffers(bytes) { setTransforms(bytes, activate) }
+}
 
-fun World.moveKinematic(transforms: List<BodyTransform>, deltaTime: Float) =
-    moveKinematic(transforms.transformBytes(), deltaTime)
+fun World.moveKinematic(transforms: List<BodyTransform>, deltaTime: Float) {
+    val bytes = transforms.transformBytes()
+    withBuffers(bytes) { moveKinematic(bytes, deltaTime) }
+}
 
-fun World.setVelocities(velocities: List<BodyVelocity>) = setVelocities(
-    velocities.bytes(32) {
+fun World.setVelocities(velocities: List<BodyVelocity>) {
+    val bytes = velocities.bytes(32) {
         putLong(it.id.toLong())
         put(it.linear)
         put(it.angular)
-    },
-)
+    }
+    withBuffers(bytes) { setVelocities(bytes) }
+}
 
-fun World.addForces(forces: List<BodyForce>) = addForces(
-    forces.bytes(20) {
+fun World.addForces(forces: List<BodyForce>) {
+    val bytes = forces.bytes(20) {
         putLong(it.id.toLong())
         put(it.force)
-    },
-)
+    }
+    withBuffers(bytes) { addForces(bytes) }
+}

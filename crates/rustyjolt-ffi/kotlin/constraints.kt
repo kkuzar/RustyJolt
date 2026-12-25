@@ -15,7 +15,7 @@ data class ConstraintScene(val world: World, val ids: List<ULong>, val rows: Lis
 
 fun makeConstraints(numThreads: UInt): ConstraintScene {
     val world = makeWorld(numThreads, floorSize = 100f)
-    val box = Shape.box(vec(0.5, 0.25, 0.375))
+    val box = Shape.box(vec(0.5, 0.25, 0.375)).kept()
     val rows = List(12) { i ->
         val bodies = listOf(0, 2).map { add(world, box, place(it, 6, 4 * i)) }
         world.setVelocity(bodies[0], linear = vec(1, 2, 3), angular = vec())
