@@ -85,7 +85,7 @@ pub struct ContactSettings {
     /// From 0 to 10.
     pub restitution: f32,
     /// A factor for the inverse mass and inertia of body 1, from 0.1 to 10. Give a pair of bodies always the same factors.
-    /// For a body that the other one cannot push use 0.1, and 10 for the other: together that is a factor of 100.
+    /// For a body that the other one can hardly push use 0.1, and 10 for the other: together that is a factor of 100.
     pub inv_mass_scale1: f32,
     /// As above for body 2.
     pub inv_mass_scale2: f32,
