@@ -8,9 +8,12 @@
 //! [`ComputeSystemWGPU`] has the shaders of the hair. It works on the device of the application, so that
 //! [`ComputeSystemWGPU::get_buffer`] gives a buffer that the application can render, without a copy.
 //!
-//! The results are not bit-equal to those of the CPU, and a shader that reads out of range gets another element, not 0.
+//! The results are not bit-equal to those of the CPU, and a shader that reads out of range can get another element, not
+//! 0. A read-write buffer that is not bound has one element, so a shader can read back what it wrote in the same dispatch.
+//!
 //! After a dispatch with a wrong size of a buffer, or a loss of the device, [`ComputeQueue::execute`] or
-//! [`ComputeQueue::wait`] returns the error.
+//! [`ComputeQueue::wait`] returns the error. wgpu panics when it finds the loss while it waits. The queue catches this,
+//! but it cannot with `panic = "abort"`.
 //!
 //! The files in `shaders/` are made from the HLSL of Jolt with `cargo xtask wgsl`.
 //!

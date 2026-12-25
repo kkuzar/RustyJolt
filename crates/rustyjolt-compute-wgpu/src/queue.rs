@@ -11,8 +11,10 @@ use crate::{Gpu, checked};
 use rustyjolt_compute::cpu::EBindingType;
 use rustyjolt_compute::{ComputeBuffer, ComputeError, ComputeQueue, ComputeShader, EBufferType, MAX_THREAD_GROUPS};
 use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
-use wgpu::{BindGroupDescriptor, BindGroupEntry, BufferUsages, PollType};
+use std::time::Duration;
+use wgpu::{BindGroupDescriptor, BindGroupEntry, BufferUsages, PollError, PollStatus, PollType};
 
 enum Command {
     /// The buffers have the order of the bindings of the shader.
@@ -45,6 +47,11 @@ pub(crate) struct ComputeQueueWGPU {
 
 fn error(text: impl Into<String>) -> ComputeError {
     ComputeError::Command(text.into())
+}
+
+/// wgpu panics when it finds here that the device is lost.
+fn poll_device(device: &wgpu::Device, poll_type: PollType) -> Result<Result<PollStatus, PollError>, String> {
+    catch_unwind(AssertUnwindSafe(|| device.poll(poll_type))).map_err(|_| "the device is lost".into())
 }
 
 impl ComputeQueueWGPU {
@@ -133,7 +140,7 @@ impl ComputeQueueWGPU {
         let Some(executing) = &mut self.executing else { return Ok(true) };
         let submission_index = Some(executing.submission.clone());
         let poll_type = if wait { PollType::Wait { submission_index, timeout: None } } else { PollType::Poll };
-        let polled = self.gpu.device.poll(poll_type);
+        let polled = poll_device(&self.gpu.device, poll_type).and_then(|polled| polled.map_err(|e| e.to_string()));
         executing.missing -= executing.finished.try_iter().count();
         if polled.is_ok() && executing.missing > 0 && !wait {
             return Ok(false);
@@ -141,7 +148,7 @@ impl ComputeQueueWGPU {
         let readbacks = std::mem::take(&mut executing.readbacks);
         self.executing = None;
         let result = checked(&self.gpu.device, || {
-            let mut result = polled.map(|_| ()).map_err(|e| e.to_string());
+            let mut result = polled.map(|_| ());
             for buffer in readbacks {
                 result = result.and(buffer.read_back().map_err(|e| e.to_string()));
                 buffer.get().unmap();
@@ -154,9 +161,11 @@ impl ComputeQueueWGPU {
 }
 
 impl Drop for ComputeQueueWGPU {
-    /// Otherwise the read-back buffers stay mapped.
+    /// Otherwise the read-back buffers stay mapped. A second panic would abort.
     fn drop(&mut self) {
-        let _ = self.poll(true);
+        if !std::thread::panicking() {
+            let _ = self.poll(true);
+        }
     }
 }
 
@@ -229,6 +238,12 @@ impl ComputeQueue for ComputeQueueWGPU {
         self.wait()?;
         let submission =
             checked(&self.gpu.device, || self.gpu.queue.submit([self.encode(&commands)])).map_err(error)?;
+        // The error scopes do not get the loss of the device, but then the index is wrong
+        let poll_type = PollType::Wait { submission_index: Some(submission.clone()), timeout: Some(Duration::ZERO) };
+        match poll_device(&self.gpu.device, poll_type).map_err(ComputeError::Device)? {
+            Ok(_) | Err(PollError::Timeout) => {}
+            Err(e) => return Err(ComputeError::Device(e.to_string())),
+        }
         let (sender, finished) = mpsc::channel();
         let mapped = checked(&self.gpu.device, || {
             for buffer in &readbacks {

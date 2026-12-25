@@ -38,6 +38,8 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
     cargo test --workspace
     cargo test --workspace --features double-precision
 
+The tests of `rustyjolt-compute-wgpu` need a graphics adapter. On Linux without one, install `mesa-vulkan-drivers`.
+
 The samples have no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
 
     cargo run --release -p rustyjolt-samples -- list

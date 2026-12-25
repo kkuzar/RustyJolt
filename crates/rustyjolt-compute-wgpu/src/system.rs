@@ -58,6 +58,7 @@ impl ComputeSystemWGPU {
 
     /// Makes a shader known. It replaces a shader with the same name, also one of the hair. `wgsl` is a file as `slangc`
     /// writes it: the function is `main`, and all buffers are in group 0 and have the names of the HLSL source.
+    /// The function must use each buffer that the file declares, otherwise a dispatch is an error.
     pub fn register_shader(&mut self, name: &str, wgsl: &str) {
         self.shaders.insert(name.into(), Cow::Owned(wgsl.into()));
     }

@@ -36,10 +36,16 @@ fn gpu_is_close_to_cpu() {
     hair_register_shaders(&mut cpu);
     let [gpu_shaders, cpu_shaders] = [&gpu as &dyn ComputeSystem, &cpu].map(|s| HairShaders::new(s).unwrap());
     let mut max = 0.0;
-    for features in
-        [MOVES, POSE_ONLY | MOVES | SKIN, GRID, SKIN | GRID | HULLS, CHANGES | TIMES | MOVES | SKIN | GRID | HULLS]
-    {
-        for seed in 0..8 {
+    for (features, seeds) in [
+        (MOVES, 8),
+        (POSE_ONLY | MOVES | SKIN, 8),
+        (GRID, 8),
+        (SKIN | GRID | HULLS, 8),
+        (CHANGES | TIMES | MOVES | SKIN | GRID | HULLS, 8),
+        // More than one thread group
+        (LARGE | MOVES | SKIN | GRID | HULLS, 2),
+    ] {
+        for seed in 0..seeds {
             let on_gpu = update(seed, features, &gpu, &gpu_shaders);
             assert!(on_gpu == update(seed, features, &gpu, &gpu_shaders), "not the same twice");
             let on_cpu = update(seed, features, &cpu, &cpu_shaders);
