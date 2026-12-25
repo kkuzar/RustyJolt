@@ -10,6 +10,7 @@ use rustyjolt_core::profiler::*;
 use rustyjolt_core::sync::{Mutex, MutexGuard, lock, thread};
 use rustyjolt_core::{Barrier, JobSystemThreadPool, profile};
 use std::panic::catch_unwind;
+use std::time::Duration;
 
 fn begin() -> MutexGuard<'static, ()> {
     static ONE_TEST: Mutex<()> = Mutex::new(());
@@ -64,18 +65,29 @@ fn start_stop_and_panics_keep_the_depth() {
         panic!("a panic of the test");
     });
     assert!(result.is_err());
+    assert_eq!(mine(&next_frame()), [("outer", 0), ("inner", 1)]);
+
+    let next;
     {
         profile!("open");
-        let frame = next_frame();
-        assert_eq!(mine(&frame), [("outer", 0), ("inner", 1), ("open", 0)]);
-        // It ended with the frame. Its real end must not change the first sample of the next frame
-        let open = frame.threads[0].samples[2];
-        assert!(open.start <= open.end && open.end < u64::MAX);
-        profile!("next");
+        let open = next_frame().threads[0].samples[0];
+        assert!(open.name == "open" && open.start <= open.end && open.end < u64::MAX);
+        next = ProfileMeasurement::new("next");
     }
+    // `open` ended with its frame. Its real end must not end `next`, which now has its place
+    thread::sleep(Duration::from_millis(20));
+    drop(next);
     profile!("last");
-    assert_eq!(mine(&next_frame()), [("next", 1), ("last", 0)]);
+    let frame = next_frame();
+    assert_eq!(mine(&frame), [("next", 1), ("last", 0)]);
+    let next = frame.threads[0].samples[0];
+    assert!(next.end - next.start >= 20_000_000);
+
+    profile!("old");
+    start();
+    assert_eq!(next_frame(), ProfileFrame::default());
     stop();
+    profile!("off");
     assert_eq!(next_frame(), ProfileFrame::default());
 }
 
