@@ -149,12 +149,16 @@ jobs:
         with: { save-if: "${{ github.ref == 'refs/heads/master' }}" }
       - run: cargo test --release -p rustyjolt-math -p rustyjolt-geometry -p rustyjolt-physics --test golden
       - name: The examples, here because this job has time left
-        run: for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
+        run: |
+          for f in crates/rustyjolt/examples/*.rs; do cargo run --release -p rustyjolt --example "$(basename "$f" .rs)"; done
+          git diff --exit-code site # The animation of the web site is still what the engine gives
       - name: The profiler, here for the same reason
         run: |
           cargo test -p rustyjolt-core -p rustyjolt-physics --features rustyjolt-physics/profile --test profiler
           cargo test -p rustyjolt-core --features profile --lib profiler
           cargo test -p rustyjolt-core --features profile --doc profiler # With a name, only `--doc` runs the examples
+      - name: The parts of the guide that need features
+        run: cargo test -p rustyjolt --features debug-renderer,profile --doc
       - name: The pictures of the testbed, drawn by the CPU
         run: |
           sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
