@@ -2,15 +2,17 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! As `scene_hashes`: two virtual characters meet on stairs, and one with a rigid body pushes a box. Also a fast ball.
+//! As `scene_hashes`: two virtual characters meet on stairs, and one with a rigid body pushes a box. They walk over the
+//! inner edge of a mesh, one starts on a plate that can move, and a small ball is on the way. Also a fast ball. Without one
+//! of the values of the characters a hash changes.
 
 #[path = "scene_hashes.rs"]
 #[allow(dead_code)]
 mod scene_hashes;
 
 use rustyjolt::core::{JobSystemThreadPool, hash_bytes};
-use rustyjolt::geometry::Plane;
-use rustyjolt::math::{Quat, RVec3, Vec3, cos};
+use rustyjolt::geometry::{IndexedTriangle, Plane};
+use rustyjolt::math::{Float3, Quat, RVec3, Vec3, cos};
 use rustyjolt::physics::*;
 use scene_hashes::world;
 use std::sync::Arc;
@@ -46,6 +48,12 @@ pub fn hashes(num_threads: usize) -> [(&'static str, u64); 2] {
         let step = body(Vec3::new(0.25, height, 2.0), place, EMotionType::Static);
         bodies.create_and_add_body(&step, EActivation::DontActivate).unwrap();
     }
+    let corners = [[-10.0, -5.0], [-10.0, 10.0], [18.0, -5.0], [18.0, 10.0]];
+    let vertices = corners.map(|[x, z]| Float3::new(x, 0.015625, z)).to_vec();
+    let triangles = [[0, 1, 2], [2, 1, 3]].map(|[a, b, c]| IndexedTriangle::new(a, b, c, 0, 0)).to_vec();
+    let mesh = MeshShapeSettings::from_indexed(vertices, triangles, Vec::new()).create().unwrap();
+    let mesh = BodyCreationSettings::new(mesh, RVec3::zero(), Quat::identity(), EMotionType::Static, ObjectLayer(0));
+    bodies.create_and_add_body(&mesh, EActivation::DontActivate).unwrap();
     let mut heavy = body(Vec3::new(0.5, 0.5, 0.5), position(3.0, 0.5, 4.25), EMotionType::Dynamic);
     heavy.override_mass_properties = EOverrideMassProperties::CalculateInertia;
     heavy.mass_properties_override.mass = 20.0;
@@ -53,6 +61,15 @@ pub fn hashes(num_threads: usize) -> [(&'static str, u64); 2] {
     let mut light = heavy.clone();
     light.position = position(10.0, 0.5, 0.25);
     heavy.allowed_dofs = EAllowedDOFs(EAllowedDOFs::ALL.0 ^ EAllowedDOFs::ROTATION_X.0 ^ EAllowedDOFs::ROTATION_Z.0);
+    let small = SphereShape::new(0.125, None).unwrap();
+    let small = BodyCreationSettings::new(
+        small,
+        position(1.0, 0.15625, 0.125),
+        Quat::identity(),
+        EMotionType::Dynamic,
+        ObjectLayer(1),
+    );
+    let plate = body(Vec3::new(0.125, 0.0625, 0.5), position(9.0, 0.09375, 0.125), EMotionType::Dynamic);
     let ball = SphereShape::new(0.1, None).unwrap();
     let place = position(0.0, 1.0, 20.0);
     let mut ball = BodyCreationSettings::new(ball, place, Quat::identity(), EMotionType::Dynamic, ObjectLayer(1));
@@ -60,28 +77,36 @@ pub fn hashes(num_threads: usize) -> [(&'static str, u64); 2] {
     ball.enhanced_internal_edge_removal = true;
     ball.restitution = 0.5;
     ball.linear_velocity = Vec3::new(10.0, 0.0, -100.0);
-    for body in [heavy, light, ball] {
+    for body in [heavy, light, small, plate, ball] {
         bodies.create_and_add_body(&body, EActivation::Activate).unwrap();
     }
 
     let colliding = Arc::new(CharacterVsCharacterCollisionSimple::default());
-    let mut walkers = [(0.0, 0.0, 3.0), (9.0, 0.125, -2.5)].map(|(x, z, speed)| {
+    let mut walkers = [(0.0, 0.0, 0.0, 3.0), (9.0, 0.15625, 0.125, -2.5)].map(|(x, y, z, speed)| {
         let is_first = x == 0.0;
         let mut settings =
             CharacterVirtualSettings { id: CharacterID::new(u32::from(!is_first)), ..Default::default() };
         settings.base.shape = Some(capsule(0.5));
         if is_first {
-            settings.base.supporting_volume = Plane::new(Vec3::axis_y(), -0.3);
+            settings.base.supporting_volume = Plane::new(Vec3::axis_y(), -0.1);
             settings.max_strength = 500.0;
             settings.inner_body_shape = Some(capsule(0.5));
             settings.inner_body_layer = ObjectLayer(1);
+        } else {
+            settings.base.enhanced_internal_edge_removal = true;
+            settings.mass = 90.0;
+            settings.character_padding = 0.03;
+            settings.predictive_contact_distance = 0.15;
+            settings.penetration_recovery_speed = 0.75;
         }
-        let mut walker = CharacterVirtual::new(&settings, position(x, 0.0, z), Quat::identity(), 0, &system).unwrap();
+        let mut walker = CharacterVirtual::new(&settings, position(x, y, z), Quat::identity(), 0, &system).unwrap();
         walker.set_character_vs_character_collision(Some(colliding.clone()));
         colliding.add(walker.get_handle().clone());
         (walker, speed)
     });
     let mut settings = CharacterSettings { layer: ObjectLayer(1), ..Default::default() };
+    settings.base.enhanced_internal_edge_removal = true;
+    (settings.mass, settings.friction, settings.gravity_factor) = (60.0, 0.5, 1.25);
     settings.base.shape = Some(capsule(0.5));
     let mut pusher = Character::new(&settings, position(0.0, 0.0, 4.0), Quat::identity(), 0, &system).unwrap();
     pusher.add_to_physics_system(&system, EActivation::Activate).unwrap();

@@ -10,8 +10,9 @@ use rustyjolt::core::hash_bytes;
 use rustyjolt::geometry::Plane;
 use rustyjolt::math;
 use rustyjolt::physics::{
-    self, BodyCreationSettings, BodyID, CharacterFilters, CharacterID, CharacterVsCharacterCollisionSimple,
-    EActivation, EGroundState, EMotionType, ObjectLayer, PhysicsSystem, StateRecorder,
+    self, BodyCreationSettings, BodyFilter, BodyID, BodyRef, CharacterFilters, CharacterID,
+    CharacterVsCharacterCollisionSimple, EActivation, EGroundState, EMotionType, ObjectLayer, PhysicsSystem,
+    StateRecorder,
 };
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
@@ -34,6 +35,8 @@ const DELTA_TIMES: RangeInclusive<f32> = 1.0e-4..=1.0;
 pub(crate) struct Characters {
     /// The bodies that belong to them.
     bodies: Mutex<BTreeSet<BodyID>>,
+    /// The bodies of characters that ended in a contact listener. They are in `bodies` too.
+    ended: Mutex<BTreeSet<BodyID>>,
     /// Those that collide with each other.
     colliding: Arc<CharacterVsCharacterCollisionSimple>,
     num_created: AtomicU32,
@@ -42,6 +45,10 @@ pub(crate) struct Characters {
 impl Characters {
     fn bodies(&self) -> MutexGuard<'_, BTreeSet<BodyID>> {
         self.bodies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ended(&self) -> MutexGuard<'_, BTreeSet<BodyID>> {
+        self.ended.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// An error for the body of a character.
@@ -68,7 +75,8 @@ pub enum GroundState {
 pub struct Ground {
     #[allow(missing_docs)]
     pub state: GroundState,
-    /// `None` in the air and on another character. The body can be destroyed by now.
+    /// `None` in the air and on another character. The body can be destroyed by now. After a step up or down in a sensor, it can
+    /// be the sensor until the next update.
     pub body: Option<u64>,
     /// The part of the shape of the body, for shapes with parts.
     pub sub_shape: u32,
@@ -176,8 +184,8 @@ pub struct CharacterVirtualSettings {
     /// If it collides with the other characters of this world that have this too. The layers do not matter for this.
     #[uniffi(default = true)]
     pub collides_with_characters: bool,
-    /// With a layer, a kinematic body with the shape of the character follows it, so that bodies, sensors and queries find the
-    /// character.
+    /// With a layer, a kinematic body with the shape of the character follows it. With it queries and sensors find the
+    /// character, and other bodies collide with it during a step.
     #[uniffi(default = None)]
     pub inner_body_layer: Option<u16>,
 }
@@ -316,27 +324,34 @@ impl World {
         }
     }
 
-    /// At the end of a character. In a contact listener the bodies are locked: then its body stays as a normal one.
+    /// At the end of a character. In a contact listener the bodies are locked: then the step removes its body.
     fn destroy_character_body(&self, id: BodyID) {
+        if id.is_invalid() {
+            return;
+        }
+        // Without the lock for changes in a listener: a thread that has it can wait for this step
         let Ok(system) = self.system() else {
-            // Without the lock for changes: a thread that has it can wait for this step
-            self.characters.bodies().remove(&id);
+            self.characters.ended().insert(id);
             return;
         };
         let _changes = self.lock_changes();
-        let is_owned = self.characters.bodies().remove(&id);
-        if is_owned {
-            let bodies = system.get_body_interface();
-            bodies.remove_body(id);
-            bodies.destroy_body(id);
-        }
+        let bodies = system.get_body_interface();
+        bodies.remove_body(id);
+        bodies.destroy_body(id);
+        self.characters.bodies().remove(&id);
+    }
+
+    /// After a step: removes the bodies of the characters that ended in its contact listener, in the order of their IDs.
+    pub(crate) fn destroy_ended_characters(&self) {
+        let ended = std::mem::take(&mut *self.characters.ended());
+        ended.into_iter().for_each(|id| self.destroy_character_body(id));
     }
 }
 
 /// A character that is a dynamic body which does not turn, usually a capsule: cheap, and it pushes and is pushed as all bodies.
 /// Move it with [`World::set_velocity`] and its [`body_id`](Self::body_id). It belongs to one thread at a time, or its
-/// functions give [`JoltError::Busy`], as in a contact listener. Its body is in the world until this object is gone. The last
-/// reference must not go in a contact listener, or the body stays.
+/// functions give [`JoltError::Busy`], as in a contact listener. Its body is in the world until this object is gone, or until
+/// the end of the step when that happens in a contact listener. The end of this object waits for a step in another thread.
 #[derive(uniffi::Object)]
 pub struct Character {
     world: Arc<World>,
@@ -404,22 +419,37 @@ impl Character {
 }
 
 /// A character that is no body: only [`update`](Self::update) and [`extended_update`](Self::extended_update) move it, and it
-/// can walk on stairs. It pushes bodies, but they do not push it, except when it stands on them or has an inner body.
+/// can walk on stairs. In its own update it pushes bodies, and bodies that move into it push it.
 ///
 /// Before each update set the velocity: the way that the player wants, the velocity of the ground, and the gravity. For equal
 /// runs update all characters of a world in the same order. A character belongs to one thread at a time, or its functions give
-/// [`JoltError::Busy`], as in a contact listener. The last reference must not go in a contact listener, or its inner body
-/// stays.
+/// [`JoltError::Busy`], as in a contact listener. The end of this object is as for [`Character`].
 #[derive(uniffi::Object)]
 pub struct CharacterVirtual {
     world: Arc<World>,
     object_layer: ObjectLayer,
-    character: Mutex<physics::CharacterVirtual>,
+    character: Mutex<(physics::CharacterVirtual, BTreeSet<BodyID>)>,
+}
+
+/// The bodies that a character does not find.
+struct Filter<'a> {
+    ignored: &'a BTreeSet<BodyID>,
+    finds_sensors: bool,
+}
+
+impl BodyFilter for Filter<'_> {
+    fn should_collide(&self, id: BodyID) -> bool {
+        !self.ignored.contains(&id)
+    }
+
+    fn should_collide_locked(&self, body: BodyRef) -> bool {
+        self.finds_sensors || !body.is_sensor()
+    }
 }
 
 impl Drop for CharacterVirtual {
     fn drop(&mut self) {
-        let character = self.character.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let (character, _) = self.character.get_mut().unwrap_or_else(PoisonError::into_inner);
         self.world.characters.colliding.remove(character.get_handle());
         self.world.destroy_character_body(character.get_inner_body_id());
     }
@@ -430,11 +460,21 @@ impl CharacterVirtual {
         &self,
         f: impl FnOnce(&mut physics::CharacterVirtual, &PhysicsSystem, &CharacterFilters) -> Result<R>,
     ) -> Result<R> {
+        self.run_with(true, f)
+    }
+
+    /// Without the sensors for a change between two updates: the engine takes a sensor that it finds then as the ground.
+    fn run_with<R>(
+        &self,
+        finds_sensors: bool,
+        f: impl FnOnce(&mut physics::CharacterVirtual, &PhysicsSystem, &CharacterFilters) -> Result<R>,
+    ) -> Result<R> {
         let system = self.world.system()?;
-        let mut character = try_lock(&self.character)?;
+        let (character, ignored) = &mut *try_lock(&self.character)?;
+        let body = &Filter { ignored, finds_sensors };
         let broad_phase_layer = &system.get_default_broad_phase_layer_filter(self.object_layer);
         let object_layer = &system.get_default_layer_filter(self.object_layer);
-        f(&mut character, system, &CharacterFilters { broad_phase_layer, object_layer, ..Default::default() })
+        f(character, system, &CharacterFilters { broad_phase_layer, object_layer, body, ..Default::default() })
     }
 }
 
@@ -488,7 +528,7 @@ impl CharacterVirtual {
             character.set_character_vs_character_collision(Some(colliding.clone()));
             colliding.add(character.get_handle().clone());
         }
-        Ok(Self { world, object_layer, character: Mutex::new(character) })
+        Ok(Self { world, object_layer, character: Mutex::new((character, BTreeSet::new())) })
     }
 
     /// The number of the character in its world, for [`CharacterContact::character`].
@@ -513,7 +553,8 @@ impl CharacterVirtual {
         })
     }
 
-    /// What the character touched in the last update, also sensors.
+    /// What the character touches at the end of the last update, also sensors. After [`set_shape`](Self::set_shape) and
+    /// [`set_position_and_rotation`](Self::set_position_and_rotation) it has no sensors until the next update.
     pub fn contacts(&self) -> Result<Vec<CharacterContact>> {
         self.run(|character, _, _| {
             let contacts = character.get_active_contacts().iter().filter(|c| c.had_collision);
@@ -531,7 +572,8 @@ impl CharacterVirtual {
         })
     }
 
-    /// A number for the state of the character. [`World::state_hash`] has only its inner body.
+    /// A number for the state of the character. [`World::state_hash`] has only its inner body. It is equal on each system, but
+    /// not while the character stands on something for which the engine finds no [`Ground::normal`].
     pub fn state_hash(&self) -> Result<u64> {
         self.run(|character, _, _| {
             let mut recorder = StateRecorder::default();
@@ -549,10 +591,28 @@ impl CharacterVirtual {
         })
     }
 
+    /// Turns the character, for example in each frame. It finds its new contacts in the next update.
+    pub fn set_rotation(&self, rotation: Quat) -> Result<()> {
+        let rotation = rotation.checked()?;
+        self.run(|character, system, _| {
+            character.set_rotation(system, rotation);
+            Ok(())
+        })
+    }
+
+    /// The character goes through these bodies from the next update on, for example the one that it carries, and pushes only the
+    /// others. The new list replaces the old one. Its inner body still collides with them.
+    pub fn set_ignored_bodies(&self, ids: Vec<u64>) -> Result<()> {
+        self.world.system()?;
+        let ids = ids.into_iter().map(|id| self.world.body_id(id)).collect::<Result<_>>()?;
+        try_lock(&self.character)?.1 = ids;
+        Ok(())
+    }
+
     /// Moves the character at once and finds its new contacts.
     pub fn set_position_and_rotation(&self, position: RVec3, rotation: Quat) -> Result<()> {
         let (position, rotation) = (position.checked("position")?, rotation.checked()?);
-        self.run(|character, system, filters| {
+        self.run_with(false, |character, system, filters| {
             character.set_position(system, position);
             character.set_rotation(system, rotation);
             character.refresh_contacts(system, filters);
@@ -566,7 +626,7 @@ impl CharacterVirtual {
     pub fn set_shape(&self, shape: Arc<Shape>, max_penetration: f32) -> Result<bool> {
         check_character_shape(&shape)?;
         let max_penetration = check_range(max_penetration, 0.0..=MAX_DISTANCE, "max_penetration")?;
-        self.run(|character, system, filters| {
+        self.run_with(false, |character, system, filters| {
             let is_changed = character.set_shape(system, &shape.0, max_penetration, filters);
             if is_changed && !character.get_inner_body_id().is_invalid() {
                 character.set_inner_body_shape(system, &shape.0);
@@ -585,21 +645,28 @@ impl CharacterVirtual {
     }
 
     /// Moves the character with its velocity for `delta_time` (from 1e-4 to 1 s). It slides along what it hits, and pushes bodies.
-    /// The velocity does not change: add the gravity before each call.
+    /// The velocity does not change: add the gravity before each call. A `delta_time` of 0 does nothing.
     pub fn update(&self, delta_time: f32) -> Result<()> {
         self.run(|character, system, filters| {
+            if delta_time == 0.0 {
+                return Ok(());
+            }
             let gravity = checked_gravity(character, system, delta_time)?;
             character.update(system, delta_time, gravity, filters);
             Ok(())
         })
     }
 
-    /// [`update`](Self::update), and the character walks up stairs and stays on the floor when it walks down.
+    /// [`update`](Self::update), and the character walks up stairs and stays on the floor when it walks down. It takes away the
+    /// part of the velocity that goes into a slope that is too steep.
     #[uniffi::method(default(settings = None))]
     pub fn extended_update(&self, delta_time: f32, settings: Option<ExtendedUpdateSettings>) -> Result<()> {
         self.run(|character, system, filters| {
-            let gravity = checked_gravity(character, system, delta_time)?;
             let settings = settings.unwrap_or_default().checked(character.get_up())?;
+            if delta_time == 0.0 {
+                return Ok(());
+            }
+            let gravity = checked_gravity(character, system, delta_time)?;
             character.extended_update(system, delta_time, gravity, &settings, filters);
             Ok(())
         })

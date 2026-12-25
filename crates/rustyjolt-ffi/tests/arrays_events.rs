@@ -912,10 +912,69 @@ fn linear_cast() {
     assert!(num_added > 1000, "{num_added}");
 }
 
+/// A ball that touches a wall and flies into it: when the listener does not want the contact, the hit asks it again.
+#[test]
+fn linear_cast_calls_twice() {
+    let calls = Arc::new(Mutex::new(vec![]));
+    let run = |is_wanted| {
+        let world = empty_world(1);
+        world.set_gravity(Vec3::default()).unwrap();
+        let wall = Arc::new(Shape::new_box(vec3(0.1, 5.0, 5.0), 0.0).unwrap());
+        let wall = body(&wall, MotionType::Static, 0.61, 0.0, 0.0);
+        let linear_velocity = vec3(100.0, 0.0, 0.0);
+        let ball =
+            BodySettings { linear_cast: true, linear_velocity, ..body(&sphere(), MotionType::Dynamic, 0.0, 0.0, 0.0) };
+        world.create_and_add_bodies(vec![wall, ball], true).unwrap();
+        let [validated, adjusted] = [calls.clone(), calls.clone()];
+        let validate = move |contact: Contact| {
+            validated.lock().unwrap().push(("validate", contact.body1 + contact.body2));
+            Ok(is_wanted)
+        };
+        let adjust = move |contact: Contact, settings| {
+            adjusted.lock().unwrap().push(("adjust", contact.body1 + contact.body2));
+            Ok(ContactSettings { is_sensor: true, ..settings })
+        };
+        world.set_contact_listener(Some(listener(validate, adjust)), vec![1]).unwrap();
+        world.step(1.0 / 60.0, 1).unwrap();
+        let calls = std::mem::take(&mut *calls.lock().unwrap());
+        assert!(calls.iter().all(|call| call.1 == calls[0].1));
+        calls.iter().map(|call| call.0).collect::<Vec<_>>()
+    };
+    assert_eq!(run(false), ["validate"; 2]);
+    assert_eq!(run(true), ["validate", "adjust", "validate", "adjust"]);
+}
+
+/// Ball 1 flies to ball 2, but a wall stops ball 2 before: there is an event, and ball 1 keeps its velocity.
+#[test]
+fn hit_that_did_not_happen() {
+    let run = |has_wall: bool| {
+        let world = empty_world(1);
+        world.set_gravity(Vec3::default()).unwrap();
+        let ball = |x, y, linear_velocity| BodySettings {
+            linear_velocity,
+            linear_cast: true,
+            linear_damping: 0.0,
+            ..body(&sphere(), MotionType::Dynamic, x, y, 0.0)
+        };
+        let wall = Arc::new(Shape::new_box(vec3(0.3, 0.05, 0.5), 0.0).unwrap());
+        let mut bodies = vec![ball(0.0, 0.0, vec3(100.0, 0.0, 0.0)), ball(1.0, -0.9, vec3(0.0, 100.0, 0.0))];
+        if has_wall {
+            bodies.push(body(&wall, MotionType::Static, 1.0, -0.3, 0.0));
+        }
+        let ids = world.create_and_add_bodies(bodies, true).unwrap();
+        world.step(1.0 / 60.0, 1).unwrap();
+        let is_hit = |event: &Event| matches!(event, Event::ContactAdded { contact } if [contact.body1, contact.body2] == ids[..2]);
+        assert!(world.take_events().unwrap().iter().any(is_hit));
+        world.body_state(ids[0]).unwrap().linear_velocity
+    };
+    assert_eq!(run(true), vec3(100.0, 0.0, 0.0));
+    assert!(run(false).y > 1.0);
+}
+
 #[test]
 fn listener_and_linear_cast() {
     let same = || listener(|_| Ok(true), |_, settings| Ok(settings));
-    let (world, ids, _) = fast_balls(4, None);
+    let (world, _, _) = fast_balls(4, None);
     let hash = world.state_hash();
     let (world, _, _) = fast_balls(4, Some(same()));
     assert_eq!(world.state_hash(), hash);
@@ -926,7 +985,6 @@ fn listener_and_linear_cast() {
     };
     assert!(outside(listener(|_| Ok(false), |_, settings| Ok(settings))) > 90);
     assert!(outside(listener(|_| Ok(true), |_, settings| Ok(ContactSettings { is_sensor: true, ..settings }))) > 90);
-    assert_eq!(num_outside(&world, &ids[..0]), [0, 0]);
 
     // Answers that depend only on the contact give equal runs
     let run = |num_threads| {

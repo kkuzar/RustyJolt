@@ -255,7 +255,7 @@ pub struct WorldSettings {
     pub persisted_events: bool,
 }
 
-/// The axes of the world on which a dynamic body can move and turn. At least one of the first three is free: to turn a body
+/// The axes of the world on which a dynamic or kinematic body can move and turn. At least one of the first three is free: to turn a body
 /// around a fixed point, use a constraint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 #[allow(missing_docs)]
@@ -339,12 +339,12 @@ pub struct BodySettings {
     /// The same for the angular velocity.
     #[uniffi(default = 0.05)]
     pub angular_damping: f32,
-    /// The axes on which a dynamic body can move and turn, for example for a game in 2D.
+    /// The axes on which a dynamic or kinematic body can move and turn, for example for a game in 2D.
     #[uniffi(default)]
     pub freedom: Freedom,
     /// For small and fast dynamic bodies, such as a bullet: finds what is on the way of the body in a step, so that it does not
     /// go through a thin wall. It costs time, and other fast bodies do not need it. Not for a shape with a tip (a cone) or a
-    /// negative scale.
+    /// negative scale. It does not find sensors on its way, and does nothing for a body that is a sensor.
     #[uniffi(default = false)]
     pub linear_cast: bool,
     /// Removes wrong contacts with the inner edges of a mesh, so that a body slides over it without bumps. It costs time.
