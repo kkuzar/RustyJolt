@@ -41,6 +41,8 @@ pub(crate) struct Frame {
     pub(crate) lines: Vec<([RVec3; 2], Color)>,
     pub(crate) triangles: Vec<([RVec3; 3], Color)>,
     pub(crate) geometries: Vec<(GeometryInstance, GeometryRef)>,
+    /// With the color and the height of a line of the text.
+    pub(crate) texts: Vec<(RVec3, String, Color, f32)>,
 }
 
 /// Collects what a sample draws, for one [`Picture`](crate::Picture).
@@ -92,5 +94,7 @@ impl DebugRenderer for Drawing {
         self.frame().geometries.push((*instance, geometry.clone()));
     }
 
-    fn draw_text_3d(&self, _: RVec3, _: &str, _: Color, _: f32) {}
+    fn draw_text_3d(&self, position: RVec3, text: &str, color: Color, height: f32) {
+        self.frame().texts.push((position, text.into(), color, height));
+    }
 }
