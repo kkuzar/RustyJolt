@@ -31,20 +31,36 @@ The documentation of the crate (`cargo doc --open`) starts with an example. More
 | `rustyjolt-debug` | The debug renderer interface |
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
 | `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it |
-| `rustyjolt-ffi` | The interface for other languages. Swift works; it has worlds, bodies and three shapes |
+| `rustyjolt-ffi` | The interface for other languages. Swift works; it has worlds, bodies, three shapes, arrays and events |
 | `rustyjolt-testbed` | A window that shows the samples. Not for users |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
 
 ## Tests and samples
 
+You need Rust: `rustup` installs the right version by itself. Start with the quick test, then run all tests:
+
+    make test-quick
+    make test
+
+| Command | What it tests | Needs |
+|---|---|---|
+| `make test-quick` | The physics engine, in single precision | |
+| `make test` | All tests of the workspace, in single and then in double precision. The results of C++ are in `golden/`, so it needs no C++ | A graphics adapter. On Linux without one, install `mesa-vulkan-drivers` |
+| `make test-cpp` | Builds the C++ Jolt and compares the engine with it on new inputs, in single precision | `cmake` 3.23 or newer, `ninja` and `clang` |
+| `make test-loom` | The orders of the threads in the lock-free code | |
+| `make test-swift` | The interface for Swift | macOS with Xcode |
+| `make lint` | Format, `clippy`, that no ported C++ test is lost, and the rules of the interface for other languages | |
+
+`make` lists all commands. Without `make`, copy the command from the [Makefile](Makefile): `make test` is only
+
     cargo test --workspace
     cargo test --workspace --features double-precision
 
-The tests of `rustyjolt-compute-wgpu` and `rustyjolt-testbed` need a graphics adapter. On Linux without one, install `mesa-vulkan-drivers`.
+To run one test, give a part of its name: `cargo test -p rustyjolt-physics hinge`. The build output is in `target/` and can become several GB: `cargo clean` removes it.
 
 A window shows a scene: `HelloWorld`, `Pyramid`, or the class of a sample. It draws what the sample draws, but a sample gets no keys. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. Drag to turn the camera, and scroll to change the distance. P is pause, O one step, R a new start and Esc the end:
 
-    cargo run --release -p rustyjolt-testbed -- Pyramid
+    make window SCENE=Pyramid
 
 The command `samples` needs no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
 
