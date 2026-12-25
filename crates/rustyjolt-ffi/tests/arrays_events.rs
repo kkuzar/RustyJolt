@@ -45,6 +45,12 @@ fn body(shape: &Arc<Shape>, motion_type: MotionType, x: f64, y: f64, z: f64) -> 
         is_sensor: false,
         allow_sleeping: true,
         user_data: 7,
+        mass: None,
+        linear_damping: 0.05,
+        angular_damping: 0.05,
+        freedom: Freedom::default(),
+        linear_cast: false,
+        enhanced_internal_edge_removal: false,
     }
 }
 
@@ -829,4 +835,108 @@ fn corners_of_the_contact_settings() {
             }
         }
     }
+}
+
+/// 200 fast small balls between walls of 2 cm, which also hit each other. The balls with odd numbers have `linear_cast`.
+fn fast_balls(num_threads: u32, listener: Option<Arc<dyn ContactListener>>) -> (World, Vec<u64>, Vec<Vec<Event>>) {
+    let world = empty_world(num_threads);
+    world.set_gravity(Vec3::default()).unwrap();
+    let wall = |size: Vec3| Arc::new(Shape::new_box(size, 0.0).unwrap());
+    let (x, y, z) = (wall(vec3(0.01, 5.0, 5.0)), wall(vec3(5.0, 0.01, 5.0)), wall(vec3(5.0, 5.0, 0.01)));
+    let walls = [-5.0, 5.0].map(|p| {
+        let wall = |shape, x, y, z| body(shape, MotionType::Static, x, y, z);
+        vec![wall(&x, p, 0.0, 0.0), wall(&y, 0.0, p, 0.0), wall(&z, 0.0, 0.0, p)]
+    });
+    world.create_and_add_bodies(walls.concat(), false).unwrap();
+    let ball = Arc::new(Shape::sphere(0.1).unwrap());
+    let balls = (0..200_u16).map(|i| {
+        let place = |n: u16| f64::from(n % 6) * 1.5 - 3.75;
+        let speed = |n: u16| f32::from(i * n % 17) * 25.0 - 200.0;
+        BodySettings {
+            linear_velocity: vec3(speed(3), speed(5), speed(7)),
+            linear_cast: i % 2 == 1,
+            restitution: 1.0,
+            allow_sleeping: false,
+            ..body(&ball, MotionType::Dynamic, place(i), place(i / 6), place(i / 36))
+        }
+    });
+    let ids = world.create_and_add_bodies(balls.collect(), true).unwrap();
+    world.set_contact_listener(listener, vec![1]).unwrap();
+    let steps = (0..100).map(|i| {
+        world.step(1.0 / 60.0, 1 + i % 2).unwrap();
+        events(&world)
+    });
+    let steps = steps.collect();
+    world.set_contact_listener(None, vec![]).unwrap();
+    (world, ids, steps)
+}
+
+/// The number of balls that left the walls, with an even and with an odd number.
+fn num_outside(world: &World, ids: &[u64]) -> [usize; 2] {
+    let is_outside = |&&id: &&u64| {
+        let p = world.body_state(id).unwrap().position;
+        [p.x, p.y, p.z].iter().any(|v| v.abs() > 5.0)
+    };
+    [0, 1].map(|first| ids.iter().skip(first).step_by(2).filter(is_outside).count())
+}
+
+#[test]
+fn linear_cast() {
+    let (world, ids, steps) = fast_balls(1, None);
+    let [without, with] = num_outside(&world, &ids);
+    assert!(without > 90 && with == 0, "{without} and {with} balls are outside");
+    let hash = world.state_hash();
+    for num_threads in [2, 4] {
+        let (world, _, other_steps) = fast_balls(num_threads, None);
+        assert_eq!(world.state_hash(), hash);
+        assert!(steps == other_steps, "the events depend on the threads");
+    }
+    // For each contact the events are possible
+    let mut touching = std::collections::BTreeSet::new();
+    let mut num_added = 0;
+    for event in steps.iter().flatten() {
+        match event {
+            Event::ContactAdded { contact: c } => {
+                assert!(touching.insert((c.body1, c.body2, c.sub_shape1, c.sub_shape2)), "{c:?}");
+                num_added += 1;
+            }
+            Event::ContactPersisted { contact: c } => {
+                assert!(touching.contains(&(c.body1, c.body2, c.sub_shape1, c.sub_shape2)), "{c:?}");
+            }
+            Event::ContactRemoved { body1, body2, sub_shape1, sub_shape2 } => {
+                assert!(touching.remove(&(*body1, *body2, *sub_shape1, *sub_shape2)), "{event:?}");
+            }
+            Event::BodyActivated { .. } | Event::BodyDeactivated { .. } => {}
+        }
+    }
+    assert!(num_added > 1000, "{num_added}");
+}
+
+#[test]
+fn listener_and_linear_cast() {
+    let same = || listener(|_| Ok(true), |_, settings| Ok(settings));
+    let (world, ids, _) = fast_balls(4, None);
+    let hash = world.state_hash();
+    let (world, _, _) = fast_balls(4, Some(same()));
+    assert_eq!(world.state_hash(), hash);
+
+    let outside = |listener: Arc<dyn ContactListener>| {
+        let (world, ids, _) = fast_balls(2, Some(listener));
+        num_outside(&world, &ids)[1]
+    };
+    assert!(outside(listener(|_| Ok(false), |_, settings| Ok(settings))) > 90);
+    assert!(outside(listener(|_| Ok(true), |_, settings| Ok(ContactSettings { is_sensor: true, ..settings }))) > 90);
+    assert_eq!(num_outside(&world, &ids[..0]), [0, 0]);
+
+    // Answers that depend only on the contact give equal runs
+    let run = |num_threads| {
+        let change = |contact: Contact, settings| {
+            let inv_mass_scale1 = if contact.sub_shape1 ^ contact.body1 as u32 & 1 == 0 { 0.5 } else { 2.0 };
+            Ok(ContactSettings { friction: 1.0, inv_mass_scale1, ..settings })
+        };
+        let (world, _, steps) = fast_balls(num_threads, Some(listener(|_| Ok(true), change)));
+        (world.state_hash(), steps)
+    };
+    let expected = run(1);
+    assert!(run(4) == expected && expected.0 != hash);
 }

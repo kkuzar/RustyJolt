@@ -23,7 +23,8 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Velocity, gravity, the forces of a step or an impulse divided by the mass | 1e5 m/s, rad/s or m/s² |
 | Friction, restitution, gravity factor | 10 |
 | Radius, half extent | 1e-4 to 1e5 m |
-| Mass of a dynamic body | 1e9 kg |
+| Mass of a dynamic body | 4e-9 to 1e9 kg |
+| Damping | 1000 |
 | Length of a dynamic rod | about 1000 times its thickness, about 250 times for a hull, or about 75 times if it is not along X, Y or Z of its shape |
 | Corner of a mesh or hull, height, position of a part, offset | 1e5 m on each axis |
 | Bounds of a shape | 2e5 m from its center of mass |
@@ -66,9 +67,16 @@ For many bodies use one call with an array, not one call for each body. An array
 
 In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays, and those of shapes and rays.
 
+## Settings of a body
+
+- `mass` changes the mass, and the shape gives the moments of inertia for it.
+- `freedom` locks axes of the world, for example for a game in 2D. At least one of the three axes to move must be free.
+- `linear_cast` is for small and fast bodies, such as bullets: they do not go through thin walls. It needs a shape without a tip (a cone) and without a negative scale. The hit of such a body can call the contact listener a second time in one step, and the surface velocity does nothing for it. A contact event can name a hit that did not happen, because the other body was stopped before.
+- `enhanced_internal_edge_removal` lets a body slide over a mesh without bumps.
+
 ## Shapes
 
-A `Shape` does not change, and many bodies can use one. Lengths are in m, and a dynamic body has 1000 kg/m³.
+A `Shape` does not change, and many bodies can use one. Lengths are in m, and a dynamic body has 1000 kg/m³, or the `mass` of its settings.
 
 | Function | Shape |
 |---|---|
