@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2021 Jorrit Rouwe
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
+use crate::probe::{Probe, Shot};
 use crate::{DrawOptions, Drawing, Picture, Scene};
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin, std_max, std_min};
 use rustyjolt_physics::*;
-use rustyjolt_samples::{CATEGORIES, CameraState, Entry, Error, Key, Keyboard, WorldSettings, layers};
+use rustyjolt_samples::{CATEGORIES, CameraState, Entry, Error, Key, Keyboard, WorldSettings};
 use winit::keyboard::KeyCode;
 
 /// The samples with the keys and the menu of C++, without a window. C++: `Application` and `SamplesApp`.
@@ -24,6 +25,8 @@ pub struct Testbed {
     /// A number changed that needs a new start. The sample waits until the edit ends.
     pub(crate) must_restart: bool,
     pub(crate) world: WorldSettings,
+    pub(crate) probe: Probe,
+    pub(crate) shot: Shot,
     pub(crate) pool: JobSystemThreadPool,
     /// The keys that are down.
     keys: Vec<KeyCode>,
@@ -90,6 +93,8 @@ impl Testbed {
             message: String::new(),
             must_restart: false,
             world: WorldSettings::default(),
+            probe: Probe::default(),
+            shot: Shot::default(),
             pool,
             keys: Vec::new(),
         };
@@ -144,7 +149,11 @@ impl Testbed {
         }
         let keyboard = self.keyboard();
         if let Some(scene) = &mut self.scene {
-            let error = scene.step(keyboard, &self.options);
+            scene.drawing.clear();
+            if let Err(error) = self.probe.cast(&scene.runner) {
+                self.message = error.to_string();
+            }
+            let error = scene.step_more(keyboard, &self.options);
             if error != EPhysicsUpdateError::NONE {
                 self.message = format!("{error:?}");
                 self.paused = true;
@@ -212,17 +221,11 @@ impl Testbed {
         }
     }
 
-    /// Shoots a sphere from the camera. C++: `SamplesApp::ShootObject`, with its default settings.
+    /// Shoots an object from the camera.
     pub fn shoot(&mut self) {
-        let Some(Scene { runner, .. }) = &self.scene else { return };
-        let (context, camera) = (runner.context(), runner.world_camera());
-        let result = SphereShape::new(context.world_scale, None).map_err(Error::from).and_then(|shape| {
-            let (rotation, layer) = (rustyjolt_math::Quat::identity(), layers::MOVING);
-            let mut settings = BodyCreationSettings::new(shape, camera.pos, rotation, EMotionType::Dynamic, layer);
-            settings.linear_velocity = 20.0 * camera.forward;
-            Ok(context.body_interface().create_and_add_body(&settings, EActivation::Activate)?)
-        });
-        if let Err(error) = result {
+        if let Some(scene) = &self.scene
+            && let Err(error) = self.shot.shoot(&scene.runner)
+        {
             self.message = error.to_string();
         }
     }

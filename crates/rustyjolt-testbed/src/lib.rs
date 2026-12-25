@@ -11,6 +11,7 @@
 mod drawing;
 mod menu;
 mod picture;
+mod probe;
 mod testbed;
 
 pub use drawing::Drawing;
@@ -134,6 +135,11 @@ impl Scene {
     /// Runs a frame. As in C++, the bodies are drawn as they were before it.
     pub fn step(&mut self, keyboard: Keyboard, options: &DrawOptions) -> EPhysicsUpdateError {
         self.drawing.clear();
+        self.step_more(keyboard, options)
+    }
+
+    /// As `step`, but keeps what is drawn.
+    pub(crate) fn step_more(&mut self, keyboard: Keyboard, options: &DrawOptions) -> EPhysicsUpdateError {
         let switches = options.bodies.switches;
         (self.runner.draw_switches, self.runner.pose_draw_settings) = (switches, options.pose);
         self.runner.context().system.set_debug_renderer(Some(self.drawing.clone()), switches);

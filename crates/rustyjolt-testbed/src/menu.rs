@@ -136,16 +136,20 @@ fn setting<'a>(name: &str, value: Value<'a>) -> Setting<'a> {
     Setting { name: name.into(), value, restart: false }
 }
 
-fn float<'a>(name: &str, value: &'a mut f32, min: f32, max: f32, step: f32) -> Setting<'a> {
+pub(crate) fn float<'a>(name: &str, value: &'a mut f32, min: f32, max: f32, step: f32) -> Setting<'a> {
     setting(name, Value::Float { value, min, max, step })
 }
 
-fn int<'a>(name: &str, value: &'a mut i32, min: i32, max: i32) -> Setting<'a> {
+pub(crate) fn int<'a>(name: &str, value: &'a mut i32, min: i32, max: i32) -> Setting<'a> {
     setting(name, Value::Int { value, min, max })
 }
 
-fn check<'a>(name: &str, value: &'a mut bool) -> Setting<'a> {
+pub(crate) fn check<'a>(name: &str, value: &'a mut bool) -> Setting<'a> {
     setting(name, Value::Bool(value))
+}
+
+pub(crate) fn choice<'a>(name: &str, value: &'a mut usize, names: &'a [&'a str]) -> Setting<'a> {
+    setting(name, Value::Choice { value, names })
 }
 
 /// Shows a setting, and says if the user changed it.
@@ -160,7 +164,7 @@ fn show_setting(ui: &mut Ui, Setting { name, value, .. }: Setting) -> bool {
         }
         Value::Bool(value) => ui.checkbox(value, name).changed(),
         Value::Choice { value, names } => {
-            ComboBox::from_label(name).show_index(ui, value, names.len(), |i| names[i]).changed()
+            ComboBox::from_label(name).height(400.0).show_index(ui, value, names.len(), |i| names[i]).changed()
         }
         Value::Button(value) => {
             let is_clicked = ui.button(name).clicked();
@@ -227,6 +231,13 @@ impl Testbed {
                 CollapsingHeader::new("Test Settings").default_open(true).show(ui, |ui| self.settings_menu(ui));
                 CollapsingHeader::new("Physics Settings").show(ui, |ui| self.physics_menu(ui));
                 CollapsingHeader::new("Drawing Options").show(ui, |ui| self.options.menu(ui));
+                for (name, settings) in [("Mouse Probe", self.probe.settings()), ("Shoot Object", self.shot.settings())] {
+                    CollapsingHeader::new(name).show(ui, |ui| {
+                        for setting in settings {
+                            show_setting(ui, setting);
+                        }
+                    });
+                }
                 ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.");
             });
         });
