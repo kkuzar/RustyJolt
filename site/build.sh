@@ -24,6 +24,6 @@ cp -R "$target/doc" "$out/api"
 rm -f "$out/api/.lock"
 echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=rustyjolt/index.html"><title>RustyJolt API</title><a href="rustyjolt/index.html">RustyJolt API</a>' > "$out/api/index.html"
 
-cp site/index.html "$out/"
+cp site/index.html site/scene.js "$out/"
 python3 site/links.py check "$out"
 du -sh "$out"
