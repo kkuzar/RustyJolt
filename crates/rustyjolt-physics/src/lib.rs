@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Shapes, collision detection, rigid bodies and constraints: a port of Jolt Physics. Start with [`PhysicsSystem`].
+//! Shapes, collision detection, rigid bodies, constraints, characters, vehicles, ragdolls, soft bodies and hair: a port of
+//! Jolt Physics. Start with [`PhysicsSystem`].
 //!
 //! Most users add only the crate `rustyjolt`, which has all others as modules, and examples.
 //!

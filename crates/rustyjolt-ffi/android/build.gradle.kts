@@ -30,7 +30,7 @@ publishing {
     repositories { maven(File(out, "maven")) }
     publications.register<MavenPublication>("release") {
         groupId = "rustyjolt"
-        version = "0.0.0"
+        version = "0.1.0"
         afterEvaluate { from(components["release"]) }
     }
 }
