@@ -27,8 +27,9 @@ required-features = ["bindgen"]
 
 [dependencies]
 rustyjolt = { path = "../rustyjolt" }
-# Only this crate may use it: see the README. The generator for C# needs exactly this version
-uniffi = { version = "=0.32.2", default-features = false }
+# Only this crate may use it: see the README. Without `macro-scaffolding` it exports nothing, and there is no error. The
+# generator for C# needs exactly the version of UniFFI, and so far it only has one for 0.32.2
+uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
 
 [lints]
 workspace = true

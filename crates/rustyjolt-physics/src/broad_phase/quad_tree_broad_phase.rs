@@ -136,6 +136,7 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
+        profile!("BroadPhaseQuadTree::CastRay");
         let _lock = self.lock_query();
         self.find(broad_phase_layer_filter, |tree| {
             tree.cast_ray(ray, collector, object_layer_filter, &self.tracking);
@@ -150,6 +151,7 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
+        profile!("BroadPhaseQuadTree::CollideAABox");
         let _lock = self.lock_query();
         self.find(broad_phase_layer_filter, |tree| {
             tree.collide_aabox(box_, collector, object_layer_filter, &self.tracking);
@@ -165,6 +167,7 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
+        profile!("BroadPhaseQuadTree::CollideSphere");
         let _lock = self.lock_query();
         self.find(broad_phase_layer_filter, |tree| {
             tree.collide_sphere(center, radius, collector, object_layer_filter, &self.tracking);
@@ -179,6 +182,7 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
+        profile!("BroadPhaseQuadTree::CollidePoint");
         let _lock = self.lock_query();
         self.find(broad_phase_layer_filter, |tree| {
             tree.collide_point(point, collector, object_layer_filter, &self.tracking);
@@ -193,6 +197,7 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
+        profile!("BroadPhaseQuadTree::CollideOrientedBox");
         let _lock = self.lock_query();
         self.find(broad_phase_layer_filter, |tree| {
             tree.collide_oriented_box(box_, collector, object_layer_filter, &self.tracking);
@@ -221,6 +226,7 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
 
 impl BroadPhase for BroadPhaseQuadTree {
     fn optimize(&self) -> Result<(), OutOfNodes> {
+        profile!("BroadPhaseQuadTree::Optimize");
         self.context.check("BroadPhase::optimize");
         for tree in &self.layers {
             // Frees the nodes of the tree before. C++ frees them after all trees, and there it does not wait for the queries
@@ -239,6 +245,7 @@ impl BroadPhase for BroadPhaseQuadTree {
     }
 
     fn frame_sync(&self) {
+        profile!("BroadPhaseQuadTree::FrameSync");
         self.context.check_query("BroadPhase::frame_sync");
         let _scope = self.context.lock(EPhysicsLockTypes::BroadPhaseQuery);
         self.query_locks.wait_for_old_queries();
@@ -273,6 +280,7 @@ impl BroadPhase for BroadPhaseQuadTree {
     }
 
     fn add_bodies_prepare(&self, ids: &mut [BodyID]) -> Result<AddState, OutOfNodes> {
+        profile!("BroadPhaseQuadTree::AddBodiesPrepare");
         let mut state = AddState::default();
         let mut start = 0;
         let mut result = Ok(());
@@ -299,20 +307,24 @@ impl BroadPhase for BroadPhaseQuadTree {
     }
 
     fn add_bodies_finalize(&self, ids: &mut [BodyID], state: AddState) -> Result<(), OutOfNodes> {
+        profile!("BroadPhaseQuadTree::AddBodiesFinalize");
         let _lock = self.lock_update("BroadPhase::add_bodies_finalize");
         self.add(ids, state)
     }
 
     fn add_bodies_abort(&self, ids: &mut [BodyID], state: AddState) {
+        profile!("BroadPhaseQuadTree::AddBodiesAbort");
         self.abort(ids, state.layers);
     }
 
     fn remove_bodies(&self, ids: &mut [BodyID]) {
+        profile!("BroadPhaseQuadTree::RemoveBodies");
         let _lock = self.lock_update("BroadPhase::remove_bodies");
         self.remove(ids);
     }
 
     fn notify_bodies_aabb_changed(&self, ids: &mut [BodyID], take_lock: bool) {
+        profile!("BroadPhaseQuadTree::NotifyBodiesAABBChanged");
         let _lock = take_lock.then(|| self.lock_update("BroadPhase::notify_bodies_aabb_changed"));
         debug_assert!(self.update_lock.try_lock().is_err(), "call lock_modifications first");
         for ids in split_by(ids, |id| self.tracking(id).broad_phase_layer()) {
@@ -322,6 +334,7 @@ impl BroadPhase for BroadPhaseQuadTree {
     }
 
     fn notify_bodies_layer_changed(&self, ids: &mut [BodyID]) -> Result<(), OutOfNodes> {
+        profile!("BroadPhaseQuadTree::NotifyBodiesLayerChanged");
         // The bodies that go to another tree move to the start
         let mut num_changed = ids.len();
         for i in (0..ids.len()).rev() {
@@ -353,6 +366,7 @@ impl BroadPhase for BroadPhaseQuadTree {
         object_layer_pair_filter: &dyn ObjectLayerPairFilter,
         collector: &mut BodyPairCollector,
     ) {
+        profile!("BroadPhaseQuadTree::FindCollidingPairs");
         // No lock, because the step does not change the tree during the search
         for ids in split_by(active_ids, |id| self.tracking(id).object_layer()) {
             let object_layer = self.tracking(ids[0]).object_layer();
@@ -373,6 +387,7 @@ impl BroadPhase for BroadPhaseQuadTree {
         broad_phase_layer_filter: &dyn BroadPhaseLayerFilter,
         object_layer_filter: &dyn ObjectLayerFilter,
     ) {
+        profile!("BroadPhaseQuadTree::CastAABoxNoLock");
         self.find(broad_phase_layer_filter, |tree| {
             tree.cast_aabox(box_, collector, object_layer_filter, &self.tracking);
             collector.should_early_out()

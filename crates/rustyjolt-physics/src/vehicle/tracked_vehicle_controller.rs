@@ -339,6 +339,7 @@ impl VehicleController for TrackedVehicleController {
     }
 
     fn post_collide(&mut self, vehicle: &mut Vehicle, context: &StepListenerContext, delta_time: f32) {
+        profile!("TrackedVehicleController::PostCollide");
         // Turn the wheels before the torque, because friction slows them down again
         for i in 0..vehicle.wheels.len() {
             self.calculate_angular_velocity(&mut vehicle.wheels, i);

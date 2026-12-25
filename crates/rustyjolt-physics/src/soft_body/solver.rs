@@ -48,6 +48,7 @@ fn store(positions: &mut impl Positions, address: u32, position: impl Into<Lanes
 
 /// Adds the pressure to the velocities.
 pub(crate) fn apply_pressure<P: Positions>(context: &ConstraintContext, positions: &mut P) {
+    profile!("SoftBodyMotionProperties::ApplyPressure");
     let pressure = context.motion.pressure;
     if pressure <= 0.0 || pressure.is_nan() {
         return;
@@ -78,6 +79,7 @@ pub(crate) fn apply_pressure<P: Positions>(context: &ConstraintContext, position
 /// Moves vertices by their velocities, and stores where they were. Each vertex is independent, so the thread of a
 /// parallel group does it for its own. C++: `IntegratePositions`.
 pub(crate) fn integrate_vertices(context: &ConstraintContext, forces: &Forces, vertices: Flat) {
+    profile!("SoftBodyMotionProperties::IntegratePositions");
     let dt = context.sub_step_delta_time;
     let linear_damping = std_max(0.0, 1.0 - forces.linear_damping * dt);
     let sub_step_gravity = Lanes::from(forces.gravity * dt);
@@ -150,6 +152,7 @@ fn apply_dihedral_bend_constraints<P: Positions>(
     constraints: &[DihedralBend],
     positions: &mut P,
 ) {
+    profile!("SoftBodyMotionProperties::ApplyDihedralBendConstraints");
     let inv_dt_sq = inv_dt_sq(context);
     let table = &context.motion.layout.address[..];
     for b in constraints {
@@ -220,6 +223,7 @@ fn apply_dihedral_bend_constraints<P: Positions>(
 }
 
 fn apply_volume_constraints<P: Positions>(context: &ConstraintContext, constraints: &[Volume], positions: &mut P) {
+    profile!("SoftBodyMotionProperties::ApplyVolumeConstraints");
     let inv_dt_sq = inv_dt_sq(context);
     let table = &context.motion.layout.address[..];
     for v in constraints {
@@ -253,6 +257,7 @@ fn apply_volume_constraints<P: Positions>(context: &ConstraintContext, constrain
 }
 
 fn apply_skin_constraints<P: Positions>(context: &ConstraintContext, constraints: &[Skinned], positions: &mut P) {
+    profile!("SoftBodyMotionProperties::ApplySkinConstraints");
     let motion = context.motion;
     if !motion.enable_skin_constraints {
         return;
@@ -307,6 +312,7 @@ fn apply_skin_constraints<P: Positions>(context: &ConstraintContext, constraints
 }
 
 fn apply_edge_constraints<P: Positions>(context: &ConstraintContext, constraints: &[Edge], positions: &mut P) {
+    profile!("SoftBodyMotionProperties::ApplyEdgeConstraints");
     let inv_dt_sq = inv_dt_sq(context);
     let table = &context.motion.layout.address[..];
     for e in constraints {
@@ -332,6 +338,7 @@ fn apply_rod_stretch_shear_constraints<P: Positions>(
     range: Range<usize>,
     positions: &mut P,
 ) {
+    profile!("SoftBodyMotionProperties::ApplyRodStretchShearConstraints");
     let inv_dt_sq = inv_dt_sq(context);
     let table = &context.motion.layout.address[..];
     let constraints = &context.motion.settings.rod_stretch_shear_constraints[range.clone()];
@@ -361,6 +368,7 @@ fn apply_rod_bend_twist_constraints<P: Positions>(
     constraints: &[RodBendTwist],
     positions: &mut P,
 ) {
+    profile!("SoftBodyMotionProperties::ApplyRodBendTwistConstraints");
     let inv_dt_sq = inv_dt_sq(context);
     let rods: &[RodStretchShear] = &context.motion.settings.rod_stretch_shear_constraints;
     for r in constraints {
@@ -396,6 +404,7 @@ fn mul_rsqrt(a: f32, b: f32) -> f32 {
 }
 
 fn apply_lra_constraints<P: Positions>(context: &ConstraintContext, constraints: &[LRA], positions: &mut P) {
+    profile!("SoftBodyMotionProperties::ApplyLRAConstraints");
     let table = &context.motion.layout.address[..];
     for lra in constraints {
         let [at0, at1] = lra.vertex.map(|v| P::address(table, v));

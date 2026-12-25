@@ -137,7 +137,7 @@ The module `stream` has the streams, `SaveBinaryState` / `RestoreBinaryState` (t
 
 ## What does not exist
 
-- The profiler (`JPH_PROFILE`).
+- The web page of the profiler. With the feature `profile`, `core::profiler` gives the samples of a frame as data, or as JSON for https://ui.perfetto.dev. `core::profile!` is `JPH_PROFILE`, `next_frame` is `JPH_PROFILE_NEXTFRAME`. A thread needs no `JPH_PROFILE_THREAD_START`. Not every place that C++ measures is measured, for example no shapes, locks and hair. `wasm32-unknown-unknown` has no clock, so there it measures nothing.
 - Custom allocators and `TempAllocator`. Rust programs choose a global allocator.
 - `Array`, `String` helpers and similar: use the standard library.
 - A global debug renderer: give your `DebugRenderer` to the system.

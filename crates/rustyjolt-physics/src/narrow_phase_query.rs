@@ -68,6 +68,7 @@ impl<'a> NarrowPhaseQuery<'a> {
         object_layer_filter: &dyn ObjectLayerFilter,
         body_filter: &dyn BodyFilter,
     ) -> Option<RayCastResult> {
+        profile!("NarrowPhaseQuery::CastRay");
         self.check("NarrowPhaseQuery::cast_ray");
         let hit = RayCastResult { fraction: max_fraction, ..Default::default() };
         let mut collector =
@@ -88,6 +89,7 @@ impl<'a> NarrowPhaseQuery<'a> {
         body_filter: &dyn BodyFilter,
         shape_filter: ShapeFilterArg,
     ) {
+        profile!("NarrowPhaseQuery::CastRay");
         self.check("NarrowPhaseQuery::cast_ray_all");
         let mut collector = BodyCollector::new(self, body_filter, collector, |shape, collector| {
             shape.cast_ray_all(ray, settings, collector, shape_filter);
@@ -105,6 +107,7 @@ impl<'a> NarrowPhaseQuery<'a> {
         body_filter: &dyn BodyFilter,
         shape_filter: ShapeFilterArg,
     ) {
+        profile!("NarrowPhaseQuery::CollidePoint");
         self.check("NarrowPhaseQuery::collide_point");
         let mut collector = BodyCollector::new(self, body_filter, collector, |shape, collector| {
             shape.collide_point(point, collector, shape_filter);
@@ -127,6 +130,7 @@ impl<'a> NarrowPhaseQuery<'a> {
         body_filter: &dyn BodyFilter,
         shape_filter: ShapeFilterArg,
     ) {
+        profile!("NarrowPhaseQuery::CollideShape");
         self.check("NarrowPhaseQuery::collide_shape");
         let mut bounds = shape.get_world_space_bounds_r(center_of_mass_transform, shape_scale);
         bounds.expand_by(Vec3::replicate(settings.max_separation_distance));
@@ -192,6 +196,7 @@ impl<'a> NarrowPhaseQuery<'a> {
         body_filter: &dyn BodyFilter,
         shape_filter: ShapeFilterArg,
     ) {
+        profile!("NarrowPhaseQuery::CastShape");
         self.check("NarrowPhaseQuery::cast_shape");
         let mut bounds = shape_cast.shape_world_bounds;
         bounds.expand_by(Vec3::replicate(settings.extra_convex_radius));

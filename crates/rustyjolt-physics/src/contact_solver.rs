@@ -378,6 +378,7 @@ impl ContactSolver {
         warm_start_impulse_ratio: f32,
         steps: Option<&mut CalculateSolverSteps>,
     ) {
+        profile!("ContactConstraintManager::WarmStartVelocityConstraints");
         for ((&handle, &places), l) in self.contacts.iter().zip(&self.places).zip(&mut self.lambdas) {
             let c = contacts.get(handle);
             dispatch!(c.kind, warm_start(c, places, l, &mut self.velocities, warm_start_impulse_ratio));
@@ -401,6 +402,7 @@ impl ContactSolver {
 
     /// [`warm_start`](Self::warm_start) for a batch.
     pub fn warm_start_batch(&mut self, contacts: &Contacts, bodies: Bodies, ratio: f32) {
+        profile!("ContactConstraintManager::WarmStartVelocityConstraints");
         for (&handle, l) in self.contacts.iter().zip(&mut self.lambdas) {
             let c = contacts.get(handle);
             with_velocities(c, bodies, |v| dispatch!(c.kind, warm_start(c, [0, 1], l, v, ratio)));
@@ -409,6 +411,7 @@ impl ContactSolver {
 
     /// [`solve_velocity`](Self::solve_velocity) for a batch.
     pub fn solve_velocity_batch(&mut self, contacts: &Contacts, bodies: Bodies) {
+        profile!("ContactConstraintManager::SolveVelocityConstraints");
         for (&handle, l) in self.contacts.iter().zip(&mut self.lambdas) {
             let c = contacts.get(handle);
             with_velocities(c, bodies, |v| {
@@ -419,6 +422,7 @@ impl ContactSolver {
 
     /// One iteration. Returns true when an impulse was applied. C++ calls it `SolveVelocityConstraints`.
     pub fn solve_velocity(&mut self, contacts: &Contacts) -> bool {
+        profile!("ContactConstraintManager::SolveVelocityConstraints");
         let mut any = false;
         for ((&handle, &places), l) in self.contacts.iter().zip(&self.places).zip(&mut self.lambdas) {
             let c = contacts.get(handle);
@@ -637,6 +641,7 @@ pub(crate) fn rotation_step(rotation: Lanes, step: Lanes, sign: f32) -> Lanes {
 impl Contacts {
     /// Sorts the contacts of an island into an order that does not depend on the threads. C++ calls it `SortContacts`.
     pub fn sort(&self, handles: &[AtomicU32]) {
+        profile!("ContactConstraintManager::SortContacts");
         let key = |handle: &AtomicU32| {
             let handle = handle.load(Relaxed);
             let [low, high] = self.get(handle).sort_key;
@@ -658,6 +663,7 @@ impl Contacts {
     /// One iteration for the positions. Returns true when an impulse was applied. C++ calls it
     /// `SolvePositionConstraints`.
     pub fn solve_position(&self, handles: &[AtomicU32], bodies: Bodies, settings: &PhysicsSettings) -> bool {
+        profile!("ContactConstraintManager::SolvePositionConstraints");
         let mut any = false;
         for handle in handles {
             let c = self.get(handle.load(Relaxed));

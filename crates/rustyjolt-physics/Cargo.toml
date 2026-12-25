@@ -20,6 +20,8 @@ double-precision = [
 debug-renderer = ["dep:rustyjolt-debug"]
 # `ObjectLayer` has 32 bits, as with JPH_OBJECT_LAYER_BITS=32 of C++.
 object-layer-32 = []
+# Measures the parts of a step, see `rustyjolt_core::profiler`.
+profile = ["rustyjolt-core/profile"]
 
 [dependencies]
 rustyjolt-compute.workspace = true

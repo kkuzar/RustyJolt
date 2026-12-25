@@ -14,10 +14,7 @@ check() { echo "4fb141dd8ef6b0585ffceea4bc49602fbc6312fa977e2c488794ea3e6aafecae
 check 2> /dev/null || curl -sSf --retry 3 -o "$jna" https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.19.1/jna-5.19.1.jar
 check
 
-hashes=$(cargo run --release --example scene_hashes "$@")
-hashes+=" $(cargo run --release --example shape_hashes "$@")"
-hashes+=" $(cargo run --release --example character_hashes "$@")"
-hashes+=" $(cargo run --release --example soft_body_hashes "$@")"
+hashes=$(for file in examples/*_hashes.rs; do cargo run --release --example "$(basename "$file" .rs)" "$@" || exit; done)
 # Only Kotlin needs a dynamic library, so it is not in Cargo.toml
 cargo rustc --release --lib --crate-type cdylib "$@"
 library=librustyjolt_ffi.so

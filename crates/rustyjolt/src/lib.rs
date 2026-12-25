@@ -14,6 +14,7 @@
 //!   and your code works with both.
 //! - `object-layer-32`: [`ObjectLayer`](physics::ObjectLayer) has 32 bits and not 16.
 //! - `debug-renderer`: the `draw` functions, and the module `debug`.
+//! - `profile`: measures the parts of a step, see `core::profiler`. It makes a step a little slower.
 //!
 //! # Example
 //!
