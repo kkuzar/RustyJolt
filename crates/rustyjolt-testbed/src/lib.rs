@@ -3,19 +3,21 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Shows the bodies of a sample. [`Picture`] draws one into any texture; the program adds the window.
+//! Shows a sample. [`Scene`] runs it, and [`Picture`] draws it into any texture; the program adds the window.
 
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+mod drawing;
 mod picture;
 
-pub use picture::{BACKGROUND, Picture, body_color};
+pub use drawing::Drawing;
+pub use picture::{BACKGROUND, Picture};
 
 use rustyjolt_core::JobSystem;
-use rustyjolt_debug::{CastShadow, DebugRendererSimple, SimpleOutput};
-use rustyjolt_math::{Color, Quat, RVec3, Vec3, clamp, cos, sin};
+use rustyjolt_debug::DebugRenderer;
+use rustyjolt_math::{Quat, RVec3, Vec3, clamp, cos, sin};
 use rustyjolt_physics::*;
-use rustyjolt_samples::{CameraState, Create, Error, Runner, Sample, SampleContext, find, layers};
+use rustyjolt_samples::{CameraState, Create, Error, Keyboard, Runner, Sample, SampleContext, find, layers};
 use std::sync::Arc;
 
 /// `HelloWorld` of Jolt: a sphere falls on a floor.
@@ -47,18 +49,42 @@ pub fn find_scene(name: &str) -> Option<Create> {
     }
 }
 
-/// Does not show the lines and texts of a sample.
-struct NoOutput;
-
-impl SimpleOutput for NoOutput {
-    fn draw_line(&self, _: RVec3, _: RVec3, _: Color) {}
-    fn draw_triangle(&self, _: [RVec3; 3], _: Color, _: CastShadow) {}
-    fn draw_text_3d(&self, _: RVec3, _: &str, _: Color, _: f32) {}
+/// A sample and what it drew.
+pub struct Scene {
+    /// The sample.
+    pub runner: Runner,
+    drawing: Arc<Drawing>,
 }
 
-/// Starts a scene.
-pub fn start(scene: Create, jobs: Arc<dyn JobSystem>) -> Result<Runner, Error> {
-    Runner::new(scene, jobs, Arc::new(DebugRendererSimple::new(NoOutput)))
+/// Draws the bodies and constraints, as `SamplesApp` does with its default settings.
+fn draw_world(context: &SampleContext) {
+    let renderer = &*context.renderer;
+    context.system.draw_bodies(&BodyDrawSettings::default(), renderer, None);
+    context.system.draw_constraints(renderer);
+    context.system.draw_constraint_limits(renderer);
+}
+
+impl Scene {
+    /// Starts a sample.
+    pub fn new(create: Create, jobs: Arc<dyn JobSystem>) -> Result<Self, Error> {
+        let drawing = Arc::new(Drawing::default());
+        (&*drawing as &dyn DebugRenderer).initialize();
+        let runner = Runner::new(create, jobs, drawing.clone())?;
+        draw_world(runner.context());
+        Ok(Self { runner, drawing })
+    }
+
+    /// Runs a frame. As in C++, the bodies and constraints are drawn as they were before it.
+    pub fn step(&mut self) -> EPhysicsUpdateError {
+        self.drawing.clear();
+        self.runner.step(Keyboard::default(), draw_world)
+    }
+
+    /// Draws the last frame again, as the camera sees it now.
+    pub fn draw(&self, picture: &mut Picture, target: &wgpu::Texture) {
+        let (camera, center) = (self.runner.world_camera(), self.runner.sample().get_draw_offset());
+        picture.draw(target, &self.drawing, &camera, center, self.runner.context().world_scale);
+    }
 }
 
 /// Turns the camera around the origin of the scene, at which it then looks. The angles are in radians, `zoom` is a factor for
