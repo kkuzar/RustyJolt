@@ -77,7 +77,7 @@ If you know Jolt, read [docs/migration.md](docs/migration.md).
 
 ## Test
 
-You need Rust: `rustup` installs the right version by itself. The tests and the samples read files of Jolt, which is a submodule. Get it once, start with the quick test, then run all tests:
+You need Rust: `rustup` installs the right version by itself. The tests, the samples and the window read files of Jolt, which is a submodule. Get it once, start with the quick test, then run all tests:
 
     git submodule update --init
     make test-quick
@@ -130,7 +130,7 @@ In your own program, turn on the feature `debug-renderer` and draw with a `Debug
 - **Proofs.** Some parts have proofs with Lean or Kani, or a model check with loom. [docs/verification.md](docs/verification.md) says what is proved, what is only tested and what is not covered.
 - **The list of tests.** `tests/manifest.txt` has the number of ported tests. A lost test fails CI.
 
-`third_party/JoltPhysics` is a submodule: the original C++ source at commit `44fbfa7b`. It is the reference that every Rust module is compared with. The tests and the samples need it, the engine does not.
+`third_party/JoltPhysics` is a submodule: the original C++ source at commit `44fbfa7b`. It is the reference that every Rust module is compared with. The tests, the samples and the window need it, the engine does not.
 
 ## Licence
 
