@@ -858,6 +858,34 @@ fn is_exact(matrix: math::Mat44, tolerance: f32) -> bool {
     determinant >= MIN_DETERMINANT && determinant >= MIN_EIGENVALUE * trace(matrix.adjointed_3x3())
 }
 
+/// If the solver can invert the matrix that fixes the rotation of bodies with locked turns: the sum of their inverse inertias.
+/// It leaves out an axis of the world around which no body turns, where its numbers are exactly 0. The matrix changes when the
+/// bodies turn, so this uses the smallest and the largest number that it can have on each axis.
+fn is_locked_rotation_exact(bodies: [BodyRef; 2], tolerance: f32) -> bool {
+    let (mut low, mut high) = ([0.0; 3], [0.0; 3]);
+    for body in bodies.iter().filter(|body| body.is_dynamic()) {
+        let (turns, all) = (body.get_inverse_inertia().get_diagonal3(), body.get_inverse_inertia_diagonal());
+        let is_free = |axis: usize| turns[axis] > 0.0;
+        let is_one_free = (0..3).filter(|&axis| is_free(axis)).count() == 1;
+        for axis in (0..3).filter(|&axis| is_free(axis)) {
+            // With one free axis its number does not change
+            let (min, max) =
+                if is_one_free { (turns[axis], turns[axis]) } else { (all.reduce_min(), all.reduce_max()) };
+            low[axis] += min;
+            high[axis] += max;
+        }
+    }
+    let sum = bodies
+        .iter()
+        .filter(|body| body.is_dynamic())
+        .fold(math::Mat44::zero(), |sum, body| sum + body.get_inverse_inertia());
+    if low.iter().all(|&low| low > 0.0) && !is_exact(sum, tolerance) {
+        return false;
+    }
+    let max = high.into_iter().fold(0.0, math::std_max);
+    low.into_iter().filter(|&low| low > 0.0).all(|low| low * tolerance >= MIN_EIGENVALUE * max)
+}
+
 /// If the solver can calculate a constraint. It inverts a matrix for the points, and one for the rotation when that is fixed.
 /// The one for the points of a pair is the sum of those of the bodies, so it is not worse than the worse one of them. The
 /// `tolerance` is 1 for a new constraint, and more later, so that a small change of the numbers does not turn it off.
@@ -898,6 +926,16 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], toleranc
         && trace(bodies[0].get_inverse_inertia()) > MAX_INVERSE_INERTIA * tolerance
     {
         return false;
+    }
+    let has_locked_turns = bodies.iter().filter(|body| body.is_dynamic()).any(|body| {
+        let turns = body.get_inverse_inertia().get_diagonal3();
+        turns.reduce_min() == 0.0 && turns.reduce_max() > 0.0
+    });
+    if is_rotation_fixed && has_locked_turns {
+        if !is_locked_rotation_exact(bodies, tolerance) {
+            return false;
+        }
+        is_rotation_fixed = false;
     }
     let is_good = |matrix: math::Mat44, is_inverted: bool| {
         let max = MAX_INVERSE_MASS * tolerance;
@@ -1239,25 +1277,34 @@ impl World {
         let mut constraint = checked.create(pair[0], pair[1]);
         check(
             is_solvable(&*constraint, pair, 1.0),
-            "a body is too small, too large or too thin for this constraint, some of its turns are locked, or its point \
-             is too far from it: see `What add_constraint refuses` in the README",
+            "a body is too small, too large or too thin for this constraint, or its point is too far from it: see \
+             `What add_constraint refuses` in the README",
         )?;
+        // How easily the bodies turn around X, Y and Z
+        let turns = pair
+            .iter()
+            .filter(|body| body.is_dynamic())
+            .fold(math::Vec3::zero(), |sum, body| sum + body.get_inverse_inertia().get_diagonal3());
+        let is_free = [turns.get_x(), turns.get_y(), turns.get_z()].map(|turn| turn > 0.0);
+        let num_free = is_free.into_iter().filter(|&is_free| is_free).count();
+        if let ConstraintKind::Path(path) = &settings.kind {
+            use PathRotation::{AroundBinormal, AroundNormal, AroundTangent};
+            check(
+                matches!(num_free, 0 | 3)
+                    || !matches!(path.rotation_type, AroundTangent | AroundNormal | AroundBinormal),
+                "turns of the bodies are locked, and the path is a hinge: its axis would not stay along the free one",
+            )?;
+        }
         if let Some(hinge) = (&*constraint as &dyn Any).downcast_ref::<jolt::HingeConstraint>() {
             let axis1 = pair[0].get_rotation() * hinge.get_constraint_to_body1_matrix().get_axis_x();
             let axis2 = pair[1].get_rotation() * hinge.get_constraint_to_body2_matrix().get_axis_x();
             check(axis1.dot(axis2).abs() > 0.01, "the two axes of the hinge are perpendicular")?;
-            // How easily the bodies turn around X, Y and Z
-            let turns = pair
-                .iter()
-                .filter(|body| body.is_dynamic())
-                .fold(math::Vec3::zero(), |sum, body| sum + body.get_inverse_inertia().get_diagonal3());
-            let is_free = [turns.get_x(), turns.get_y(), turns.get_z()].map(|turn| turn > 0.0);
             let axis = [axis1.get_x(), axis1.get_y(), axis1.get_z()];
             // With locked turns the matrix of the solver has no inverse: it is 0, or only errors of rounding when the axis
             // is not exactly along the free one
             let is_along = is_free.into_iter().zip(axis).all(|(is_free, axis)| is_free || axis == 0.0);
             check(
-                matches!((is_free.into_iter().filter(|&is_free| is_free).count(), is_along), (0 | 3, _) | (1, true)),
+                matches!((num_free, is_along), (0 | 3, _) | (1, true)),
                 "turns of the bodies are locked, and the hinge is not exactly along the only free one",
             )?;
         }
