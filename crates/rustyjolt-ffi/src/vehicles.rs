@@ -43,7 +43,7 @@ pub struct CurvePoint {
     pub y: f32,
 }
 
-/// The arguments of [`World::add_vehicle`]. Forward is Z of the body, and up is Y.
+/// The arguments of [`World::add_vehicle`]. In the space of the body, forward is +Z, up is +Y, left is +X and right is -X.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct VehicleSettings {
     /// The dynamic body that has the wheels. It must be in the world.
@@ -62,12 +62,14 @@ pub struct VehicleSettings {
     pub max_tilt: Option<f32>,
 }
 
-/// How a wheel finds the ground, in the object layer of the body of the vehicle.
+/// How a wheel finds the ground, in the object layer of the body of the vehicle. It ignores collision groups, so a wheel also
+/// stands on a body that the chassis does not touch.
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum WheelTest {
-    /// With a ray: fast, but the wheel falls into small gaps. Ground that is steeper than 80° is a wall.
+    /// With a ray: fast, but the wheel falls into small gaps. Ground that is steeper than 80° is a wall, and up is
+    /// always +Y of the world.
     Ray,
-    /// With a sphere that is not larger than a wheel. Steep ground is a wall too.
+    /// With a sphere that is not larger than a wheel. Steep ground is a wall as for `Ray`.
     Sphere {
         /// For example half the width of a wheel.
         radius: f32,
@@ -99,7 +101,8 @@ pub struct WheelSettings {
     /// In m, from 0.01 to 100.
     #[uniffi(default = 0.1)]
     pub width: f32,
-    /// How far it can steer (rad, to π/2). This and all below are not for tracks.
+    /// How far it can steer (rad, to π/2). By default 0, not the 70° of Jolt, so give it to the front wheels. This and all
+    /// below are not for tracks.
     #[uniffi(default = 0.0)]
     pub max_steer_angle: f32,
     /// In kg m², from 1e-3 to 1e6.
@@ -127,6 +130,7 @@ pub struct WheelSettings {
 #[derive(Clone, Copy, Debug, uniffi::Record)]
 #[allow(missing_docs)]
 pub struct AntiRollBar {
+    /// The one at +X.
     pub left_wheel: u32,
     pub right_wheel: u32,
     /// In N/m, to 1e8.
@@ -166,6 +170,7 @@ pub struct WheelDrive {
 #[derive(Clone, Debug, uniffi::Record)]
 #[allow(missing_docs)]
 pub struct TrackDrive {
+    /// The one at +X.
     pub left: TrackSettings,
     pub right: TrackSettings,
     /// By default with 500 to 4000 RPM.
@@ -180,6 +185,7 @@ pub struct TrackDrive {
 #[derive(Clone, Copy, Debug, uniffi::Record)]
 #[allow(missing_docs)]
 pub struct Differential {
+    /// The one at +X.
     pub left_wheel: Option<u32>,
     pub right_wheel: Option<u32>,
     /// How much faster the gear box turns than the wheels, from 0.01 to 100.
@@ -302,7 +308,7 @@ pub struct DriverInput {
     /// The gas pedal and the direction, from -1 to 1. With a manual gear box the gear has the direction.
     #[uniffi(default = 0.0)]
     pub forward: f32,
-    /// Where a car steers to, from -1 to 1.
+    /// Where a car steers to, from -1, left (+X), to 1, right (-X).
     #[uniffi(default = 0.0)]
     pub right: f32,
     /// From 0 to 1.
@@ -334,7 +340,7 @@ pub struct VehicleState {
 pub struct WheelState {
     /// The center of the wheel in the world.
     pub position: RVec3,
-    /// For a model of the wheel with its axle along X.
+    /// For a model of the wheel in the axes of the body: its axle is X, and up is Y.
     pub rotation: Quat,
     /// The body that it touched in the last step.
     pub contact_body: Option<u64>,
@@ -619,7 +625,7 @@ impl World {
         self.insert_constraint(Box::new(vehicle), bodies, true, |id| Arc::new(jolt::VehicleStepListener(id)))
     }
 
-    /// Drives a vehicle, until the next call. It wakes the body up when `forward` or `right` is not 0.
+    /// Drives a vehicle, until the next call. It wakes the body up when an input changes, or `forward` or `right` is not 0.
     pub fn set_driver_input(&self, id: u64, input: DriverInput) -> Result<()> {
         let DriverInput { forward, right, brake, hand_brake, left_track, right_track } = input;
         for (value, range) in [(forward, -1.0..=1.0), (right, -1.0..=1.0), (brake, 0.0..=1.0), (hand_brake, 0.0..=1.0)]
@@ -629,15 +635,22 @@ impl World {
         for ratio in [left_track, right_track] {
             check_range(ratio.abs(), 0.01..=1.0, "a ratio of a track")?;
         }
-        let body = self.with_vehicle(id, |vehicle| {
+        let (body, is_changed) = self.with_vehicle(id, |vehicle| {
+            let mut is_changed = false;
             if let Some(controller) = wheeled(vehicle) {
+                let (forward_now, right_now) = (controller.get_forward_input(), controller.get_right_input());
+                let brakes = [controller.get_brake_input(), controller.get_hand_brake_input()];
+                is_changed = [forward_now, right_now] != [forward, right] || brakes != [brake, hand_brake];
                 controller.set_driver_input(forward, right, brake, hand_brake);
             } else if let Some(controller) = vehicle.get_controller_as_mut::<jolt::TrackedVehicleController>() {
+                let tracks = [controller.get_left_ratio(), controller.get_right_ratio()];
+                let pedals = [controller.get_forward_input(), controller.get_brake_input()];
+                is_changed = pedals != [forward, brake] || tracks != [left_track, right_track];
                 controller.set_driver_input(forward, left_track, right_track, brake);
             }
-            Ok(vehicle.get_vehicle_body())
+            Ok((vehicle.get_vehicle_body(), is_changed))
         })?;
-        if forward != 0.0 || right != 0.0 {
+        if is_changed || forward != 0.0 || right != 0.0 {
             self.activate_body(self.user_id(body))?;
         }
         Ok(())
@@ -677,7 +690,8 @@ impl World {
                 return Err(invalid("no controller"));
             };
             let wheel = |(i, wheel): (u32, &jolt::Wheel)| {
-                let transform = vehicle.get_wheel_world_transform(i, math::Vec3::axis_x(), math::Vec3::axis_y(), body);
+                // Right is -X
+                let transform = vehicle.get_wheel_world_transform(i, -math::Vec3::axis_x(), math::Vec3::axis_y(), body);
                 WheelState {
                     position: transform.get_translation().into(),
                     rotation: transform.get_quaternion().into(),

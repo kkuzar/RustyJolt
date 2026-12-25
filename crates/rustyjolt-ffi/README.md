@@ -106,19 +106,21 @@ What `add_constraint` refuses, and why:
 
 `add_vehicle` makes a vehicle of a dynamic body: a car or a motorcycle with `VehicleDrive::Wheels`, or a tank with `VehicleDrive::Tracks`. It returns the ID of a constraint, so `remove_constraint`, `set_constraint_enabled` and the rules for the bodies are as above.
 
-- The body moves forward along its Z axis, and up is Y. The wheels are not bodies: `vehicle_state` tells where to draw them.
-- `set_driver_input` stays until the next call. `set_gear` is for a manual gear box.
-- The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient.
+- In the space of the body, forward is +Z, up is +Y, **left is +X and right is -X**: this is for `left_wheel`, `left_right_split`, the tracks and `DriverInput.right`. The wheels are not bodies: `vehicle_state` tells where to draw them.
+- `WheelTest::Ray` and `Sphere` need gravity along -Y. No wheel test looks at collision groups.
+- `set_driver_input` stays until the next call, and a change of it wakes the body up. `set_gear` is for a manual gear box.
+- The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient. For example, a motorcycle whose only shape is a frame of 6 x 10 cm.
 - A motorcycle is a vehicle with two wheels and `lean`. The damping of the lean, multiplied by the time of a collision step, must be less than about 0.8 times the inertia of the body around Z, else the motorcycle spins. The default of Jolt, 1000, needs 21 kg m² with 1/60 s: for a box of 300 kg, 50 cm wide and 60 cm high, use 700 or less.
 - A wheel can be in one differential only.
+- Not there yet: camber, toe, an own steering axis or force point of a wheel, the preload of a suspension, the integral part of the lean and a motorcycle that does not lean for a time, an own gravity of a vehicle, and the callback that changes the impulses of a tire. Use the friction curves instead of the last one.
 
 ## Ragdolls
 
 `create_ragdoll` creates bodies and the joints to their parents in one call, or nothing after an error. The parts are ordinary bodies and constraints, and there is no object for the ragdoll: keep the IDs.
 
-- A body does not collide with its parent, when no part has a `collision_group`. Give each ragdoll another `group`.
+- A body does not collide with its parent, when no part has a `collision_group`. Give each ragdoll another `group`: two ragdolls with the same one do not collide, and `CollisionGroup` uses the same numbers.
 - `is_stabilized` moves mass and inertia between neighbors, as Jolt does, so that thin arms do not stretch.
-- `drive_to_pose` turns the motors of swing-twist constraints and hinges on. For a pose from an animation without physics, make the bodies kinematic and use `move_kinematic`.
+- `drive_to_pose` turns the motors of swing-twist constraints and hinges on. To follow an animation without physics, create kinematic bodies with `create_and_add_bodies`, without joints, and use `move_kinematic`: two kinematic bodies cannot have a joint.
 
 ## Contact listener
 

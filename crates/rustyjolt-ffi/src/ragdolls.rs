@@ -17,8 +17,8 @@ use std::sync::Arc;
 pub struct RagdollSettings {
     /// At most 1000. A parent is before its children.
     pub parts: Vec<RagdollPart>,
-    /// Another number for each ragdoll. When no body has a `collision_group`, each gets one with this number, and a body does
-    /// not collide with its parent.
+    /// Another number for each ragdoll and each `CollisionGroup`, not `u32::MAX`: ragdolls with the same one do not collide.
+    /// When no body has a `collision_group`, each gets one with this number, and a body does not collide with its parent.
     pub group: u32,
     /// Makes the masses of neighbors more alike, so that the joints are stiffer. The mass of all together stays.
     #[uniffi(default = true)]
@@ -30,7 +30,7 @@ pub struct RagdollSettings {
 pub struct RagdollPart {
     /// The body in its first pose.
     pub body: BodySettings,
-    /// How it hangs on its parent, or none for the root.
+    /// How it hangs on its parent, or none for the root. The joints near the root get a higher priority.
     #[uniffi(default)]
     pub joint: Option<RagdollJoint>,
 }
@@ -62,8 +62,9 @@ pub struct JointTarget {
 }
 
 impl World {
-    /// The checked bodies as the engine changes them for a ragdoll.
-    fn ragdoll_bodies(&self, settings: &RagdollSettings) -> Result<Vec<NewBody>> {
+    /// The checked bodies as the engine changes them for a ragdoll, and the priorities of their joints.
+    fn ragdoll_bodies(&self, settings: &RagdollSettings) -> Result<(Vec<NewBody>, Vec<u32>)> {
+        check_group(settings.group)?;
         check((1..=1000).contains(&settings.parts.len()), "a ragdoll has no parts or more than 1000")?;
         let mut skeleton = jolt::Skeleton::default();
         for (i, part) in settings.parts.iter().enumerate() {
@@ -86,6 +87,13 @@ impl World {
             ragdoll.disable_parent_child_collisions(None, 0.0);
         }
         check(!settings.is_stabilized || ragdoll.stabilize(), "the inertia of a part is not valid")?;
+        // The engine writes the priorities into settings of joints, and the kind is not important
+        for (part, new) in ragdoll.parts.iter_mut().zip(&settings.parts) {
+            part.to_parent = new.joint.as_ref().map(|_| Arc::new(jolt::PointConstraintSettings::default()) as _);
+        }
+        ragdoll.calculate_constraint_priorities(0);
+        let priority = |part: &jolt::Part| part.to_parent.as_ref().map_or(0, |joint| joint.base().constraint_priority);
+        let priorities = ragdoll.parts.iter().map(priority).collect();
         for ((body, _), part) in bodies.iter_mut().zip(ragdoll.parts) {
             *body = part.body;
             if !has_groups {
@@ -95,7 +103,7 @@ impl World {
                 check_range(body.get_mass_properties()?.mass, 0.0..=MAX_MASS, "the mass of a part")?;
             }
         }
-        Ok(bodies)
+        Ok((bodies, priorities))
     }
 }
 
@@ -106,9 +114,9 @@ impl World {
     #[uniffi::method(default(activate = true))]
     pub fn create_ragdoll(&self, settings: RagdollSettings, activate: bool) -> Result<Vec<RagdollIds>> {
         let system = self.system()?;
-        let bodies = self.ragdoll_bodies(&settings)?;
+        let (bodies, priorities) = self.ragdoll_bodies(&settings)?;
         let _changes = self.lock_changes();
-        let mut ids: Vec<_> = self.add_new_bodies(&bodies, activate)?;
+        let mut ids: Vec<_> = self.add_new_bodies(&bodies, false)?;
         let mut result: Vec<_> = ids.iter().map(|&id| RagdollIds { body: self.user_id(id), joint: None }).collect();
         for (i, part) in settings.parts.into_iter().enumerate() {
             let Some(RagdollJoint { parent, kind }) = part.joint else { continue };
@@ -118,7 +126,7 @@ impl World {
                 body2: Some(result[i].body),
                 is_local: false,
                 is_enabled: true,
-                priority: 0,
+                priority: priorities[i],
                 num_velocity_steps: 0,
                 num_position_steps: 0,
             });
@@ -133,6 +141,10 @@ impl World {
                     return Err(error);
                 }
             }
+        }
+        // Only now, so that an error leaves no event
+        if activate {
+            system.get_body_interface().activate_bodies(&ids);
         }
         Ok(result)
     }

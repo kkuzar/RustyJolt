@@ -286,16 +286,22 @@ impl GroupFilter {
 pub struct CollisionGroup {
     /// The same object for all bodies of the group: with different ones they never collide.
     pub filter: Arc<GroupFilter>,
-    /// For example a number for each door.
+    /// For example a number for each door. All filters and ragdolls share these numbers. `u32::MAX` is not allowed.
     pub group: u32,
     /// Its number in the filter.
     #[uniffi(default = 0)]
     pub sub_group: u32,
 }
 
+/// In the engine the last number is for bodies without a group, which collide with all.
+pub(crate) fn check_group(group: u32) -> Result<()> {
+    check(group != u32::MAX, "a group cannot be u32::MAX")
+}
+
 impl CollisionGroup {
     pub(crate) fn checked(self) -> Result<jolt::CollisionGroup> {
         check(self.sub_group < self.filter.num_sub_groups, "the sub group does not exist")?;
+        check_group(self.group)?;
         let group_filter = Some(self.filter.table.clone() as _);
         Ok(jolt::CollisionGroup { group_filter, group_id: self.group, sub_group_id: self.sub_group })
     }

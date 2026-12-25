@@ -13,6 +13,8 @@ use common::*;
 use rustyjolt_ffi::*;
 use std::sync::Arc;
 
+const PARENTS: [u32; 9] = [0, 0, 1, 1, 1, 0, 5, 0, 7];
+
 /// The parent, half the size, the center, the joint and its axis.
 type Row = (u32, Vec3, [f64; 2], [f64; 2], Vec3);
 
@@ -62,8 +64,16 @@ fn ragdoll(i: u32) -> RagdollSettings {
         (0, leg, [-0.125, 0.6875], [-0.125, 0.875], minus_y),
         (7, leg, [-0.125, 0.3125], [-0.125, 0.5], X),
     ];
-    let parts = parts.into_iter().enumerate().map(|p| part(p, 2.0 * f64::from(i))).collect();
-    RagdollSettings { parts, group: i, is_stabilized: true }
+    let offset = [0.0, 1.1875, 4.0, 5.1875][i as usize];
+    let mut parts: Vec<_> = parts.into_iter().enumerate().map(|p| part(p, offset)).collect();
+    if i == 0 {
+        let pairs = (2..9).map(|i| SubGroupPair { sub_group1: i, sub_group2: PARENTS[i as usize] }).collect();
+        let filter = Arc::new(GroupFilter::new(9, pairs).unwrap());
+        for (sub_group, part) in (0..).zip(&mut parts) {
+            part.body.collision_group = Some(CollisionGroup { filter: filter.clone(), group: 7, sub_group });
+        }
+    }
+    RagdollSettings { parts, group: [0, 1, 2, 2][i as usize], is_stabilized: i != 1 }
 }
 
 fn floor(num_threads: u32) -> World {
@@ -135,14 +145,17 @@ fn wrong_ragdolls() {
             result => panic!("{part}: {result:?}"),
         }
         assert_eq!(world.state_hash(), hash);
+        assert_eq!(world.take_events(), Ok(vec![]));
     };
+    assert!(world.create_ragdoll(RagdollSettings { group: u32::MAX, ..ragdoll(1) }, true).is_err());
+    refuse("u32::MAX", &|parts| parts[0].body.collision_group.as_mut().unwrap().group = u32::MAX);
     refuse("no parts", &|parts| parts.clear());
     refuse("part 1 ", &|parts| parts[1].joint.as_mut().unwrap().parent = 1);
     refuse("part 8 ", &|parts| parts[8].joint.as_mut().unwrap().parent = u32::MAX);
     refuse("friction", &|parts| parts[8].body.friction = f32::NAN);
-    // The last joint fails after all others
     let gear = GearSettings { axis1: X, axis2: X, ratio: 1.0, constraint1: None, constraint2: None };
     refuse("gear", &|parts| parts[8].joint.as_mut().unwrap().kind = ConstraintKind::Gear(gear));
+    // The last joint fails after all others
     let far = PointSettings { point1: point(1.0e4, 0.0, 0.0), point2: None };
     refuse("README", &|parts| parts[8].joint.as_mut().unwrap().kind = ConstraintKind::Point(far));
     refuse("dynamic", &|parts| {
