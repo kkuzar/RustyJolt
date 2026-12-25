@@ -91,7 +91,7 @@ The shared settings can be used for many bodies: keep the `Arc`.
 
 1. `vertices` and `faces`. The front of a face is counter clockwise. A closed body has its faces outward.
 2. [`SoftBodySharedSettings::create_constraints`](../api/rustyjolt_physics/soft_body/struct.SoftBodySharedSettings.html#method.create_constraints) makes springs from the faces. You can also fill the lists of constraints yourself, or do both.
-3. [`SoftBodySharedSettings::optimize`](../api/rustyjolt_physics/soft_body/struct.SoftBodySharedSettings.html#method.optimize) puts the constraints into groups that can run at the same time. Without it the constraints do nothing.
+3. [`SoftBodySharedSettings::optimize`](../api/rustyjolt_physics/soft_body/struct.SoftBodySharedSettings.html#method.optimize) puts the constraints into groups that can run at the same time. Without it, `create_and_add_soft_body` gives an error.
 4. [`SoftBodyCreationSettings`](../api/rustyjolt_physics/soft_body/struct.SoftBodyCreationSettings.html) and [`BodyInterface::create_and_add_soft_body`](../api/rustyjolt_physics/struct.BodyInterface.html#method.create_and_add_soft_body).
 
 ## Constraints
