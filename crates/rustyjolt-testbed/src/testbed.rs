@@ -30,6 +30,8 @@ pub struct Testbed {
     pub(crate) shot: Shot,
     drag: Option<Drag>,
     pub(crate) playback: Playback,
+    /// While all samples run: the seconds until the next one, counted in frames.
+    pub(crate) time_left: Option<f32>,
     pub(crate) pool: JobSystemThreadPool,
     /// The keys that are down.
     keys: Vec<KeyCode>,
@@ -100,6 +102,7 @@ impl Testbed {
             shot: Shot::default(),
             drag: None,
             playback: Playback::default(),
+            time_left: None,
             pool,
             keys: Vec::new(),
         };
@@ -133,13 +136,27 @@ impl Testbed {
         self.playback.clear();
         self.message = scene.as_ref().err().map_or_else(String::new, |error| format!("Cannot start: {error}"));
         self.scene = scene.ok();
+        if let Some(time_left) = &mut self.time_left {
+            *time_left = 10.0;
+            self.paused = false;
+        }
     }
 
-    /// Starts the next sample of the menu, and after the last the first one.
+    /// Runs each sample for 10 s, from the first one on.
+    pub(crate) fn run_all(&mut self) {
+        self.time_left = Some(10.0);
+        self.start(&CATEGORIES[0].samples[0]);
+    }
+
+    /// Starts the next sample of the menu, and after the last the first one, or none if all samples ran.
     pub fn next(&mut self) {
         let samples: Vec<_> = CATEGORIES.iter().flat_map(|category| category.samples).collect();
         let index = samples.iter().position(|entry| entry.class == self.entry.class).map_or(0, |i| i + 1);
-        self.start(samples[index % samples.len()]);
+        if index == samples.len() && self.time_left.take().is_some() {
+            self.message = "Test run complete!".into();
+        } else {
+            self.start(samples[index % samples.len()]);
+        }
     }
 
     /// The keys that are down, for the sample.
@@ -224,6 +241,13 @@ impl Testbed {
 
     /// What happens each 1/60 s, or as the menu says: the camera moves, and the sample runs if there is no pause.
     pub fn frame(&mut self) {
+        let delta_time = self.delta_time();
+        if let Some(time_left) = &mut self.time_left {
+            *time_left -= delta_time;
+            if *time_left < 0.0 {
+                self.next();
+            }
+        }
         self.move_camera();
         if self.must_restart {
             // The sample waits
