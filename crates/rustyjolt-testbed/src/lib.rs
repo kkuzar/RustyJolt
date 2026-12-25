@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+mod contacts;
 mod drag;
 mod drawing;
 mod menu;
@@ -22,6 +23,7 @@ pub use menu::MenuPicture;
 pub use picture::{BACKGROUND, Picture};
 pub use testbed::{Testbed, look, turn};
 
+use contacts::{Contact, Contacts};
 use rustyjolt_core::JobSystem;
 use rustyjolt_debug::DebugRenderer;
 use rustyjolt_math::{Color, Quat, RMat44, RVec3, Vec3};
@@ -119,6 +121,14 @@ pub struct Scene {
     pub runner: Runner,
     drawing: Arc<Drawing>,
     triangles: ShapeTriangles,
+    contacts: Option<Arc<Contacts>>,
+}
+
+/// What a frame changes, without the keys.
+#[derive(Default)]
+struct State {
+    stream: StateRecorder,
+    contacts: Vec<Contact>,
 }
 
 impl Scene {
@@ -145,7 +155,12 @@ impl Scene {
     fn start(runner: Runner, drawing: Arc<Drawing>, options: &DrawOptions) -> Self {
         let mut triangles = Default::default();
         options.draw(runner.context(), &mut triangles);
-        Self { runner, drawing, triangles }
+        Self { runner, drawing, triangles, contacts: None }
+    }
+
+    /// Installs the contact listener of the window until the next start.
+    pub(crate) fn listen(&mut self) {
+        self.contacts = Some(Contacts::install(&self.runner.context().system, self.drawing.clone()));
     }
 
     /// Runs a frame. As in C++, the bodies are drawn as they were before it.
@@ -163,22 +178,28 @@ impl Scene {
         self.runner.context().system.set_debug_renderer(Some(self.drawing.clone()), switches);
         options.draw(self.runner.context(), &mut self.triangles);
         self.runner.context().draw_body_labels();
-        self.runner.simulate(camera)
+        let error = self.runner.simulate(camera);
+        self.contacts.iter().for_each(|contacts| contacts.draw());
+        error
     }
 
-    pub(crate) fn save_state(&self) -> Result<StateRecorder, String> {
+    pub(crate) fn save_state(&self) -> Result<State, String> {
         let (context, mut stream) = (self.runner.context(), StateRecorder::default());
         self.runner
             .sample()
             .save_state(context, &mut stream)
             .and_then(|()| context.system.save_state(&mut stream, EStateRecorderState::ALL, None))
             .map_err(|error| format!("Cannot save the state: {error}"))?;
-        Ok(stream)
+        Ok(State { stream, contacts: self.contacts.as_ref().map_or_else(Vec::new, |contacts| contacts.save()) })
     }
 
     /// The sample is first, because it can change a shape, which moves the body.
-    pub(crate) fn restore_state(&mut self, stream: &mut StateRecorder) -> Result<(), String> {
+    pub(crate) fn restore_state(&mut self, state: &mut State) -> Result<(), String> {
+        let State { stream, contacts } = state;
         stream.rewind();
+        if let Some(listener) = &self.contacts {
+            listener.restore(contacts);
+        }
         let (sample, context) = self.runner.sample_mut();
         sample
             .restore_state(context, stream)

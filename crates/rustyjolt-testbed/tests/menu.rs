@@ -418,6 +418,42 @@ fn run_all() {
     assert!(menu.has(CATEGORIES[0].samples[0].title) && !menu.has("Next test in"));
 }
 
+/// The listener draws the contacts, and changes nothing else. Without contacts it draws nothing.
+#[test]
+fn contact_listener() {
+    use KeyCode::*;
+    let mut picture = new_picture();
+    // The second one has a listener itself, which changes contacts
+    for name in ["StackTest", "ContactListenerTest"] {
+        let mut menu = Menu::new(name);
+        menu.click("Physics Settings");
+        let mut run = |menu: &mut Menu| {
+            menu.press(&[KeyR]);
+            for _ in 0..100 {
+                menu.press(&[KeyO]);
+            }
+            (menu.state(), read(&mut picture, |picture, texture| menu.testbed.draw(picture, texture)))
+        };
+        let without = run(&mut menu);
+        menu.click("Install Contact Listener");
+        // A restore must also give the contacts back to the listener, or it finds errors
+        menu.click("Check Determinism");
+        menu.click("Record State For Playback");
+        let with = run(&mut menu);
+        assert!(with.0 == without.0 && with.1 != without.1, "{name}");
+        menu.press(&[ShiftLeft, Comma]);
+        for _ in 0..100 {
+            menu.testbed.frame();
+        }
+        menu.press(&[ShiftLeft, Period]);
+        for _ in 0..100 {
+            menu.testbed.frame();
+        }
+        assert!(menu.state() == with.0, "{name}");
+        assert!(!menu.has("A contact") && !menu.has("Not deterministic") && !menu.has("wrong order"), "{name}");
+    }
+}
+
 /// Drags the sphere of `HelloWorld`, then a soft body.
 #[test]
 fn drag() {

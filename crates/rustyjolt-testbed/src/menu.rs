@@ -299,6 +299,9 @@ impl Testbed {
             self.playback.clear();
         }
         ui.checkbox(&mut self.playback.must_check, "Check Determinism");
+        if ui.checkbox(&mut self.must_listen, "Install Contact Listener").changed() {
+            self.restart();
+        }
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
