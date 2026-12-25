@@ -96,7 +96,7 @@ footer{background:var(--dark);color:#edf3f7}footer p{margin:0}
 <div class="two">
 <div>
 <h2><span lang="en">Make a world, add bodies, step it</span><span lang="zh">建一个世界，放入物体，一步一步计算</span></h2>
-<p><span lang="en">From <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/hello_world.rs">hello_world.rs</a>. The full file also defines the collision layers and makes the job system and the <code>PhysicsSystem</code>.</span><span lang="zh">来自 <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/hello_world.rs">hello_world.rs</a>。完整的文件还定义碰撞层，并创建任务系统和 <code>PhysicsSystem</code>。</span></p>
+<p><span lang="en">From <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/hello_world.rs">hello_world.rs</a>. The full file also makes the floor, defines the collision layers and makes the job system and the <code>PhysicsSystem</code>.</span><span lang="zh">来自 <a href="https://github.com/kkuzar/RustyJolt/blob/master/crates/rustyjolt/examples/hello_world.rs">hello_world.rs</a>。完整的文件还创建地面、定义碰撞层，并创建任务系统和 <code>PhysicsSystem</code>。</span></p>
 <pre><code>let bodies = system.get_body_interface();
 let shape = SphereShape::new(0.5, None).unwrap();
 let sphere = BodyCreationSettings::new(

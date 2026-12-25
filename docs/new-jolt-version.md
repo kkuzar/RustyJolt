@@ -2,7 +2,7 @@
 
 How to bring RustyJolt to a new official release of Jolt. The text is for people and for coding agents.
 
-RustyJolt follows only official releases, not the `master` branch of Jolt. Once a week the workflow [`jolt-release.yml`](../.github/workflows/jolt-release.yml) looks for a release that has commits which `third_party/JoltPhysics` does not have. If there is one, it opens an issue. That issue starts this work. The first version of RustyJolt is the exception: commit `44fbfa7b` is 51 commits after v5.7.0.
+RustyJolt follows only official releases, not the `master` branch of Jolt. Once a week the workflow [`jolt-release.yml`](../.github/workflows/jolt-release.yml) looks for a release that has commits which `third_party/JoltPhysics` does not have. If there is one, it opens an issue, or it fails with the name of the release if the issues of the repository are off. That starts this work. The first version of RustyJolt is the exception: commit `44fbfa7b` is 51 commits after v5.7.0.
 
 ## 1. See what changed
 
@@ -14,7 +14,7 @@ Set `OLD` to the commit of the submodule and `NEW` to the tag of the release.
     git -C third_party/JoltPhysics log --oneline $OLD..$NEW -- Jolt UnitTests Samples PerformanceTest
     git -C third_party/JoltPhysics diff --stat $OLD $NEW -- Jolt
 
-Read `Docs/ReleaseNotes.md` and `Docs/APIChanges.md` of the new version. Then write one line for each commit into the issue:
+Read `Docs/ReleaseNotes.md` and `Docs/APIChanges.md` of the new version. Then write one line for each commit into the issue or the pull request:
 
 | Kind | What to do |
 |---|---|
@@ -26,7 +26,7 @@ Read `Docs/ReleaseNotes.md` and `Docs/APIChanges.md` of the new version. Then wr
 
 ## 2. Move the submodule
 
-Make a branch. In its first commit, change only the submodule and what C++ gives:
+Make a branch. In its first commit, change only the submodule and what C++ gives. Before `golden.sh`, put the new `Pyramid` hashes of `third_party/JoltPhysics/.github/workflows/determinism_check.yml` into the `expect` line of `oracle/scenes/Pyramid.scene` (single, then double precision): on another hash the script stops.
 
     git -C third_party/JoltPhysics checkout $NEW
     oracle/golden.sh        # writes golden/
@@ -37,7 +37,7 @@ Make a branch. In its first commit, change only the submodule and what C++ gives
 - Now tests fail. That is right: the failures and the list of `--todo` are the work.
 - The golden files that did not change show which modules need nothing.
 - If the oracle does not compile, correct `oracle/src/`, never the submodule.
-- The hashes in `crates/rustyjolt-perf/tests` come from `.github/workflows/determinism_check.yml` of Jolt. Take the new ones.
+- The hashes in `crates/rustyjolt-perf/tests` come from the same file of Jolt. Take the new ones.
 
 ## 3. Port
 
