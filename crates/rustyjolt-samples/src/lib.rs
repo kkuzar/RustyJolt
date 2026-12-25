@@ -52,7 +52,7 @@ pub use context::SampleContext;
 pub use input::{Key, KeyScript, Keyboard};
 pub use perlin::perlin_noise3;
 pub use registry::{CATEGORIES, Category, Create, Entry, Port, find};
-pub use runner::{DELTA_TIME, Runner};
+pub use runner::{DELTA_TIME, Runner, WorldSettings};
 pub use sample::{InputParams, PreUpdateParams, Sample};
 pub use setting::{Setting, Value};
 

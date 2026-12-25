@@ -23,7 +23,7 @@ use rustyjolt_debug::DebugRenderer;
 use rustyjolt_math::{Color, Quat, RMat44, RVec3, Vec3};
 use rustyjolt_physics::*;
 use rustyjolt_samples::{
-    CameraState, Create, Entry, Error, Keyboard, Port, Runner, Sample, SampleContext, find, layers,
+    CameraState, Create, Entry, Error, Keyboard, Port, Runner, Sample, SampleContext, WorldSettings, find, layers,
 };
 use std::sync::Arc;
 
@@ -110,10 +110,15 @@ pub struct Scene {
 
 impl Scene {
     /// Starts a sample.
-    pub fn new(create: Create, jobs: Arc<dyn JobSystem>, options: &DrawOptions) -> Result<Self, Error> {
+    pub fn new(
+        create: Create,
+        jobs: Arc<dyn JobSystem>,
+        options: &DrawOptions,
+        world: WorldSettings,
+    ) -> Result<Self, Error> {
         let drawing = Arc::new(Drawing::default());
         (&*drawing as &dyn DebugRenderer).initialize();
-        let runner = Runner::new(create, jobs, drawing.clone())?;
+        let runner = Runner::with_world(create, jobs, drawing.clone(), world)?;
         options.draw(runner.context());
         Ok(Self { runner, drawing })
     }

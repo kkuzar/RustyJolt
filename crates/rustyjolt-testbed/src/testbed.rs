@@ -3,11 +3,10 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 use crate::{DrawOptions, Drawing, Picture, Scene};
-use rustyjolt_core::JobSystem;
+use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin, std_max, std_min};
 use rustyjolt_physics::*;
-use rustyjolt_samples::{CATEGORIES, CameraState, DELTA_TIME, Entry, Error, Key, Keyboard, layers};
-use std::sync::Arc;
+use rustyjolt_samples::{CATEGORIES, CameraState, Entry, Error, Key, Keyboard, WorldSettings, layers};
 use winit::keyboard::KeyCode;
 
 /// The samples with the keys and the menu of C++, without a window. C++: `Application` and `SamplesApp`.
@@ -24,7 +23,8 @@ pub struct Testbed {
     pub(crate) message: String,
     /// A number changed that needs a new start. The sample waits until the edit ends.
     pub(crate) must_restart: bool,
-    jobs: Arc<dyn JobSystem>,
+    pub(crate) world: WorldSettings,
+    pub(crate) pool: JobSystemThreadPool,
     /// The keys that are down.
     keys: Vec<KeyCode>,
 }
@@ -79,7 +79,7 @@ fn sample_key(key: KeyCode) -> Option<Key> {
 
 impl Testbed {
     /// Starts a sample. It runs and has the menu. C++ starts with a pause and without the menu.
-    pub fn new(entry: &'static Entry, jobs: Arc<dyn JobSystem>) -> Result<Self, Error> {
+    pub fn new(entry: &'static Entry, pool: JobSystemThreadPool) -> Result<Self, Error> {
         let options = DrawOptions::default();
         let mut testbed = Self {
             scene: None,
@@ -89,7 +89,8 @@ impl Testbed {
             entry,
             message: String::new(),
             must_restart: false,
-            jobs,
+            world: WorldSettings::default(),
+            pool,
             keys: Vec::new(),
         };
         testbed.start(entry);
@@ -101,7 +102,7 @@ impl Testbed {
         self.entry = entry;
         self.scene = None; // Before the new one: only one can have characters
         let create = entry.create().ok_or_else(|| Error::from("not ported"));
-        let scene = create.and_then(|create| Scene::new(create, self.jobs.clone(), &self.options));
+        let scene = create.and_then(|create| Scene::new(create, self.pool.job_system(), &self.options, self.world));
         self.set_scene(scene);
     }
 
@@ -151,7 +152,33 @@ impl Testbed {
         }
     }
 
-    /// What happens each 1/60 s: the camera moves, and the sample runs if there is no pause.
+    /// Changes the settings of the world, also for the next samples.
+    pub(crate) fn set_world(&mut self, world: WorldSettings) {
+        self.world = world;
+        if let Some(scene) = &mut self.scene {
+            scene.runner.set_world(world);
+        }
+    }
+
+    /// Runs the jobs in this thread and in `num_threads` others.
+    pub(crate) fn set_threads(&mut self, num_threads: usize) {
+        match JobSystemThreadPool::new(Some(num_threads)) {
+            Ok(pool) => {
+                if let Some(scene) = &mut self.scene {
+                    scene.runner.set_jobs(pool.job_system());
+                }
+                self.pool = pool;
+            }
+            Err(error) => self.message = error.to_string(),
+        }
+    }
+
+    /// The time between two calls of `frame`.
+    pub fn delta_time(&self) -> f32 {
+        self.world.delta_time()
+    }
+
+    /// What happens each 1/60 s, or as the menu says: the camera moves, and the sample runs if there is no pause.
     pub fn frame(&mut self) {
         self.move_camera();
         if !self.paused && !self.must_restart {
@@ -177,8 +204,9 @@ impl Testbed {
         } else {
             1.0
         };
+        let delta_time = self.delta_time();
         if let Some(Scene { runner, .. }) = &mut self.scene {
-            let speed = 20.0 * factor * runner.context().world_scale * DELTA_TIME;
+            let speed = 20.0 * factor * runner.context().world_scale * delta_time;
             let camera = &mut runner.camera;
             camera.pos += speed * (forward * camera.forward + right * camera.forward.cross(camera.up));
         }
