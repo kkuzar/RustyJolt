@@ -297,14 +297,44 @@ fn physics_settings() {
         }
         state(&runner)
     };
+    assert!(run(world) != run(WorldSettings { collision_steps: 1, ..world }));
     // Also after a new start
     for _ in 0..2 {
+        let system = system(&menu);
+        assert_eq!((system.get_physics_settings(), system.get_gravity()), (world.physics, world.gravity));
         for _ in 0..60 {
             menu.testbed.step();
         }
         assert!(menu.state() == run(world) && menu.state() != run(WorldSettings::default()));
         menu.press(&[KeyCode::KeyR]);
     }
+}
+
+/// The options of the probe and of the shot. `src/probe.rs` tests what they do.
+#[test]
+fn probe_and_shot() {
+    let mut menu = Menu::new("SimpleTest");
+    let mut picture = new_picture();
+    let mut step = |menu: &mut Menu| {
+        menu.press(&[KeyCode::KeyR, KeyCode::KeyO]);
+        read(&mut picture, |picture, texture| menu.testbed.draw(picture, texture))
+    };
+    let pick = step(&mut menu);
+    let state = menu.state();
+    menu.click("Mouse Probe");
+    menu.click("Pick");
+    menu.click("BP Cast Box");
+    assert!(step(&mut menu) != pick && menu.state() == state);
+    menu.click("Mouse Probe");
+
+    menu.click("Shoot Object");
+    menu.click("Sphere");
+    menu.click("Thin Bar");
+    menu.enter("Friction", "0.5");
+    menu.press(&[KeyCode::KeyB]);
+    let context = menu.testbed.scene.as_ref().unwrap().runner.context();
+    let (id, bodies) = (*context.system.get_bodies().last().unwrap(), context.body_interface());
+    assert_eq!((bodies.get_friction(id), bodies.get_shape(id).unwrap().get_sub_type()), (0.5, EShapeSubType::Box));
 }
 
 /// A number that needs a new start: the sample waits for the end of the edit, then it starts once.
