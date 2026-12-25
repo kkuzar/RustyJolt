@@ -8,12 +8,18 @@
 //! checks this. Wrong input is an error and changes nothing.
 
 mod arrays;
+mod constraints;
 mod events;
+mod queries;
+mod shapes;
 mod types;
 mod world;
 
 pub use arrays::position_size;
+pub use constraints::*;
 pub use events::{Contact, ContactListener, ContactSettings, Event};
+pub use queries::{PointHit, QueryFilter, RayHit, ShapeHit};
+pub use shapes::ChildShape;
 pub use types::*;
 pub use world::World;
 

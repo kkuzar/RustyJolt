@@ -4,7 +4,9 @@
 
 //! The world and its bodies.
 
+use crate::constraints::Constraints;
 use crate::events::{ContactListener, Event, Events, check_not_in_listener};
+use crate::shapes::check_shape;
 use crate::types::*;
 use rustyjolt::core::{JobSystem, JobSystemThreadPool, hash_bytes};
 use rustyjolt::math;
@@ -13,7 +15,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The seed of FNV-1a.
-const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// The number of the next world. Not from `rustyjolt::core::sync`: a `static` cannot have an atomic of loom.
 static NEXT_WORLD: AtomicU32 = AtomicU32::new(1);
@@ -36,6 +38,7 @@ pub struct World {
     num_object_layers: usize,
     /// Between the check of a body and its change no other thread destroys it. A step does not take this lock.
     changes: Mutex<()>,
+    pub(crate) constraints: Mutex<Constraints>,
 }
 
 impl World {
@@ -67,6 +70,15 @@ impl World {
         }
         drop(lock);
         changes.iter().zip(ids).try_for_each(|((_, change), id)| apply(system.get_body_interface(), id, change))
+    }
+
+    /// For each object layer if it is in the list.
+    pub(crate) fn layers(&self, object_layers: Vec<u16>) -> Result<Vec<bool>> {
+        let mut is_in_list = vec![false; self.num_object_layers];
+        for layer in object_layers {
+            *is_in_list.get_mut(usize::from(layer)).ok_or_else(|| invalid("an object layer does not exist"))? = true;
+        }
+        Ok(is_in_list)
     }
 
     pub(crate) fn lock_changes(&self) -> MutexGuard<'_, ()> {
@@ -116,14 +128,7 @@ impl World {
         body.is_sensor = settings.is_sensor;
         body.allow_sleeping = settings.allow_sleeping;
         body.user_data = settings.user_data;
-        if settings.motion_type == MotionType::Dynamic {
-            let MassProperties { mass, inertia } = body.get_mass_properties()?;
-            check_range(mass, 0.0..=MAX_MASS, "the mass")?;
-            // The inertia grows with the square of the length
-            let [x, y, z] = [0, 1, 2].map(|i| inertia[(i, i)]);
-            let is_rod = [x, y, z].iter().any(|i| i * MAX_INERTIA_RATIO < x + y + z);
-            check(!is_rod, "a dynamic body is about 1000 times longer than thick")?;
-        }
+        check_shape(&mut body)?;
         Ok((body, [linear_velocity, angular_velocity]))
     }
 
@@ -201,6 +206,7 @@ impl World {
             number,
             num_object_layers: layers.len(),
             changes: Mutex::default(),
+            constraints: Mutex::default(),
         })
     }
 
@@ -261,18 +267,24 @@ impl World {
         })
     }
 
-    /// Takes a body out of the world. It keeps its ID and can come back.
+    /// Takes a body out of the world. It keeps its ID and can come back. A constraint that is enabled must not use it.
     pub fn remove_body(&self, id: u64) -> Result<()> {
-        let is_added = |body: BodyRef, _: &()| check(body.is_in_broad_phase(), "the body is not in the world");
+        let is_added = |body: BodyRef, _: &()| {
+            check(body.is_in_broad_phase(), "the body is not in the world")?;
+            self.check_constraints(body.get_id(), true)
+        };
         self.change(&[(id, ())], is_added, |bodies, id, _| {
             bodies.remove_body(id);
             Ok(())
         })
     }
 
-    /// Frees a body, which must not be in the world.
+    /// Frees a body, which must not be in the world, and no constraint must use it.
     pub fn destroy_body(&self, id: u64) -> Result<()> {
-        let is_free = |body: BodyRef, _: &()| check(!body.is_in_broad_phase(), "remove the body from the world first");
+        let is_free = |body: BodyRef, _: &()| {
+            check(!body.is_in_broad_phase(), "remove the body from the world first")?;
+            self.check_constraints(body.get_id(), false)
+        };
         self.change(&[(id, ())], is_free, |bodies, id, _| {
             bodies.destroy_body(id);
             Ok(())
@@ -363,10 +375,7 @@ impl World {
         object_layers: Vec<u16>,
     ) -> Result<()> {
         self.system()?;
-        let mut is_wanted = vec![false; self.num_object_layers];
-        for layer in object_layers {
-            *is_wanted.get_mut(usize::from(layer)).ok_or_else(|| invalid("an object layer does not exist"))? = true;
-        }
+        let is_wanted = self.layers(object_layers)?;
         self.events.set_listener(listener.map(|listener| (listener, is_wanted)));
         Ok(())
     }

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-// The scenes of examples/scene_hashes.rs in Swift. The arguments are the hashes of Rust: `helloWorld=1 pile=2`.
+// The scenes of examples/scene_hashes.rs in Swift. The arguments are the hashes of Rust: `helloWorld=1 pile=2 constraints=3`.
 
 import Foundation
 
@@ -66,8 +66,13 @@ func pile(numThreads: UInt32) throws -> World {
     return world
 }
 
-let scenes = [("helloWorld", helloWorld), ("pile", pile)]
-check(CommandLine.arguments.count == scenes.count + 2, "give the hashes of all scenes")
+func constraints(numThreads: UInt32) throws -> World {
+    try makeConstraints(numThreads: numThreads).0
+}
+
+let scenes = [("helloWorld", helloWorld), ("pile", pile), ("constraints", constraints)]
+// The hash of `testArrays` and the three of `testShapes` have no entry in `scenes`
+check(CommandLine.arguments.count == scenes.count + 5, "give the hashes of all scenes")
 for (name, scene) in scenes {
     for numThreads: UInt32 in [1, 4] {
         let world = try scene(numThreads)
@@ -81,10 +86,13 @@ for (name, scene) in scenes {
     }
 }
 
+try testShapes()
 try testArrays()
 try testEvents()
 try testListener()
+try testConstraints()
 try printTimes()
+try printRayTimes()
 
 // Wrong input
 let world = try makeWorld(numThreads: 2, floorSize: 10)
