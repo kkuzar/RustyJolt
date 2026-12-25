@@ -15,9 +15,7 @@ use std::sync::Arc;
 
 /// For the bounds of a shape around its center of mass (m).
 const MAX_BOUNDS: f32 = 2.0e5;
-/// For the smallest dynamic bodies: the mass (kg) and the moments of inertia (kg m²) of a sphere with the smallest radius
-/// are a bit larger.
-const MIN_MASS: f32 = 4.0e-9;
+/// For the smallest dynamic bodies (kg m²): that of a sphere with the smallest radius is a bit larger.
 const MIN_INERTIA: f64 = 5.0e-18;
 /// The same, and the largest ratio of the sum of the moments to the smallest one, when the axes of a shape are not X, Y and
 /// Z, for example a rod in a corner of a compound. Then the engine calculates its axes. The numbers are from millions of random
@@ -30,6 +28,8 @@ const MAX_SLANTED_INERTIA_RATIO: f32 = 8192.0;
 /// then exact to 1e-7. But above this ratio an assertion of the engine, which exists only in debug builds, failed for up to 10 %.
 const MAX_ROUNDING: f64 = 1.0e-6;
 const MAX_ROUNDED_INERTIA_RATIO: f32 = 1.0e5;
+/// For bodies with `linear_cast` (m).
+const MIN_INNER_RADIUS: f32 = 1.0e-7;
 /// For each axis of a scale, which can also be negative.
 const SCALES: std::ops::RangeInclusive<f32> = 1.0e-3..=1.0e3;
 /// For the shapes in a shape. A query gives a hit for each, and a small compound of compounds can have millions.
@@ -67,6 +67,9 @@ pub(crate) fn check_shape(body: &mut BodyCreationSettings) -> Result<()> {
     if body.motion_type != EMotionType::Dynamic {
         return Ok(());
     }
+    // The cast of a body lets it sink in by a part of this. It is 0 for a cone, and negative for a negative scale.
+    let can_cast = body.motion_quality == EMotionQuality::Discrete || shape.get_inner_radius() >= MIN_INNER_RADIUS;
+    check(can_cast, "linear_cast needs a shape without a tip and without a negative scale")?;
     let MassProperties { mass, inertia } = body.get_mass_properties()?;
     check_range(mass, MIN_MASS..=MAX_MASS, "the mass")?;
     check_inertia(&inertia)
