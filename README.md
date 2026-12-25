@@ -17,12 +17,12 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 | Unit tests of Jolt | 689 of 694 are ported. The other 5 test C++ allocators and the floating point mode, which RustyJolt does not have |
 | Samples of Jolt | All 145 are ported. The state of 144 is compared with C++ after each frame, and `MultithreadedTest` has its own test |
 | Safety | No `unsafe` in our code. Only the macros of UniFFI write some, into `rustyjolt-ffi`. The physics crates depend only on `std` and the crate `wide` |
-| Speed | Slower than C++: with one thread a step takes 1.00 to 1.45 times as long. [BENCHMARKS.md](BENCHMARKS.md) has the numbers |
-| Other languages | [Swift](crates/rustyjolt-ffi/README.md): worlds, bodies, all shapes, queries, constraints and events |
+| Speed | Slower than C++: with one thread a step takes 1.00 to 1.45 times as long, and with 8 threads up to 1.49 times. [BENCHMARKS.md](BENCHMARKS.md) has the numbers |
+| Other languages | [Swift](crates/rustyjolt-ffi/README.md): worlds, bodies, shapes, queries, constraints and events |
 
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
-- Swift: characters, vehicles, ragdolls, soft bodies, and a package for Xcode. Other languages: everything.
+- Swift: characters, vehicles, ragdolls, soft bodies, hair, compounds that can change, saving a world, and a package for Xcode. Other languages: everything.
 - The window of the samples: physics settings, the mouse probe, "Run All Tests", the options of "Shoot Object", dragging a body with Space, playback with comma and period, and Alt+H.
 
 ## Install
@@ -63,7 +63,7 @@ If you know Jolt, read [docs/migration.md](docs/migration.md).
 | `rustyjolt-stream` | Saving and loading |
 | `rustyjolt-debug` | The debug renderer interface |
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
-| `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it |
+| `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it. Its results are close to those of the CPU, but not bit-equal |
 | `rustyjolt-ffi` | The interface for other languages, now only Swift |
 | `rustyjolt-testbed` | A window that shows the samples. Not for users |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
