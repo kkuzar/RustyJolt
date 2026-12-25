@@ -25,7 +25,7 @@ impl MenuPicture {
     /// Draws what [`Testbed::menu`] made.
     pub fn draw(&mut self, picture: &Picture, target: &Texture, context: &egui::Context, mut output: FullOutput) {
         let (device, queue) = (&picture.device, &picture.queue);
-        let textures = std::mem::take(&mut output.textures_delta);
+        let mut textures = std::mem::take(&mut output.textures_delta);
         for (id, delta) in textures.set.iter().flat_map(|(id, deltas)| deltas.iter().map(move |delta| (id, delta))) {
             self.0.update_texture(device, queue, *id, delta);
         }
@@ -50,6 +50,7 @@ impl MenuPicture {
         commands.push(encoder.finish());
         queue.submit(commands);
         textures.free.iter().for_each(|id| self.0.free_texture(id));
+        textures.clear(); // Or its drop panics in a debug build
     }
 }
 
