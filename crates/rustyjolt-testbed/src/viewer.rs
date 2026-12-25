@@ -33,7 +33,7 @@ pub struct Viewer<'a> {
 impl<'a> Viewer<'a> {
     /// Reads a file and shows its first frame, with a pause. `drawing` is only for this viewer.
     ///
-    /// It is an error when the file is damaged, has no frames, or has a frame that is too large for a graphics device.
+    /// It is an error when the file is damaged, has no frames, or has a frame that a graphics device cannot draw.
     pub fn new(drawing: &'a Drawing, file: &mut dyn Read) -> Result<Self> {
         (drawing as &dyn DebugRenderer).initialize();
         let mut playback = DebugRendererPlayback::new(drawing);
@@ -59,7 +59,10 @@ impl<'a> Viewer<'a> {
         for frame in (0..viewer.playback.num_frames()).rev() {
             viewer.show(frame);
             if !drawing.frame().is_drawable() {
-                return Err(Error::new(ErrorKind::InvalidData, format!("Frame {frame} is too large")));
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Frame {frame} is too large or has a wrong matrix"),
+                ));
             }
         }
         Ok(viewer)

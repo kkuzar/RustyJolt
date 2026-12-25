@@ -56,10 +56,11 @@ impl Frame {
             [(self.lines.len(), 32), (self.triangles.len(), 108), (self.geometries.len(), 264), (characters, 3840)];
         let mut total = 0;
         counts.iter().all(|(count, size)| *count <= MAX / size)
-            && self.geometries.iter().all(|(_, geometry)| {
+            && self.geometries.iter().all(|(instance, geometry)| {
                 let meshes = geometry.lods.iter().filter_map(|lod| lod.batch.downcast_ref::<Mesh>());
+                let is_affine = (0..3).all(|i| instance.model_matrix.get_column4(i).get_w() == 0.0);
                 // First the number of levels: many of them would take long for each geometry
-                geometry.lods.len() <= 64 && {
+                is_affine && geometry.lods.len() <= 64 && {
                     let size = meshes.map(|mesh| mesh.vertices.len()).max().unwrap_or(0);
                     total += size as u64;
                     size <= MAX && total <= 1 << 35

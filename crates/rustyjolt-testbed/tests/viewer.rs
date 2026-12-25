@@ -123,6 +123,7 @@ fn keys() {
     assert_eq!(frames(viewer, 5), 5);
     // Each step also makes a pause, and then P plays forwards
     for (key, next) in [(KeyO, 6), (Period, 7), (Comma, 6)] {
+        press(viewer, &[ShiftLeft, Comma]);
         press(viewer, &[key]);
         assert_eq!(viewer.current_frame(), next);
         assert_eq!(frames(viewer, 3), next);
@@ -268,8 +269,8 @@ fn files_without_frames_and_too_large_frames() {
         Command::EndFrame(Frame { texts: vec![text], ..Default::default() })
     };
     let empty = Command::EndFrame(Frame::default());
-    assert_eq!(error(&bytes(&[empty.clone(), text(1 << 20), empty])), "Frame 1 is too large");
-    assert_eq!(error(&bytes(&[text(69_906)])), "Frame 0 is too large");
+    assert_eq!(error(&bytes(&[empty.clone(), text(1 << 20), empty])), "Frame 1 is too large or has a wrong matrix");
+    assert_eq!(error(&bytes(&[text(69_906)])), "Frame 0 is too large or has a wrong matrix");
     // The longest text that is allowed
     let (drawing, file) = (Drawing::default(), bytes(&[text(69_905)]));
     picture_of(&mut new_picture(), &Viewer::new(&drawing, &mut &file[..]).unwrap());
@@ -291,7 +292,7 @@ fn files_without_frames_and_too_large_frames() {
     };
     // Many levels, a mesh with more than 256 MiB, and many geometries with a large mesh
     for (count, num_lods, num_indices) in [(1, 65, 3), (1, 1, 7_456_541), (1000, 1, 1_000_000)] {
-        assert_eq!(error(&geometries(count, num_lods, num_indices)), "Frame 0 is too large");
+        assert_eq!(error(&geometries(count, num_lods, num_indices)), "Frame 0 is too large or has a wrong matrix");
     }
     Viewer::new(&Drawing::default(), &mut &geometries(900, 64, 1_000_000)[..]).unwrap();
 }

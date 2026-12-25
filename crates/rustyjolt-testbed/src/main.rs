@@ -215,8 +215,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let drawing = Drawing::default();
     let screen: Box<dyn Screen> = match arguments[..] {
         ["view", path] => {
-            let viewer = File::open(path).and_then(|file| Viewer::new(&drawing, &mut BufReader::new(file)));
-            Box::new(viewer.map_err(|error| {
+            let file = File::open(path).map_err(|error| format!("{path}: {error}"))?;
+            Box::new(Viewer::new(&drawing, &mut BufReader::new(file)).map_err(|error| {
                 format!(
                     "{path}: {error}. A file of the other precision cannot be read, see `--features double-precision`"
                 )
