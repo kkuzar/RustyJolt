@@ -61,6 +61,11 @@ impl Drag {
         Ok(handle.map(|handle| Self { body_id, fraction, handle }))
     }
 
+    /// If the sample destroyed the body. An update with the constraint would panic.
+    pub(crate) fn is_lost(&self, runner: &Runner) -> bool {
+        runner.context().system.get_body_lock_interface().read(self.body_id).is_none()
+    }
+
     /// Pulls the body to where the camera points.
     pub(crate) fn update(&self, runner: &Runner, delta_time: f32) {
         let (bodies, camera) = (runner.context().body_interface(), runner.world_camera());

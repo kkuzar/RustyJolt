@@ -366,7 +366,8 @@ fn playback() {
         for (i, state) in states.iter().enumerate().skip(1) {
             assert!(frame(&mut menu) == *state, "{name} {i}");
         }
-        assert!(!menu.has("Not deterministic") || name == "ChangeShapeTest");
+        // The error above is gone, because the frames after it were right
+        assert!(!menu.has("Not deterministic"), "{name}");
 
         // Then the sample goes on
         menu.press(&[KeyP]);
@@ -413,7 +414,8 @@ fn run_all() {
     let last = CATEGORIES.last().unwrap().samples.last().unwrap();
     menu.testbed.start(last);
     menu.press(&[KeyCode::KeyN]);
-    assert!(menu.has("Test run complete!") && menu.has(last.title) && !menu.has("Next test in"));
+    let complete = format!("Test run complete! With errors: {}", last.class);
+    assert!(menu.has(&complete) && menu.has(last.title) && !menu.has("Next test in"));
     // Now the first one comes after the last one
     menu.press(&[KeyCode::KeyN]);
     assert!(menu.has(CATEGORIES[0].samples[0].title) && !menu.has("Next test in"));
@@ -452,6 +454,107 @@ fn contact_listener() {
         }
         assert!(menu.state() == with.0, "{name}");
         assert!(!menu.has("A contact") && !menu.has("Not deterministic") && !menu.has("wrong order"), "{name}");
+    }
+}
+
+/// The slider follows the state of a recorded frame.
+#[test]
+fn gravity_of_an_old_state() {
+    use KeyCode::*;
+    const NAME: &str = "Gravity (m/s^2)";
+    let mut menu = Menu::new("HelloWorld");
+    menu.click("Physics Settings");
+    menu.click("Record State For Playback");
+    let value = |menu: &mut Menu| {
+        let pos = menu.number(NAME);
+        menu.texts().into_iter().find(|text| text.1 == pos).unwrap().0
+    };
+    let start = value(&mut menu);
+    menu.press(&[KeyO]);
+    menu.enter(NAME, "5");
+    menu.press(&[KeyO]);
+    assert_eq!(value(&mut menu), "5");
+    menu.press(&[Comma]);
+    menu.testbed.frame();
+    assert!(start.starts_with("9.8") && value(&mut menu) == start, "{start}");
+}
+
+/// A shot with a linear cast is body 1 of the check, although the other body is older.
+#[test]
+fn contact_listener_and_linear_cast() {
+    let mut menu = Menu::new("HelloWorld");
+    menu.click("Physics Settings");
+    menu.click("Install Contact Listener");
+    menu.click("Shoot Object");
+    menu.enter("Initial Velocity", "200");
+    menu.click("Discrete");
+    menu.click("LinearCast");
+    let runner = &mut menu.testbed.scene.as_mut().unwrap().runner;
+    let (pos, forward) = (RVec3::new(-10.0, 2.0, 0.0), Vec3::axis_x());
+    (runner.camera.pos, runner.camera.forward) = (pos, forward);
+    menu.press(&[KeyCode::KeyB]);
+    for _ in 0..10 {
+        menu.press(&[KeyCode::KeyO]);
+        assert!(!menu.has("wrong order"));
+    }
+    // It hit the sphere
+    let context = menu.testbed.scene.as_ref().unwrap().runner.context();
+    let sphere = context.system.get_bodies()[1];
+    assert!(context.body_interface().get_position(sphere).get_x() > 1.0);
+}
+
+/// The sample destroys the sphere and the cloth after 2.5 s, while the user drags one of them.
+#[test]
+fn drag_of_a_destroyed_body() {
+    let mut menu = Menu::new("SoftBodyContactListenerTest");
+    for (height, num_constraints) in [(7.0, 1), (5.0, 0)] {
+        menu.testbed.restart();
+        let camera = &mut menu.testbed.scene.as_mut().unwrap().runner.camera;
+        // To the sphere, or down to the middle of the cloth
+        (camera.pos, camera.forward) = if height == 7.0 {
+            (RVec3::new(-10.0, 7.0, 0.0), Vec3::axis_x())
+        } else {
+            (RVec3::new(0.0, 3.0, 0.0), Vec3::new(0.05, 1.0, 0.0).normalized())
+        };
+        menu.testbed.key(KeyCode::Space, true, false, false);
+        let count = |menu: &Menu| {
+            let system = menu.testbed.scene.as_ref().unwrap().runner.context().system.clone();
+            (menu.bodies(), system.get_constraints().len())
+        };
+        menu.testbed.step();
+        assert_eq!(count(&menu), (3 + num_constraints, num_constraints));
+        // Then the camera sees nothing that it could drag next
+        menu.testbed.scene.as_mut().unwrap().runner.camera.forward = Vec3::new(-1.0, 0.1, 0.0).normalized();
+        for _ in 0..140 {
+            menu.testbed.step();
+        }
+        assert_eq!(count(&menu), (3 + num_constraints, num_constraints));
+        for _ in 0..20 {
+            menu.testbed.step();
+        }
+        assert_eq!(count(&menu), (3, 0));
+        menu.testbed.release_keys();
+        menu.testbed.step();
+    }
+}
+
+/// The threads of `MultithreadedTest` destroy bodies during the update.
+#[test]
+fn no_drag_with_threads() {
+    for (name, is_dragged) in [("HelloWorld", true), ("MultithreadedTest", false)] {
+        let mut menu = Menu::new(name);
+        menu.click("Shoot Object");
+        menu.enter("Initial Velocity", "0");
+        let camera = &mut menu.testbed.scene.as_mut().unwrap().runner.camera;
+        (camera.pos, camera.forward) = (RVec3::new(0.0, 50.0, 0.0), Vec3::axis_x());
+        menu.press(&[KeyCode::KeyB]);
+        menu.testbed.scene.as_mut().unwrap().runner.camera.pos -= 5.0 * Vec3::axis_x();
+        let system = menu.testbed.scene.as_ref().unwrap().runner.context().system.clone();
+        let is_high = |id| system.get_body_interface().get_position(id).get_y() > 45.0;
+        menu.testbed.key(KeyCode::Space, true, false, false);
+        menu.testbed.step();
+        // The shot, and the anchor that holds it
+        assert_eq!(system.get_bodies().into_iter().filter(|id| is_high(*id)).count(), 1 + usize::from(is_dragged));
     }
 }
 
