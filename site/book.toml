@@ -1,0 +1,24 @@
+# RustyJolt (https://github.com/kkuzar/RustyJolt)
+# SPDX-FileCopyrightText: 2026 kuzar
+# SPDX-License-Identifier: MIT
+
+# The guide. `build.sh` copies this file, SUMMARY.md and the pages into target/site-book.
+[book]
+title = "RustyJolt guide"
+language = "en"
+src = "src"
+
+[build]
+create-missing = false # A page of SUMMARY.md that does not exist is an error
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/kkuzar/RustyJolt"
+input-404 = "" # GitHub Pages does not use the 404 page of a subfolder
+
+[output.html.print]
+enable = false
+
+[output.html.playground]
+runnable = false # play.rust-lang.org does not have RustyJolt
