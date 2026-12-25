@@ -135,6 +135,7 @@ A `Shape` does not change, and many bodies can use one. Lengths are in m, and a 
 
 - A direction has the length of the ray: there are no hits after its end. The fraction is 0 at the origin and 1 at the end.
 - The hits are sorted: the closest or deepest first, and equal ones by the ID and the sub shape. So they are equal with each number of threads.
+- As in Jolt, `cast_ray` and `cast_shape` can miss the closest hit and give one a bit farther away, about once in 20000 random scenes. The functions with `_all` find it.
 - Queries find sensors too. Give sensors their own object layer, and leave it out with a `QueryFilter`.
 - `QueryFilter` selects object layers, and bodies to ignore. An ignored body can already be destroyed.
 - A ray hits both sides of a triangle, and the normal is always that of the front. `cast_shape` and `collide_shape` hit only its front.
@@ -200,13 +201,14 @@ let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntrie
 - `FaceConstraints` makes the edges from the faces. Without it a body has only the `edges` and `volumes` that you give, for example a rope. `SoftBodySharedSettings.cube` is jelly.
 - Many bodies can share the settings: to make them is slow, because it sorts the constraints for several threads.
 - A vertex with a mass of 0 is pinned. It moves only with its velocity, and goes through other bodies. For a long cloth with pinned vertices use a long range attachment, or it stretches. It needs faces: `edges` do not count for it, so a rope cannot have it.
-- Only a closed body can have a pressure, as a balloon. The front of its faces must be outside.
+- Only a closed body can have a pressure, as a balloon. The front of its faces must be outside. "Closed" is checked only by the sum of the normals of all faces. When the pressure is too high for the mass, make a very light balloon heavier.
 - `vertex_radius` keeps the vertices away from other bodies, so that a cloth is not in them when you draw it.
 - `add_body`, `remove_body`, `destroy_body`, `body_state`, `set_position_and_rotation`, `add_force` and queries work as for other bodies. `active_soft_bodies` has the ones that move, and `active_bodies` does not.
 - The vertices give the velocity of the body. So `set_velocity` and `add_impulse` only wake it up: use `set_soft_body_vertices`.
 - Soft bodies do not collide with each other, and there are no contact events for them and no calls of the contact listener.
 - `state_hash` has the positions and velocities of the vertices, but not their masses and not the pressure.
-- As in Jolt, a soft body can break: a vertex goes very far away, or its numbers become NaN. The release build does not stop this. In random scenes with normal values and rigid bodies that hit the cloth, NaN came about once in 10000 scenes, mostly with `BendType.dihedral`. It is about 70 times more often with a `delta_time` up to 1 s, so use steps of 1/60 s, and more often with velocities of 1e5 m/s or a new mass or pressure while it moves. When it matters, look at the position in `body_state`, and destroy the body when it is NaN or far away.
+- As in Jolt, a soft body can break: a vertex goes very far away, or its numbers become NaN. The release build does not stop this. In random scenes with normal values and rigid bodies that hit the cloth, a vertex was more than 1 km away in about 1 of 240 scenes. NaN came in about 1 of 10000, mostly with `BendType.dihedral`. It is about 70 times more often with a `delta_time` up to 1 s, so use steps of 1/60 s, and more often with velocities of 1e5 m/s or a new mass or pressure while it moves.
+- NaN does not stay in the soft body. In about 1 of 4 scenes with NaN, a rigid body that touched it had NaN too, and sometimes a character. Such a body can also disturb collisions and queries of others. When it matters, look at the position and velocity in `body_state` after each step. Destroy the soft body when it is NaN or far away, and each body and character that has NaN.
 - Skinned vertices, rods and own bend constraints are not possible yet.
 
 ## Events
@@ -228,6 +230,8 @@ let vertices = try world.softBodyVertices(id: cloth) // or `softBodyVertexEntrie
 - When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 2 is farther from the axis or the path than about 80 times the size of body 1.
 - Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next collision step starts from 0 again.
 - These two checks run before each collision step for each enabled constraint with a body that is awake. With an enabled constraint, a step in which all bodies sleep is a full step, as with a step listener in Jolt. So when you change the time of the step while they sleep, the first step after that can be a little different from Jolt without a listener.
+- A joint between two bodies with different locked moves can be soft. More `num_velocity_steps` make it stiffer.
+- `PathRotation.followsPath` does not turn body 2 around an axis that both bodies lock.
 - To lock a door, use `set_limits` with 0 and 0.
 - With debug assertions, the engine can panic when a cone or swing-twist constraint is turned by exactly 180°, except for an error of about 1e-21, as in Jolt. A release build has no problem with it.
 
@@ -256,7 +260,8 @@ What `add_constraint` refuses, and why:
 `add_vehicle` makes a vehicle of a dynamic body: a car or a motorcycle with `VehicleDrive::Wheels`, or a tank with `VehicleDrive::Tracks`. It returns the ID of a constraint, so `remove_constraint`, `set_constraint_enabled` and the rules for the bodies are as above.
 
 - In the space of the body, forward is +Z, up is +Y, **left is +X and right is -X**: this is for `left_wheel`, `left_right_split`, the tracks and `DriverInput.right`. The wheels are not bodies: `vehicle_state` tells where to draw them.
-- `WheelTest::Ray` and `Sphere` need gravity along -Y. No wheel test looks at collision groups, or finds soft bodies: the wheels stand on the ground below a cloth, and only the chassis touches it.
+- `WheelTest::Ray` and `Sphere` need gravity along -Y. No wheel test looks at collision groups.
+- Different from Jolt: wheels ignore soft bodies. They stand on the ground below a cloth, and only the chassis touches it.
 - `set_driver_input` stays until the next call, and a change of it wakes the body up. `set_gear` is for a manual gear box.
 - The chassis must be a real one: `add_vehicle` refuses it when a wheel is farther away than about 20 times its size, or its mass is less than 1 g, because `f32` is not sufficient. For example, a motorcycle whose only shape is a frame of 6 x 10 cm. It also refuses a body that cannot turn on any axis, such as that of a character. Give the chassis its `mass`, and lower its center with `Shape.offsetCenterOfMass`, so that it does not roll over.
 - A motorcycle is a vehicle with two wheels and `lean`. The damping of the lean, multiplied by the time of a collision step, must be less than about 0.8 times the inertia of the body around Z, else the motorcycle spins. The default of Jolt, 1000, needs 21 kg m² with 1/60 s: for a box of 300 kg, 50 cm wide and 60 cm high, use 700 or less.
