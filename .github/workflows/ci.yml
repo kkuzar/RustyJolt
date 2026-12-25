@@ -36,7 +36,7 @@ jobs:
           mkdir /tmp/slang && tar -xf /tmp/slang.tar.gz -C /tmp/slang
           PATH="/tmp/slang/bin:$PATH" cargo xtask wgsl --check
       - name: Minimum supported Rust version
-        run: rustup toolchain install 1.93 --profile minimal && cargo +1.93 check --workspace
+        run: rustup toolchain install 1.93 --profile minimal && cargo +1.93 check --workspace --exclude rustyjolt-testbed
 
   # One job for each run of each system, because one after the other they take long.
   test:

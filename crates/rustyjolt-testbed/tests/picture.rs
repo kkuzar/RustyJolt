@@ -8,54 +8,24 @@
 
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+mod common;
+
+use common::{SIZE, new_picture, read};
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_debug::{CastShadow, CullMode, DebugRenderer, DrawMode, Geometry, GeometryRef, Triangle};
 use rustyjolt_geometry::AABox;
 use rustyjolt_math::{Color, RMat44, RVec3, Vec3, tan};
 use rustyjolt_physics::*;
 use rustyjolt_samples::{CameraState, Keyboard, Runner};
-use rustyjolt_testbed::{BACKGROUND, Drawing, Picture, Scene, find_scene, turn};
-use wgpu::*;
-
-// A row has a multiple of 256 bytes, as a copy needs
-const SIZE: Extent3d = Extent3d { width: 1280, height: 720, depth_or_array_layers: 1 };
-
-fn new_picture() -> Picture {
-    let adapter = pollster::block_on(Instance::default().request_adapter(&RequestAdapterOptions::default())).unwrap();
-    println!("{:?}", adapter.get_info());
-    Picture::new(&adapter, TextureFormat::Rgba8Unorm).unwrap()
-}
+use rustyjolt_testbed::{BACKGROUND, DrawOptions, Drawing, Picture, Scene, find_scene, turn};
 
 fn open(name: &str, pool: &JobSystemThreadPool) -> Scene {
-    Scene::new(find_scene(name).unwrap(), pool.job_system()).unwrap_or_else(|error| panic!("{error}"))
+    Scene::new(find_scene(name).unwrap().create().unwrap(), pool.job_system(), &DrawOptions::default())
+        .unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// Draws into a texture and reads it.
-fn read(picture: &mut Picture, draw: impl FnOnce(&mut Picture, &Texture)) -> Vec<u8> {
-    let texture = picture.device.create_texture(&TextureDescriptor {
-        label: None,
-        size: SIZE,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8Unorm,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    draw(picture, &texture);
-    let buffer = picture.device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: u64::from(4 * SIZE.width * SIZE.height),
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let layout = TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * SIZE.width), rows_per_image: None };
-    let mut encoder = picture.device.create_command_encoder(&CommandEncoderDescriptor::default());
-    encoder.copy_texture_to_buffer(texture.as_image_copy(), TexelCopyBufferInfo { buffer: &buffer, layout }, SIZE);
-    picture.queue.submit([encoder.finish()]);
-    buffer.map_async(MapMode::Read, .., Result::unwrap);
-    picture.device.poll(PollType::wait_indefinitely()).unwrap();
-    buffer.get_mapped_range(..).unwrap().to_vec()
+fn step(scene: &mut Scene) -> EPhysicsUpdateError {
+    scene.step(Keyboard::default(), &DrawOptions::default())
 }
 
 fn draw(picture: &mut Picture, scene: &Scene) -> Vec<u8> {
@@ -168,7 +138,7 @@ fn run(name: &str, max_edge: usize) -> [Vec<usize>; 3] {
 
     let mut pixels = Vec::new();
     for i in 0..60 {
-        assert_eq!(drawn.step(), EPhysicsUpdateError::NONE);
+        assert_eq!(step(&mut drawn), EPhysicsUpdateError::NONE);
         pixels = draw(&mut picture, &drawn);
         // The picture shows the world before the last step
         if i < 59 {
@@ -269,7 +239,7 @@ fn lines_of_a_sample() {
     let camera = &mut scene.runner.camera;
     (camera.pos, camera.forward) = (RVec3::new(0.0, 25.0, 80.0), -Vec3::axis_z());
     let scale = 0.5 * SIZE.height as f32 / tan(0.5 * camera.fov_y);
-    assert_eq!(scene.step(), EPhysicsUpdateError::NONE);
+    assert_eq!(step(&mut scene), EPhysicsUpdateError::NONE);
     let pixels = drawn_pixels(&draw(&mut new_picture(), &scene));
     for z in [-20.0, 20.0] {
         let [x, y] = [-54.5, 5.0].map(|offset| scale * offset / (80.0 - z));
@@ -292,7 +262,7 @@ fn axes() {
         assert!(
             green.len() > 40 && green.iter().all(|(x, y, _)| (x - 640.0).abs() < 12.0 && (280.0..362.0).contains(y))
         );
-        assert_eq!(scene.step(), EPhysicsUpdateError::NONE);
+        assert_eq!(step(&mut scene), EPhysicsUpdateError::NONE);
     }
 }
 
