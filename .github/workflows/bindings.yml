@@ -3,10 +3,10 @@ name: Bindings
 # Only for a change of the engine or of the interface.
 on:
   pull_request:
-    paths: [crates/**, '!crates/rustyjolt-samples/**', '!crates/rustyjolt-perf/**', '!crates/rustyjolt-testkit/**', Cargo.*, rust-toolchain.toml, .github/workflows/bindings.yml]
+    paths: [crates/**, '!crates/rustyjolt-samples/**', '!crates/rustyjolt-perf/**', '!crates/rustyjolt-testkit/**', '!crates/rustyjolt-testbed/**', '!crates/rustyjolt-compute-wgpu/**', Cargo.*, rust-toolchain.toml, .github/workflows/bindings.yml]
   push:
     branches: [master]
-    paths: [crates/**, '!crates/rustyjolt-samples/**', '!crates/rustyjolt-perf/**', '!crates/rustyjolt-testkit/**', Cargo.*, rust-toolchain.toml, .github/workflows/bindings.yml]
+    paths: [crates/**, '!crates/rustyjolt-samples/**', '!crates/rustyjolt-perf/**', '!crates/rustyjolt-testkit/**', '!crates/rustyjolt-testbed/**', '!crates/rustyjolt-compute-wgpu/**', Cargo.*, rust-toolchain.toml, .github/workflows/bindings.yml]
   workflow_dispatch:
 
 permissions:
