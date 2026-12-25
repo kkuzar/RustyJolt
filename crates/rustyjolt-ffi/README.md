@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, `Shape` with a sphere, a box and a capsule, arrays of bodies, events, a contact listener and `state_hash`. Constraints, queries, characters and vehicles are not there yet.
+It has `World` with bodies, all shapes except compounds that can change, the 12 constraints, arrays of bodies, events, a contact listener, queries and `state_hash`. Characters and vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -11,7 +11,7 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 
 ## Rules
 
-- Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, `tests/world.rs` the second.
+- Every function returns a `Result`. Wrong input gives an error and changes nothing. `cargo xtask ffi` checks the first part, the tests of the crate the second.
 - All threads can use a `World` at the same time. While a step runs, all calls wait, except `gravity`, `set_gravity`, `take_events` and `set_contact_listener`.
 - An ID of a destroyed body or of another world gives the error `NoSuchBody`. After 256 bodies had the same place, an old ID can name a new body.
 - Do not save IDs and do not compare them between runs: they contain the number of the world, so the same body has another ID in the next world or run. `state_hash` does not depend on it.
@@ -24,10 +24,20 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Friction, restitution, gravity factor | 10 |
 | Radius, half extent | 1e-4 to 1e5 m |
 | Mass of a dynamic body | 1e9 kg |
-| Length of a dynamic rod | about 1000 times its thickness |
+| Length of a dynamic rod | about 1000 times its thickness, about 250 times for a hull or a compound, or about 75 times if it is not along X, Y or Z of its shape |
+| Corner of a mesh or hull, height, position of a part, offset | 1e5 m on each axis |
+| Bounds of a shape | 2e5 m from its center of mass |
+| Scale | 1e-3 to 1e3, also negative |
+| Shapes in shapes | 100 levels, and 65536 parts in total |
+| Direction of a ray or cast | 1e6 m on each axis |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
+| Constraint: limits, targets, points of a path | 1e4 m, a path 1e3 m |
+| Constraint: `stiffness`, `damping` of a spring | 0, or 0.01 to 1e3 (frequency) or 1e12 (the other modes) |
+| Constraint: ratio of a gear or a rack, of a pulley | 1e-3 to 1e3, 0.01 to 100 |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
+
+In a debug build the engine also asserts that the moments of inertia of a new body are exact. For a very small, large or thin hull, or such a shape in another shape, this can fail, about once in 100000 extreme random bodies. Then `create_body` panics. A step can panic too, as in Jolt: for a cone or swing-twist constraint that is almost exactly 180° from its start, and for a velocity whose square is infinite. A panic is an error in Swift. A release build has no such checks, and goes on without NaN.
 
 A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a higher velocity.
 
@@ -36,6 +46,7 @@ A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a
 | Error | When |
 |---|---|
 | `NoSuchBody` | The ID is of a destroyed body or of another world |
+| `NoSuchConstraint` | The constraint was removed, or the ID is of another world or of a body |
 | `InvalidArgument` | A number is over its limit, an array has a wrong length, or the body is not in the right state |
 | `TooManyBodies` | `max_bodies` is reached, or the broad phase is full |
 | `StepIncomplete` | The step is done, but `max_body_pairs` or `max_contact_constraints` was too low |
@@ -55,9 +66,59 @@ For many bodies use one call with an array, not one call for each body. An array
 | `set_velocities` | ID, linear velocity, angular velocity | 32 |
 | `add_forces` | ID, force | 20 |
 
-`create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
+`create_and_add_bodies` takes a list of settings. If one entry is wrong, no body changes. Only after a panic in the engine, which would be a bug, the first bodies of the list can stay. But an array is not one change for a step that runs in another thread at the same time: the step can see the first bodies changed and the others not.
 
-In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays.
+In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it reads and writes these arrays, and those of shapes and rays.
+
+## Shapes
+
+A `Shape` does not change, and many bodies can use one. Lengths are in m, and a dynamic body has 1000 kg/m³.
+
+| Function | Shape |
+|---|---|
+| `sphere`, `box`, `capsule`, `cylinder`, `tapered_capsule`, `tapered_cylinder` | Capsules and cylinders are along Y |
+| `convex_hull` | Around points. Fast, also for dynamic bodies |
+| `mesh`, `height_field`, `plane` | For the ground: static and kinematic bodies, no sensors |
+| `triangle` | Not for dynamic bodies |
+| `compound` | Several shapes in one |
+| `scaled`, `moved`, `offset_center_of_mass` | Another shape with a change |
+
+| Array | One entry | Bytes |
+|---|---|---|
+| `convex_hull`: `points`, `mesh`: `vertices` | X, Y, Z | 12 |
+| `mesh`: `indices` | 3 `u32`, counter clockwise when you look at the front | 12 |
+| `height_field`: `samples` | Height, or the largest finite `f32` for a hole. Row by row: X goes first | 4 |
+
+- Meshes, height fields and planes cannot collide with each other, so they cannot be dynamic or sensors. For a dynamic body use a compound of convex shapes, and for a sensor a box or such a compound.
+- A mesh or a height field in a compound makes the whole compound only for the ground.
+- `save` gives the bytes of a shape, and `load` makes the shape again. This is faster than to build a large mesh or hull. Damaged bytes give an error, but `load` is no protection against bytes that somebody made on purpose. Do not load shapes from people that you do not trust.
+- There are no materials, no density and no shapes of your own yet, and a compound cannot change.
+
+## Queries
+
+| Function | Result |
+|---|---|
+| `cast_ray`, `cast_ray_all` | The first hit or all hits of a ray |
+| `cast_rays` | The first hits of many rays, as an array |
+| `cast_shape`, `cast_shape_all` | The first hit or all hits of a shape that moves along a line |
+| `collide_shape` | What touches a shape, or is near it |
+| `collide_point` | What contains a point |
+
+| Array | One entry | Bytes |
+|---|---|---|
+| `cast_rays` (argument) | Origin (as a position), direction | 24 or 36 |
+| `cast_rays` (result) | ID, sub shape (`u32`), fraction, normal. All 0 without a hit | 28 |
+
+- A direction has the length of the ray: there are no hits after its end. The fraction is 0 at the origin and 1 at the end.
+- The hits are sorted: the closest or deepest first, and equal ones by the ID and the sub shape. So they are equal with each number of threads.
+- Queries find sensors too. Give sensors their own object layer, and leave it out with a `QueryFilter`.
+- `QueryFilter` selects object layers, and bodies to ignore. An ignored body can already be destroyed.
+- A ray hits both sides of a triangle, and the normal is always that of the front. `cast_shape` and `collide_shape` hit only its front.
+- A cast that starts in a contact and moves out of it does not hit that body.
+- The shape of a query cannot have a mesh, a height field or a plane.
+- The numbers have single precision, so a ray of 1e6 m is exact to about 0.1 m.
+- When a step starts in another thread during a query, the query can find some bodies at their old place and others at the new one. This is also true for the rays of one `cast_rays`.
+- Bodies are found after `add_body`, also before the first step. After you add many bodies, call `optimize_broad_phase` once: then queries are faster.
 
 ## Events
 
@@ -66,6 +127,36 @@ In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it re
 - Call it after each step: the next step drops the events of the last one.
 - It does not wait for a step in another thread, and then gives only a part of its events.
 - An event can name a body that does not exist any more.
+
+## Constraints
+
+`add_constraint` joins two bodies, or a body and the world, and returns an ID. The world never uses the ID again. A `ConstraintFrame` is where a constraint holds a body: a point, an axis and a normal, all in the world, or relative to the center of mass with `is_local`. In Swift, the axis that turns or slides is `axis`.
+
+- As in Jolt, a change of a constraint does not wake the bodies up. Call `activate_body` after you add or remove one, or start a motor.
+- While a constraint uses a body, `destroy_body` gives an error, and while it is also enabled, `remove_body`. Remove or disable the constraint first. The bodies of the hinges of a gear also count.
+- Two connected bodies still collide with each other. Put them in layers that do not.
+- To break a constraint, read `constraint_state` after a step: the impulse divided by the time of the step is the force.
+- When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then pauses: it does nothing until they are closer, and `is_paused` of its state is true. A body with a size of 10 cm can be about 40 km away, and all others at most 100 km, also along an axis on which the constraint is free. For a pulley, the length of the rope counts, divided by a ratio below 1. A slider or a path also pauses when body 2 is farther from the axis or the path than about 80 times the size of body 1.
+- Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next collision step starts from 0 again.
+- These two checks run before each collision step for each enabled constraint with a body that is awake. With an enabled constraint, a step in which all bodies sleep is a full step, as with a step listener in Jolt. So when you change the time of the step while they sleep, the first step after that can be a little different from Jolt without a listener.
+- To lock a door, use `set_limits` with 0 and 0.
+
+What `add_constraint` refuses, and why:
+
+| What | Why |
+|---|---|
+| A point that is too far from a small body, for example more than about 6 m from a box of 10 cm | The solver inverts a matrix, and with `f32` its result would have a wrong sign: the bodies explode. Use a distance constraint, which has no limit |
+| A very thin rod, longer than about 70 times its thickness, in a fixed, slider or path constraint, or a six-DOF constraint without a free rotation: for example an arrow of 0.8 m and 6 mm | The same. Give it a thicker shape |
+| A dynamic box smaller than about 1 cm as body 1 of a slider or a path | The precision of `f32` is not sufficient when the points move apart. Exchange the bodies |
+| A dynamic body with an extremely small inertia, less than about 3e-12 kg m²: for example a needle of 3 mm and 1 mm | A product becomes infinite |
+| A ratio of a pulley that is not from 0.01 to 100 | Several pulleys make the error of a position larger by this ratio, until it is NaN |
+| `is_local` without the second frame or point | The first one is relative to body 1, so it is wrong for body 2 |
+| A force of a motor that cannot be 0 | It would push also when it is at its target |
+| Two perpendicular axes of a hinge | The direction in which they come together is not defined |
+| Limits of a hinge or slider without 0, and at the creation both 0 without a spring | The position at the start is 0. Use a fixed constraint for the second, or `set_limits` later |
+| A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |
+| A kinematic body in a pulley, and a body that is not dynamic in a gear | The engine does not support them. A static body is allowed in a pulley |
+| A hinge of a gear whose body 1 is dynamic | The result would depend on the number of threads. Leave `constraint1` and `constraint2` out: then the teeth can drift |
 
 ## Contact listener
 

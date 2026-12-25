@@ -26,13 +26,15 @@ pub(crate) const MAX_MASS: f32 = 1.0e9;
 /// solver gets a negative mass.
 pub(crate) const MAX_INERTIA_RATIO: f32 = 2.0e6;
 /// For radii and half extents (m).
-const SIZES: RangeInclusive<f32> = 1.0e-4..=1.0e5;
+pub(crate) const SIZES: RangeInclusive<f32> = 1.0e-4..=1.0e5;
 
 /// What went wrong.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
 pub enum JoltError {
     /// No body has this ID: it was destroyed, or it is from another world.
     NoSuchBody,
+    /// No constraint has this ID: it was removed, or it is from another world.
+    NoSuchConstraint,
     /// A value is not allowed, or the function is not allowed for this body now.
     InvalidArgument {
         /// Which one.
@@ -102,12 +104,19 @@ pub(crate) fn check(is_valid: bool, text: &str) -> Result<()> {
 
 /// NaN is not in a range.
 pub(crate) fn check_range(value: f32, range: RangeInclusive<f32>, name: &str) -> Result<f32> {
-    check(range.contains(&value), &format!("{name} is not from {:e} to {:e}", range.start(), range.end()))?;
-    Ok(value)
+    if range.contains(&value) {
+        Ok(value)
+    } else {
+        Err(invalid(format!("{name} is not from {:e} to {:e}", range.start(), range.end())))
+    }
 }
 
 fn check_max(values: &[f64], max: f64, name: &str) -> Result<()> {
-    check(values.iter().all(|v| v.abs() <= max), &format!("{name}: a number is not finite or above {max:e}"))
+    if values.iter().all(|v| v.abs() <= max) {
+        Ok(())
+    } else {
+        Err(invalid(format!("{name}: a number is not finite or above {max:e}")))
+    }
 }
 
 /// A vector.
