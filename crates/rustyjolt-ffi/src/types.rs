@@ -5,7 +5,9 @@
 //! What crosses the border, and the checks of it.
 
 use rustyjolt::math;
-use rustyjolt::physics::{BoxShape, CapsuleShape, CreateBodyError, EMotionType, ShapeError, SphereShape};
+use rustyjolt::physics::{
+    self as jolt, BoxShape, CapsuleShape, CreateBodyError, EMotionType, GroupFilterTable, ShapeError, SphereShape,
+};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
@@ -247,6 +249,58 @@ pub struct WorldSettings {
     pub persisted_events: bool,
 }
 
+/// Which sub groups of a [`CollisionGroup`] do not collide. It never changes, and all worlds can share it.
+#[derive(uniffi::Object)]
+pub struct GroupFilter {
+    table: Arc<GroupFilterTable>,
+    num_sub_groups: u32,
+}
+
+/// Two different sub groups.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+#[allow(missing_docs)]
+pub struct SubGroupPair {
+    pub sub_group1: u32,
+    pub sub_group2: u32,
+}
+
+#[uniffi::export]
+impl GroupFilter {
+    /// For the sub groups from 0 to `num_sub_groups` - 1, from 1 to 4096 of them. All collide, but not these pairs, and not
+    /// two bodies of one sub group.
+    #[uniffi::constructor(default(ignored_pairs = []))]
+    pub fn new(num_sub_groups: u32, ignored_pairs: Vec<SubGroupPair>) -> Result<Self> {
+        check((1..=4096).contains(&num_sub_groups), "num_sub_groups is not from 1 to 4096")?;
+        let mut table = GroupFilterTable::new(num_sub_groups);
+        for SubGroupPair { sub_group1, sub_group2 } in ignored_pairs {
+            check(sub_group1.max(sub_group2) < num_sub_groups, "a sub group of a pair does not exist")?;
+            check(sub_group1 != sub_group2, "the sub groups of a pair are equal")?;
+            table.disable_collision(sub_group1, sub_group2);
+        }
+        Ok(Self { table: Arc::new(table), num_sub_groups })
+    }
+}
+
+/// Lets bodies ignore each other, for example those that a constraint connects. Bodies of different groups collide.
+#[derive(Clone, uniffi::Record)]
+pub struct CollisionGroup {
+    /// The same object for all bodies of the group: with different ones they never collide.
+    pub filter: Arc<GroupFilter>,
+    /// For example a number for each door.
+    pub group: u32,
+    /// Its number in the filter.
+    #[uniffi(default = 0)]
+    pub sub_group: u32,
+}
+
+impl CollisionGroup {
+    pub(crate) fn checked(self) -> Result<jolt::CollisionGroup> {
+        check(self.sub_group < self.filter.num_sub_groups, "the sub group does not exist")?;
+        let group_filter = Some(self.filter.table.clone() as _);
+        Ok(jolt::CollisionGroup { group_filter, group_id: self.group, sub_group_id: self.sub_group })
+    }
+}
+
 /// The arguments of [`World::create_body`].
 #[derive(Clone, uniffi::Record)]
 pub struct BodySettings {
@@ -287,6 +341,9 @@ pub struct BodySettings {
     /// A value of the user.
     #[uniffi(default = 0)]
     pub user_data: u64,
+    /// Without it, only the object layers decide with which bodies it collides.
+    #[uniffi(default)]
+    pub collision_group: Option<CollisionGroup>,
 }
 
 /// A copy of what a body is doing.

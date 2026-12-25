@@ -118,6 +118,9 @@ impl World {
         body.is_sensor = settings.is_sensor;
         body.allow_sleeping = settings.allow_sleeping;
         body.user_data = settings.user_data;
+        if let Some(group) = settings.collision_group {
+            body.collision_group = group.checked()?;
+        }
         if settings.motion_type == MotionType::Dynamic {
             let MassProperties { mass, inertia } = body.get_mass_properties()?;
             check_range(mass, 0.0..=MAX_MASS, "the mass")?;

@@ -77,7 +77,7 @@ In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it re
 
 - As in Jolt, a change of a constraint does not wake the bodies up. Call `activate_body` after you add or remove one, or start a motor.
 - While a constraint uses a body, `destroy_body` gives an error, and while it is also enabled, `remove_body`. Remove or disable the constraint first. The bodies of the hinges of a gear also count.
-- Two connected bodies still collide with each other. Put them in layers that do not.
+- Two connected bodies still collide with each other. Give both the same `CollisionGroup` in their `BodySettings`: one `GroupFilter` object, one number for the group and one sub group. For a chain, give each link its own sub group, and the filter the pairs that ignore each other. Two groups collide.
 - To break a constraint, read `constraint_state` after a step: the impulse divided by the time of the step is the force.
 - When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then does nothing until they are closer: a body with a size of 10 cm can be about 40 km away, and all others at most 100 km. The same happens for a slider when body 1 is so small and so far away that its precision is not sufficient. Let the larger body be body 1.
 - Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next step starts from 0 again.

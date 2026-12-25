@@ -40,8 +40,12 @@ fn world(num_threads: u32) -> World {
 
 /// A body that is not in the world.
 fn create(world: &World, shape: Shape, motion_type: MotionType, position: RVec3) -> u64 {
-    let settings = BodySettings {
-        shape: Arc::new(shape),
+    world.create_body(settings(Arc::new(shape), motion_type, position)).unwrap()
+}
+
+fn settings(shape: Arc<Shape>, motion_type: MotionType, position: RVec3) -> BodySettings {
+    BodySettings {
+        shape,
         motion_type,
         object_layer: u16::from(motion_type != MotionType::Static),
         position,
@@ -54,8 +58,8 @@ fn create(world: &World, shape: Shape, motion_type: MotionType, position: RVec3)
         is_sensor: false,
         allow_sleeping: true,
         user_data: 0,
-    };
-    world.create_body(settings).unwrap()
+        collision_group: None,
+    }
 }
 
 fn small_box() -> Shape {
@@ -274,6 +278,39 @@ fn states() {
     run(&world, 120);
     let state = state(5);
     assert!(is_near(state.value, 0.5), "{state:?}");
+}
+
+#[test]
+fn collision_groups() {
+    let pair = |sub_group1, sub_group2| SubGroupPair { sub_group1, sub_group2 };
+    assert!(GroupFilter::new(0, vec![]).is_err() && GroupFilter::new(5000, vec![]).is_err());
+    assert!(GroupFilter::new(3, vec![pair(0, 3)]).is_err() && GroupFilter::new(3, vec![pair(1, 1)]).is_err());
+    let filter = Arc::new(GroupFilter::new(3, vec![pair(2, 0)]).unwrap());
+    let other = Arc::new(GroupFilter::new(3, vec![]).unwrap());
+    let shape = Arc::new(small_box());
+
+    let world = world(1);
+    let body = |filter: &Arc<GroupFilter>, group, sub_group| {
+        let collision_group = Some(CollisionGroup { filter: filter.clone(), group, sub_group });
+        let settings = settings(shape.clone(), MotionType::Dynamic, point(0.0, 5.0, 0.0));
+        BodySettings { collision_group, ..settings }
+    };
+    assert!(world.create_body(body(&filter, 1, 3)).is_err());
+    let collide = |a: BodySettings, b: BodySettings| {
+        let ids = world.create_and_add_bodies(vec![a, b], true).unwrap();
+        world.step(1.0 / 60.0, 1).unwrap();
+        for id in ids {
+            world.remove_body(id).unwrap();
+            world.destroy_body(id).unwrap();
+        }
+        let is_contact = |event: &Event| matches!(event, Event::ContactAdded { .. });
+        world.take_events().unwrap().iter().any(is_contact)
+    };
+    assert!(!collide(body(&filter, 1, 0), body(&filter, 1, 2)));
+    assert!(collide(body(&filter, 1, 0), body(&filter, 1, 1)));
+    assert!(!collide(body(&filter, 1, 1), body(&filter, 1, 1)));
+    assert!(collide(body(&filter, 1, 1), body(&filter, 2, 1)));
+    assert!(!collide(body(&filter, 1, 0), body(&other, 1, 1)));
 }
 
 #[test]
