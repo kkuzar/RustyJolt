@@ -93,6 +93,19 @@ impl View {
     }
 }
 
+/// Writes how long the parts of the first frame after the key T took.
+#[cfg(feature = "profile")]
+fn write_profile() {
+    let frame = rustyjolt_core::profiler::next_frame();
+    if !frame.threads.is_empty() {
+        rustyjolt_core::profiler::stop();
+        match std::fs::write("profile.json", frame.to_json()) {
+            Ok(()) => println!("wrote profile.json, open it with https://ui.perfetto.dev"),
+            Err(error) => eprintln!("profile.json: {error}"),
+        }
+    }
+}
+
 struct App {
     testbed: Testbed,
     view: Option<View>,
@@ -147,6 +160,8 @@ impl ApplicationHandler for App {
         if let Some(view) = &self.view {
             self.testbed.frame();
             view.window.request_redraw();
+            #[cfg(feature = "profile")]
+            write_profile();
         }
     }
 
@@ -180,6 +195,10 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
                 let is_down = event.state.is_pressed();
+                #[cfg(feature = "profile")]
+                if is_down && !is_for_menu && event.physical_key == PhysicalKey::Code(winit::keyboard::KeyCode::KeyT) {
+                    rustyjolt_core::profiler::start();
+                }
                 // A key that goes up is also for the sample if the menu takes it, or it would stay down
                 if let PhysicalKey::Code(key) = event.physical_key
                     && !(is_down && is_for_menu)

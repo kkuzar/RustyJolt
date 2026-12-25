@@ -31,6 +31,7 @@ pub(crate) fn apply_collision_constraints_and_update_velocities<P: Positions>(
     positions: &mut P,
     serial: &mut Serial,
 ) {
+    profile!("SoftBodyMotionProperties::ApplyCollisionConstraintsAndUpdateVelocities");
     let dt = context.sub_step_delta_time;
     let restitution_threshold = -2.0 * gravity.length() * dt;
     let vertex_radius = context.motion.vertex_radius;
@@ -139,6 +140,7 @@ pub(crate) fn update_soft_body_state(
     delta_time: f32,
     settings: &PhysicsSettings,
 ) -> (Vec3, ECanSleep) {
+    profile!("SoftBodyMotionProperties::UpdateSoftBodyState");
     let max_linear_velocity_sq = square(body.get_max_linear_velocity());
     let mut max_v_sq = 0.0;
     let (mut linear_velocity, mut angular_velocity) = (Vec3::zero(), Vec3::zero());
