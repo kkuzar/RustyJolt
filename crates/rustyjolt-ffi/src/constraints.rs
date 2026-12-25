@@ -56,7 +56,8 @@ struct Entry {
     listener: Arc<dyn PhysicsStepListener>,
 }
 
-/// Turns a constraint off before a collision step when the solver cannot calculate it, and on again.
+/// Turns a constraint off before a collision step when the solver cannot calculate it, and on again. With a listener, the
+/// engine also makes a full step when all bodies sleep.
 struct Check {
     id: jolt::ConstraintId,
     bodies: [BodyID; 2],
@@ -75,7 +76,7 @@ impl PhysicsStepListener for Check {
         }
         context.with_constraint(self.id, |constraint| {
             let bodies = [body1, body2];
-            let is_near = is_near(constraint, bodies, self.pulley) && has_good_axes(constraint, bodies);
+            let is_near = is_near(constraint, bodies, self.pulley);
             constraint.base_mut().enabled = is_near;
             if !is_near || !has_good_impulses(constraint, bodies) {
                 constraint.reset_warm_start();
@@ -428,8 +429,7 @@ pub struct MotorTargets {
 pub struct ConstraintState {
     /// What the settings or [`World::set_constraint_enabled`] say.
     pub is_enabled: bool,
-    /// If it did nothing in the last step, because its bodies were too far apart, or its two axes were opposite (hinge:
-    /// perpendicular).
+    /// If it did nothing in the last step, because its bodies were too far apart.
     pub is_paused: bool,
     /// Hinge: the angle. Slider: the position. Path: the fraction. Distance and pulley: the length.
     pub value: f32,
@@ -849,18 +849,20 @@ fn trace(matrix: math::Mat44) -> f32 {
     matrix.get_axis_x().get_x() + matrix.get_axis_y().get_y() + matrix.get_axis_z().get_z()
 }
 
-/// If the solver can invert a matrix, which is symmetric and positive.
-fn is_exact(matrix: math::Mat44) -> bool {
+/// If the solver can invert a matrix, which is symmetric and positive. `tolerance` is as in [`is_solvable`].
+fn is_exact(matrix: math::Mat44, tolerance: f32) -> bool {
     let matrix = matrix * (1.0 / trace(matrix));
     let determinant = matrix.get_determinant_3x3();
     // The quotient is about the smallest eigenvalue
+    let determinant = determinant * tolerance;
     determinant >= MIN_DETERMINANT && determinant >= MIN_EIGENVALUE * trace(matrix.adjointed_3x3())
 }
 
 /// If the solver can calculate a constraint. It inverts a matrix for the points, and one for the rotation when that is fixed.
-/// The one for the points of a pair is the sum of those of the bodies, so it is not worse than the worse one of them.
+/// The one for the points of a pair is the sum of those of the bodies, so it is not worse than the worse one of them. The
+/// `tolerance` is 1 for a new constraint, and more later, so that a small change of the numbers does not turn it off.
 #[allow(clippy::useless_conversion)] // `RVec3` can be `Vec3`
-fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool {
+fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], tolerance: f32) -> bool {
     let Some(two_bodies) = constraint.as_two_body_constraint() else { return true };
     let any = constraint as &dyn Any;
     let frames = [two_bodies.get_constraint_to_body1_matrix(), two_bodies.get_constraint_to_body2_matrix()];
@@ -891,11 +893,15 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool 
             + math::Vec3::from(bodies[1].get_center_of_mass_position() - bodies[0].get_center_of_mass_position());
     }
     // A small error of the arm of body 1, which is long when the points move apart, turns it too much
-    if axis.is_some() && bodies[0].is_dynamic() && trace(bodies[0].get_inverse_inertia()) > MAX_INVERSE_INERTIA {
+    if axis.is_some()
+        && bodies[0].is_dynamic()
+        && trace(bodies[0].get_inverse_inertia()) > MAX_INVERSE_INERTIA * tolerance
+    {
         return false;
     }
     let is_good = |matrix: math::Mat44, is_inverted: bool| {
-        (1.0 / MAX_INVERSE_MASS..=MAX_INVERSE_MASS).contains(&trace(matrix)) && (!is_inverted || is_exact(matrix))
+        let max = MAX_INVERSE_MASS * tolerance;
+        (1.0 / max..=max).contains(&trace(matrix)) && (!is_inverted || is_exact(matrix, tolerance))
     };
     bodies.into_iter().zip(arms).filter(|(body, _)| body.is_dynamic()).all(|(body, arm)| {
         let mut matrix = movement(body, arm);
@@ -909,19 +915,6 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool 
         }
         is_good(body.get_inverse_inertia(), is_rotation_fixed) && is_good(matrix, is_point_fixed)
     })
-}
-
-/// If the solver can calculate the rotation from one axis to the other. When those of a cone or a swing-twist constraint are
-/// opposite, the swing has no direction, and when those of a hinge are perpendicular, a matrix has no inverse.
-fn has_good_axes(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2]) -> bool {
-    let any = constraint as &dyn Any;
-    let is_hinge = any.is::<jolt::HingeConstraint>();
-    let has_axes = is_hinge || any.is::<jolt::ConeConstraint>() || any.is::<jolt::SwingTwistConstraint>();
-    let Some(two_bodies) = constraint.as_two_body_constraint().filter(|_| has_axes) else { return true };
-    let axis1 = bodies[0].get_rotation() * two_bodies.get_constraint_to_body1_matrix().get_axis_x();
-    let axis2 = bodies[1].get_rotation() * two_bodies.get_constraint_to_body2_matrix().get_axis_x();
-    let cos = axis1.dot(axis2);
-    if is_hinge { cos.abs() > 0.01 } else { cos > 0.0 || axis1.cross(axis2).length_sq() > 1.0e-10 }
 }
 
 /// If the solver can calculate a constraint in the next step. When the points are too far apart, the correction of the
@@ -952,7 +945,7 @@ fn is_near(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], pulley: Opti
     // Only the matrices of these change
     let any = constraint as &dyn Any;
     let can_change = any.is::<jolt::SliderConstraint>() || any.is::<jolt::PathConstraint>();
-    !(can_change || any.is::<jolt::SixDOFConstraint>()) || is_solvable(constraint, bodies)
+    !(can_change || any.is::<jolt::SixDOFConstraint>()) || is_solvable(constraint, bodies, 2.0)
 }
 
 /// If the impulses of the last step are a good start for the next one. Constraints that contradict each other, for example
@@ -1198,11 +1191,15 @@ impl World {
         check(num_dynamic > 0, "body1 or body2 must be dynamic")?;
         let mut constraint = checked.create(pair[0], pair[1]);
         check(
-            is_solvable(&*constraint, pair),
+            is_solvable(&*constraint, pair, 1.0),
             "a body is too small, too large or too thin for this constraint, or its point is too far from it: \
              see `What add_constraint refuses` in the README",
         )?;
-        check(has_good_axes(&*constraint, pair), "the two axes are opposite, or those of a hinge are perpendicular")?;
+        if let Some(hinge) = (&*constraint as &dyn Any).downcast_ref::<jolt::HingeConstraint>() {
+            let axis1 = pair[0].get_rotation() * hinge.get_constraint_to_body1_matrix().get_axis_x();
+            let axis2 = pair[1].get_rotation() * hinge.get_constraint_to_body2_matrix().get_axis_x();
+            check(axis1.dot(axis2).abs() > 0.01, "the two axes of the hinge are perpendicular")?;
+        }
         let mut pulley = None;
         if let ConstraintKind::Pulley(s) = settings.kind {
             check(!pair.iter().any(|body| body.is_kinematic()), "a pulley cannot have a kinematic body")?;
