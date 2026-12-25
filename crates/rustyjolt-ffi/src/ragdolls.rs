@@ -22,6 +22,7 @@ pub struct RagdollSettings {
     /// When no body has a `collision_group`, each gets one with this number, and a body does not collide with its parent.
     pub group: u32,
     /// Makes the masses of neighbors more alike, so that the joints are stiffer. The mass of all together stays.
+    /// For a kinematic part it uses the mass of its shape, not a given `mass`, which Jolt would use.
     #[uniffi(default = true)]
     pub is_stabilized: bool,
 }

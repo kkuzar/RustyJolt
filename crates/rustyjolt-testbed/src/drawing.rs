@@ -45,6 +45,30 @@ pub(crate) struct Frame {
     pub(crate) texts: Vec<(RVec3, String, Color, f32)>,
 }
 
+impl Frame {
+    /// If a [`Picture`](crate::Picture) can draw it, for a frame that comes from a file. A larger buffer than `MAX` is a
+    /// panic of `wgpu`, and far too many triangles would block the graphics device.
+    pub(crate) fn is_drawable(&self) -> bool {
+        const MAX: usize = 256 << 20;
+        let characters: usize = self.texts.iter().map(|text| text.1.len()).sum();
+        // With the bytes of a line, a triangle, a geometry that is drawn from both sides, and at most of a character
+        let counts =
+            [(self.lines.len(), 32), (self.triangles.len(), 108), (self.geometries.len(), 264), (characters, 3840)];
+        let mut total = 0;
+        counts.iter().all(|(count, size)| *count <= MAX / size)
+            && self.geometries.iter().all(|(instance, geometry)| {
+                let meshes = geometry.lods.iter().filter_map(|lod| lod.batch.downcast_ref::<Mesh>());
+                let is_affine = (0..3).all(|i| instance.model_matrix.get_column4(i).get_w() == 0.0);
+                // First the number of levels: many of them would take long for each geometry
+                is_affine && geometry.lods.len() <= 64 && {
+                    let size = meshes.map(|mesh| mesh.vertices.len()).max().unwrap_or(0);
+                    total += size as u64;
+                    size <= MAX && total <= 1 << 35
+                }
+            })
+    }
+}
+
 /// Collects what a sample draws, for one [`Picture`](crate::Picture).
 #[derive(Default)]
 pub struct Drawing {
