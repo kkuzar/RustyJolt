@@ -6,8 +6,8 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 
 - There is no release. Nothing is on crates.io. The API can change.
 - The library is ported: shapes, rigid bodies, constraints, ragdolls, characters, vehicles, soft bodies and hair. Its tests compare results with C++ bit for bit.
-- Not there yet: most of the bindings for other languages ([a first part for Swift](crates/rustyjolt-ffi/README.md) works), and a window with the menus and keys of the samples.
-- Rust 1.93 or newer.
+- Not there yet: most of the bindings for other languages ([a first part for Swift](crates/rustyjolt-ffi/README.md) works). In the window of the samples: physics settings, the mouse probe, "Run All Tests", the options of "Shoot Object", dragging a body with Space, playback with comma and period, and Alt+H.
+- Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
 - On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
 ## Use it
@@ -58,7 +58,7 @@ You need Rust: `rustup` installs the right version by itself. Start with the qui
 
 To run one test, give a part of its name: `cargo test -p rustyjolt-physics hinge`. The build output is in `target/` and can become several GB: `cargo clean` removes it.
 
-A window shows a scene: `HelloWorld`, `Pyramid`, or the class of a sample. It draws what the sample draws, but a sample gets no keys. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. Drag to turn the camera, and scroll to change the distance. P is pause, O one step, R a new start and Esc the end:
+A window shows the samples with a menu and most keys of the C++ samples. It starts with `HelloWorld`, `Pyramid`, or the class of a sample. The menu starts another one, and has its settings and the drawing options. C++ hides the menu at the start, here Esc hides it: then the mouse looks around. Some samples use the camera, for example `TankTest`: there the mouse also changes the simulation. `HairTest` needs files that its error names, and `LoadSnapshotTest` the file `snapshot.bin`, which "Take Snapshot" writes in the current folder. This crate needs Rust 1.95:
 
     make window SCENE=Pyramid
 
