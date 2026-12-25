@@ -182,7 +182,12 @@ impl Testbed {
         if self.must_restart && !ui.ctx().egui_is_using_pointer() && !ui.ctx().egui_wants_keyboard_input() {
             self.restart();
         }
-        let status = self.scene.as_ref().map_or_else(String::new, |scene| scene.runner.sample().get_status_string());
+        let mut status =
+            self.scene.as_ref().map_or_else(String::new, |scene| scene.runner.sample().get_status_string());
+        if let Some(time_left) = self.time_left {
+            status += if status.is_empty() { "" } else { "\n" };
+            status += &format!("{}: Next test in {time_left:.1}s", self.entry.class);
+        }
         if !self.show_menu {
             ui.label(format!("{status}\n{}", self.message));
             return;
@@ -203,6 +208,9 @@ impl Testbed {
                     if ui.button("Step (O)").clicked() {
                         self.paused = true;
                         self.step();
+                    }
+                    if ui.button("Run All Tests").clicked() {
+                        self.run_all();
                     }
                     if ui.button("Next Test (N)").clicked() {
                         self.next();

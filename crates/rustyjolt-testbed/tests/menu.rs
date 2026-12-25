@@ -381,6 +381,43 @@ fn playback() {
     }
 }
 
+/// The clock of "Run All Tests", with the first two samples and the last one.
+#[test]
+fn run_all() {
+    let mut menu = Menu::new("StackTest");
+    menu.click("Run All Tests");
+    let first = CATEGORIES[0].samples[0].class;
+    assert!(menu.has(&format!("{first}: Next test in 10.0s")) && !menu.testbed.paused);
+    let start = menu.state();
+    // The time goes on in a pause
+    menu.testbed.paused = true;
+    for _ in 0..300 {
+        menu.testbed.frame();
+    }
+    assert!(menu.has(&format!("{first}: Next test in 5.0s")) && menu.state() == start);
+    // A new start is also a new start of the clock
+    menu.press(&[KeyCode::KeyR]);
+    assert!(menu.has("Next test in 10.0s") && !menu.testbed.paused);
+    for _ in 0..595 {
+        menu.testbed.frame();
+    }
+    assert!(menu.has(first));
+    for _ in 0..10 {
+        menu.testbed.frame();
+    }
+    let second = CATEGORIES[0].samples[1].class;
+    assert!(menu.has(&format!("{second}: Next test in 9.9s")));
+
+    // The last sample stays, and there is no clock any more. It cannot start without its file
+    let last = CATEGORIES.last().unwrap().samples.last().unwrap();
+    menu.testbed.start(last);
+    menu.press(&[KeyCode::KeyN]);
+    assert!(menu.has("Test run complete!") && menu.has(last.title) && !menu.has("Next test in"));
+    // Now the first one comes after the last one
+    menu.press(&[KeyCode::KeyN]);
+    assert!(menu.has(CATEGORIES[0].samples[0].title) && !menu.has("Next test in"));
+}
+
 /// Drags the sphere of `HelloWorld`, then a soft body.
 #[test]
 fn drag() {
