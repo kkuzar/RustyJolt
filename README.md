@@ -40,7 +40,7 @@ You need Rust 1.93 or newer. Only the window (`rustyjolt-testbed`) needs 1.95.
 
 On x86-64, do not use Rust 1.95 or 1.96 with `-C target-feature=+avx`: the compiler gives wrong results in the ray casts of shapes. Rust 1.93, 1.94 and 1.97 to 1.100 pass the tests with this flag. With `-C target-cpu=x86-64-v3` (AVX2), Rust 1.95 and 1.96 pass the tests too.
 
-CI runs the tests on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64), and those of the engine also on Android (x86-64, in an emulator) and in WebAssembly (`wasm32-wasip1`). For iOS, Android on arm64 and `wasm32-unknown-unknown`, CI only checks that the library compiles.
+CI runs the tests on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64), and those of the engine also on Android (x86-64, in an emulator) and in WebAssembly (`wasm32-wasip1`). For iOS, Android on arm64 and `wasm32-unknown-unknown`, CI only checks that the library compiles. A job that is started by hand also tests the Swift package in the iOS simulator.
 
 ## Use
 
@@ -102,7 +102,7 @@ A window shows the samples with a menu and most keys of the C++ samples. It star
 
     make window SCENE=Pyramid
 
-The window can also drag bodies, go back to earlier frames and run all samples one after the other. With the feature `profile`, the key T writes `profile.json`: how long the parts of the next step take. Open it with https://ui.perfetto.dev.
+The window can also drag bodies, go back to earlier frames that it recorded, and run all samples one after the other. With the feature `profile`, the key T writes `profile.json`: how long the parts of the next step take. Open it with https://ui.perfetto.dev.
 
 The command `samples` needs no window. `check` compares one with C++, and `dump` writes the state of its frames to a file:
 
