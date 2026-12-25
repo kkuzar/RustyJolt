@@ -46,7 +46,7 @@ pub(crate) struct Constraints {
 }
 
 #[derive(Clone)]
-struct Entry {
+pub(crate) struct Entry {
     id: jolt::ConstraintId,
     /// Body 1 and 2, then body 1 of the two hinges of a gear. The world has an invalid ID.
     bodies: [BodyID; 4],
@@ -457,7 +457,7 @@ impl Default for Quat {
 }
 
 /// The axis, with exactly the length 1.
-fn axis(axis: Vec3) -> Result<math::Vec3> {
+pub(crate) fn axis(axis: Vec3) -> Result<math::Vec3> {
     let axis = axis.checked(2.0, "an axis")?;
     check(axis.is_normalized(1.0e-4), "the length of an axis is not 1")?;
     Ok(axis.normalized())
@@ -504,7 +504,7 @@ fn symmetric(max: f32) -> Limits {
 
 const LENGTHS: Limits = Limits { min: 0.0, max: MAX_LENGTH };
 
-fn spring(spring: Option<Spring>) -> Result<jolt::SpringSettings> {
+pub(crate) fn spring(spring: Option<Spring>) -> Result<jolt::SpringSettings> {
     let Some(Spring { mode, stiffness, damping }) = spring else { return Ok(jolt::SpringSettings::default()) };
     let (mode, max) = match mode {
         SpringMode::Frequency => (ESpringMode::FrequencyAndDamping, 1.0e3),
@@ -839,7 +839,7 @@ fn check_index(any: &dyn Any, index: u32, six_dof: u32, swing_twist: u32) -> Res
 }
 
 /// How easily an impulse at an arm from the center of mass of a dynamic body moves that point, in world space (1/kg).
-fn movement(body: BodyRef, arm: math::Vec3) -> math::Mat44 {
+pub(crate) fn movement(body: BodyRef, arm: math::Vec3) -> math::Mat44 {
     let arm = math::Mat44::cross_product(arm);
     let turn = arm.multiply_3x3_mat(body.get_inverse_inertia()).multiply_3x3_right_transposed(arm);
     math::Mat44::scale_uniform(body.get_inverse_mass()) + turn
@@ -849,7 +849,14 @@ fn trace(matrix: math::Mat44) -> f32 {
     matrix.get_axis_x().get_x() + matrix.get_axis_y().get_y() + matrix.get_axis_z().get_z()
 }
 
-/// If the solver can invert a matrix, which is symmetric and positive. `tolerance` is as in [`is_solvable`].
+/// If the solver can multiply the numbers of a matrix, and invert it when that `is_inverted`. `tolerance` is as in
+/// [`is_solvable`].
+pub(crate) fn is_good(matrix: math::Mat44, is_inverted: bool, tolerance: f32) -> bool {
+    let max = MAX_INVERSE_MASS * tolerance;
+    (1.0 / max..=max).contains(&trace(matrix)) && (!is_inverted || is_exact(matrix, tolerance))
+}
+
+/// If the solver can invert a matrix, which is symmetric and positive.
 fn is_exact(matrix: math::Mat44, tolerance: f32) -> bool {
     let matrix = matrix * (1.0 / trace(matrix));
     let determinant = matrix.get_determinant_3x3();
@@ -937,10 +944,6 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], toleranc
         }
         is_rotation_fixed = false;
     }
-    let is_good = |matrix: math::Mat44, is_inverted: bool| {
-        let max = MAX_INVERSE_MASS * tolerance;
-        (1.0 / max..=max).contains(&trace(matrix)) && (!is_inverted || is_exact(matrix, tolerance))
-    };
     bodies.into_iter().zip(arms).filter(|(body, _)| body.is_dynamic()).all(|(body, arm)| {
         let mut matrix = movement(body, arm);
         if let Some(axis) = axis {
@@ -953,7 +956,8 @@ fn is_solvable(constraint: &dyn jolt::Constraint, bodies: [BodyRef; 2], toleranc
         }
         let inertia = body.get_inverse_inertia();
         // A body that cannot turn, as a character, adds nothing to the matrix for the rotation
-        (trace(inertia) == 0.0 || is_good(inertia, is_rotation_fixed)) && is_good(matrix, is_point_fixed)
+        (trace(inertia) == 0.0 || is_good(inertia, is_rotation_fixed, tolerance))
+            && is_good(matrix, is_point_fixed, tolerance)
     })
 }
 
@@ -1132,7 +1136,7 @@ impl World {
     }
 
     /// The caller has the lock of the changes.
-    fn remove_constraint_locked(&self, id: u64) -> Result<()> {
+    pub(crate) fn remove_constraint_locked(&self, id: u64) -> Result<()> {
         let entry = self.constraint(id)?;
         self.enable(id, false)?;
         self.system()?.remove_constraint(entry.id).ok_or(JoltError::NoSuchConstraint)?;
@@ -1149,18 +1153,18 @@ impl World {
         self.constraints.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn constraint(&self, id: u64) -> Result<Entry> {
+    pub(crate) fn constraint(&self, id: u64) -> Result<Entry> {
         self.constraints().entries.get(&id).cloned().ok_or(JoltError::NoSuchConstraint)
     }
 
     /// Reads or changes a constraint.
-    fn with<R>(&self, id: u64, f: impl FnOnce(&mut dyn jolt::Constraint) -> Result<R>) -> Result<R> {
+    pub(crate) fn with<R>(&self, id: u64, f: impl FnOnce(&mut dyn jolt::Constraint) -> Result<R>) -> Result<R> {
         let id = self.constraint(id)?.id;
         self.system()?.with_constraint(id, f).ok_or(JoltError::NoSuchConstraint)?
     }
 
     /// As [`Self::with`], also with body 1 and 2.
-    fn with_bodies<R>(
+    pub(crate) fn with_bodies<R>(
         &self,
         Entry { id, bodies: [id1, id2, ..], .. }: Entry,
         f: impl FnOnce(&mut dyn jolt::Constraint, [BodyRef; 2]) -> R,
@@ -1207,7 +1211,7 @@ impl World {
     }
 
     /// Adds a constraint with the listener that it needs. The caller has the lock of the changes.
-    fn insert_constraint(
+    pub(crate) fn insert_constraint(
         &self,
         mut constraint: Box<dyn jolt::Constraint>,
         bodies: [BodyID; 4],
@@ -1252,19 +1256,15 @@ impl World {
         self.constraints().entries.get_mut(&id).ok_or(JoltError::NoSuchConstraint)?.enabled = is_enabled;
         Ok(())
     }
-}
 
-#[uniffi::export]
-impl World {
-    /// Adds a constraint and returns its ID, which is never used again. It does not wake the bodies up.
-    pub fn add_constraint(&self, settings: ConstraintSettings) -> Result<u64> {
+    /// As [`Self::add_constraint`] for a caller that has the lock of the changes.
+    pub(crate) fn add_constraint_locked(&self, settings: ConstraintSettings) -> Result<u64> {
         let system = self.system()?;
         let checked = settings.checked()?;
         let id = |id: Option<u64>| id.map_or(Ok(BodyID::INVALID), |id| self.body_id(id));
         let mut bodies = [id(settings.body1)?, id(settings.body2)?, BodyID::INVALID, BodyID::INVALID];
         check(bodies[0] != bodies[1], "body1 and body2 are the same")?;
 
-        let _changes = self.lock_changes();
         let lock = system.get_body_lock_interface().read_multi(&bodies[..2]);
         let body = |i: usize| {
             let world = bodies[i].is_invalid().then(jolt::Body::fixed_to_world);
@@ -1344,6 +1344,16 @@ impl World {
         self.insert_constraint(constraint, bodies, settings.is_enabled, |id| {
             Arc::new(Check { id, bodies: [bodies[0], bodies[1]], pulley })
         })
+    }
+}
+
+#[uniffi::export]
+impl World {
+    /// Adds a constraint and returns its ID, which is never used again. It does not wake the bodies up.
+    pub fn add_constraint(&self, settings: ConstraintSettings) -> Result<u64> {
+        self.system()?;
+        let _changes = self.lock_changes();
+        self.add_constraint_locked(settings)
     }
 
     /// Removes a constraint. It does not wake the bodies up.
