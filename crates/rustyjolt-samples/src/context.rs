@@ -123,7 +123,8 @@ impl SampleContext {
         }
     }
 
-    pub(crate) fn draw_body_labels(&self) {
+    /// Draws the labels. C++: `Test::DrawBodyLabels`.
+    pub fn draw_body_labels(&self) {
         for (id, label) in lock(&self.body_labels).iter() {
             let position = self.system.get_body_lock_interface().read(*id).map(|lock| lock.body().get_position());
             if let Some(position) = position {

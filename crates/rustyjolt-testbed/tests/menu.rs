@@ -310,6 +310,174 @@ fn physics_settings() {
     }
 }
 
+/// Records some samples, and goes back and forward with the keys. The second one changes a shape at frame 180.
+#[test]
+fn playback() {
+    use KeyCode::*;
+    const FRAMES: usize = 200;
+    for name in ["VehicleConstraintTest", "ChangeShapeTest"] {
+        let mut menu = Menu::new(name);
+        let frame = |menu: &mut Menu| {
+            menu.testbed.frame();
+            menu.state()
+        };
+        menu.click("Physics Settings");
+        // A sleeping body would keep the invalid contacts (see below) until it is awake again
+        menu.click("Allow Sleeping");
+        menu.click("Check Determinism");
+        menu.press(&[KeyO, KeyO, Comma]);
+        let start = menu.state();
+        assert!(frame(&mut menu) == start, "nothing is recorded");
+        menu.press(&[KeyR]);
+        menu.click("Record State For Playback");
+        menu.testbed.paused = false;
+        menu.press(&[Comma, Period]);
+        menu.testbed.key(ArrowUp, true, false, false);
+        let states: Vec<_> = (0..FRAMES).map(|_| frame(&mut menu)).collect();
+        assert!(!menu.testbed.paused && !menu.has("Not deterministic"), "{name}");
+        // The frames have their own keys
+        menu.testbed.key(ArrowUp, false, false, false);
+
+        // The last recorded frame is the one that is there
+        for (key, expected) in [(Comma, FRAMES - 2), (Comma, FRAMES - 3), (Period, FRAMES - 2), (Comma, FRAMES - 3)] {
+            menu.press(&[key]);
+            for _ in 0..2 {
+                assert!(frame(&mut menu) == states[expected] && menu.testbed.paused, "{name} {expected}");
+            }
+        }
+        menu.press(&[ShiftLeft, Comma]);
+        for i in (0..FRAMES - 3).rev() {
+            if name == "ChangeShapeTest" && i == 178 {
+                // To restore the shape makes the old contacts invalid, in C++ too, so the last frame gave another state.
+                // The check found it and stopped
+                assert!(menu.has("Not deterministic"));
+                menu.press(&[ShiftLeft, Comma]);
+            }
+            assert!(frame(&mut menu) == states[i], "{name} {i}");
+        }
+        // The first frame stays: also with a step, without the pause, and with the keys that change the world
+        let bodies = menu.bodies();
+        for keys in [&[][..], &[KeyO], &[KeyP], &[Comma], &[KeyB, KeyP]] {
+            menu.press(keys);
+            assert!(frame(&mut menu) == states[0] && menu.testbed.paused && menu.bodies() == bodies, "{name} {keys:?}");
+        }
+        menu.press(&[ShiftLeft, Period]);
+        for (i, state) in states.iter().enumerate().skip(1) {
+            assert!(frame(&mut menu) == *state, "{name} {i}");
+        }
+        assert!(!menu.has("Not deterministic") || name == "ChangeShapeTest");
+
+        // Then the sample goes on
+        menu.press(&[KeyP]);
+        assert!(frame(&mut menu) != states[FRAMES - 1] && !menu.testbed.paused);
+        // A new start and the check box forget the frames
+        menu.press(&[KeyR, Comma]);
+        assert!(frame(&mut menu) == states[0] || name == "VehicleConstraintTest");
+        frame(&mut menu);
+        menu.click("Record State For Playback");
+        let state = menu.state();
+        menu.press(&[Comma]);
+        assert!(frame(&mut menu) != state && !menu.testbed.paused);
+    }
+}
+
+/// Drags the sphere of `HelloWorld`, then a soft body.
+#[test]
+fn drag() {
+    use KeyCode::*;
+    let mut menu = Menu::new("HelloWorld");
+    let look = |menu: &mut Menu, y: f32, forward: Vec3| {
+        let camera = &mut menu.testbed.scene.as_mut().unwrap().runner.camera;
+        (camera.pos, camera.forward) = (RVec3::new(-5.0, y.into(), 0.0), forward.normalized());
+    };
+    let system = |menu: &Menu| menu.testbed.scene.as_ref().unwrap().runner.context().system.clone();
+    let constraints = |menu: &Menu| system(menu).get_constraints().len();
+    let up = Vec3::new(1.0, 0.5, 0.0);
+
+    // Not the sky, and not the floor
+    menu.testbed.key(Space, true, false, false);
+    menu.click("Mouse Probe");
+    menu.click("Pick");
+    menu.click("Ray");
+    for forward in [Vec3::axis_y(), Vec3::new(1.0, -5.0, 0.0)] {
+        look(&mut menu, 2.0, forward);
+        menu.testbed.step();
+        assert_eq!((menu.bodies(), constraints(&menu)), (2, 0));
+    }
+    menu.testbed.restart();
+    look(&mut menu, 2.0, Vec3::axis_x());
+    menu.testbed.step();
+    // With the anchor
+    assert_eq!((menu.bodies(), constraints(&menu)), (3, 1));
+    look(&mut menu, 2.0, up);
+    let sphere = |menu: &Menu| {
+        let id = system(menu).get_bodies()[1];
+        menu.testbed.scene.as_ref().unwrap().runner.context().body_interface().get_position(id)
+    };
+    for _ in 0..180 {
+        menu.testbed.step();
+    }
+    // The sphere was taken at a distance of 4.5 m, 0.5 m before its center
+    let target = RVec3::new(-5.0, 2.0, 0.0) + 4.5 * up.normalized();
+    let distance = Vec3::from(sphere(&menu) - target).length();
+    assert!((distance - 0.5).abs() < 0.1, "{distance}");
+    menu.testbed.key(Space, false, false, false);
+    menu.testbed.step();
+    assert_eq!((menu.bodies(), constraints(&menu)), (2, 0));
+    let height = sphere(&menu).get_y();
+    for _ in 0..30 {
+        menu.testbed.step();
+    }
+    assert!(sphere(&menu).get_y() < height - 0.5);
+
+    // Not in an old state
+    menu.click("Physics Settings");
+    menu.click("Record State For Playback");
+    menu.press(&[KeyR, KeyO, KeyO, KeyO, Comma]);
+    look(&mut menu, 2.0, Vec3::axis_x());
+    menu.testbed.key(Space, true, false, false);
+    menu.testbed.frame();
+    menu.press(&[KeyO]);
+    assert_eq!((menu.bodies(), constraints(&menu)), (2, 0));
+    menu.testbed.key(Space, false, false, false);
+    menu.press(&[KeyR]);
+
+    menu.click("Shoot Object");
+    menu.enter("Initial Velocity", "0");
+    menu.click("Sphere");
+    menu.click("Soft Body Cube");
+    look(&mut menu, 10.0, Vec3::axis_x());
+    menu.press(&[KeyB]);
+    look(&mut menu, 10.05, Vec3::axis_x());
+    menu.testbed.scene.as_mut().unwrap().runner.camera.pos -= 5.0 * Vec3::axis_x();
+    // The position and the inverse mass of the vertices
+    let vertices = |menu: &Menu| {
+        let system = system(menu);
+        let lock = system.get_body_lock_interface().read(system.get_bodies()[2]).unwrap();
+        let (body, transform) = (lock.body(), lock.body().get_center_of_mass_transform());
+        let soft_body = body.get_soft_body().unwrap();
+        soft_body.get_vertices().iter().map(|v| (transform * v.position, v.inv_mass)).collect::<Vec<_>>()
+    };
+    menu.testbed.key(Space, true, false, false);
+    menu.testbed.step();
+    let fixed: Vec<_> = vertices(&menu).into_iter().enumerate().filter(|(_, v)| v.1 == 0.0).collect();
+    let [(index, (position, _))] = fixed[..] else { panic!("{fixed:?}") };
+    let camera = &mut menu.testbed.scene.as_mut().unwrap().runner.camera;
+    let distance = Vec3::from(position - camera.pos).length();
+    // It is one at the front
+    assert!((3.9..4.8).contains(&distance), "{distance}");
+    camera.forward = up.normalized();
+    let pos = camera.pos;
+    for _ in 0..10 {
+        menu.testbed.step();
+    }
+    let ray = Vec3::from(vertices(&menu)[index].0 - pos);
+    assert!((ray.normalized() - up.normalized()).length() < 0.01 && (ray.length() - distance).abs() < 0.3, "{ray:?}");
+    menu.testbed.key(Space, false, false, false);
+    menu.testbed.step();
+    assert!(vertices(&menu).iter().all(|v| v.1 == 0.025) && menu.bodies() == 3);
+}
+
 /// The options of the probe and of the shot. `src/probe.rs` tests what they do.
 #[test]
 fn probe_and_shot() {
@@ -401,9 +569,10 @@ fn numbers() {
 fn keys_of_the_drawing() {
     use KeyCode::*;
     type Get = fn(&Testbed) -> bool;
-    let keys: [(&[KeyCode], Get); 12] = [
+    let keys: [(&[KeyCode], Get); 13] = [
         (&[KeyH], |testbed| testbed.options.bodies.draw_shape),
         (&[ShiftLeft, KeyH], |testbed| testbed.options.bodies.draw_get_support_function),
+        (&[AltLeft, KeyH], |testbed| testbed.options.get_triangles),
         (&[ShiftRight, KeyF], |testbed| testbed.options.bodies.draw_get_supporting_face),
         (&[AltLeft, KeyW], |testbed| testbed.options.bodies.draw_shape_wireframe),
         (&[KeyI], |testbed| testbed.options.bodies.draw_mass_and_inertia),

@@ -48,6 +48,18 @@ const SHAPES: [&str; 12] = [
     "Mesh",
 ];
 
+/// The length of the probe.
+pub(crate) const PROBE_LENGTH: f32 = 40.0;
+
+/// The first body of a probe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hit {
+    pub(crate) body_id: BodyID,
+    /// The part of the length.
+    pub(crate) fraction: f32,
+    pub(crate) position: RVec3,
+}
+
 /// The menu "Mouse Probe". The numbers of a choice are the indices of its names.
 pub(crate) struct Probe {
     mode: usize,
@@ -210,11 +222,11 @@ impl Probe {
         }
     }
 
-    /// Draws what the camera points at. C++: `CastProbe`.
-    pub(crate) fn cast(&self, runner: &Runner) -> Result<(), Error> {
+    /// Draws what the camera points at. Some modes also give the first body. C++: `CastProbe`.
+    pub(crate) fn cast(&self, runner: &Runner) -> Result<Option<Hit>, Error> {
         let (system, renderer) = (&*runner.context().system, &*runner.context().renderer);
         let camera = runner.world_camera();
-        let (start, direction) = (camera.pos, 40.0 * camera.forward);
+        let (start, direction) = (camera.pos, PROBE_LENGTH * camera.forward);
         // As in C++ not the best value: it is not zero and not the start, so that errors would be visible
         let base_offset = start + 0.5 * direction;
         let draw = Draw { system, renderer, end: start + direction, base_offset };
@@ -241,17 +253,27 @@ impl Probe {
         let back_face_mode_convex = back_faces[self.back_face_mode_convex];
         let rotation = Mat44::rotation_x(0.1 * JPH_PI) * Mat44::rotation_y(0.2 * JPH_PI);
 
+        let ray_hit = |hit: &RayCastResult| Hit {
+            body_id: hit.body_id,
+            fraction: hit.fraction,
+            position: ray.get_point_on_ray(hit.fraction),
+        };
+        let mut first = None;
+
         match MODES[self.mode] {
             "Pick" => {
                 let layer = SpecifiedBroadPhaseLayerFilter(broad_phase_layers::MOVING);
-                match narrow.cast_ray(&ray, 1.0 + f32::EPSILON, &layer, &SpecifiedObjectLayerFilter(MOVING), &()) {
-                    Some(hit) => renderer.draw_marker(ray.get_point_on_ray(hit.fraction), Color::YELLOW, 0.1),
+                let hit = narrow.cast_ray(&ray, 1.0 + f32::EPSILON, &layer, &SpecifiedObjectLayerFilter(MOVING), &());
+                first = hit.as_ref().map(ray_hit);
+                match &first {
+                    Some(hit) => renderer.draw_marker(hit.position, Color::YELLOW, 0.1),
                     None => renderer.draw_marker(start + 0.1 * camera.forward, Color::RED, 0.001),
                 }
             }
             "Ray" => match narrow.cast_ray(&ray, 1.0 + f32::EPSILON, &(), &(), &()) {
                 Some(hit) => {
                     let position = ray.get_point_on_ray(hit.fraction);
+                    first = Some(ray_hit(&hit));
                     draw.body(hit.body_id, |_, color| renderer.draw_line(start, position, color));
                     renderer.draw_line(position, draw.end, Color::RED);
                     draw.ray_hit(&hit, position, self.draw_supporting_face);
@@ -263,6 +285,7 @@ impl Probe {
                 let settings =
                     RayCastSettings { back_face_mode_triangles, back_face_mode_convex, treat_convex_as_solid };
                 let hits = self.hits(|hits| narrow.cast_ray_all(&ray, &settings, hits, &(), &(), &(), filter));
+                first = hits.first().map(ray_hit);
                 draw.path(start, direction, hits.iter().map(|hit| hit.fraction), |_, _| ());
                 for hit in &hits {
                     draw.ray_hit(hit, ray.get_point_on_ray(hit.fraction), self.draw_supporting_face);
@@ -329,6 +352,11 @@ impl Probe {
                 };
                 let hits =
                     self.hits(|hits| narrow.cast_shape(&cast, &settings, base_offset, hits, &(), &(), &(), filter));
+                first = hits.first().map(|hit| Hit {
+                    body_id: hit.base.body_id2,
+                    fraction: hit.fraction,
+                    position: cast.get_point_on_ray(hit.fraction),
+                });
                 let shape_at = |fraction: f32| cast.center_of_mass_start.post_translated(fraction * direction);
                 // The points are of the center of mass, only the line begins at the camera
                 let mut from = start;
@@ -436,7 +464,7 @@ impl Probe {
             }
             name => unreachable!("{name}"),
         }
-        Ok(())
+        Ok(first)
     }
 }
 
