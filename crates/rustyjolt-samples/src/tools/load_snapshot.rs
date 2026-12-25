@@ -25,7 +25,8 @@ impl Default for LoadSnapshotTest {
 
 impl Sample for LoadSnapshotTest {
     fn initialize(&mut self, context: &mut SampleContext) -> Result<(), Error> {
-        let mut file = std::io::BufReader::new(std::fs::File::open("snapshot.bin")?);
+        let file = std::fs::File::open("snapshot.bin").map_err(|error| Error(format!("snapshot.bin: {error}")))?;
+        let mut file = std::io::BufReader::new(file);
         let mut scene = PhysicsScene::restore_from_binary_state(&mut StreamIn::without_factory(&mut file))?;
 
         let up_rotation = match self.up_axis {
