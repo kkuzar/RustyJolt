@@ -14,7 +14,8 @@ use std::sync::Arc;
 /// For the length of a ray or cast on each axis (m).
 const MAX_LENGTH: f64 = 1.0e6;
 
-/// What a query finds. Without it a query finds all bodies in the world.
+/// What a query finds. Without it a query finds all bodies in the world, also sensors: give them their own object layer to
+/// leave them out.
 #[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct QueryFilter {
     /// Only bodies in these object layers. Empty for all.
@@ -36,7 +37,7 @@ pub struct RayHit {
     pub fraction: f32,
     /// The same in the world.
     pub point: RVec3,
-    /// The direction of the surface, out of the body.
+    /// The direction of the surface, out of the body. For a triangle always that of its front, also when the ray hits its back.
     pub normal: Vec3,
 }
 
