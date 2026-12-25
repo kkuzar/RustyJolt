@@ -130,7 +130,57 @@ extension Shape {
     }
 }
 
+/// A vertex of a soft body. Both values are relative to the position and rotation of the body.
+public struct SoftBodyVertex: Sendable, Equatable {
+    public var position: Vec3
+    public var velocity: Vec3
+}
+
+extension SoftBodySharedSettings {
+    /// A vertex with a mass of 0 is pinned. Three indices for each face, and a compliance after the indices of an edge or a
+    /// volume.
+    public convenience init(
+        vertices: [(position: Vec3, mass: Float)], faces: [UInt32] = [],
+        edges: [(UInt32, UInt32, compliance: Float)] = [],
+        volumes: [(UInt32, UInt32, UInt32, UInt32, compliance: Float)] = [], constraints: FaceConstraints? = nil
+    ) throws {
+        var (vertexWriter, edgeWriter, volumeWriter) = (ArrayWriter(), ArrayWriter(), ArrayWriter())
+        for (position, mass) in vertices {
+            vertexWriter.add(position)
+            vertexWriter.add(mass)
+        }
+        for (a, b, compliance) in edges {
+            edgeWriter.add(a, b)
+            edgeWriter.add(compliance)
+        }
+        for (a, b, c, d, compliance) in volumes {
+            volumeWriter.add(a, b, c, d)
+            volumeWriter.add(compliance)
+        }
+        try self.init(
+            vertices: vertexWriter.data, faces: faces.withUnsafeBytes { Data($0) }, edges: edgeWriter.data,
+            volumes: volumeWriter.data, constraints: constraints)
+    }
+}
+
 extension World {
+    public func softBodyVertexEntries(id: UInt64) throws -> [SoftBodyVertex] {
+        let data = try softBodyVertices(id: id)
+        return data.withUnsafeBytes { bytes in
+            var reader = ArrayReader(bytes: bytes, positionSize: 4)
+            return (0..<data.count / 24).map { _ in SoftBodyVertex(position: reader.vec3(), velocity: reader.vec3()) }
+        }
+    }
+
+    public func setSoftBodyVertices(id: UInt64, vertices: [SoftBodyVertex], activate: Bool = true) throws {
+        let vertices = ArrayWriter(vertices.flatMap { [$0.position, $0.velocity] }).data
+        try setSoftBodyVertices(id: id, vertices: vertices, activate: activate)
+    }
+
+    public func setSoftBodyMasses(id: UInt64, masses: [Float], activate: Bool = true) throws {
+        try setSoftBodyMasses(id: id, masses: masses.withUnsafeBytes { Data($0) }, activate: activate)
+    }
+
     /// The first hit of each ray, in the order of the rays.
     public func castRays(_ rays: [(origin: RVec3, direction: Vec3)], filter: QueryFilter? = nil) throws -> [RayEntry?] {
         let isSingle = try positionSize() == 4

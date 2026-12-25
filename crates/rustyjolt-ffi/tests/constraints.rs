@@ -247,14 +247,15 @@ fn locked_turns() {
     let fixed = Fixed(FixedSettings { frame1: Some(frame1(X, Y)), frame2: None });
     let ball = Point(PointSettings { point1: point(0.5, 6.0, 0.0), point2: None });
     let [hinge, slider, tilted] = [Hinge(along(frame1(Z, X))), Slider(along(frame1(X, Y))), Hinge(along(tilted))];
+    let around = Path(PathSettings { rotation_type: PathRotation::AroundBinormal, ..path(0.0) });
     let cases = [
         ((false, false), vec![ball.clone(), fixed.clone(), slider.clone(), hinge.clone(), tilted.clone()], vec![]),
         (
             (false, true),
-            vec![ball.clone(), hinge.clone()],
-            vec![fixed.clone(), slider.clone(), tilted.clone(), almost.clone()],
+            vec![ball.clone(), hinge.clone(), fixed.clone(), slider.clone()],
+            vec![tilted.clone(), almost.clone(), around.clone()],
         ),
-        ((true, true), vec![ball], vec![fixed, slider, hinge, tilted, almost]),
+        ((true, true), vec![ball, fixed, slider], vec![hinge, tilted, almost, around]),
     ];
     for ((turn_x, turn_z), allowed, refused) in cases {
         let body = add(turn_x, turn_z);
@@ -282,11 +283,50 @@ fn locked_turns() {
                 is_turned |= q.z.abs() > 0.3;
                 assert!(is_held, "{kind:?}, step {step}: {p:?} {q:?}");
             }
-            assert_eq!(is_turned, turn_z, "{kind:?}: the weight of the body turns it");
+            let can_turn = turn_z && !matches!(kind, Fixed(_) | Slider(_));
+            assert_eq!(is_turned, can_turn, "{kind:?}: the weight of the body turns it");
             world.remove_constraint(id).unwrap();
         }
         world.remove_body(body).unwrap();
         world.destroy_body(body).unwrap();
+    }
+}
+
+/// Two bodies of a 2D game, with the joints that also hold the rotation.
+#[test]
+fn joints_in_2d() {
+    let freedom = Freedom { move_z: false, turn_x: false, turn_y: false, ..Freedom::default() };
+    let zero = Some(Limits { min: 0.0, max: 0.0 });
+    let frame1 = frame(point(0.0, 6.0, 0.0), vec3(0.6, 0.8, 0.0), Z);
+    let kinds = [
+        Fixed(FixedSettings { frame1: Some(frame1), frame2: None }),
+        SixDof(SixDofSettings { limits: vec![zero; 6], ..six_dof(frame1) }),
+        SixDof(SixDofSettings { limits: vec![None, zero, zero, zero, zero, zero], ..six_dof(frame1) }),
+        Slider(along(frame1)),
+    ];
+    for (i, kind) in kinds.into_iter().enumerate() {
+        let world = world(1);
+        let [body1, body2] = [-1.0, 1.0].map(|x| {
+            let settings = settings(Arc::new(small_box()), MotionType::Dynamic, point(x, 6.0, 0.0));
+            let settings = BodySettings { freedom, gravity_factor: 0.0, angular_damping: 0.0, ..settings };
+            let id = world.create_body(settings).unwrap();
+            world.add_body(id, true).unwrap();
+            id
+        });
+        world.add_constraint(join(kind, Some(body1), Some(body2))).unwrap();
+        world.set_velocity(body1, vec3(0.2, -0.3, 0.0), vec3(0.0, 0.0, 2.0)).unwrap();
+        for step in 0..60 {
+            run(&world, 1);
+            let [a, b] = [body1, body2].map(|id| world.body_state(id).unwrap());
+            assert!((a.rotation.z * b.rotation.w - a.rotation.w * b.rotation.z).abs() < 0.01, "{i} {step}");
+            // The axis in the world, and how far body 2 is from its place beside it
+            let (sin, cos) = (2.0 * a.rotation.z * a.rotation.w, 1.0 - 2.0 * a.rotation.z * a.rotation.z);
+            let [x, y] = [(b.position.x - a.position.x) as f32, (b.position.y - a.position.y) as f32];
+            let [x, y] = [x * cos + y * sin - 2.0, y * cos - x * sin];
+            assert!((0.6 * y - 0.8 * x).abs() < 0.02, "{i} {step}: {x} {y}");
+            assert!(i > 1 || (0.6 * x + 0.8 * y).abs() < 0.02, "{i} {step}: {x} {y}");
+        }
+        assert!(world.body_state(body2).unwrap().angular_velocity.z > 0.1, "{i}: they turn together");
     }
 }
 

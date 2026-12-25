@@ -18,12 +18,12 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 | Samples of Jolt | All 145 are ported. The state of 144 is compared with C++ after each frame, and `MultithreadedTest` has its own test |
 | Safety | No `unsafe` in our code. Only the macros of UniFFI write some, into `rustyjolt-ffi`. The physics crates depend only on `std` and the crate `wide` |
 | Speed | Slower than C++: with one thread a step takes 1.00 to 1.45 times as long, and with 8 threads up to 1.49 times. [BENCHMARKS.md](BENCHMARKS.md) has the numbers |
-| Other languages | [Swift](crates/rustyjolt-ffi/README.md): worlds, bodies, shapes, queries, constraints, characters, vehicles, ragdolls and events |
+| Other languages | [Swift](crates/rustyjolt-ffi/README.md): worlds, bodies, shapes, queries, constraints, characters, vehicles, ragdolls, soft bodies and events |
 
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
-- Swift: soft bodies, hair, compounds that can change, saving a world, and a published package (`make swift-package` makes one for Xcode). Other languages: everything.
-- The window of the samples: physics settings, the mouse probe, "Run All Tests", the options of "Shoot Object", dragging a body with Space, playback with comma and period, and Alt+H.
+- Swift: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and a published package (`make swift-package` makes one for Xcode). Other languages: everything.
+- The window of the samples: "Check Determinism", "Install Contact Listener" and hair on the GPU in the physics settings, "Run All Tests", dragging a body with Space, playback with comma and period, and Alt+H.
 
 ## Install
 
