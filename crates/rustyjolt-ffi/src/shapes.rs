@@ -19,10 +19,17 @@ const MAX_BOUNDS: f32 = 2.0e5;
 /// are a bit larger.
 const MIN_MASS: f32 = 4.0e-9;
 const MIN_INERTIA: f64 = 5.0e-18;
-/// The same and the largest ratio of two moments when the axes of a shape are not X, Y and Z, for example a rod in a corner of
-/// a compound. Then the engine calculates its axes, and with other numbers they are not exact.
+/// The same, and the largest ratio of the sum of the moments to the smallest one, when the axes of a shape are not X, Y and
+/// Z, for example a rod in a corner of a compound. Then the engine calculates its axes. The numbers are from millions of random
+/// bodies: beyond them the smallest moment was wrong, or an assertion of the engine failed. The ratio is that of a rod that is
+/// 90 times (square) or 78 times (round) longer than thick.
 const MIN_SLANTED_INERTIA: f64 = 2.0e-14;
 const MAX_SLANTED_INERTIA_RATIO: f32 = 8192.0;
+/// The numbers outside of the diagonal are only rounding when their square is below this part of the product of the smallest
+/// moment and the sum of the moments. Hulls along an axis have such numbers. In 28 million random rods the smallest moment was
+/// then exact to 1e-7. But above this ratio an assertion of the engine, which exists only in debug builds, failed for up to 10 %.
+const MAX_ROUNDING: f64 = 1.0e-6;
+const MAX_ROUNDED_INERTIA_RATIO: f32 = 1.0e5;
 /// For each axis of a scale, which can also be negative.
 const SCALES: std::ops::RangeInclusive<f32> = 1.0e-3..=1.0e3;
 /// For the shapes in a shape. A query gives a hit for each, and a small compound of compounds can have millions.
@@ -52,9 +59,10 @@ pub(crate) fn check_shape(body: &mut BodyCreationSettings) -> Result<()> {
         body.mass_properties_override = MassProperties { mass: 1.0, inertia: math::Mat44::identity() };
     }
     if shape.must_be_static() {
-        // No other shape can collide with them
-        check(body.motion_type != EMotionType::Dynamic, "a mesh, a height field or a plane cannot be dynamic")?;
-        return check(!body.is_sensor, "a mesh, a height field or a plane cannot be a sensor");
+        // They cannot collide with each other
+        let text =
+            "a mesh, a height field or a plane cannot be dynamic or a sensor: use convex shapes, a compound or a box";
+        return check(body.motion_type != EMotionType::Dynamic && !body.is_sensor, text);
     }
     if body.motion_type != EMotionType::Dynamic {
         return Ok(());
@@ -75,14 +83,21 @@ fn check_inertia(inertia: &math::Mat44) -> Result<()> {
     let smallest = 4.0 * determinant / (trace * trace);
     let others = [(0, 1), (0, 2), (1, 2)].map(|(row, column)| (i(row, column), i(column, row)));
     let is_exact = others.iter().all(|(a, b)| (a - b).abs() <= 1.0e-3 * smallest);
-    check(is_exact, "the parts of a dynamic body are too far away for their size")?;
-    let is_slanted = others.iter().any(|&(a, b)| a != 0.0 || b != 0.0);
-    let (min, max_ratio) =
-        if is_slanted { (MIN_SLANTED_INERTIA, MAX_SLANTED_INERTIA_RATIO) } else { (MIN_INERTIA, MAX_INERTIA_RATIO) };
+    check(is_exact, "the parts of a dynamic body are too far away for their size, see the limits in the README")?;
+    let square = others.iter().map(|(a, b)| a * a + b * b).sum::<f64>();
+    let (min, max_ratio) = if square == 0.0 {
+        (MIN_INERTIA, MAX_INERTIA_RATIO)
+    } else if square <= MAX_ROUNDING * smallest * trace {
+        (MIN_INERTIA, MAX_ROUNDED_INERTIA_RATIO)
+    } else {
+        (MIN_SLANTED_INERTIA, MAX_SLANTED_INERTIA_RATIO)
+    };
     // An almost flat hull can have negative moments
     let is_positive = (0..3).all(|axis| i(axis, axis) > 0.0);
-    check(is_positive && smallest >= min, "a dynamic body is too small or has no volume")?;
-    check(smallest * f64::from(max_ratio) >= trace, "a dynamic body is too thin for its length")
+    check(is_positive && smallest > 0.0, "a dynamic body has no volume")?;
+    check(smallest >= min, "a dynamic body is too small, see the limits in the README")?;
+    let is_thick = smallest * f64::from(max_ratio) >= trace;
+    check(is_thick, "a dynamic body is too thin for its length, see the limits in the README")
 }
 
 /// The numbers of a list of vertices.
@@ -133,8 +148,6 @@ impl Shape {
         check_range(half_height, SIZES, "half_height")?;
         check_range(radius, SIZES, "radius")?;
         check_range(convex_radius, 0.0..=*SIZES.end(), "convex_radius")?;
-        // A small cylinder has a smaller one, as in the engine for a tapered cylinder
-        let convex_radius = [half_height, radius, convex_radius].into_iter().reduce(math::std_min).unwrap_or(0.0);
         Self::new(CylinderShape::new(half_height, radius, convex_radius, None)?)
     }
 
@@ -211,7 +224,7 @@ impl Shape {
 
     /// Terrain: a grid of `sample_count * sample_count` heights (`f32`), row by row. Sample `x` of row `z` is at
     /// `offset + scale * (x, height, z)`, which is at most 1e5 m from the origin on each axis. The largest finite `f32` is a
-    /// hole. At least 4 samples in a row; a power of 2 is best. A height has 8 bits in each block of 2 * 2 squares. Not for
+    /// hole: the triangles at this sample are missing. At least 4 samples in a row; a power of 2 is best. A height has 8 bits in each block of 2 * 2 squares. Not for
     /// dynamic bodies and sensors.
     #[uniffi::constructor]
     pub fn height_field(sample_count: u32, samples: &[u8], offset: Vec3, scale: Vec3) -> Result<Self> {
@@ -302,7 +315,10 @@ fn inertia_of_dynamic_bodies() {
         check_inertia(&inertia).is_ok()
     };
     assert!(test([1.0, 1.0, 1.0], 0.0, 0.0) && test([1.0, 1.1e-6, 1.0], 0.0, 0.0));
-    assert!(!test([1.0, 9.0e-7, 1.0], 0.0, 0.0) && !test([1.0, 1.1e-6, 1.0], 1.0e-10, 1.0e-10));
+    assert!(!test([1.0, 9.0e-7, 1.0], 0.0, 0.0) && !test([1.0, 1.1e-6, 1.0], 1.0e-5, 1.0e-5));
+    // Only rounding
+    assert!(test([1.0, 2.1e-5, 1.0], 1.0e-7, 1.0e-7) && !test([1.0, 1.9e-5, 1.0], 1.0e-7, 1.0e-7));
+    assert!(!test([1.0, 2.1e-5, 1.0], 1.0e-5, 1.0e-5));
     // The numbers of almost flat hulls: two or three moments are negative
     assert!(!test([1.0, -1.0, -1.0], 0.0, 0.0) && !test([-1.0, -1.0, -1.0], 0.0, 0.0));
     // A rod between X and Y: all numbers on the diagonal are large, but one moment is almost 0
