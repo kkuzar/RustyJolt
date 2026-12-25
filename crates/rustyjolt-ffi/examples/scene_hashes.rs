@@ -8,6 +8,7 @@
 use rustyjolt::core::{JobSystemThreadPool, hash_bytes};
 use rustyjolt::math::{Quat, RVec3, Vec3};
 use rustyjolt::physics::*;
+use rustyjolt::stream::{LinearCurve, LinearCurvePoint};
 use std::sync::Arc;
 
 /// A world with a floor of `floor_size`.
@@ -241,11 +242,268 @@ fn constraints() -> PhysicsSystem {
     system
 }
 
+/// A car, a motorcycle and a tank that drive in curves, the tank backwards.
+fn vehicles() -> PhysicsSystem {
+    let system = world(200.0);
+    let drive = |half_extent: Vec3, mass: f32, x: f32, settings: VehicleConstraintSettings, tester| {
+        let shape = BoxShape::new(half_extent, 0.05, None).unwrap().into();
+        let shape = OffsetCenterOfMassShape::new(shape, Vec3::new(0.0, -0.125, 0.0)).unwrap();
+        let position = RVec3::new(x as _, 1.0, 0.0);
+        let mut body =
+            BodyCreationSettings::new(shape, position, Quat::identity(), EMotionType::Dynamic, ObjectLayer(1));
+        body.override_mass_properties = EOverrideMassProperties::CalculateInertia;
+        body.mass_properties_override.mass = mass;
+        let id = system.get_body_interface().create_and_add_body(&body, EActivation::Activate).unwrap();
+        let lock = system.get_body_lock_interface().read(id).unwrap();
+        let mut vehicle = VehicleConstraint::new(lock.body(), &settings).unwrap();
+        drop(lock);
+        vehicle.set_vehicle_collision_tester(tester);
+        let vehicle = system.add_constraint(Box::new(vehicle));
+        system.add_step_listener(Arc::new(VehicleStepListener(vehicle)));
+        vehicle
+    };
+    let (layer, up, slope) = (ObjectLayer(1), Vec3::axis_y(), 80.0 / 180.0 * std::f32::consts::PI);
+    // No value is the default, so that the hash finds one that the interface forgets
+    let base = |x: f32, z: f32| WheelSettingsBase {
+        position: Vec3::new(x, -0.125, z),
+        suspension_min_length: 0.25,
+        suspension_max_length: 0.55,
+        suspension_spring: SpringSettings::new(ESpringMode::FrequencyAndDamping, 2.0, 0.7),
+        radius: 0.35,
+        width: 0.15,
+        ..Default::default()
+    };
+    let curve = |points: [[f32; 2]; 3]| LinearCurve { points: points.map(|[x, y]| LinearCurvePoint { x, y }).into() };
+    let wheel = |x: f32, z: f32, max_steer_angle: f32| -> Option<Arc<dyn WheelSettings>> {
+        let mut base = base(x, z);
+        if max_steer_angle > 0.0 {
+            base.suspension_direction = Vec3::new(0.0, -0.96, 0.28).normalized();
+            base.steering_axis = -base.suspension_direction;
+        }
+        Some(Arc::new(WheelSettingsWV {
+            base,
+            inertia: 1.1,
+            angular_damping: 0.3,
+            max_steer_angle,
+            longitudinal_friction: curve([[0.0, 0.0], [0.1, 1.4], [0.3, 1.1]]),
+            lateral_friction: curve([[0.0, 0.0], [4.0, 1.3], [25.0, 1.0]]),
+            max_brake_torque: 1000.0,
+            max_hand_brake_torque: if max_steer_angle > 0.0 { 0.0 } else { 5000.0 },
+        }))
+    };
+
+    let differential = |left_wheel, right_wheel, engine_torque_ratio| VehicleDifferentialSettings {
+        left_wheel,
+        right_wheel,
+        differential_ratio: 3.2,
+        left_right_split: 0.4,
+        limited_slip_ratio: 1.05,
+        engine_torque_ratio,
+    };
+    let engine = |max_torque, max_rpm| VehicleEngineSettings {
+        max_torque,
+        min_rpm: 900.0,
+        max_rpm,
+        normalized_torque: curve([[0.0, 0.7], [0.6, 1.0], [1.0, 0.9]]),
+        inertia: 0.6,
+        angular_damping: 0.3,
+    };
+    let transmission = |shift_up_rpm| VehicleTransmissionSettings {
+        mode: ETransmissionMode::Auto,
+        gear_ratios: vec![2.5, 1.6, 1.1, 0.8],
+        reverse_gear_ratios: vec![-2.8, -1.5],
+        switch_time: 0.4,
+        clutch_release_time: 0.25,
+        switch_latency: 0.6,
+        shift_up_rpm,
+        shift_down_rpm: 1800.0,
+        clutch_strength: 12.0,
+    };
+    let wheeled = |differentials| WheeledVehicleControllerSettings {
+        engine: engine(450.0, 5500.0),
+        transmission: transmission(3000.0),
+        differentials,
+        differential_limited_slip_ratio: 1.02,
+    };
+    let car = VehicleConstraintSettings {
+        wheels: vec![wheel(1.0, 1.5, 0.5), wheel(-1.0, 1.5, 0.5), wheel(1.0, -1.5, 0.0), wheel(-1.0, -1.5, 0.0)],
+        anti_roll_bars: vec![VehicleAntiRollBar { left_wheel: 0, right_wheel: 1, stiffness: 1500.0 }],
+        max_pitch_roll_angle: 0.00390625,
+        controller: Some(Arc::new(wheeled(vec![differential(0, 1, 0.375), differential(2, 3, 0.625)]))),
+        ..Default::default()
+    };
+    let tester = Arc::new(VehicleCollisionTesterCastCylinder::new(layer, 0.1).unwrap());
+    let car = drive(Vec3::new(0.75, 0.25, 2.0), 1500.0, 0.0, car, tester);
+
+    let motorcycle = VehicleConstraintSettings {
+        wheels: vec![wheel(0.0, 0.75, 0.5), wheel(0.0, -0.75, 0.0)],
+        controller: Some(Arc::new(MotorcycleControllerSettings {
+            base: wheeled(vec![differential(-1, 1, 1.0)]),
+            max_lean_angle: 0.125,
+            lean_spring_constant: 4500.0,
+            lean_spring_damping: 220.0,
+            lean_smoothing_factor: 0.7,
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let tester = Arc::new(VehicleCollisionTesterCastSphere::new(layer, 0.05, up, slope).unwrap());
+    let motorcycle = drive(Vec3::new(0.25, 0.3, 0.5), 240.0, 20.0, motorcycle, tester);
+
+    let wheels = [1.0, -1.0].into_iter().flat_map(|x| [1.5, 0.5, -0.5, -1.5].map(|z| base(x, z)));
+    let wheels = wheels.map(|base| -> Option<Arc<dyn WheelSettings>> {
+        Some(Arc::new(WheelSettingsTV { base, longitudinal_friction: 3.5, lateral_friction: 1.8 }))
+    });
+    let tank = VehicleConstraintSettings {
+        wheels: wheels.collect(),
+        controller: Some(Arc::new(TrackedVehicleControllerSettings {
+            engine: engine(550.0, 4500.0),
+            transmission: transmission(2500.0),
+            tracks: [0, 4].map(|i| VehicleTrackSettings {
+                driven_wheel: i,
+                wheels: (i..i + 4).collect(),
+                inertia: 12.0,
+                angular_damping: 0.6,
+                max_brake_torque: 12000.0,
+                differential_ratio: 5.5,
+            }),
+        })),
+        ..Default::default()
+    };
+    let tester = Arc::new(VehicleCollisionTesterRay::new(layer, up, slope));
+    let tank = drive(Vec3::new(0.75, 0.25, 2.0), 4000.0, -20.0, tank, tester);
+
+    let start = |id, f: fn(&mut VehicleConstraint)| system.with_constraint_as(id, f).unwrap();
+    start(car, |car| {
+        car.get_controller_as_mut::<WheeledVehicleController>().unwrap().set_driver_input(1.0, 0.5, 0.0625, 0.03125);
+    });
+    start(motorcycle, |motorcycle| {
+        motorcycle.get_controller_as_mut::<MotorcycleController>().unwrap().set_driver_input(0.5, -0.25, 0.0, 0.0);
+    });
+    start(tank, |tank| {
+        tank.get_controller_as_mut::<TrackedVehicleController>().unwrap().set_driver_input(-1.0, 1.0, 0.5, 0.0);
+    });
+    system
+}
+
+/// A part: the parent, half the size, the center, the joint and its axis.
+type RagdollRow = (i32, Vec3, [f32; 2], [f32; 2], Vec3);
+
+/// Four ragdolls that fall on the floor, always two of them in contact. The motors of two bend their knees. The first has
+/// its own collision groups, in which the hips and the chest collide, the second is not stabilized, and the last two have
+/// one group, so they do not collide.
+fn ragdolls() -> PhysicsSystem {
+    let system = world(100.0);
+    let (x, y) = (Vec3::axis_x(), Vec3::axis_y());
+    // The hips, chest and head, two arms and two legs
+    let parts: [RagdollRow; 9] = [
+        (-1, Vec3::new(0.1875, 0.125, 0.125), [0.0, 1.0], [0.0, 1.0], y),
+        (0, Vec3::new(0.1875, 0.25, 0.125), [0.0, 1.375], [0.0, 1.125], y),
+        (1, Vec3::new(0.125, 0.125, 0.125), [0.0, 1.75], [0.0, 1.625], y),
+        (1, Vec3::new(0.1875, 0.0625, 0.0625), [0.4375, 1.5], [0.25, 1.5], x),
+        (1, Vec3::new(0.1875, 0.0625, 0.0625), [-0.4375, 1.5], [-0.25, 1.5], -x),
+        (0, Vec3::new(0.0625, 0.1875, 0.0625), [0.125, 0.6875], [0.125, 0.875], -y),
+        (5, Vec3::new(0.0625, 0.1875, 0.0625), [0.125, 0.3125], [0.125, 0.5], x),
+        (0, Vec3::new(0.0625, 0.1875, 0.0625), [-0.125, 0.6875], [-0.125, 0.875], -y),
+        (7, Vec3::new(0.0625, 0.1875, 0.0625), [-0.125, 0.3125], [-0.125, 0.5], x),
+    ];
+    let mut skeleton = Skeleton::default();
+    for (parent, ..) in parts {
+        skeleton.add_joint_with_parent("", parent);
+    }
+    let skeleton = Arc::new(skeleton);
+    let mut filter = GroupFilterTable::new(9);
+    for (i, &(parent, ..)) in parts.iter().enumerate().skip(2) {
+        filter.disable_collision(i as u32, parent as u32);
+    }
+    let filter = Arc::new(filter);
+    for (ragdoll, offset) in [0.0, 1.1875, 4.0, 5.1875].into_iter().enumerate() {
+        let at = |[x, y]: [f32; 2]| RVec3::new((x + offset) as _, (y + 1.0) as _, 0.0);
+        let part = |(i, &(_, half_extent, center, joint, axis)): (usize, &RagdollRow)| {
+            let shape = BoxShape::new(half_extent, 0.03125, None).unwrap();
+            let point = at(joint);
+            let to_parent: Arc<dyn TwoBodyConstraintSettings> = if i == 6 || i == 8 {
+                Arc::new(HingeConstraintSettings {
+                    point1: point,
+                    hinge_axis1: x,
+                    normal_axis1: y,
+                    point2: point,
+                    hinge_axis2: x,
+                    normal_axis2: y,
+                    limits_min: 0.0,
+                    limits_max: 2.0,
+                    ..Default::default()
+                })
+            } else {
+                let plane = if axis.get_x() == 0.0 { x } else { y };
+                Arc::new(SwingTwistConstraintSettings {
+                    position1: point,
+                    twist_axis1: axis,
+                    plane_axis1: plane,
+                    position2: point,
+                    twist_axis2: axis,
+                    plane_axis2: plane,
+                    normal_half_cone_angle: 0.5,
+                    plane_half_cone_angle: 0.75,
+                    twist_min_angle: -0.25,
+                    twist_max_angle: 0.25,
+                    ..Default::default()
+                })
+            };
+            let mut part = Part {
+                body: BodyCreationSettings::new(
+                    shape,
+                    at(center),
+                    Quat::identity(),
+                    EMotionType::Dynamic,
+                    ObjectLayer(1),
+                ),
+                to_parent: (i > 0).then_some(to_parent),
+            };
+            if ragdoll == 0 {
+                part.body.collision_group =
+                    CollisionGroup { group_filter: Some(filter.clone()), group_id: 7, sub_group_id: i as u32 };
+            }
+            // It moves its neighbors, which `stabilize` gives a part of its mass
+            if ragdoll == 2 && i == 0 {
+                part.body.motion_type = EMotionType::Kinematic;
+            }
+            part
+        };
+        let parts = parts.iter().enumerate().map(part).collect();
+        let mut settings = RagdollSettings::default();
+        (settings.skeleton, settings.parts) = (Some(skeleton.clone()), parts);
+        if ragdoll != 0 {
+            settings.disable_parent_child_collisions(None, 0.0);
+        }
+        assert!(ragdoll == 1 || settings.stabilize());
+        settings.calculate_constraint_priorities(0);
+        settings.calculate_body_index_to_constraint_index();
+        settings.calculate_constraint_index_to_body_idx_pair();
+        let group = [7, 1, 2, 2][ragdoll];
+        let mut created = Arc::new(settings).create_ragdoll(group, 0, &system).unwrap();
+        created.add_to_physics_system(&system, EActivation::Activate).unwrap();
+        if ragdoll % 2 == 1 {
+            let mut pose = SkeletonPose::default();
+            pose.set_skeleton(skeleton.clone());
+            pose.joints[6].rotation = Quat::new(0.6, 0.0, 0.0, 0.8);
+            pose.joints[8].rotation = Quat::new(0.6, 0.0, 0.0, 0.8);
+            created.drive_to_pose_using_motors(&system, &pose);
+        }
+    }
+    system
+}
+
 /// The names of the scenes and the hashes.
-pub fn hashes(num_threads: usize) -> [(&'static str, u64); 3] {
+pub fn hashes(num_threads: usize) -> [(&'static str, u64); 5] {
     let pool = JobSystemThreadPool::new(Some(num_threads - 1)).unwrap();
-    let scenes: [(_, fn() -> PhysicsSystem); 3] =
-        [("helloWorld", hello_world), ("pile", pile), ("constraints", constraints)];
+    let scenes: [(_, fn() -> PhysicsSystem); 5] = [
+        ("helloWorld", hello_world),
+        ("pile", pile),
+        ("constraints", constraints),
+        ("vehicles", vehicles),
+        ("ragdolls", ragdolls),
+    ];
     scenes.map(|(name, scene)| {
         let system = scene();
         system.optimize_broad_phase().unwrap();

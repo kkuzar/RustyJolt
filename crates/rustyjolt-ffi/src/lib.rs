@@ -12,8 +12,10 @@ mod characters;
 mod constraints;
 mod events;
 mod queries;
+mod ragdolls;
 mod shapes;
 mod types;
+mod vehicles;
 mod world;
 
 pub use arrays::position_size;
@@ -21,8 +23,10 @@ pub use characters::*;
 pub use constraints::*;
 pub use events::{Contact, ContactListener, ContactSettings, Event};
 pub use queries::{PointHit, QueryFilter, RayHit, ShapeHit};
+pub use ragdolls::*;
 pub use shapes::ChildShape;
 pub use types::*;
+pub use vehicles::*;
 pub use world::World;
 
 uniffi::setup_scaffolding!("rustyjolt");
