@@ -1,0 +1,342 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+
+//! Vehicles: the same scene as in the engine, wrong input, and what they report.
+
+mod common;
+#[path = "../examples/scene_hashes.rs"]
+#[allow(dead_code)]
+mod scene_hashes;
+
+use common::*;
+use rustyjolt_ffi::*;
+
+fn wheel(x: f32, z: f32, max_steer_angle: f32) -> WheelSettings {
+    WheelSettings {
+        position: vec3(x, -0.125, z),
+        suspension_direction: None,
+        suspension_min_length: 0.3,
+        suspension_max_length: 0.5,
+        suspension_spring: None,
+        radius: 0.3,
+        width: 0.1,
+        max_steer_angle,
+        inertia: 0.9,
+        angular_damping: 0.2,
+        max_brake_torque: 1500.0,
+        max_hand_brake_torque: if max_steer_angle > 0.0 { 0.0 } else { 4000.0 },
+        longitudinal_friction: vec![],
+        lateral_friction: vec![],
+    }
+}
+
+fn differential(left_wheel: Option<u32>, right_wheel: Option<u32>, engine_torque_ratio: f32) -> Differential {
+    Differential {
+        left_wheel,
+        right_wheel,
+        ratio: 3.42,
+        left_right_split: 0.5,
+        limited_slip_ratio: 1.4,
+        engine_torque_ratio,
+    }
+}
+
+fn drive(differentials: Vec<Differential>) -> WheelDrive {
+    WheelDrive { differentials, limited_slip_ratio: 1.4, engine: None, transmission: None, lean: None }
+}
+
+fn vehicle(body: u64, wheels: Vec<WheelSettings>, drive: VehicleDrive, wheel_test: WheelTest) -> VehicleSettings {
+    VehicleSettings { body, wheels, drive, wheel_test, anti_roll_bars: vec![], max_tilt: None }
+}
+
+fn car(body: u64) -> VehicleSettings {
+    let drive = drive(vec![differential(Some(0), Some(1), 0.5), differential(Some(2), Some(3), 0.5)]);
+    let wheels = [(1.0, 1.5, 0.5), (-1.0, 1.5, 0.5), (1.0, -1.5, 0.0), (-1.0, -1.5, 0.0)];
+    let wheels = wheels.map(|(x, z, max_steer_angle)| wheel(x, z, max_steer_angle)).into();
+    VehicleSettings {
+        anti_roll_bars: vec![AntiRollBar { left_wheel: 0, right_wheel: 1, stiffness: 1000.0 }],
+        max_tilt: Some(1.0),
+        ..vehicle(body, wheels, VehicleDrive::Wheels(drive), WheelTest::Cylinder)
+    }
+}
+
+fn motorcycle(body: u64) -> VehicleSettings {
+    let lean = Some(LeanSettings { max_angle: 0.7853982, stiffness: 5000.0, damping: 200.0, smoothing: 0.8 });
+    let drive = WheelDrive { lean, ..drive(vec![differential(None, Some(1), 1.0)]) };
+    let wheels = vec![wheel(0.0, 0.75, 0.5), wheel(0.0, -0.75, 0.0)];
+    vehicle(body, wheels, VehicleDrive::Wheels(drive), WheelTest::Sphere { radius: 0.05 })
+}
+
+fn track(first: u32) -> TrackSettings {
+    TrackSettings {
+        driven_wheel: first,
+        wheels: (first..first + 4).collect(),
+        inertia: 10.0,
+        angular_damping: 0.5,
+        max_brake_torque: 15000.0,
+        ratio: 6.0,
+        longitudinal_friction: 4.0,
+        lateral_friction: 2.0,
+    }
+}
+
+fn tank(body: u64) -> VehicleSettings {
+    let wheels = [1.0, -1.0].into_iter().flat_map(|x| [1.5, 0.5, -0.5, -1.5].map(|z| wheel(x, z, 0.0)));
+    let drive = TrackDrive { left: track(0), right: track(4), engine: None, transmission: None };
+    vehicle(body, wheels.collect(), VehicleDrive::Tracks(drive), WheelTest::Ray)
+}
+
+fn input(forward: f32, right: f32) -> DriverInput {
+    DriverInput { forward, right, brake: 0.0, hand_brake: 0.0, left_track: 1.0, right_track: 1.0 }
+}
+
+fn add_body(world: &World, half_extent: Vec3, x: f64) -> u64 {
+    let shape = Shape::new_box(half_extent, 0.05).unwrap();
+    let id = create(world, shape, MotionType::Dynamic, point(x, 1.0, 0.0));
+    world.add_body(id, true).unwrap();
+    id
+}
+
+/// The scene `vehicles` of `scene_hashes.rs` without input: the bodies and the vehicles.
+fn scene(num_threads: u32) -> (World, [u64; 3], [u64; 3]) {
+    let world = world(num_threads);
+    let floor = Shape::new_box(vec3(200.0, 1.0, 200.0), 0.05).unwrap();
+    let floor = create(&world, floor, MotionType::Static, point(0.0, -1.0, 0.0));
+    world.add_body(floor, false).unwrap();
+    let large = vec3(0.75, 0.25, 2.0);
+    let sizes = [(large, 0.0), (vec3(0.25, 0.3, 0.5), 20.0), (large, -20.0)];
+    let bodies = sizes.map(|(half_extent, x)| add_body(&world, half_extent, x));
+    let settings = [car(bodies[0]), motorcycle(bodies[1]), tank(bodies[2])];
+    let vehicles = settings.map(|settings| world.add_vehicle(settings).unwrap());
+    (world, bodies, vehicles)
+}
+
+fn start(world: &World, [car, motorcycle, tank]: [u64; 3]) {
+    world.set_driver_input(car, input(1.0, 0.5)).unwrap();
+    world.set_driver_input(motorcycle, input(0.5, -0.25)).unwrap();
+    world.set_driver_input(tank, DriverInput { right_track: 0.5, ..input(1.0, 0.0) }).unwrap();
+}
+
+#[test]
+fn same_hash_as_the_engine() {
+    let (name, expected) = scene_hashes::hashes(1)[3];
+    assert_eq!(name, "vehicles");
+    for num_threads in [1, 4] {
+        let (world, _, vehicles) = scene(num_threads);
+        start(&world, vehicles);
+        world.optimize_broad_phase().unwrap();
+        run(&world, 600);
+        assert_eq!(world.state_hash(), Ok(expected));
+    }
+}
+
+#[test]
+fn they_drive_and_stop() {
+    let (world, bodies, vehicles) = scene(1);
+    run(&world, 60);
+    for (body, vehicle) in bodies.into_iter().zip(vehicles) {
+        // Each stands on its wheels
+        let state = world.vehicle_state(vehicle).unwrap();
+        assert!(state.gear == 0 && state.engine_rpm > 400.0, "{state:?}");
+        for wheel in &state.wheels {
+            assert!((0.25..0.32).contains(&wheel.position.y) && wheel.contact_body.is_some(), "{wheel:?}");
+            assert!((0.29..0.5).contains(&wheel.suspension_length));
+        }
+        // They wake up with the input
+        world.deactivate_body(body).unwrap();
+    }
+    start(&world, vehicles);
+    run(&world, 180);
+    let speed = |id| {
+        let v = world.body_state(id).unwrap().linear_velocity;
+        (v.x * v.x + v.z * v.z).sqrt()
+    };
+    for (body, vehicle) in bodies.into_iter().zip(vehicles) {
+        let state = world.vehicle_state(vehicle).unwrap();
+        assert!(speed(body) > 1.0 && state.gear > 0 && state.wheels[1].angular_velocity > 1.0, "{state:?}");
+        assert!(world.body_state(body).unwrap().position.y > 0.4);
+        world.set_driver_input(vehicle, DriverInput { brake: 1.0, ..input(0.0, 0.0) }).unwrap();
+    }
+    run(&world, 300);
+    assert!(bodies.iter().all(|&body| speed(body) < 0.1));
+
+    // Without its vehicle, or while that is off, a body falls on the floor
+    world.remove_constraint(vehicles[0]).unwrap();
+    world.set_constraint_enabled(vehicles[2], false).unwrap();
+    for i in [0, 2] {
+        world.activate_body(bodies[i]).unwrap();
+    }
+    run(&world, 60);
+    for i in [0, 2] {
+        assert!(world.body_state(bodies[i]).unwrap().position.y < 0.3);
+    }
+    assert_eq!(world.vehicle_state(vehicles[0]), Err(JoltError::NoSuchConstraint));
+    // On and off, also twice
+    for is_enabled in [false, true, true, false] {
+        world.set_constraint_enabled(vehicles[2], is_enabled).unwrap();
+        run(&world, 1);
+    }
+    world.remove_body(bodies[2]).unwrap();
+    run(&world, 1);
+    assert!(world.set_constraint_enabled(vehicles[2], true).is_err() && world.destroy_body(bodies[2]).is_err());
+    world.remove_constraint(vehicles[2]).unwrap();
+    world.destroy_body(bodies[2]).unwrap();
+    run(&world, 1);
+}
+
+#[test]
+fn manual_gears() {
+    let (world, bodies, vehicles) = scene(1);
+    world.remove_constraint(vehicles[0]).unwrap();
+    let transmission = TransmissionSettings {
+        is_manual: true,
+        gear_ratios: vec![3.0, 2.0],
+        reverse_gear_ratios: vec![],
+        switch_time: 0.5,
+        clutch_release_time: 0.3,
+        switch_latency: 0.5,
+        shift_up_rpm: 4000.0,
+        shift_down_rpm: 2000.0,
+        clutch_strength: 10.0,
+    };
+    let settings = car(bodies[0]);
+    let VehicleDrive::Wheels(drive) = settings.drive else { unreachable!() };
+    let drive = VehicleDrive::Wheels(WheelDrive { transmission: Some(transmission), ..drive });
+    let car = world.add_vehicle(VehicleSettings { drive, ..settings }).unwrap();
+    for gear in [3, -2, i32::MIN, i32::MAX] {
+        assert!(world.set_gear(car, gear, 1.0).is_err());
+    }
+    assert!(world.set_gear(car, 1, 2.0).is_err() && world.set_gear(vehicles[1], 1, 1.0).is_err());
+    world.set_gear(car, -1, 1.0).unwrap();
+    world.set_driver_input(car, input(1.0, 0.0)).unwrap();
+    run(&world, 120);
+    assert_eq!(world.vehicle_state(car).unwrap().gear, -1);
+    assert!(world.body_state(bodies[0]).unwrap().linear_velocity.z < -1.0);
+}
+
+#[test]
+fn wrong_input() {
+    let (world, bodies, vehicles) = scene(1);
+    let hash = world.state_hash();
+    let refuse = |part: &str, change: &dyn Fn(&mut VehicleSettings)| {
+        let mut settings = car(bodies[0]);
+        change(&mut settings);
+        match world.add_vehicle(settings) {
+            Err(JoltError::InvalidArgument { text }) => assert!(text.contains(part), "{part}: {text}"),
+            result => panic!("{part}: {result:?}"),
+        }
+    };
+    refuse("no wheel", &|s| s.wheels.clear());
+    refuse("100 wheels", &|s| s.wheels = vec![wheel(0.0, 0.0, 0.0); 101]);
+    refuse("max_tilt", &|s| s.max_tilt = Some(4.0));
+    refuse("anti-roll bar 0", &|s| s.anti_roll_bars[0].left_wheel = 4);
+    refuse("no such wheel", &|s| s.anti_roll_bars[0].left_wheel = u32::MAX);
+    refuse("stiffness", &|s| s.anti_roll_bars[0].stiffness = -1.0);
+    refuse("sphere", &|s| s.wheel_test = WheelTest::Sphere { radius: 0.4 });
+    refuse("sphere", &|s| s.wheel_test = WheelTest::Sphere { radius: f32::NAN });
+
+    refuse("position", &|s| s.wheels[0].position.x = f32::NAN);
+    refuse("max_length", &|s| s.wheels[0].suspension_max_length = 0.2);
+    refuse("radius", &|s| s.wheels[0].radius = 0.0);
+    refuse("width", &|s| s.wheels[0].width = 0.0);
+    refuse("inertia", &|s| s.wheels[0].inertia = 0.0);
+    refuse("steer", &|s| s.wheels[0].max_steer_angle = 2.0);
+    refuse("down", &|s| s.wheels[0].suspension_direction = Some(X));
+    refuse("not 1", &|s| s.wheels[0].suspension_direction = Some(vec3(0.0, -2.0, 0.0)));
+    let soft = Spring { mode: SpringMode::Stiffness, stiffness: 0.0, damping: 1.0 };
+    refuse("stiffness", &|s| s.wheels[0].suspension_spring = Some(soft));
+    let same = vec![CurvePoint { x: 0.5, y: 1.0 }; 2];
+    refuse("curve", &|s| s.wheels[0].lateral_friction = same.clone());
+
+    let change = |s: &mut VehicleSettings, f: &dyn Fn(&mut WheelDrive)| {
+        let VehicleDrive::Wheels(drive) = &mut s.drive else { unreachable!() };
+        f(drive);
+    };
+    let engine = EngineSettings {
+        max_torque: 500.0,
+        min_rpm: 1000.0,
+        max_rpm: 3000.0,
+        torque_curve: vec![],
+        inertia: 0.5,
+        angular_damping: 0.2,
+    };
+    refuse("max_rpm", &|s| {
+        change(s, &|drive| drive.engine = Some(EngineSettings { max_rpm: 500.0, ..engine.clone() }))
+    });
+    // The default gear box shifts at 4000
+    refuse("max_rpm", &|s| change(s, &|drive| drive.engine = Some(engine.clone())));
+    refuse("sum", &|s| change(s, &|drive| drive.differentials[0].engine_torque_ratio = 0.6));
+    refuse("sum", &|s| change(s, &|drive| drive.differentials[0].engine_torque_ratio = f32::NAN));
+    let no_wheel = differential(None, None, 0.5);
+    refuse("no wheel", &|s| change(s, &|drive| drive.differentials[0] = no_wheel));
+    refuse("two diff", &|s| change(s, &|drive| drive.differentials[1].left_wheel = Some(0)));
+    refuse("differential 0", &|s| change(s, &|drive| drive.differentials[0].left_wheel = Some(4)));
+    refuse("slip", &|s| change(s, &|drive| drive.limited_slip_ratio = 1.0));
+    let lean = LeanSettings { max_angle: 2.0, stiffness: 1.0, damping: 1.0, smoothing: 0.5 };
+    refuse("max_angle", &|s| change(s, &|drive| drive.lean = Some(lean)));
+
+    let refuse_tank = |part: &str, left: TrackSettings| {
+        let drive = TrackDrive { left, right: track(4), engine: None, transmission: None };
+        let settings = VehicleSettings { drive: VehicleDrive::Tracks(drive), ..tank(bodies[2]) };
+        let result = world.add_vehicle(settings);
+        assert!(matches!(&result, Err(JoltError::InvalidArgument { text }) if text.contains(part)), "{result:?}");
+    };
+    refuse_tank("wheel 3", TrackSettings { wheels: vec![0, 1, 2], ..track(0) });
+    refuse_tank("track 0", TrackSettings { wheels: vec![0, 1, 2, 3, 8], ..track(0) });
+    refuse_tank("driven_wheel", TrackSettings { driven_wheel: 5, ..track(0) });
+
+    // Bodies that cannot be one
+    let is_wrong = |body, expected: Option<JoltError>| {
+        let result = world.add_vehicle(car(body));
+        let is_expected = match expected {
+            Some(expected) => result == Err(expected),
+            None => matches!(result, Err(JoltError::InvalidArgument { .. })),
+        };
+        assert!(is_expected, "{result:?}");
+    };
+    is_wrong(vehicles[0], Some(JoltError::NoSuchBody));
+    let shape = || Shape::new_box(vec3(1.0, 1.0, 1.0), 0.05).unwrap();
+    is_wrong(create(&world, shape(), MotionType::Dynamic, point(0.0, 50.0, 0.0)), None);
+    let kinematic = create(&world, shape(), MotionType::Kinematic, point(0.0, 50.0, 0.0));
+    world.add_body(kinematic, false).unwrap();
+    is_wrong(kinematic, None);
+    // The wheels are 1.5 m from a body of 1 cm
+    is_wrong(add_body(&world, vec3(0.02, 0.02, 0.02), 50.0), None);
+    assert_ne!(world.state_hash(), hash); // The three new bodies
+
+    for wrong in [input(1.1, 0.0), input(0.0, f32::NAN), DriverInput { brake: -0.1, ..input(0.0, 0.0) }] {
+        assert!(world.set_driver_input(vehicles[0], wrong).is_err());
+    }
+    let wrong = DriverInput { left_track: 0.0, ..input(1.0, 0.0) };
+    assert!(world.set_driver_input(vehicles[2], wrong).is_err());
+    assert_eq!(world.set_driver_input(bodies[0], input(1.0, 0.0)), Err(JoltError::NoSuchConstraint));
+
+    // A vehicle has no functions of other constraints, and the other way round
+    assert!(world.constraint_state(vehicles[0]).is_err() && world.set_limits(vehicles[0], None, 0).is_err());
+    let point = ConstraintKind::Point(PointSettings { point1: point(0.0, 1.0, 0.0), point2: None });
+    let point = world.add_constraint(join(point, None, Some(bodies[0]))).unwrap();
+    assert!(world.vehicle_state(point).is_err() && world.set_driver_input(point, input(1.0, 0.0)).is_err());
+    assert!(world.remove_body(bodies[1]).is_err());
+}
+
+/// Other threads drive, add and remove vehicles while steps run.
+#[test]
+fn many_threads() {
+    let (world, bodies, vehicles) = scene(4);
+    let world = &world;
+    std::thread::scope(|s| {
+        s.spawn(|| run(world, 300));
+        for i in 0..3 {
+            s.spawn(move || {
+                for j in 0..100 {
+                    world.set_driver_input(vehicles[i], input(0.01 * j as f32, 0.5)).unwrap();
+                    world.vehicle_state(vehicles[i]).unwrap();
+                    let new = world.add_vehicle(motorcycle(bodies[i])).unwrap();
+                    world.set_constraint_enabled(new, false).unwrap();
+                    world.remove_constraint(new).unwrap();
+                }
+            });
+        }
+    });
+}
