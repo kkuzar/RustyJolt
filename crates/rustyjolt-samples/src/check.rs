@@ -9,7 +9,7 @@ use crate::{Create, Entry, KeyScript, Port, Runner, SampleContext, find};
 use rustyjolt_core::{HASH_SEED, JobSystemThreadPool, hash_bytes};
 use rustyjolt_debug::{Command, DebugRenderer, DebugRendererRecorder};
 use rustyjolt_math::Vec3;
-use rustyjolt_physics::{BodyDrawSettings, EPhysicsUpdateError, PhysicsScene, StateRecorder};
+use rustyjolt_physics::{BodyDrawSettings, EPhysicsUpdateError, PhysicsScene, PhysicsSystem, StateRecorder};
 use rustyjolt_stream::BinaryState;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -106,8 +106,13 @@ pub fn write_snapshot() -> Result<(), String> {
     for _ in 0..NUM_FRAMES {
         runner.step(Default::default(), |_| ());
     }
+    save_snapshot(&runner.context().system)
+}
+
+/// Writes a world to `snapshot.bin` in the current folder. C++: `SamplesApp::TakeSnapshot`.
+pub fn save_snapshot(system: &PhysicsSystem) -> Result<(), String> {
     let mut scene = PhysicsScene::default();
-    scene.from_physics_system(&runner.context().system).map_err(|e| format!("{e:?}"))?;
+    scene.from_physics_system(system).map_err(|e| format!("{e:?}"))?;
     let mut data = Vec::new();
     scene.save_binary_state(&mut data, true, true).map_err(|e| e.to_string())?;
     std::fs::write("snapshot.bin", data).map_err(|e| format!("snapshot.bin: {e}"))
