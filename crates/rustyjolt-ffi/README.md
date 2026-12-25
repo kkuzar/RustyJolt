@@ -2,7 +2,7 @@
 
 The interface of RustyJolt for other languages, made with [UniFFI](https://mozilla.github.io/uniffi-rs/). Only Swift is tested now.
 
-It has `World` with bodies, `Shape` with a sphere, a box and a capsule, arrays of bodies, events, a contact listener and `state_hash`. Constraints, queries, characters and vehicles are not there yet.
+It has `World` with bodies, `Shape` with a sphere, a box and a capsule, the 12 constraints, arrays of bodies, events, a contact listener and `state_hash`. Queries, characters and vehicles are not there yet.
 
     swift/test.sh
     swift/test.sh --features double-precision
@@ -26,6 +26,9 @@ This writes the Swift files to `target/swift`, builds a test program with them a
 | Mass of a dynamic body | 1e9 kg |
 | Length of a dynamic rod | about 1000 times its thickness |
 | `delta_time` | 1 s, and at least 1e-6 s for each collision step |
+| Constraint: limits, targets, points of a path | 1e4 m, a path 1e3 m |
+| Constraint: `stiffness`, `damping` of a spring | 0, or 0.01 to 1e3 (frequency) or 1e12 (the other modes) |
+| Constraint: ratio of a gear or a rack, of a pulley | 1e-3 to 1e3, 0.01 to 100 |
 | Contact listener: mass scales, which are also for the inertia | 0.1 to 10 |
 | Contact listener: surface velocity | 1e5 m/s and 50 rad/s |
 
@@ -36,6 +39,7 @@ A body itself moves with at most 500 m/s and about 47 rad/s: the engine lowers a
 | Error | When |
 |---|---|
 | `NoSuchBody` | The ID is of a destroyed body or of another world |
+| `NoSuchConstraint` | The constraint was removed, or the ID is of another world or of a body |
 | `InvalidArgument` | A number is over its limit, an array has a wrong length, or the body is not in the right state |
 | `TooManyBodies` | `max_bodies` is reached, or the broad phase is full |
 | `StepIncomplete` | The step is done, but `max_body_pairs` or `max_contact_constraints` was too low |
@@ -66,6 +70,31 @@ In Swift, copy [swift/arrays.swift](swift/arrays.swift) into your project: it re
 - Call it after each step: the next step drops the events of the last one.
 - It does not wait for a step in another thread, and then gives only a part of its events.
 - An event can name a body that was destroyed after it.
+
+## Constraints
+
+`add_constraint` joins two bodies, or a body and the world, and returns an ID. The world never uses the ID again. A `ConstraintFrame` is where a constraint holds a body: a point, an axis and a normal, all in the world, or relative to the center of mass with `is_local`. In Swift, the axis that turns or slides is `axis`.
+
+- As in Jolt, a change of a constraint does not wake the bodies up. Call `activate_body` after you add or remove one, or start a motor.
+- While a constraint uses a body, `destroy_body` gives an error, and while it is also enabled, `remove_body`. Remove or disable the constraint first. The bodies of the hinges of a gear also count.
+- Two connected bodies still collide with each other. Put them in layers that do not.
+- To break a constraint, read `constraint_state` after a step: the impulse divided by the time of the step is the force.
+- When the two points of a constraint are extremely far apart, for example because you moved one body, the engine would calculate NaN. The constraint then does nothing until they are closer: a body with a size of 10 cm can be about 40 km away, and all others at most 100 km. The same happens for a slider when body 1 is so small and so far away that its precision is not sufficient. Let the larger body be body 1.
+- Constraints that contradict each other, for example two hinges at two places, make their impulses larger in each step. When an impulse would give a body more than 1e8 m/s, the next step starts from 0 again.
+- These two checks run before each step for each enabled constraint, also when its bodies sleep.
+
+What `add_constraint` refuses, and why:
+
+| What | Why |
+|---|---|
+| A point that is too far from a small body, for example more than about 6 m from a box of 10 cm | The solver inverts a matrix, and with `f32` its result would have a wrong sign: the bodies explode. Use a distance constraint, which has no limit |
+| A very thin rod in a fixed, slider, six-DOF or path constraint (longer than about 70 times its thickness), or a dynamic body smaller than about 2 mm | The same, or a product becomes infinite |
+| A box smaller than about 1 cm as body 1 of a slider or a path | The same. Exchange the bodies |
+| A force of a motor that cannot be 0 | It would push also when it is at its target |
+| Limits of a hinge or slider without 0, and both 0 without a spring | The engine does not support them. The position at the start is 0. Use a fixed constraint for the second |
+| A path that turns by 180° or more between two points, or has its normal along its direction | Its direction would be 0 at some place. Add more points |
+| A kinematic body in a pulley, and a body that is not dynamic in a gear | The engine does not support them. A static body is allowed in a pulley |
+| A hinge of a gear whose body 1 is dynamic | The result would depend on the number of threads |
 
 ## Contact listener
 
