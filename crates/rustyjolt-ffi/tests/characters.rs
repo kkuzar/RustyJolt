@@ -43,6 +43,7 @@ fn body(shape: Arc<Shape>, motion_type: MotionType, position: RVec3) -> BodySett
         is_sensor: false,
         allow_sleeping: true,
         user_data: 0,
+        collision_group: None,
         mass: None,
         linear_damping: 0.05,
         angular_damping: 0.05,

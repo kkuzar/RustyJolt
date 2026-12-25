@@ -4,68 +4,15 @@
 
 //! Constraints: the same scene as in the engine, wrong input, and what they report.
 
+mod common;
 #[path = "../examples/scene_hashes.rs"]
 #[allow(dead_code)]
 mod scene_hashes;
 
+use common::*;
 use rustyjolt_ffi::ConstraintKind::*;
 use rustyjolt_ffi::*;
 use std::sync::{Arc, Mutex, Weak};
-
-const ONE: Quat = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
-const X: Vec3 = Vec3 { x: 1.0, y: 0.0, z: 0.0 };
-const Y: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
-const Z: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 1.0 };
-
-fn vec3(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3 { x, y, z }
-}
-
-fn point(x: f64, y: f64, z: f64) -> RVec3 {
-    RVec3 { x, y, z }
-}
-
-fn world(num_threads: u32) -> World {
-    World::new(WorldSettings {
-        broad_phase_layers: vec![0, 1],
-        colliding_layers: vec![LayerPair { layer1: 0, layer2: 1 }, LayerPair { layer1: 1, layer2: 1 }],
-        num_threads,
-        max_bodies: 1024,
-        max_body_pairs: 4096,
-        max_contact_constraints: 4096,
-        persisted_events: false,
-    })
-    .unwrap()
-}
-
-fn body(shape: Shape, motion_type: MotionType, position: RVec3) -> BodySettings {
-    BodySettings {
-        shape: Arc::new(shape),
-        motion_type,
-        object_layer: u16::from(motion_type != MotionType::Static),
-        position,
-        rotation: ONE,
-        linear_velocity: Vec3::default(),
-        angular_velocity: Vec3::default(),
-        friction: 0.2,
-        restitution: 0.0,
-        gravity_factor: 1.0,
-        is_sensor: false,
-        allow_sleeping: true,
-        user_data: 0,
-        mass: None,
-        linear_damping: 0.05,
-        angular_damping: 0.05,
-        freedom: Freedom::default(),
-        linear_cast: false,
-        enhanced_internal_edge_removal: false,
-    }
-}
-
-/// A body that is not in the world.
-fn create(world: &World, shape: Shape, motion_type: MotionType, position: RVec3) -> u64 {
-    world.create_body(body(shape, motion_type, position)).unwrap()
-}
 
 fn small_box() -> Shape {
     Shape::new_box(vec3(0.5, 0.25, 0.375), 0.05).unwrap()
@@ -75,19 +22,6 @@ fn add(world: &World, position: RVec3) -> u64 {
     let id = create(world, small_box(), MotionType::Dynamic, position);
     world.add_body(id, true).unwrap();
     id
-}
-
-fn join(kind: ConstraintKind, body1: Option<u64>, body2: Option<u64>) -> ConstraintSettings {
-    ConstraintSettings {
-        kind,
-        body1,
-        body2,
-        is_local: false,
-        is_enabled: true,
-        priority: 0,
-        num_velocity_steps: 0,
-        num_position_steps: 0,
-    }
 }
 
 fn frame(point: RVec3, axis: Vec3, normal: Vec3) -> ConstraintFrame {
@@ -223,12 +157,6 @@ fn scene(num_threads: u32) -> (World, Vec<u64>, Vec<[u64; 2]>) {
     (world, ids, rows)
 }
 
-fn run(world: &World, num_steps: usize) {
-    for _ in 0..num_steps {
-        world.step(1.0 / 60.0, 1).unwrap();
-    }
-}
-
 #[test]
 fn same_hash_as_the_engine() {
     let (name, expected) = scene_hashes::hashes(1)[2];
@@ -306,8 +234,9 @@ fn locked_turns() {
     let add = |turn_x, turn_z| {
         let freedom = Freedom { turn_x, turn_y: false, turn_z, ..Freedom::default() };
         let position = point(0.0, 6.0, 0.0);
-        let id =
-            world.create_body(BodySettings { freedom, ..body(small_box(), MotionType::Dynamic, position) }).unwrap();
+        let id = world
+            .create_body(BodySettings { freedom, ..settings(Arc::new(small_box()), MotionType::Dynamic, position) })
+            .unwrap();
         world.add_body(id, true).unwrap();
         id
     };
@@ -511,6 +440,39 @@ fn constraints_that_contradict_each_other() {
         let state = world.body_state(body).unwrap();
         assert!(state.position.y.is_finite() && state.rotation.w.is_finite(), "{state:?}");
     }
+}
+
+#[test]
+fn collision_groups() {
+    let pair = |sub_group1, sub_group2| SubGroupPair { sub_group1, sub_group2 };
+    assert!(GroupFilter::new(0, vec![]).is_err() && GroupFilter::new(5000, vec![]).is_err());
+    assert!(GroupFilter::new(3, vec![pair(0, 3)]).is_err() && GroupFilter::new(3, vec![pair(1, 1)]).is_err());
+    let filter = Arc::new(GroupFilter::new(3, vec![pair(2, 0)]).unwrap());
+    let other = Arc::new(GroupFilter::new(3, vec![]).unwrap());
+    let shape = Arc::new(small_box());
+
+    let world = world(1);
+    let body = |filter: &Arc<GroupFilter>, group, sub_group| {
+        let collision_group = Some(CollisionGroup { filter: filter.clone(), group, sub_group });
+        let settings = settings(shape.clone(), MotionType::Dynamic, point(0.0, 5.0, 0.0));
+        BodySettings { collision_group, ..settings }
+    };
+    assert!(world.create_body(body(&filter, 1, 3)).is_err());
+    let collide = |a: BodySettings, b: BodySettings| {
+        let ids = world.create_and_add_bodies(vec![a, b], true).unwrap();
+        world.step(1.0 / 60.0, 1).unwrap();
+        for id in ids {
+            world.remove_body(id).unwrap();
+            world.destroy_body(id).unwrap();
+        }
+        let is_contact = |event: &Event| matches!(event, Event::ContactAdded { .. });
+        world.take_events().unwrap().iter().any(is_contact)
+    };
+    assert!(!collide(body(&filter, 1, 0), body(&filter, 1, 2)));
+    assert!(collide(body(&filter, 1, 0), body(&filter, 1, 1)));
+    assert!(!collide(body(&filter, 1, 1), body(&filter, 1, 1)));
+    assert!(collide(body(&filter, 1, 1), body(&filter, 2, 1)));
+    assert!(!collide(body(&filter, 1, 0), body(&other, 1, 1)));
 }
 
 #[test]

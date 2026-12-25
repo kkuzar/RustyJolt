@@ -113,7 +113,7 @@ impl World {
     }
 
     /// Checks the settings of a new body, and gives its velocities.
-    pub(crate) fn check_body(&self, settings: BodySettings) -> Result<(BodyCreationSettings, [math::Vec3; 2])> {
+    pub(crate) fn check_body(&self, settings: BodySettings) -> Result<NewBody> {
         check(usize::from(settings.object_layer) < self.num_object_layers, "the object layer does not exist")?;
         let mut body = BodyCreationSettings::new(
             settings.shape.0.clone(),
@@ -130,6 +130,9 @@ impl World {
         body.is_sensor = settings.is_sensor;
         body.allow_sleeping = settings.allow_sleeping;
         body.user_data = settings.user_data;
+        if let Some(group) = settings.collision_group {
+            body.collision_group = group.checked()?;
+        }
         if let Some(mass) = settings.mass {
             body.override_mass_properties = EOverrideMassProperties::CalculateInertia;
             body.mass_properties_override.mass = check_range(mass, MIN_MASS..=MAX_MASS, "mass")?;
@@ -145,7 +148,7 @@ impl World {
         Ok((body, [linear_velocity, angular_velocity]))
     }
 
-    pub(crate) fn new_body(&self, body: &(BodyCreationSettings, [math::Vec3; 2])) -> Result<BodyID> {
+    pub(crate) fn new_body(&self, body: &NewBody) -> Result<BodyID> {
         let bodies = self.system()?.get_body_interface();
         let id = bodies.create_body(&body.0)?;
         // Not in the settings: they do not lower the velocity of a kinematic body to its maximum
@@ -158,6 +161,9 @@ impl World {
         u64::from(self.number) << 32 | u64::from(id.get_index_and_sequence_number())
     }
 }
+
+/// The checked settings of a body and its velocities.
+pub(crate) type NewBody = (BodyCreationSettings, [math::Vec3; 2]);
 
 /// For a change that is allowed for all bodies.
 pub(crate) fn any_body<T>(_: BodyRef, _: &T) -> Result<()> {
