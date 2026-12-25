@@ -5,6 +5,7 @@
 use crate::drag::Drag;
 use crate::playback::Playback;
 use crate::probe::{Probe, Shot};
+use crate::screen::Keys;
 use crate::{DrawOptions, Drawing, Picture, Scene};
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin, std_max, std_min};
@@ -35,8 +36,7 @@ pub struct Testbed {
     /// While all samples run: the seconds until the next one, counted in frames.
     pub(crate) time_left: Option<f32>,
     pub(crate) pool: JobSystemThreadPool,
-    /// The keys that are down.
-    keys: Vec<KeyCode>,
+    pub(crate) keys: Keys,
 }
 
 /// The direction for angles in radians.
@@ -107,7 +107,7 @@ impl Testbed {
             must_listen: false,
             time_left: None,
             pool,
-            keys: Vec::new(),
+            keys: Keys::default(),
         };
         testbed.start(entry);
         if testbed.scene.is_none() { Err(testbed.message.into()) } else { Ok(testbed) }
@@ -168,7 +168,7 @@ impl Testbed {
     /// The keys that are down, for the sample.
     pub fn keyboard(&self) -> Keyboard {
         let mut keyboard = Keyboard::default();
-        self.keys.iter().filter_map(|key| sample_key(*key)).for_each(|key| keyboard.press(key));
+        self.keys.iter().filter_map(sample_key).for_each(|key| keyboard.press(key));
         keyboard
     }
 
@@ -183,7 +183,7 @@ impl Testbed {
         let (keyboard, delta_time) = (self.keyboard(), self.delta_time());
         if let Some(scene) = &mut self.scene {
             scene.drawing.clear();
-            let is_down = self.keys.contains(&KeyCode::Space);
+            let is_down = self.keys.is_down([KeyCode::Space; 2]);
             let drag = match self.drag.take() {
                 Some(drag) if is_down => {
                     drag.update(&scene.runner, delta_time);
@@ -254,39 +254,16 @@ impl Testbed {
                 self.next();
             }
         }
-        self.move_camera();
+        if let Some(Scene { runner, .. }) = &mut self.scene {
+            let world_scale = runner.context().world_scale;
+            self.keys.move_camera(&mut runner.camera, world_scale, delta_time);
+        }
         if self.must_restart {
             // The sample waits
         } else if self.playback.is_replay() {
             self.replay(!self.paused);
         } else if !self.paused {
             self.step();
-        }
-    }
-
-    fn is_down(&self, keys: [KeyCode; 2]) -> bool {
-        keys.iter().any(|key| self.keys.contains(key))
-    }
-
-    /// C++: `Application::UpdateCamera`.
-    fn move_camera(&mut self) {
-        let is_down = |key| if self.keys.contains(&key) { 1.0 } else { 0.0 };
-        let forward = is_down(KeyCode::KeyW) - is_down(KeyCode::KeyS);
-        let right = is_down(KeyCode::KeyD) - is_down(KeyCode::KeyA);
-        let factor = if self.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-            10.0
-        } else if self.is_down([KeyCode::ControlLeft, KeyCode::ControlRight]) {
-            1.0 / 25.0
-        } else if self.is_down([KeyCode::AltLeft, KeyCode::AltRight]) {
-            0.0
-        } else {
-            1.0
-        };
-        let delta_time = self.delta_time();
-        if let Some(Scene { runner, .. }) = &mut self.scene {
-            let speed = 20.0 * factor * runner.context().world_scale * delta_time;
-            let camera = &mut runner.camera;
-            camera.pos += speed * (forward * camera.forward + right * camera.forward.cross(camera.up));
         }
     }
 
@@ -315,22 +292,12 @@ impl Testbed {
 
     /// Releases all keys, for a window that is no longer active.
     pub fn release_keys(&mut self) {
-        self.keys.clear();
+        self.keys.release();
     }
 
-    /// Reads a key that goes down or up. `is_repeated` and `is_synthetic` are from the event of `winit`: the key stays
-    /// down, or it was already down when the window became active.
+    /// See [`Screen::key`](crate::Screen::key).
     pub fn key(&mut self, key: KeyCode, is_down: bool, is_repeated: bool, is_synthetic: bool) {
-        const SUPER: [KeyCode; 2] = [KeyCode::SuperLeft, KeyCode::SuperRight];
-        if !is_down {
-            self.keys.retain(|down| *down != key);
-            return;
-        }
-        if SUPER.contains(&key) {
-            self.keys.clear(); // macOS does not say when they go up
-        }
-        // With Cmd a key is for the system
-        if is_synthetic || self.is_down(SUPER) {
+        if !self.keys.change(key, is_down, is_repeated, is_synthetic) {
             return;
         }
         if key == KeyCode::KeyO {
@@ -340,9 +307,8 @@ impl Testbed {
         if is_repeated {
             return;
         }
-        self.keys.push(key);
-        let shift = self.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        let alt = self.is_down([KeyCode::AltLeft, KeyCode::AltRight]);
+        let shift = self.keys.is_down([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        let alt = self.keys.is_down([KeyCode::AltLeft, KeyCode::AltRight]);
         let options = &mut self.options;
         let switches = &mut options.bodies.switches;
         let option = match key {

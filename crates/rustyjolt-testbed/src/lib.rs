@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Shows the samples. [`Testbed`] runs them with a menu and keys, and [`Picture`] draws them into any texture; the program
-//! adds the window.
+//! Shows the samples. [`Testbed`] runs them with a menu and keys, [`Viewer`] plays a recording, and [`Picture`] draws
+//! both into any texture; the program adds the window.
 
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
@@ -15,13 +15,17 @@ mod menu;
 mod picture;
 mod playback;
 mod probe;
+mod screen;
 mod testbed;
 mod triangles;
+mod viewer;
 
 pub use drawing::Drawing;
 pub use menu::MenuPicture;
 pub use picture::{BACKGROUND, Picture};
+pub use screen::Screen;
 pub use testbed::{Testbed, look, turn};
+pub use viewer::Viewer;
 
 use contacts::{Contact, Contacts};
 use rustyjolt_core::JobSystem;
