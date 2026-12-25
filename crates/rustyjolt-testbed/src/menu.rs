@@ -1,0 +1,234 @@
+// RustyJolt (https://github.com/kkuzar/RustyJolt), ported from Jolt Physics (https://github.com/jrouwe/JoltPhysics)
+// SPDX-FileCopyrightText: 2021 Jorrit Rouwe
+// SPDX-FileCopyrightText: 2026 kuzar
+// SPDX-License-Identifier: MIT
+//! The menu. C++: the constructor of `SamplesApp`.
+
+use crate::{DrawOptions, Picture, Testbed};
+use egui::{Button, CollapsingHeader, ComboBox, FullOutput, Panel, ScrollArea, Slider, SliderClamping, Ui};
+use egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
+use rustyjolt_physics::EShapeColor;
+use rustyjolt_physics::soft_body::ESoftBodyConstraintColor;
+use rustyjolt_samples::{CATEGORIES, Setting, Value};
+use wgpu::{LoadOp, Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp, Texture};
+
+/// Draws the menu over a picture.
+pub struct MenuPicture(Renderer);
+
+impl MenuPicture {
+    /// For the device and the format of the picture.
+    pub fn new(picture: &Picture, format: wgpu::TextureFormat) -> Self {
+        Self(Renderer::new(&picture.device, format, RendererOptions::default()))
+    }
+
+    /// Draws what [`Testbed::menu`] made.
+    pub fn draw(&mut self, picture: &Picture, target: &Texture, context: &egui::Context, mut output: FullOutput) {
+        let (device, queue) = (&picture.device, &picture.queue);
+        let textures = std::mem::take(&mut output.textures_delta);
+        for (id, delta) in textures.set.iter().flat_map(|(id, deltas)| deltas.iter().map(move |delta| (id, delta))) {
+            self.0.update_texture(device, queue, *id, delta);
+        }
+        let pixels_per_point = output.pixels_per_point;
+        let screen = ScreenDescriptor { size_in_pixels: [target.width(), target.height()], pixels_per_point };
+        let shapes = context.tessellate(output.shapes, pixels_per_point);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut commands = self.0.update_buffers(device, queue, &mut encoder, &shapes, &screen);
+        let mut pass = encoder
+            .begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &target.create_view(&Default::default()),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        self.0.render(&mut pass, &shapes, &screen);
+        drop(pass);
+        commands.push(encoder.finish());
+        queue.submit(commands);
+        textures.free.iter().for_each(|id| self.0.free_texture(id));
+    }
+}
+
+impl DrawOptions {
+    fn menu(&mut self, ui: &mut Ui) {
+        let (bodies, pose) = (&mut self.bodies, &mut self.pose);
+        ui.checkbox(&mut bodies.draw_shape, "Draw Shapes (H)");
+        ui.checkbox(&mut bodies.draw_shape_wireframe, "Draw Shapes Wireframe (Alt+W)");
+        ComboBox::from_label("Draw Shape Color").selected_text(format!("{:?}", bodies.draw_shape_color)).show_ui(
+            ui,
+            |ui| {
+                use EShapeColor::*;
+                for color in [InstanceColor, ShapeTypeColor, MotionTypeColor, SleepColor, IslandColor, MaterialColor] {
+                    ui.selectable_value(&mut bodies.draw_shape_color, color, format!("{color:?}"));
+                }
+            },
+        );
+        let had_direction = bodies.draw_support_direction;
+        let switches = &mut bodies.switches;
+        for (value, name) in [
+            (&mut bodies.draw_get_support_function, "Draw GetSupport + Cvx Radius (Shift+H)"),
+            (&mut bodies.draw_support_direction, "Draw GetSupport Direction"),
+            (&mut bodies.draw_get_supporting_face, "Draw GetSupportingFace (Shift+F)"),
+            (&mut self.constraints, "Draw Constraints (C)"),
+            (&mut self.constraint_limits, "Draw Constraint Limits (L)"),
+            (&mut self.constraint_reference_frame, "Draw Constraint Reference Frame"),
+            (&mut switches.contact_point, "Draw Contact Point (1)"),
+            (&mut switches.supporting_faces, "Draw Supporting Faces (2)"),
+            (&mut switches.contact_point_reduction, "Draw Contact Point Reduction (3)"),
+            (&mut switches.contact_manifolds, "Draw Contact Manifolds (M)"),
+            (&mut switches.motion_quality_linear_cast, "Draw Motion Quality Linear Cast"),
+            (&mut bodies.draw_bounding_box, "Draw Bounding Boxes"),
+            (&mut self.broad_phase_bounds, "Draw Broadphase Bounds"),
+            (&mut bodies.draw_center_of_mass_transform, "Draw Center of Mass Transforms"),
+            (&mut bodies.draw_world_transform, "Draw World Transforms"),
+            (&mut bodies.draw_velocity, "Draw Velocity"),
+            (&mut bodies.draw_sleep_stats, "Draw Sleep Stats"),
+            (&mut bodies.draw_mass_and_inertia, "Draw Mass and Inertia (I)"),
+            (&mut pose.draw_joints, "Draw Joints"),
+            (&mut pose.draw_joint_orientations, "Draw Joint Orientations"),
+            (&mut pose.draw_joint_names, "Draw Joint Names"),
+            (&mut switches.convex_hull_face_outlines, "Draw Convex Hull Shape Face Outlines"),
+            (&mut switches.mesh_triangle_groups, "Draw Mesh Shape Triangle Groups"),
+            (&mut switches.mesh_triangle_outlines, "Draw Mesh Shape Triangle Outlines"),
+            (&mut switches.height_field_triangle_outlines, "Draw Height Field Shape Triangle Outlines"),
+            (&mut switches.submerged_volumes, "Draw Submerged Volumes"),
+            (&mut switches.character_constraints, "Draw Character Virtual Constraints"),
+            (&mut switches.walk_stairs, "Draw Character Virtual Walk Stairs"),
+            (&mut switches.stick_to_floor, "Draw Character Virtual Stick To Floor"),
+            (&mut switches.supporting_volume, "Draw Character Supporting Volume"),
+        ] {
+            ui.checkbox(value, name);
+        }
+        // It is a part of the other drawing
+        bodies.draw_get_support_function |= bodies.draw_support_direction && !had_direction;
+        ui.label("Soft Body");
+        for (value, name) in [
+            (&mut bodies.draw_soft_body_vertices, "Draw Vertices"),
+            (&mut bodies.draw_soft_body_vertex_velocities, "Draw Vertex Velocities"),
+            (&mut bodies.draw_soft_body_edge_constraints, "Draw Edge Constraints"),
+            (&mut bodies.draw_soft_body_bend_constraints, "Draw Bend Constraints"),
+            (&mut bodies.draw_soft_body_volume_constraints, "Draw Volume Constraints"),
+            (&mut bodies.draw_soft_body_skin_constraints, "Draw Skin Constraints"),
+            (&mut bodies.draw_soft_body_lra_constraints, "Draw LRA Constraints"),
+            (&mut bodies.draw_soft_body_rods, "Draw Rods"),
+            (&mut bodies.draw_soft_body_rod_states, "Draw Rod States"),
+            (&mut bodies.draw_soft_body_rod_bend_twist_constraints, "Draw Rod Bend Twist Constraints"),
+            (&mut bodies.draw_soft_body_predicted_bounds, "Draw Predicted Bounds"),
+        ] {
+            ui.checkbox(value, name);
+        }
+        let color = &mut bodies.draw_soft_body_constraint_color;
+        ComboBox::from_label("Draw Constraint Color").selected_text(format!("{color:?}")).show_ui(ui, |ui| {
+            use ESoftBodyConstraintColor::*;
+            for value in [ConstraintType, ConstraintGroup, ConstraintOrder] {
+                ui.selectable_value(color, value, format!("{value:?}"));
+            }
+        });
+    }
+}
+
+/// Shows a setting of a sample, and says if the user changed it.
+fn show_setting(ui: &mut Ui, Setting { name, value, .. }: Setting) -> bool {
+    match value {
+        Value::Float { value, min, max, step } => {
+            let slider = Slider::new(value, min..=max).step_by(step.into());
+            ui.add(slider.clamping(SliderClamping::Edits).text(name)).changed()
+        }
+        Value::Int { value, min, max } => {
+            ui.add(Slider::new(value, min..=max).clamping(SliderClamping::Edits).text(name)).changed()
+        }
+        Value::Bool(value) => ui.checkbox(value, name).changed(),
+        Value::Choice { value, names } => {
+            ComboBox::from_label(name).show_index(ui, value, names.len(), |i| names[i]).changed()
+        }
+        Value::Button(value) => {
+            let is_clicked = ui.button(name).clicked();
+            *value |= is_clicked;
+            is_clicked
+        }
+    }
+}
+
+impl Testbed {
+    /// Shows the menu and does what the user selects.
+    pub fn menu(&mut self, ui: &mut Ui) {
+        // Not at each step of a slider or each digit of a number, but when the pointer or the cursor leaves it
+        if self.must_restart && !ui.ctx().egui_is_using_pointer() && !ui.ctx().egui_wants_keyboard_input() {
+            self.restart();
+        }
+        let status = self.scene.as_ref().map_or_else(String::new, |scene| scene.runner.sample().get_status_string());
+        if !self.show_menu {
+            ui.label(format!("{status}\n{}", self.message));
+            return;
+        }
+        Panel::left("menu").default_size(340.0).show(ui, |ui| {
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.heading(self.entry.title);
+                for text in [self.entry.description, &status, &self.message] {
+                    if !text.is_empty() {
+                        ui.label(text);
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Restart Test (R)").clicked() {
+                        self.restart();
+                    }
+                    ui.toggle_value(&mut self.paused, "Pause (P)");
+                    if ui.button("Step (O)").clicked() {
+                        self.paused = true;
+                        self.step();
+                    }
+                    if ui.button("Next Test (N)").clicked() {
+                        self.next();
+                    }
+                    if ui.button("Shoot Object (B)").clicked() {
+                        self.shoot();
+                    }
+                    if ui.button("Take Snapshot").clicked() {
+                        self.take_snapshot(false);
+                    }
+                    if ui.button("Take And Reload Snapshot").clicked() {
+                        self.take_snapshot(true);
+                    }
+                });
+                CollapsingHeader::new("Select Test").show(ui, |ui| {
+                    for category in CATEGORIES {
+                        CollapsingHeader::new(category.name).show(ui, |ui| {
+                            for entry in category.samples {
+                                let is_selected = entry.class == self.entry.class;
+                                if ui.add(Button::selectable(is_selected, entry.title)).clicked() {
+                                    self.start(entry);
+                                }
+                            }
+                        });
+                    }
+                });
+                CollapsingHeader::new("Test Settings").default_open(true).show(ui, |ui| self.settings_menu(ui));
+                CollapsingHeader::new("Drawing Options").show(ui, |ui| self.options.menu(ui));
+                ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.");
+            });
+        });
+    }
+
+    fn settings_menu(&mut self, ui: &mut Ui) {
+        let Some(scene) = &mut self.scene else { return };
+        let (mut is_changed, mut must_restart) = (false, false);
+        for setting in scene.runner.settings() {
+            let restart = setting.restart;
+            let is_number = matches!(setting.value, Value::Float { .. } | Value::Int { .. });
+            if show_setting(ui, setting) {
+                is_changed = true;
+                must_restart |= restart && !is_number;
+                self.must_restart |= restart && is_number;
+            }
+        }
+        if must_restart {
+            self.restart();
+        } else if is_changed && !self.must_restart {
+            scene.runner.settings_changed();
+        }
+    }
+}

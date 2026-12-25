@@ -3,19 +3,28 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! Shows the bodies of a sample. [`Picture`] draws one into any texture; the program adds the window.
+//! Shows the samples. [`Testbed`] runs them with a menu and keys, and [`Picture`] draws them into any texture; the program
+//! adds the window.
 
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
+mod drawing;
+mod menu;
 mod picture;
+mod testbed;
 
-pub use picture::{BACKGROUND, Picture, body_color};
+pub use drawing::Drawing;
+pub use menu::MenuPicture;
+pub use picture::{BACKGROUND, Picture};
+pub use testbed::{Testbed, look, turn};
 
 use rustyjolt_core::JobSystem;
-use rustyjolt_debug::{CastShadow, DebugRendererSimple, SimpleOutput};
-use rustyjolt_math::{Color, Quat, RVec3, Vec3, clamp, cos, sin};
+use rustyjolt_debug::DebugRenderer;
+use rustyjolt_math::{Color, Quat, RMat44, RVec3, Vec3};
 use rustyjolt_physics::*;
-use rustyjolt_samples::{CameraState, Create, Error, Runner, Sample, SampleContext, find, layers};
+use rustyjolt_samples::{
+    CameraState, Create, Entry, Error, Keyboard, Port, Runner, Sample, SampleContext, find, layers,
+};
 use std::sync::Arc;
 
 /// `HelloWorld` of Jolt: a sphere falls on a floor.
@@ -38,35 +47,97 @@ impl Sample for HelloWorld {
     }
 }
 
+static HELLO_WORLD: Entry = Entry {
+    class: "HelloWorld",
+    title: "Hello World",
+    port: Port::NoGolden(Some(|| Box::new(HelloWorld)), "not a sample of C++"),
+    description: "A sphere falls on a floor.",
+};
+
 /// `HelloWorld`, `Pyramid`, or a sample by the name of its class.
-pub fn find_scene(name: &str) -> Option<Create> {
+pub fn find_scene(name: &str) -> Option<&'static Entry> {
     match name {
-        "HelloWorld" => Some(|| Box::new(HelloWorld)),
-        "Pyramid" => find_scene("PyramidTest"),
-        _ => find(name)?.create(),
+        "HelloWorld" => Some(&HELLO_WORLD),
+        "Pyramid" => find("PyramidTest"),
+        _ => find(name),
     }
 }
 
-/// Does not show the lines and texts of a sample.
-struct NoOutput;
-
-impl SimpleOutput for NoOutput {
-    fn draw_line(&self, _: RVec3, _: RVec3, _: Color) {}
-    fn draw_triangle(&self, _: [RVec3; 3], _: Color, _: CastShadow) {}
-    fn draw_text_3d(&self, _: RVec3, _: &str, _: Color, _: f32) {}
+/// What a scene draws beside the sample's own drawing. The defaults are those of `SamplesApp`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DrawOptions {
+    /// The bodies. Its `switches` are for the steps and the characters too.
+    pub bodies: BodyDrawSettings,
+    /// The constraints.
+    pub constraints: bool,
+    /// The limits of the constraints.
+    pub constraint_limits: bool,
+    /// The reference frames of the constraints.
+    pub constraint_reference_frame: bool,
+    /// The bounds of all bodies.
+    pub broad_phase_bounds: bool,
+    /// The poses of rigs.
+    pub pose: SkeletonPoseDrawSettings,
 }
 
-/// Starts a scene.
-pub fn start(scene: Create, jobs: Arc<dyn JobSystem>) -> Result<Runner, Error> {
-    Runner::new(scene, jobs, Arc::new(DebugRendererSimple::new(NoOutput)))
+impl DrawOptions {
+    /// C++: `SamplesApp::DrawPhysics`, and the axes at the origin of `Application`.
+    fn draw(&self, context: &SampleContext) {
+        let (system, renderer) = (&context.system, &*context.renderer);
+        system.draw_bodies(&self.bodies, renderer, None);
+        if self.constraints {
+            system.draw_constraints(renderer);
+        }
+        if self.constraint_limits {
+            system.draw_constraint_limits(renderer);
+        }
+        if self.constraint_reference_frame {
+            system.draw_constraint_reference_frame(renderer);
+        }
+        if self.broad_phase_bounds {
+            renderer.draw_wire_box(&system.get_bounds(), Color::GREEN);
+        }
+        renderer.draw_coordinate_system(RMat44::identity(), 1.0);
+    }
 }
 
-/// Turns the camera around the origin of the scene, at which it then looks. The angles are in radians, `zoom` is a factor for
-/// the distance.
-pub fn turn(camera: &mut CameraState, right: f32, up: f32, zoom: f32) {
-    let distance = clamp(zoom * Vec3::from(camera.pos).length(), 1.0, 500.0);
-    let (heading, pitch) = camera.heading_and_pitch();
-    let (heading, pitch) = (heading + right, clamp(pitch + up, -1.5, 1.5));
-    camera.forward = Vec3::new(cos(heading) * cos(pitch), sin(pitch), sin(heading) * cos(pitch));
-    camera.pos = RVec3::from(-distance * camera.forward);
+/// A sample and what it drew.
+pub struct Scene {
+    /// The sample.
+    pub runner: Runner,
+    drawing: Arc<Drawing>,
+}
+
+impl Scene {
+    /// Starts a sample.
+    pub fn new(create: Create, jobs: Arc<dyn JobSystem>, options: &DrawOptions) -> Result<Self, Error> {
+        let drawing = Arc::new(Drawing::default());
+        (&*drawing as &dyn DebugRenderer).initialize();
+        let runner = Runner::new(create, jobs, drawing.clone())?;
+        options.draw(runner.context());
+        Ok(Self { runner, drawing })
+    }
+
+    /// Starts the sample again with its settings.
+    pub fn restart(self, options: &DrawOptions) -> Result<Self, Error> {
+        self.drawing.clear();
+        let runner = self.runner.restart()?;
+        options.draw(runner.context());
+        Ok(Self { runner, drawing: self.drawing })
+    }
+
+    /// Runs a frame. As in C++, the bodies are drawn as they were before it.
+    pub fn step(&mut self, keyboard: Keyboard, options: &DrawOptions) -> EPhysicsUpdateError {
+        self.drawing.clear();
+        let switches = options.bodies.switches;
+        (self.runner.draw_switches, self.runner.pose_draw_settings) = (switches, options.pose);
+        self.runner.context().system.set_debug_renderer(Some(self.drawing.clone()), switches);
+        self.runner.step(keyboard, |context| options.draw(context))
+    }
+
+    /// Draws the last frame again, as the camera sees it now. A scene belongs to the device of the first `picture`.
+    pub fn draw(&self, picture: &mut Picture, target: &wgpu::Texture) {
+        let (camera, center) = (self.runner.world_camera(), self.runner.sample().get_draw_offset());
+        picture.draw(target, &self.drawing, &camera, center, self.runner.context().world_scale);
+    }
 }
