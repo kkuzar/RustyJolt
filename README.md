@@ -23,7 +23,7 @@ A pure Rust port of [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jor
 **There is no release.** Nothing is on crates.io, and the API can change. Not there yet:
 
 - Swift and Kotlin: hair, skinned vertices and rods of soft bodies, compounds that can change, saving a world, and packages for Xcode and Android. Other languages: everything.
-- The window of the samples: "Check Determinism", "Install Contact Listener" and hair on the GPU in the physics settings, "Run All Tests", dragging a body with Space, playback with comma and period, and Alt+H.
+- The window of the samples: "Use GPU Compute System" in the physics settings. Hair runs on the CPU there.
 
 ## Install
 
@@ -65,7 +65,7 @@ If you know Jolt, read [docs/migration.md](docs/migration.md).
 | `rustyjolt-compute` | Compute shaders on the CPU, for hair |
 | `rustyjolt-compute-wgpu` | Compute shaders on the GPU with `wgpu`. Only for applications that want it. Its results are close to those of the CPU, but not bit-equal |
 | `rustyjolt-ffi` | The interface for other languages, now Swift and Kotlin (experimental) |
-| `rustyjolt-testbed` | A window that shows the samples. Not for users |
+| `rustyjolt-testbed` | A window that shows the samples and plays recordings. Not for users |
 | `rustyjolt-samples`, `rustyjolt-perf`, `rustyjolt-testkit` | Samples, speed measurements and test helpers. Not for users |
 
 ## Test
@@ -103,6 +103,15 @@ The command `samples` needs no window. `check` compares one with C++, and `dump`
     cargo run --release -p rustyjolt-samples -- list
     cargo run --release -p rustyjolt-samples -- check StackTest
     cargo run --release -p rustyjolt-samples -- dump StackTest 60 1 stack.jgt
+
+### Recordings
+
+The window also plays a `.jor` file, as `JoltViewer` does: forwards, backwards and frame by frame. `dump` writes one when it gets a second file, and `world` adds the bodies and constraints:
+
+    cargo run --release -p rustyjolt-samples -- dump StackTest 300 1 stack.jgt stack.jor world
+    make viewer FILE=stack.jor
+
+In your own program, turn on the feature `debug-renderer` and draw with a `DebugRendererRecorder`. Call `end_frame` after each frame, and append the bytes of `take_bytes` to the file. Files of C++ work too. A file of the double precision needs a viewer with `--features double-precision`.
 
 ## How the results are checked
 
