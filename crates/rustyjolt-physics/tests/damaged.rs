@@ -328,7 +328,7 @@ fn scene_of_shapes() {
 }
 
 fn asset(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/../../legacy/Assets/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read(format!("{}/../../third_party/JoltPhysics/Assets/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 fn use_ragdoll(settings: RagdollSettings) {

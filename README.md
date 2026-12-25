@@ -125,7 +125,7 @@ In your own program, turn on the feature `debug-renderer` and draw with a `Debug
 - **Proofs.** Some parts have proofs with Lean or Kani, or a model check with loom. [docs/verification.md](docs/verification.md) says what is proved, what is only tested and what is not covered.
 - **The list of tests.** `tests/manifest.txt` has the number of ported tests. A lost test fails CI.
 
-`legacy/` holds the original C++ source, unchanged. It is the reference that every Rust module is compared with.
+`third_party/JoltPhysics` is a submodule: the original C++ source at commit `44fbfa7b`. It is the reference that every Rust module is compared with. The tests and the samples need it, the engine does not. Clone with `git clone --recurse-submodules`, or run `git submodule update --init` in a clone that you have.
 
 ## Licence
 

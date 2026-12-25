@@ -20,7 +20,7 @@ pub struct Group {
 }
 
 fn read<T: HasRTTI + rustyjolt_stream::SerializableObject>(file: &str) -> Arc<T> {
-    let path = format!("{}/../../legacy/Assets/{file}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../third_party/JoltPhysics/Assets/{file}", env!("CARGO_MANIFEST_DIR"));
     let mut factory = Factory::default();
     for rtti in [
         T::RTTI,
@@ -53,7 +53,7 @@ fn settings() -> Arc<RagdollSettings> {
     Arc::new(settings)
 }
 
-/// The pose of an animation of `legacy/Assets/Human` with its root at a position and turned.
+/// The pose of an animation of `third_party/JoltPhysics/Assets/Human` with its root at a position and turned.
 fn sample(settings: &RagdollSettings, animation: &str, time: f32, root_offset: RVec3, rotation: Quat) -> SkeletonPose {
     let mut pose = SkeletonPose::default();
     pose.set_skeleton(settings.skeleton.clone().unwrap());

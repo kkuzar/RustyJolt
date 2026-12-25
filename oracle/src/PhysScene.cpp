@@ -262,14 +262,14 @@ void sSimulate(In &i, Out &o)
 	}
 }
 
-/// The scenes of `legacy/Assets` as the object stream gives them
+/// The scenes of `third_party/JoltPhysics/Assets` as the object stream gives them
 void sTerrain(In &i, Out &o)
 {
 	static Words results[2];
 	int file = i.Int(0, 1);
 	if (results[file].empty())
 	{
-		std::ifstream stream(std::filesystem::path(__FILE__).parent_path() / "../../legacy/Assets" / (file == 0? "terrain1.bof" : "terrain2.bof"), std::ios::binary);
+		std::ifstream stream(std::filesystem::path(__FILE__).parent_path() / "../../third_party/JoltPhysics/Assets" / (file == 0? "terrain1.bof" : "terrain2.bof"), std::ios::binary);
 		Ref<PhysicsScene> scene;
 		if (!ObjectStreamIn::sReadObject(stream, scene))
 			abort();

@@ -1,4 +1,4 @@
-# The four pulleys of PulleyConstraintTest in legacy/Samples (rope, rod, minimum and maximum, block and tackle), with an impulse
+# The four pulleys of PulleyConstraintTest in third_party/JoltPhysics/Samples (rope, rod, minimum and maximum, block and tackle), with an impulse
 # at the start. Then two pulleys with a body that only moves, one where a body starts at its fixed point, and one with a body
 # that only rotates. No pulley has a static body: there C++ reads memory that it did not write. phys.constraints_gear has them.
 steps 80

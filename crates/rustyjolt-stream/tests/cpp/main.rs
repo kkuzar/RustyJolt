@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The C++ tests of `legacy/UnitTests/Core` and `ObjectStream` for this crate, with the same assertions and tolerances.
+//! The C++ tests of `third_party/JoltPhysics/UnitTests/Core` and `ObjectStream` for this crate, with the same assertions and tolerances.
 
 mod linear_curve_test;
 mod object_stream_test;

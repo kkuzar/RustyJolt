@@ -15,7 +15,7 @@ fn run(steps: &str, hash: &str) -> (bool, String) {
 
 #[test]
 fn hash_is_that_of_cpp() {
-    // From legacy/.github/workflows/determinism_check.yml
+    // From third_party/JoltPhysics/.github/workflows/determinism_check.yml
     let hash = if cfg!(feature = "double-precision") { "0x8bc7889888e7ad1b" } else { "0x393698641b478d29" };
     let (success, output) = run("-i=500", hash);
     assert!(success && output.contains(hash), "{output}");

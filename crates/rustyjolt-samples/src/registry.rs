@@ -95,7 +95,7 @@ mod tests {
     /// The names, titles and order of the tables in `SamplesApp.cpp`.
     #[test]
     fn has_all_samples_of_c_plus_plus() {
-        let source = include_str!("../../../legacy/Samples/SamplesApp.cpp").replace("\r\n", "\n");
+        let source = include_str!("../../../third_party/JoltPhysics/Samples/SamplesApp.cpp").replace("\r\n", "\n");
         // The lines `{ "title", rest` of a table
         let table = |name: &str| -> Vec<(&str, &str)> {
             let (_, table) = source.split_once(&format!("{name}[] =\n")).unwrap();

@@ -70,7 +70,7 @@ AssetStream::AssetStream(const char *inFileName, std::ios_base::openmode inOpenM
 		FatalError("Cannot open asset %s", inFileName);
 }
 
-String AssetStream::sGetAssetsBasePath() { return REPOSITORY "legacy/Assets/"; }
+String AssetStream::sGetAssetsBasePath() { return REPOSITORY "third_party/JoltPhysics/Assets/"; }
 bool AssetStream::sExists(const String &inFileName) { return std::filesystem::exists(sAssetPath(inFileName).c_str()); }
 
 /// A small groom for HairTest, `test_groom` of `hair/groom_file.rs` makes the same bytes

@@ -171,7 +171,7 @@ static Register sRagdollModule("phys.ragdoll", {
 			o(pair.first, pair.second); } },
 	{ "human", [](In &i, Out &o) {
 		static Ref<RagdollSettings> loaded;
-		if (loaded == nullptr && !ObjectStreamIn::sReadObject("legacy/Assets/Human.tof", loaded))
+		if (loaded == nullptr && !ObjectStreamIn::sReadObject("third_party/JoltPhysics/Assets/Human.tof", loaded))
 			exit(1);
 		Ref<RagdollSettings> settings = sRestore(sBinary(*loaded, true, true));
 		settings->mSkeleton->CalculateParentJointIndices();

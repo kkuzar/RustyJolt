@@ -159,7 +159,7 @@ impl Picture {
         macro_rules! shader {
             ($name:literal) => {
                 device.create_shader_module(include_wgsl!(concat!(
-                    "../../../legacy/Assets/Shaders/WGPU/",
+                    "../../../third_party/JoltPhysics/Assets/Shaders/WGPU/",
                     $name,
                     ".wgsl"
                 )))

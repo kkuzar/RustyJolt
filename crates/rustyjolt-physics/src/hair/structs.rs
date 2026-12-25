@@ -148,13 +148,13 @@ shader_struct! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hair::shaders::tests::{legacy, plain};
+    use crate::hair::shaders::tests::{jolt_source, plain};
     use rustyjolt_compute::ShaderType;
     use std::fmt::Debug;
 
     /// The names of the members and the number of words, as in `HairStructs.h`.
     fn check<T: ShaderType + Debug>(cpp_name: &str) {
-        let source = legacy("HairStructs.h");
+        let source = jolt_source("HairStructs.h");
         let (_, body) = source.split_once(&format!("_BEGIN({cpp_name}")).unwrap();
         let (body, _) = body.split_once(&format!("_END({cpp_name})")).unwrap();
         let mut words = 0;

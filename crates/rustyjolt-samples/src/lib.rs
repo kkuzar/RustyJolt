@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
 
-//! The samples of Jolt Physics (`legacy/Samples`), without a window.
+//! The samples of Jolt Physics (`third_party/JoltPhysics/Samples`), without a window.
 //!
 //! A sample implements [`Sample`] and has a line in the list of its category. [`Runner`] makes the world and runs the
 //! frames, for the test, for the command `samples` and for a window. [`check`] compares a sample with the golden file that

@@ -113,7 +113,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     # PerformanceTest looks for Assets above its own folder
     if not (OUT / "Assets").exists():
-        (OUT / "Assets").symlink_to(ROOT / "legacy" / "Assets")
+        (OUT / "Assets").symlink_to(ROOT / "third_party" / "JoltPhysics" / "Assets")
     paths = {program: build(program) for program in programs}
     sys.stdout.flush()
 

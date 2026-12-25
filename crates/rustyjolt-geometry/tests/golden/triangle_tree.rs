@@ -193,7 +193,7 @@ fn matches_cpp() {
     });
 
     // The inputs tell where the vertices and triangles are in the file
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/Assets/terrain1.bof");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/JoltPhysics/Assets/terrain1.bof");
     let file = std::fs::read(path).unwrap();
     let words = |start: usize, count: usize| -> Vec<u32> {
         file[start..][..4 * count].chunks(4).map(|v| u32::from_le_bytes(v.try_into().unwrap())).collect()

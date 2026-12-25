@@ -25,17 +25,17 @@ pub fn make(check: bool) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("no workspace root")?;
     let version = slangc(&["-v"])?;
     let mut paths = Vec::new();
-    files(&root.join("legacy/Jolt/Shaders"), "hlsl", &mut paths)?;
+    files(&root.join("third_party/JoltPhysics/Jolt/Shaders"), "hlsl", &mut paths)?;
     for path in paths {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        // The options of `legacy/Jolt/Jolt.cmake`
+        // The options of `third_party/JoltPhysics/Jolt/Jolt.cmake`
         let options = "-entry main -stage compute -target wgsl -no-mangle -DJPH_SHADER_WGSL -warnings-as-errors all \
                        -warnings-disable 30081";
         let mut args: Vec<&str> = options.split_whitespace().collect();
         let source = path.to_string_lossy();
         args.push(&source);
         let wgsl = format!(
-            "// Made by `cargo xtask wgsl` with slangc {version} from legacy/Jolt/Shaders/{name}.hlsl. Do not change it.\n\
+            "// Made by `cargo xtask wgsl` with slangc {version} from third_party/JoltPhysics/Jolt/Shaders/{name}.hlsl. Do not change it.\n\
              // Jolt Physics Library (https://github.com/jrouwe/JoltPhysics)\n\
              // SPDX-FileCopyrightText: 2026 Jorrit Rouwe\n\
              // SPDX-License-Identifier: MIT\n{}",

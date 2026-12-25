@@ -1,4 +1,4 @@
-# Tanks as in legacy/Samples drive straight: through the gears, in reverse and with the brakes, with an automatic and a
+# Tanks as in third_party/JoltPhysics/Samples drive straight: through the gears, in reverse and with the brakes, with an automatic and a
 # manual gear box, on a moving platform, a box, a floor without friction and in the air.
 steps 600
 hashes

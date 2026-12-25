@@ -209,7 +209,7 @@ int TraceScene(const string &inScene, int inSteps, int inThreads, const char *in
 {
 	unique_ptr<PerformanceTestScene> scene;
 	SceneFile *scene_file = nullptr;
-	string assets = "legacy/Assets/";
+	string assets = "third_party/JoltPhysics/Assets/";
 	EMotionQuality quality = EMotionQuality::LinearCast;
 	if (inScene == "Ragdoll")
 		scene = make_unique<RagdollScene>(4, 10, 0.6f);

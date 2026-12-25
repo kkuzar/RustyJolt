@@ -441,7 +441,7 @@ fn terrain2() {
     for rtti in [StaticCompoundShapeSettings::RTTI, ConvexHullShapeSettings::RTTI] {
         assert!(factory.register(rtti));
     }
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../legacy/Assets/terrain2.bof");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../third_party/JoltPhysics/Assets/terrain2.bof");
     let scene: Arc<PhysicsScene> = read_object_complete(&std::fs::read(path).unwrap(), &factory).unwrap();
     assert!(!scene.bodies.is_empty());
     let system = system(scene.bodies.len() as u32);

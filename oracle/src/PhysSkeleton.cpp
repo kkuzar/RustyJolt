@@ -62,8 +62,8 @@ static Ref<T> sLoad(const char *inPath)
 /// The skeleton of the ragdoll of the samples and that of the high detail character
 static Skeleton *sSkeleton(bool inHighDetail)
 {
-	static Ref<RagdollSettings> ragdoll = sLoad<RagdollSettings>("legacy/Assets/Human.tof");
-	static Ref<Skeleton> high = sLoad<Skeleton>("legacy/Assets/Human/skeleton_hd.tof");
+	static Ref<RagdollSettings> ragdoll = sLoad<RagdollSettings>("third_party/JoltPhysics/Assets/Human.tof");
+	static Ref<Skeleton> high = sLoad<Skeleton>("third_party/JoltPhysics/Assets/Human/skeleton_hd.tof");
 	Skeleton *skeleton = inHighDetail? high.GetPtr() : ragdoll->GetSkeleton();
 	skeleton->CalculateParentJointIndices();
 	return skeleton;
@@ -76,7 +76,7 @@ static const SkeletalAnimation &sAnimation(int inIndex)
 {
 	static Ref<SkeletalAnimation> animations[std::size(cAnimations)];
 	if (animations[inIndex] == nullptr)
-		animations[inIndex] = sLoad<SkeletalAnimation>((std::string("legacy/Assets/Human/") + cAnimations[inIndex] + ".tof").c_str());
+		animations[inIndex] = sLoad<SkeletalAnimation>((std::string("third_party/JoltPhysics/Assets/Human/") + cAnimations[inIndex] + ".tof").c_str());
 	return *animations[inIndex];
 }
 

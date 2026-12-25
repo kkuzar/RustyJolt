@@ -136,7 +136,7 @@ fn factory() -> Factory {
 }
 
 fn asset(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/../../legacy/Assets/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read(format!("{}/../../third_party/JoltPhysics/Assets/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 fn write(object: &dyn SerializableObject, stream_type: EStreamType) -> Vec<u8> {

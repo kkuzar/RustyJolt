@@ -35,4 +35,4 @@ What can come after 0.1.0. Nothing here has a date, and the order can change.
 
 ## Jolt
 
-- Follow new versions of Jolt. `legacy/` has the C++ code that this version is compared with, commit `44fbfa7b`.
+- Follow new versions of Jolt. `third_party/JoltPhysics/` has the C++ code that this version is compared with, commit `44fbfa7b`.
