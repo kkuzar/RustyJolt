@@ -15,7 +15,7 @@ pub use picture::{BACKGROUND, Picture};
 
 use rustyjolt_core::JobSystem;
 use rustyjolt_debug::DebugRenderer;
-use rustyjolt_math::{Quat, RVec3, Vec3, clamp, cos, sin};
+use rustyjolt_math::{Quat, RMat44, RVec3, Vec3, clamp, cos, sin};
 use rustyjolt_physics::*;
 use rustyjolt_samples::{CameraState, Create, Error, Keyboard, Runner, Sample, SampleContext, find, layers};
 use std::sync::Arc;
@@ -56,12 +56,11 @@ pub struct Scene {
     drawing: Arc<Drawing>,
 }
 
-/// Draws the bodies and constraints, as `SamplesApp` does with its default settings.
+/// Draws the bodies, as `SamplesApp` does with its default settings, and the axes at the origin, as `Application` does.
 fn draw_world(context: &SampleContext) {
     let renderer = &*context.renderer;
     context.system.draw_bodies(&BodyDrawSettings::default(), renderer, None);
-    context.system.draw_constraints(renderer);
-    context.system.draw_constraint_limits(renderer);
+    renderer.draw_coordinate_system(RMat44::identity(), 1.0);
 }
 
 impl Scene {
@@ -74,13 +73,13 @@ impl Scene {
         Ok(Self { runner, drawing })
     }
 
-    /// Runs a frame. As in C++, the bodies and constraints are drawn as they were before it.
+    /// Runs a frame. As in C++, the bodies are drawn as they were before it.
     pub fn step(&mut self) -> EPhysicsUpdateError {
         self.drawing.clear();
         self.runner.step(Keyboard::default(), draw_world)
     }
 
-    /// Draws the last frame again, as the camera sees it now.
+    /// Draws the last frame again, as the camera sees it now. A scene belongs to the device of the first `picture`.
     pub fn draw(&self, picture: &mut Picture, target: &wgpu::Texture) {
         let (camera, center) = (self.runner.world_camera(), self.runner.sample().get_draw_offset());
         picture.draw(target, &self.drawing, &camera, center, self.runner.context().world_scale);
