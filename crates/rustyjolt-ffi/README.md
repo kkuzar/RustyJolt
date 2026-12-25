@@ -242,7 +242,7 @@ What `add_constraint` refuses, and why:
 | A soft body | Jolt cannot do it. Pin a vertex with a mass of 0 and move it with its velocity |
 | `is_local` without the second frame or point | The first one is relative to body 1, so it is wrong for body 2 |
 | A force of a motor that cannot be 0 | It would push also when it is at its target |
-| A body with one or two locked turns in a fixed, slider or path constraint, or in a six-DOF constraint without a free rotation | Not supported yet. All turns locked works, as for a character |
+| A path that turns around one axis (`AroundTangent`, `AroundNormal`, `AroundBinormal`), when one or two turns are locked for both bodies | It would not hold its axis. Use another `rotation_type` |
 | A hinge of bodies with one or two locked turns, except exactly along the only free one, as in a 2D game | Not supported yet: it would not hold its axis |
 | Two perpendicular axes of a hinge | The direction in which they come together is not defined |
 | Limits of a hinge or slider without 0, and at the creation both 0 without a spring | The position at the start is 0. Use a fixed constraint for the second, or `set_limits` later |
