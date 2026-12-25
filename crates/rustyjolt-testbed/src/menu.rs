@@ -72,6 +72,7 @@ impl DrawOptions {
         let switches = &mut bodies.switches;
         for (value, name) in [
             (&mut bodies.draw_get_support_function, "Draw GetSupport + Cvx Radius (Shift+H)"),
+            (&mut self.get_triangles, "Draw Shapes Using GetTrianglesStart/Next (Alt+H)"),
             (&mut bodies.draw_support_direction, "Draw GetSupport Direction"),
             (&mut bodies.draw_get_supporting_face, "Draw GetSupportingFace (Shift+F)"),
             (&mut self.constraints, "Draw Constraints (C)"),
@@ -238,7 +239,7 @@ impl Testbed {
                         }
                     });
                 }
-                ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. A key counts by its place on the keyboard, with the letters of a US keyboard.");
+                ui.label("Camera: W A S D (Shift: fast, Ctrl: slow), left drag: around the scene, right drag: look, wheel: distance. Esc: hide the menu, then the mouse looks. Space: hold to drag a body. With \"Record State For Playback\": comma: step back, period: step forward, with Shift: play. A key counts by its place on the keyboard, with the letters of a US keyboard.");
             });
         });
     }
@@ -286,6 +287,10 @@ impl Testbed {
             physics.num_position_steps = position_steps as u32;
             self.set_world(world);
         }
+        if ui.checkbox(&mut self.playback.must_record, "Record State For Playback").changed() {
+            self.playback.clear();
+        }
+        ui.checkbox(&mut self.playback.must_check, "Check Determinism");
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {

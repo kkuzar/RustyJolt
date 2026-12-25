@@ -171,6 +171,11 @@ impl Runner {
         &*self.sample
     }
 
+    /// The sample, to restore its state, and the world.
+    pub fn sample_mut(&mut self) -> (&mut dyn Sample, &SampleContext) {
+        (&mut *self.sample, &self.context)
+    }
+
     /// The menu. After a change call `settings_changed` or `restart`.
     pub fn settings(&mut self) -> Vec<Setting<'_>> {
         self.sample.settings()
@@ -190,11 +195,23 @@ impl Runner {
     /// Runs a frame. `draw_world` draws the bodies and the constraints before the update, after the keys. The renderer is
     /// not told about the end of the frame.
     pub fn step(&mut self, keyboard: Keyboard, draw_world: impl FnOnce(&SampleContext)) -> EPhysicsUpdateError {
-        let (camera, delta_time) = (self.world_camera(), self.world.delta_time());
+        let camera = self.world_camera();
+        self.process_input(keyboard, camera);
+        draw_world(&self.context);
+        self.context.draw_body_labels();
+        self.simulate(camera)
+    }
+
+    /// The first part of `step`: gives the keys to the sample. `camera` is `world_camera` at the start of the frame.
+    pub fn process_input(&mut self, keyboard: Keyboard, camera: CameraState) {
+        let delta_time = self.world.delta_time();
+        self.sample.process_input(&mut self.context, &InputParams { delta_time, keyboard, camera });
+    }
+
+    /// The last part of `step`: the update, without the drawing of the world. C++: `StepPhysics`.
+    pub fn simulate(&mut self, camera: CameraState) -> EPhysicsUpdateError {
+        let delta_time = self.world.delta_time();
         let (sample, context) = (&mut self.sample, &mut self.context);
-        sample.process_input(context, &InputParams { delta_time, keyboard, camera });
-        draw_world(context);
-        context.draw_body_labels();
         let (draw_switches, pose_draw_settings) = (self.draw_switches, self.pose_draw_settings);
         let params = PreUpdateParams { delta_time, camera, pose_draw_settings, draw_switches };
         sample.pre_physics_update(context, &params);

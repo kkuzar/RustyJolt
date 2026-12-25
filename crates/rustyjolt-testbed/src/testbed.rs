@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2021 Jorrit Rouwe
 // SPDX-FileCopyrightText: 2026 kuzar
 // SPDX-License-Identifier: MIT
+use crate::drag::Drag;
+use crate::playback::Playback;
 use crate::probe::{Probe, Shot};
 use crate::{DrawOptions, Drawing, Picture, Scene};
 use rustyjolt_core::JobSystemThreadPool;
 use rustyjolt_math::{JPH_PI, RVec3, Vec3, clamp, cos, degrees_to_radians, sin, std_max, std_min};
-use rustyjolt_physics::*;
 use rustyjolt_samples::{CATEGORIES, CameraState, Entry, Error, Key, Keyboard, WorldSettings};
 use winit::keyboard::KeyCode;
 
@@ -27,6 +28,8 @@ pub struct Testbed {
     pub(crate) world: WorldSettings,
     pub(crate) probe: Probe,
     pub(crate) shot: Shot,
+    drag: Option<Drag>,
+    pub(crate) playback: Playback,
     pub(crate) pool: JobSystemThreadPool,
     /// The keys that are down.
     keys: Vec<KeyCode>,
@@ -95,6 +98,8 @@ impl Testbed {
             world: WorldSettings::default(),
             probe: Probe::default(),
             shot: Shot::default(),
+            drag: None,
+            playback: Playback::default(),
             pool,
             keys: Vec::new(),
         };
@@ -124,6 +129,8 @@ impl Testbed {
 
     fn set_scene(&mut self, scene: Result<Scene, Error>) {
         self.must_restart = false;
+        self.drag = None;
+        self.playback.clear();
         self.message = scene.as_ref().err().map_or_else(String::new, |error| format!("Cannot start: {error}"));
         self.scene = scene.ok();
     }
@@ -142,22 +149,50 @@ impl Testbed {
         keyboard
     }
 
-    /// Runs a frame of the sample.
+    /// Runs a frame of the sample, or the current one again while an old state is there.
     pub fn step(&mut self) {
         if self.must_restart {
             self.restart();
         }
-        let keyboard = self.keyboard();
+        if self.playback.is_replay() {
+            return self.replay(true);
+        }
+        let (keyboard, delta_time) = (self.keyboard(), self.delta_time());
         if let Some(scene) = &mut self.scene {
             scene.drawing.clear();
-            if let Err(error) = self.probe.cast(&scene.runner) {
-                self.message = error.to_string();
+            let is_down = self.keys.contains(&KeyCode::Space);
+            let drag = match self.drag.take() {
+                Some(drag) if is_down => {
+                    drag.update(&scene.runner, delta_time);
+                    Ok(Some(drag))
+                }
+                Some(drag) => {
+                    drag.release(&scene.runner);
+                    Ok(None)
+                }
+                None => match self.probe.cast(&scene.runner) {
+                    Ok(Some(hit)) if is_down => Drag::start(&scene.runner, hit),
+                    result => result.map(|_| None),
+                },
+            };
+            match drag {
+                Ok(drag) => self.drag = drag,
+                Err(error) => self.message = error.to_string(),
             }
-            let error = scene.step_more(keyboard, &self.options);
-            if error != EPhysicsUpdateError::NONE {
-                self.message = format!("{error:?}");
+            if let Err(message) = self.playback.step(scene, keyboard, &self.options) {
+                self.message = message;
                 self.paused = true;
             }
+        }
+    }
+
+    /// Shows the frame that comma and period select.
+    fn replay(&mut self, is_step: bool) {
+        self.paused = true;
+        if let Some(scene) = &mut self.scene
+            && let Err(message) = self.playback.replay(scene, &self.options, is_step)
+        {
+            self.message = message;
         }
     }
 
@@ -190,7 +225,11 @@ impl Testbed {
     /// What happens each 1/60 s, or as the menu says: the camera moves, and the sample runs if there is no pause.
     pub fn frame(&mut self) {
         self.move_camera();
-        if !self.paused && !self.must_restart {
+        if self.must_restart {
+            // The sample waits
+        } else if self.playback.is_replay() {
+            self.replay(!self.paused);
+        } else if !self.paused {
             self.step();
         }
     }
@@ -221,9 +260,10 @@ impl Testbed {
         }
     }
 
-    /// Shoots an object from the camera.
+    /// Shoots an object from the camera, but not into an old state.
     pub fn shoot(&mut self) {
         if let Some(scene) = &self.scene
+            && !self.playback.is_replay()
             && let Err(error) = self.shot.shoot(&scene.runner)
         {
             self.message = error.to_string();
@@ -282,7 +322,10 @@ impl Testbed {
             KeyCode::KeyN => return self.next(),
             KeyCode::KeyB => return self.shoot(),
             KeyCode::KeyH if shift => &mut options.bodies.draw_get_support_function,
-            KeyCode::KeyH if !alt => &mut options.bodies.draw_shape,
+            KeyCode::Comma => return self.playback.back(shift),
+            KeyCode::Period => return self.playback.forward(shift),
+            KeyCode::KeyH if alt => &mut options.get_triangles,
+            KeyCode::KeyH => &mut options.bodies.draw_shape,
             KeyCode::KeyF if shift => &mut options.bodies.draw_get_supporting_face,
             KeyCode::KeyI => &mut options.bodies.draw_mass_and_inertia,
             KeyCode::KeyW if alt => &mut options.bodies.draw_shape_wireframe,
