@@ -49,7 +49,8 @@ struct TrianglePipelines {
     picture: RenderPipeline,
 }
 
-/// Draws a [`Drawing`] with the shaders of the C++ samples. C++: `Renderer` and `DebugRendererImp`.
+/// Draws a [`Drawing`] with the shaders of the C++ samples. C++: `Renderer` and `DebugRendererImp`. Other than in C++,
+/// nothing is transparent, and a text shows `?` for a character that is not ASCII.
 pub struct Picture {
     /// The graphics device.
     pub device: Device,
@@ -370,14 +371,17 @@ impl Picture {
         });
         pass.set_bind_group(0, &self.constants_group, &[]);
         pass.set_bind_group(1, &self.shadow_group, &[]);
-        draw_triangles(&mut pass, |pipelines| &pipelines.picture);
-        for (pipeline, vertices) in [(&self.lines, lines), (&self.texts, texts)] {
+        let draw_vertices = |pass: &mut RenderPass, pipeline, vertices: &[u8]| {
             if !vertices.is_empty() {
                 pass.set_pipeline(pipeline);
-                pass.set_vertex_buffer(0, vertex_buffer(&vertices).slice(..));
+                pass.set_vertex_buffer(0, vertex_buffer(vertices).slice(..));
                 pass.draw(0..(vertices.len() / 16) as u32, 0..1);
             }
-        }
+        };
+        // In this order a triangle hides a line at the same depth
+        draw_vertices(&mut pass, &self.lines, &lines);
+        draw_triangles(&mut pass, |pipelines| &pipelines.picture);
+        draw_vertices(&mut pass, &self.texts, &texts);
         drop(pass);
         self.queue.submit([encoder.finish()]);
         self.depth = Some(depth);

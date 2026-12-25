@@ -9,8 +9,9 @@
 #![cfg_attr(not(feature = "double-precision"), allow(clippy::useless_conversion))] // `RVec3` to `Vec3`
 
 use rustyjolt_core::JobSystemThreadPool;
-use rustyjolt_debug::{CastShadow, DebugRenderer};
-use rustyjolt_math::{Color, RVec3, Vec3, tan};
+use rustyjolt_debug::{CastShadow, CullMode, DebugRenderer, DrawMode, Geometry, GeometryRef, Triangle};
+use rustyjolt_geometry::AABox;
+use rustyjolt_math::{Color, RMat44, RVec3, Vec3, tan};
 use rustyjolt_physics::*;
 use rustyjolt_samples::{CameraState, Keyboard, Runner};
 use rustyjolt_testbed::{BACKGROUND, Drawing, Picture, Scene, find_scene, turn};
@@ -134,16 +135,19 @@ fn check(runner: &Runner, pixels: &[u8], max_edge: usize) -> Vec<usize> {
                 counts[id.get_index() as usize] += 1;
                 *counts.last_mut().unwrap() += usize::from(is_dark);
             }
+            // The axes at the origin are drawn too
+            let is_axis = [[255, 0, 0], [0, 255, 0], [0, 0, 255]].contains(&[pixel[0], pixel[1], pixel[2]]);
             if !shows(expected) {
                 // Between light and shadow, and at the side of a body, any light is possible
-                let is_edge = (y - EDGE..=y + EDGE).any(|y| {
-                    (x - EDGE..=x + EDGE).any(|x| {
-                        let place = |at: Option<(BodyID, _, bool)>| at.map(|(id, _, is_dark)| (id, is_dark));
-                        let other = expected_at(x, y);
-                        let any_light = |(id, _, is_dark)| (id, [14, 131], is_dark);
-                        shows(other) || place(other) != place(expected) && shows(expected.map(any_light))
-                    })
-                });
+                let is_edge = is_axis
+                    || (y - EDGE..=y + EDGE).any(|y| {
+                        (x - EDGE..=x + EDGE).any(|x| {
+                            let place = |at: Option<(BodyID, _, bool)>| at.map(|(id, _, is_dark)| (id, is_dark));
+                            let other = expected_at(x, y);
+                            let any_light = |(id, _, is_dark)| (id, [14, 131], is_dark);
+                            shows(other) || place(other) != place(expected) && shows(expected.map(any_light))
+                        })
+                    });
                 *if is_edge { &mut edge } else { &mut wrong } += 1;
             }
         }
@@ -189,14 +193,14 @@ fn run(name: &str, max_edge: usize) -> [Vec<usize>; 3] {
 
 #[test]
 fn hello_world() {
-    for [_floor, sphere, dark] in run("HelloWorld", 30).map(|counts| <[usize; 3]>::try_from(counts).unwrap()) {
+    for [_floor, sphere, dark] in run("HelloWorld", 40).map(|counts| <[usize; 3]>::try_from(counts).unwrap()) {
         assert!(sphere > 100 && dark > 5, "{sphere} {dark}");
     }
 }
 
 #[test]
 fn pyramid() {
-    for counts in run("Pyramid", 200) {
+    for counts in run("Pyramid", 45) {
         assert_eq!(counts.len(), 1242);
         // 2 sides
         assert!(counts.iter().filter(|n| **n > 0).count() > 100);
@@ -210,16 +214,16 @@ fn compound_shapes() {
     }
 }
 
-/// Draws something with a camera at `CAMERA` that looks along -Z. The place of a point 10 m in front of it, in pixels.
-const CAMERA: Vec3 = Vec3::new(1.0, 2.0, 3.0);
-
+/// Draws something with a camera that looks along -Z, and with double precision is far from the origin. `draw` gets the
+/// point 10 m in front of the camera. The function in the result gives the pixel of a place beside this point.
 fn look(draw: impl FnOnce(&dyn DebugRenderer, RVec3)) -> (Vec<u8>, impl Fn(f32, f32) -> (f32, f32)) {
-    let camera = CameraState { pos: RVec3::from(CAMERA), forward: -Vec3::axis_z(), ..Default::default() };
+    let pos = if cfg!(feature = "double-precision") { 1.0e7 } else { 1.0 } * RVec3::new(1.0, 2.0, 3.0);
+    let camera = CameraState { pos, forward: -Vec3::axis_z(), ..Default::default() };
     let drawing = Drawing::default();
     (&drawing as &dyn DebugRenderer).initialize();
     draw(&drawing, camera.pos + Vec3::new(0.0, 0.0, -10.0));
     let pixels = read(&mut new_picture(), |picture, texture| {
-        picture.draw(texture, &drawing, &camera, RVec3::zero(), 1.0);
+        picture.draw(texture, &drawing, &camera, camera.pos, 1.0);
     });
     let scale = 0.5 * SIZE.height as f32 / (10.0 * tan(0.5 * camera.fov_y));
     (pixels, move |x, y| (0.5 * SIZE.width as f32 + scale * x, 0.5 * SIZE.height as f32 - scale * y))
@@ -257,18 +261,95 @@ fn lines() {
     }
 }
 
-/// The lines of the constraints are green.
+/// `RestitutionTest` draws two green lines at the height 20. Its bodies hide other parts of them.
 #[test]
 fn lines_of_a_sample() {
     let pool = JobSystemThreadPool::new(Some(2)).unwrap();
-    let mut scene = open("DistanceConstraintTest", &pool);
-    scene.runner.camera.pos = RVec3::new(30.0, 75.0, 30.0);
+    let mut scene = open("RestitutionTest", &pool);
+    let camera = &mut scene.runner.camera;
+    (camera.pos, camera.forward) = (RVec3::new(0.0, 25.0, 80.0), -Vec3::axis_z());
+    let scale = 0.5 * SIZE.height as f32 / tan(0.5 * camera.fov_y);
+    assert_eq!(scene.step(), EPhysicsUpdateError::NONE);
+    let pixels = drawn_pixels(&draw(&mut new_picture(), &scene));
+    for z in [-20.0, 20.0] {
+        let [x, y] = [-54.5, 5.0].map(|offset| scale * offset / (80.0 - z));
+        let (x, y) = (0.5 * SIZE.width as f32 + x, 0.5 * SIZE.height as f32 + y);
+        let is_there =
+            |(i, j, color): &(f32, f32, [u8; 3])| (x - i).abs() < 1.0 && (y - j).abs() < 1.0 && *color == [0, 255, 0];
+        assert!(pixels.iter().any(is_there), "{z}");
+    }
+}
+
+/// A scene shows the axes at the origin. The camera looks at it, and the floor hides all but the axis up.
+#[test]
+fn axes() {
+    let pool = JobSystemThreadPool::new(Some(2)).unwrap();
+    let mut scene = open("HelloWorld", &pool);
     let mut picture = new_picture();
     for _ in 0..2 {
-        let pixels = draw(&mut picture, &scene);
-        let green = drawn_pixels(&pixels).iter().filter(|(.., color)| *color == [0, 255, 0]).count();
-        assert!(green > 50, "{green}");
+        let pixels = drawn_pixels(&draw(&mut picture, &scene));
+        let green: Vec<_> = pixels.iter().filter(|(.., color)| *color == [0, 255, 0]).collect();
+        assert!(
+            green.len() > 40 && green.iter().all(|(x, y, _)| (x - 640.0).abs() < 12.0 && (280.0..362.0).contains(y))
+        );
         assert_eq!(scene.step(), EPhysicsUpdateError::NONE);
+    }
+}
+
+fn pixel(pixels: &[u8], (x, y): (f32, f32)) -> [u8; 3] {
+    let i = 4 * (y as usize * SIZE.width as usize + x as usize);
+    [pixels[i], pixels[i + 1], pixels[i + 2]]
+}
+
+/// The camera sees a wall. A small triangle, which looks away from the light, is between its center and the light.
+#[test]
+fn cast_shadow() {
+    for (cast_shadow, expected) in [(CastShadow::On, 0.3), (CastShadow::Off, 0.877)] {
+        let (pixels, place) = look(|renderer, center| {
+            let wall = [(-9.0, -9.0), (9.0, -9.0), (0.0, 9.0)].map(|(x, y)| center + Vec3::new(x, y, 0.0));
+            renderer.draw_triangle(wall, Color::GREY, CastShadow::On);
+            let small = [(1.0, 1.0, -2.0), (1.0, -1.0, 0.0), (-2.0, 0.0, 2.0)];
+            let small = small.map(|(x, y, z)| center + Vec3::replicate(2.0) + 0.5 * Vec3::new(x, y, z));
+            renderer.draw_triangle(small, Color::RED, cast_shadow);
+        });
+        let light = f32::from(pixel(&pixels, place(0.0, 0.0))[0]) / 128.0;
+        assert!((light - expected).abs() < 0.02, "{light} {expected}");
+    }
+}
+
+#[test]
+fn wireframe() {
+    let (pixels, place) = look(|renderer, center| {
+        let bounds = AABox::new(Vec3::replicate(-1.0), Vec3::replicate(1.0));
+        let matrix = RMat44::translation(center);
+        renderer.draw_box_transformed(matrix, &bounds, Color::WHITE, CastShadow::Off, DrawMode::Wireframe);
+    });
+    // The front side is at a distance of 9 m. No diagonal of a side goes through the second point
+    let (x, y) = place(10.0 / 9.0, 0.2);
+    assert!((-2..=2).any(|i| pixel(&pixels, (x + i as f32, y)) != [25, 25, 112]));
+    assert_eq!(pixel(&pixels, place(0.5, 0.2)), [25, 25, 112]);
+}
+
+/// Two triangles for each mode: one that looks at the camera, then one that looks away.
+#[test]
+fn cull_modes() {
+    let modes =
+        [(CullMode::CullBackFace, [true, false]), (CullMode::CullFrontFace, [false, true]), (CullMode::Off, [true; 2])];
+    let (pixels, place) = look(|renderer, center| {
+        let [a, b, c] = [(-0.5, -0.5), (0.5, -0.5), (0.0, 0.5)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        for (i, vertices) in [[a, b, c], [a, c, b]].into_iter().enumerate() {
+            let [a, b, c] = vertices;
+            let batch = renderer.create_triangle_batch(&[Triangle::new(a, b, c, Color::WHITE)]);
+            let geometry = GeometryRef::new(Geometry::with_batch(batch, AABox::new(-Vec3::one(), Vec3::one())));
+            for (j, (cull_mode, _)) in modes.into_iter().enumerate() {
+                let matrix = RMat44::translation(center + Vec3::new(2.0 * i as f32, 2.0 * j as f32, 0.0));
+                renderer.draw_geometry(matrix, Color::RED, &geometry, cull_mode, CastShadow::Off, DrawMode::Solid);
+            }
+        }
+    });
+    for (j, (_, expected)) in modes.into_iter().enumerate() {
+        let is_drawn = [0.0, 2.0].map(|x| pixel(&pixels, place(x, 2.0 * j as f32)) != [25, 25, 112]);
+        assert_eq!(is_drawn, expected, "{j}");
     }
 }
 
@@ -301,9 +382,8 @@ fn texts() {
     ];
     for (i, line) in expected.into_iter().enumerate() {
         for (j, dot) in line.bytes().enumerate() {
-            let (x, y) = place(-1.0 + 0.2 * (j as f32 + 0.5), 2.0 - 0.25 * (i as f32 + 0.5));
-            let pixel = &pixels[4 * (y as usize * SIZE.width as usize + x as usize)..][..3];
-            assert_eq!(*pixel == [255, 255, 0], dot == b'#', "{i} {j} {pixel:?}");
+            let pixel = pixel(&pixels, place(-1.0 + 0.2 * (j as f32 + 0.5), 2.0 - 0.25 * (i as f32 + 0.5)));
+            assert_eq!(pixel == [255, 255, 0], dot == b'#', "{i} {j} {pixel:?}");
         }
     }
     let count = drawn_pixels(&pixels).iter().filter(|(.., color)| *color == [255, 255, 0]).count();
