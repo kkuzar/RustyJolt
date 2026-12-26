@@ -422,6 +422,11 @@ impl EPAPenetrationDepth {
         }
     }
 
+    /// See [`GJKClosestPoint::set_continue_cast`].
+    pub fn set_continue_cast(&mut self, continue_cast: bool) {
+        self.gjk.set_continue_cast(continue_cast);
+    }
+
     /// Finds the fraction, from 0 up to `max_lambda`, where object `a` hits object `b`. A starts at `start` and moves
     /// over `lambda * direction`. The convex radii are added on all sides of the objects.
     ///

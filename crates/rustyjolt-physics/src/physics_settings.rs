@@ -79,6 +79,8 @@ pub struct PhysicsSettings {
     pub allow_sleeping: bool,
     /// Ignores collisions with inactive edges. Only turn it off to debug.
     pub check_active_edges: bool,
+    /// [`ShapeCastSettings::continue_cast`](crate::ShapeCastSettings::continue_cast) for the `LinearCast` bodies.
+    pub continue_linear_cast: bool,
 }
 
 impl Default for PhysicsSettings {
@@ -112,6 +114,7 @@ impl Default for PhysicsSettings {
             use_large_island_splitter: true,
             allow_sleeping: true,
             check_active_edges: true,
+            continue_linear_cast: false,
         }
     }
 }

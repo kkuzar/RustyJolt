@@ -105,6 +105,9 @@ pub struct ShapeCastSettings {
     pub use_shrunken_shape_and_convex_radius: bool,
     /// Calculates the deepest point when the shapes collide at the start. This costs time.
     pub return_deepest_point: bool,
+    /// Goes on when rounding stops the search before the shapes touch. C++ does not (the default): it can then give a hit
+    /// that is too early, with a gap and a wrong normal.
+    pub continue_cast: bool,
 }
 
 impl ShapeCastSettings {

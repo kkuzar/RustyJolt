@@ -20,6 +20,8 @@ pub struct GJKClosestPoint {
     q: [Vec3; 4],
     /// Number of points in `y`, `p` and `q` that are valid
     num_points: usize,
+    /// See [`GJKClosestPoint::set_continue_cast`].
+    continue_cast: bool,
 }
 
 /// Limit for the steps of a cast, after which it assumes a hit. Most casts need less than 30 steps, but a long and thin
@@ -389,6 +391,12 @@ impl GJKClosestPoint {
         self.cast_ray(Vec3::zero(), direction, tolerance, &difference, max_lambda)
     }
 
+    /// If [`GJKClosestPoint::cast_shape_with_radius`] goes on when rounding stops it before the objects touch. C++ does
+    /// not (the default): it can then give a hit that is too early, with a gap and a wrong axis.
+    pub fn set_continue_cast(&mut self, continue_cast: bool) {
+        self.continue_cast = continue_cast;
+    }
+
     /// As [`GJKClosestPoint::cast_shape`], for objects that a convex radius makes larger on all sides.
     ///
     /// The axis of the hit points from A to B along the smallest distance of separation. Its length is the separation
@@ -464,29 +472,33 @@ impl GJKClosestPoint {
                 lambda -= delta;
 
                 // If lambda didn't change, we cannot converge any further and we assume a hit
+                // Not in C++: x can be on the plane of a support point while v is still long, so this is no hit yet. With
+                // `continue_cast` the point goes into the simplex, which gives a shorter v, or none and the cast ends.
                 if old_lambda == lambda {
-                    break;
+                    if !self.continue_cast {
+                        break;
+                    }
+                } else {
+                    // If lambda is bigger or equal than max, we don't have a hit
+                    if lambda >= max_lambda {
+                        return None;
+                    }
+
+                    // Update x to new closest point on the ray
+                    x = lambda * direction;
+
+                    // We've shifted x, so reset v_len_sq so that it is not used as early out when get_closest returns None
+                    v_len_sq = f32::MAX;
+
+                    // Now that we've moved, we know that A and B are not intersecting at lambda = 0, so we can update our
+                    // tolerance to stop iterating as soon as A and B are convex_radius_a + convex_radius_b apart
+                    tolerance_sq = square(tolerance + sum_convex_radius);
+
+                    // We allow rebuilding the simplex once after x changes because the simplex was built
+                    // for another x and numerical round off builds up as you keep adding points to an
+                    // existing simplex
+                    allow_restart = true;
                 }
-
-                // If lambda is bigger or equal than max, we don't have a hit
-                if lambda >= max_lambda {
-                    return None;
-                }
-
-                // Update x to new closest point on the ray
-                x = lambda * direction;
-
-                // We've shifted x, so reset v_len_sq so that it is not used as early out when get_closest returns None
-                v_len_sq = f32::MAX;
-
-                // Now that we've moved, we know that A and B are not intersecting at lambda = 0, so we can update our
-                // tolerance to stop iterating as soon as A and B are convex_radius_a + convex_radius_b apart
-                tolerance_sq = square(tolerance + sum_convex_radius);
-
-                // We allow rebuilding the simplex once after x changes because the simplex was built
-                // for another x and numerical round off builds up as you keep adding points to an
-                // existing simplex
-                allow_restart = true;
             }
 
             // Add p to set P, q to set Q: P = P U {p}, Q = Q U {q}

@@ -447,6 +447,7 @@ fn cast(i: &mut In, o: &mut Out) {
             use_shrunken_shape_and_convex_radius: i.u32() != 0,
             return_deepest_point: i.u32() != 0,
             extra_convex_radius: if i.u32() == 0 { 0.1 } else { 0.0 },
+            ..Default::default()
         };
         let (id1, id2, filter) = (id(i), id(i), ShapeFilterArg::default());
         let swap = i.u32() == 0;
