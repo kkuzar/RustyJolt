@@ -286,6 +286,7 @@ fn find_ccd_contacts(world: &StepWorld, step: &Step) {
     let mut settings = ShapeCastSettings {
         use_shrunken_shape_and_convex_radius: true,
         return_deepest_point: true,
+        continue_cast: physics_settings.continue_linear_cast,
         ..ShapeCastSettings::default()
     };
     settings.set_back_face_mode(EBackFaceMode::IgnoreBackFaces);

@@ -503,6 +503,7 @@ fn cast_convex() {
                 use_shrunken_shape_and_convex_radius: i.u32() != 0,
                 return_deepest_point: i.u32() != 0,
                 extra_convex_radius: recorded(i, In::f32),
+                ..Default::default()
             };
             let (id1, id2) = (id(i), id(i));
             let local = ShapeCast::new(&shape1, scale1, start, direction);

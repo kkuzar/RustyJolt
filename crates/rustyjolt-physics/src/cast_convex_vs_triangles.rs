@@ -95,7 +95,9 @@ impl<'a, 'c> CastConvexVsTriangles<'a, 'c> {
         }
         let Some(support) = &self.support else { return };
 
-        let hit = EPAPenetrationDepth::default().cast_shape(
+        let mut pen_depth = EPAPenetrationDepth::default();
+        pen_depth.set_continue_cast(self.settings.continue_cast);
+        let hit = pen_depth.cast_shape(
             self.shape_cast.center_of_mass_start,
             self.shape_cast.direction,
             self.settings.base.collision_tolerance,

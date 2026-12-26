@@ -383,7 +383,9 @@ impl ConvexShape {
         let Some(target_support) = shape.get_support_function(mode, &mut target_buffer, scale) else { return };
 
         // Do a raycast against the result
-        let hit = EPAPenetrationDepth::default().cast_shape(
+        let mut pen_depth = EPAPenetrationDepth::default();
+        pen_depth.set_continue_cast(settings.continue_cast);
+        let hit = pen_depth.cast_shape(
             shape_cast.center_of_mass_start,
             shape_cast.direction,
             settings.base.collision_tolerance,

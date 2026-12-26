@@ -95,6 +95,30 @@ impl BroadPhaseQuadTree {
         }
     }
 
+    /// Builds the trees that `is_old` selects again.
+    fn rebuild(
+        &self,
+        is_old: impl Fn(&QuadTree) -> bool,
+        build: impl Fn(&QuadTree) -> Result<QuadTreeUpdateState, OutOfNodes>,
+    ) -> Result<(), OutOfNodes> {
+        profile!("BroadPhaseQuadTree::Optimize");
+        self.context.check("BroadPhase::optimize");
+        for tree in &self.layers {
+            // Frees the nodes of the tree before. C++ frees them after all trees, and there it does not wait for the queries
+            // that still use them.
+            self.frame_sync();
+            let _lock = self.lock_update("BroadPhase::optimize");
+            if is_old(tree) {
+                let state = build(tree)?;
+                tree.update_finalize(&self.arrays, &self.tracking, state);
+                self.query_locks.switch();
+            }
+        }
+        self.frame_sync();
+        self.next_layer_to_update.store(0, Relaxed);
+        Ok(())
+    }
+
     /// `remove_bodies` with the lock.
     fn remove(&self, ids: &mut [BodyID]) {
         for ids in split_by(ids, |id| self.tracking(id).broad_phase_layer()) {
@@ -226,22 +250,12 @@ impl BroadPhaseQuery for BroadPhaseQuadTree {
 
 impl BroadPhase for BroadPhaseQuadTree {
     fn optimize(&self) -> Result<(), OutOfNodes> {
-        profile!("BroadPhaseQuadTree::Optimize");
-        self.context.check("BroadPhase::optimize");
-        for tree in &self.layers {
-            // Frees the nodes of the tree before. C++ frees them after all trees, and there it does not wait for the queries
-            // that still use them.
-            self.frame_sync();
-            let _lock = self.lock_update("BroadPhase::optimize");
-            if tree.has_bodies() || tree.is_dirty() {
-                let state = tree.update_prepare(&self.arrays, &self.tracking, true)?;
-                tree.update_finalize(&self.arrays, &self.tracking, state);
-                self.query_locks.switch();
-            }
-        }
-        self.frame_sync();
-        self.next_layer_to_update.store(0, Relaxed);
-        Ok(())
+        let build = |tree: &QuadTree| tree.update_prepare(&self.arrays, &self.tracking, true);
+        self.rebuild(|tree| tree.has_bodies() || tree.is_dirty(), build)
+    }
+
+    fn optimize_changed(&self) -> Result<(), OutOfNodes> {
+        self.rebuild(QuadTree::is_out_of_order, |tree| tree.rebuild_prepare(&self.arrays, &self.tracking))
     }
 
     fn frame_sync(&self) {

@@ -287,6 +287,7 @@ fn cast_settings(i: &mut In) -> ShapeCastSettings {
         use_shrunken_shape_and_convex_radius: i.u32() != 0,
         return_deepest_point: i.u32() != 0,
         extra_convex_radius: recorded(i, In::f32),
+        ..Default::default()
     }
 }
 

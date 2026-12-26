@@ -130,6 +130,59 @@ fn brute_force_finds_the_same_as_the_tree() {
     assert!(num_hits.iter().all(|&n| n > 20), "{num_hits:?}");
 }
 
+/// Not in C++. The hits are not sorted here: their order shows the shape of the trees.
+#[test]
+fn optimize_changed_does_not_depend_on_the_past() {
+    let random = &mut Random::new(2);
+    let (bodies, ids) = manager(300, random);
+    let old = BroadPhaseQuadTree::new(&bodies);
+    add(&old, &ids).unwrap();
+    old.optimize_changed().unwrap();
+    let hits = |broad_phase: &dyn BroadPhase| {
+        let mut hits = Hits::default();
+        broad_phase.collide_aabox(&ALL, &mut hits, &(), &());
+        hits.hits
+    };
+    let clear = |ids: &[BodyID]| {
+        for id in ids {
+            bodies.arrays().set_flag(id.get_index(), body_flags::IS_IN_BROAD_PHASE, false);
+        }
+    };
+    for round in 0..30 {
+        // Some rounds change one layer only, and some end with an update of the step
+        for _ in 0..50 {
+            let id = ids[random.bits() as usize % ids.len()];
+            if round % 3 != 0 || id.get_index() % 8 == 0 {
+                move_body(&bodies, &old, id, random_position(random));
+            }
+        }
+        if round % 2 == 0 {
+            let _lock = old.lock_modifications();
+            old.update_finalize(old.update_prepare().unwrap());
+        }
+        old.optimize_changed().unwrap();
+        clear(&ids);
+        let new = BroadPhaseQuadTree::new(&bodies);
+        ids.iter().rev().for_each(|&id| add(&new, &[id]).unwrap());
+        assert_ne!(hits(&old), hits(&new), "the order of the changes shows before");
+        new.optimize_changed().unwrap();
+        assert_eq!(hits(&old), hits(&new));
+        assert_eq!(old.get_bounds(), new.get_bounds());
+    }
+    // A body that gets smaller makes no box of the tree larger, but the tree is not the one of the new bodies
+    let shape = SphereShape::new(0.01, None).unwrap();
+    let mut lock = bodies.body_lock_interface().write(ids[0]).unwrap();
+    lock.body().set_shape_internal(shape.into(), false).unwrap();
+    drop(lock);
+    old.notify_bodies_aabb_changed(&mut [ids[0]], true);
+    old.optimize_changed().unwrap();
+    let new = BroadPhaseQuadTree::new(&bodies);
+    clear(&ids);
+    add(&new, &ids).unwrap();
+    new.optimize_changed().unwrap();
+    assert_eq!((hits(&old), old.get_bounds()), (hits(&new), new.get_bounds()));
+}
+
 /// Nodes of removed bodies are free only after an update. An add that fails adds nothing, in no layer.
 #[test]
 fn out_of_nodes() {

@@ -5,7 +5,7 @@
 
 use crate::*;
 use rustyjolt_core::sync::{AtomicBool, AtomicU32, AtomicU64, Mutex, MutexGuard, Ordering::*};
-use rustyjolt_core::{Batch, FixedSizeFreeList};
+use rustyjolt_core::{Batch, FixedSizeFreeList, quick_sort};
 use rustyjolt_geometry::*;
 use rustyjolt_math::{LARGE_FLOAT, UVec4, Vec3, Vec4, square};
 use std::sync::{Arc, PoisonError};
@@ -298,6 +298,8 @@ pub struct QuadTree {
 struct Changes {
     num_bodies: AtomicU32,
     is_dirty: AtomicBool,
+    /// If a tree that [`QuadTree::rebuild_prepare`] makes now can differ from this one. Not in C++.
+    is_out_of_order: AtomicBool,
 }
 
 /// The new root of [`QuadTree::update_prepare`].
@@ -307,6 +309,7 @@ pub struct QuadTreeUpdateState {
     /// The nodes of the current tree that are not in the new one.
     old_nodes: Vec<u32>,
     full_rebuild: bool,
+    in_order: bool,
 }
 
 /// The tree of [`QuadTree::add_bodies_prepare`]: one body or a node.
@@ -463,7 +466,11 @@ impl QuadTree {
             roots: [AtomicU32::new(root), AtomicU32::new(INVALID)],
             root_index: AtomicU32::new(0),
             free_nodes: Mutex::default(),
-            changes: Changes { num_bodies: AtomicU32::new(0), is_dirty: AtomicBool::new(false) },
+            changes: Changes {
+                num_bodies: AtomicU32::new(0),
+                is_dirty: AtomicBool::new(false),
+                is_out_of_order: AtomicBool::new(false),
+            },
         }
     }
 
@@ -535,6 +542,21 @@ impl QuadTree {
         self.changes.is_dirty.load(Relaxed)
     }
 
+    /// If a tree that [`rebuild_prepare`](Self::rebuild_prepare) makes now can differ from this one. Not in C++.
+    pub fn is_out_of_order(&self) -> bool {
+        self.changes.is_out_of_order.load(Relaxed)
+    }
+
+    /// After a change of a box, also of one that got smaller.
+    fn set_changed(&self, is_dirty: bool) {
+        for (flag, set) in [(&self.changes.is_dirty, is_dirty), (&self.changes.is_out_of_order, true)] {
+            // Many threads read the flags, so they are written only once
+            if set && !flag.load(Relaxed) {
+                flag.store(true, Relaxed);
+            }
+        }
+    }
+
     /// If the old tree of the last update was freed.
     pub fn can_be_updated(&self) -> bool {
         self.free_nodes().len == 0
@@ -558,6 +580,26 @@ impl QuadTree {
         arrays: &BodyArrays,
         tracking: &[Tracking],
         full_rebuild: bool,
+    ) -> Result<QuadTreeUpdateState, OutOfNodes> {
+        self.prepare(arrays, tracking, full_rebuild, false)
+    }
+
+    /// As `update_prepare` with `full_rebuild`, but the new tree depends only on the IDs and the boxes of the bodies, not on
+    /// the tree before. Not in C++.
+    pub fn rebuild_prepare(
+        &self,
+        arrays: &BodyArrays,
+        tracking: &[Tracking],
+    ) -> Result<QuadTreeUpdateState, OutOfNodes> {
+        self.prepare(arrays, tracking, true, true)
+    }
+
+    fn prepare(
+        &self,
+        arrays: &BodyArrays,
+        tracking: &[Tracking],
+        full_rebuild: bool,
+        in_order: bool,
     ) -> Result<QuadTreeUpdateState, OutOfNodes> {
         /// These levels, at most 1024 nodes, are built again by each update: a balance between the time of the update and the
         /// quality of the tree.
@@ -584,6 +626,9 @@ impl QuadTree {
             }
             ids.push(id);
         }
+        if in_order {
+            quick_sort(&mut ids, |a, b| a < b);
+        }
 
         let (get_id, new_nodes) = (|id| id, Vec::new());
         let max_depth_mark_changed = MAX_DEPTH_MARK_CHANGED;
@@ -606,8 +651,8 @@ impl QuadTree {
             self.link_children(tracking, root);
             Ok(root)
         });
-        let state =
-            QuadTreeUpdateState { root: root.unwrap_or(INVALID), new_nodes: build.new_nodes, old_nodes, full_rebuild };
+        let (new_root, new_nodes) = (root.unwrap_or(INVALID), build.new_nodes);
+        let state = QuadTreeUpdateState { root: new_root, new_nodes, old_nodes, full_rebuild, in_order };
         if root.is_err() {
             self.discard_update(tracking, state);
             return Err(OutOfNodes);
@@ -627,6 +672,7 @@ impl QuadTree {
         self.roots[new_root_index as usize].store(state.root, Relaxed);
         // Release: a query that sees the new index sees the root and all its nodes
         self.root_index.store(new_root_index, Release);
+        self.changes.is_out_of_order.store(!state.in_order, Relaxed);
         self.validate_tree(arrays, tracking, state.root, !state.full_rebuild, true);
     }
 
@@ -642,7 +688,7 @@ impl QuadTree {
             let is_node = |id: &u32| *id != INVALID && id & IS_NODE != 0;
             stack.extend(children.into_iter().filter(is_node).map(|id| id & !IS_NODE));
         }
-        self.changes.is_dirty.store(true, Relaxed);
+        self.set_changed(true);
     }
 
     /// Builds a tree of new bodies.
@@ -676,7 +722,7 @@ impl QuadTree {
         num_bodies: u32,
         state: QuadTreeAddState,
     ) -> Result<(), OutOfNodes> {
-        self.changes.is_dirty.store(true, Relaxed);
+        self.set_changed(true);
         let root = self.get_current_root();
         loop {
             let old = root.load(Acquire);
@@ -783,7 +829,7 @@ impl QuadTree {
 
     /// Removes bodies.
     pub fn remove_bodies(&self, tracking: &[Tracking], ids: &[BodyID]) {
-        self.changes.is_dirty.store(true, Relaxed);
+        self.set_changed(true);
         for &id in ids {
             let (index, child) = self.get_body_location(tracking, id);
             tracking[id.get_index() as usize].body_location.store(INVALID, Relaxed);
@@ -802,10 +848,9 @@ impl QuadTree {
         for &id in ids {
             let bounds = arrays.get_bounds(id.get_index());
             let (index, child) = self.get_body_location(tracking, id);
-            if self.allocator.get(index).encapsulate_child_bounds(child, &bounds) {
-                if !self.is_dirty() {
-                    self.changes.is_dirty.store(true, Relaxed);
-                }
+            let grows = self.allocator.get(index).encapsulate_child_bounds(child, &bounds);
+            self.set_changed(grows);
+            if grows {
                 self.widen_and_mark_node_and_parents_changed(index, &bounds);
             }
         }

@@ -385,6 +385,14 @@ impl PhysicsSystem {
         self.shared.broad_phase.optimize()
     }
 
+    /// As [`optimize_broad_phase`](Self::optimize_broad_phase), but only for the broad phase layers with a change since the
+    /// last call, so it is cheap enough for each update. The new trees do not depend on the past: a simulation that
+    /// [`restore_state`](Self::restore_state) made finds the bodies in the same order as the one that was saved. Not in C++.
+    pub fn optimize_changed_broad_phase(&self) -> Result<(), OutOfNodes> {
+        let _update = self.lock_update("PhysicsSystem::optimize_changed_broad_phase");
+        self.shared.broad_phase.optimize_changed()
+    }
+
     /// Adds a listener for the start of a step.
     pub fn add_step_listener(&self, listener: Arc<dyn PhysicsStepListener>) {
         self.check_locks("PhysicsSystem::add_step_listener");
