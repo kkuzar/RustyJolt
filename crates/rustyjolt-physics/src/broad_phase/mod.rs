@@ -125,6 +125,12 @@ pub trait BroadPhase: BroadPhaseQuery {
         Ok(())
     }
 
+    /// Builds the trees that changed since the last call again, so that each tree depends only on the IDs and the boxes of
+    /// its bodies: two simulations with the same bodies then have the same trees. Not in C++.
+    fn optimize_changed(&self) -> Result<(), OutOfNodes> {
+        self.optimize()
+    }
+
     /// Frees the old trees. No query of the simulation may run.
     fn frame_sync(&self) {
         {}
