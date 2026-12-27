@@ -349,6 +349,7 @@ impl Probe {
                     back_face_mode_convex,
                     use_shrunken_shape_and_convex_radius: self.use_shrunken_shape_and_convex_radius,
                     return_deepest_point: self.return_deepest_point,
+                    ..Default::default()
                 };
                 let hits =
                     self.hits(|hits| narrow.cast_shape(&cast, &settings, base_offset, hits, &(), &(), &(), filter));
